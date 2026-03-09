@@ -356,25 +356,58 @@ SCHEDULER_JOB_DEFAULTS = {"coalesce": True, "max_instances": 1}
 Foundational API backend for a generic booking/reservation system. Designed as a **headless API** usable by multiple frontends (legacy WordPress, in-house portal, physical POS counter).
 
 **Key architectural patterns:**
-1. **Soft Delete** — `deleted_at` DateTime column; active records have `deleted_at IS NULL`
-2. **Versioning** — `Reserva` rows are never updated. Edits create new version (same `group_id`, incremented `version`)
+1. **3-Tier Inventory Model** — Tier 1 (Source) → Tier 2 (Category & Resource) → Tier 3 (Item/Tariff). Resources decouple physical stock from pricing.
+2. **Soft Delete** — `deleted_at` DateTime column; active records have `deleted_at IS NULL`
+3. **Versioning** — `Reserva` rows are never updated. Edits create new version (same `group_id`, incremented `version`)
+4. **Dynamic Configuration** — `ReservaConfig` key-value JSON store for module settings
+
+### 3-Tier Inventory Architecture
+
+```
+ReservaSource (Venue: "Cachoeira")
+├── ReservaCategory (Type: "Day Use")
+│   └── ReservaItem (Tariff: "Inteira", billing_type=FIXED)
+│       └── references ReservaResource ("Capacidade Day Use")
+│   └── ReservaItem (Tariff: "Meia", billing_type=FIXED)
+│       └── references ReservaResource ("Capacidade Day Use") — same resource!
+├── ReservaCategory (Type: "Camping")
+│   └── ReservaItem (Tariff: "Site com Barraca")
+│       └── references ReservaResource ("Sites Disponíveis")
+└── ReservaResource (Physical: "Capacidade Day Use", stock=50)
+    └── shared by multiple items (Inteira, Meia)
+```
+
+**Benefits:**
+- Multiple tariffs (Inteira, Meia) can reserve from the same capacity pool
+- Resource is separate from pricing — item can be deleted without losing inventory data
+- Flexible stock model: per-item OR per-resource
 
 ### Models
 
 **`ReservaSource`** — `app/models/reservas.py`, table `sistur_reserva_sources`
 - `id`, `name` (String 100, unique), `is_active` (Boolean), `deleted_at` (DateTime, nullable)
 - Represents a booking location/venue (e.g., "Cachoeira", "Vinhedo")
-- Relationships: `categories` → ReservaCategory
+- Relationships: `categories` → ReservaCategory, `resources` → ReservaResource, `config` → ReservaConfig
 
 **`ReservaCategory`** — table `sistur_reserva_categories`
 - `id`, `source_id` (FK, CASCADE), `name` (String 100), `deleted_at`
 - Category within a source (e.g., "Day Use", "Camping")
 - Unique constraint: `(source_id, name)`
+- Relationships: `items` → ReservaItem
 
-**`ReservaItem`** — table `sistur_reserva_items`
-- `id`, `name` (String 150), `billing_type` (Enum: FIXED, PER_DAY, PER_HOUR)
-- `stock_quantity` (Integer, null = infinite), `requires_deposit` (Boolean), `deleted_at`
-- Represents bookable items/services
+**`ReservaResource`** — table `sistur_reserva_resources` — **NEW**
+- `id`, `source_id` (FK, CASCADE), `name` (String 150), `stock_quantity` (Integer, null = infinite), `deleted_at`
+- Physical inventory that multiple items can share (e.g., "Capacidade Day Use" = 50 spots)
+- Unique constraint: `(source_id, name)`
+- Relationships: `items` → ReservaItem (one-to-many; items that deduct from this resource)
+
+**`ReservaItem`** — table `sistur_reserva_items` — **REFACTORED**
+- `id`, `category_id` (FK, CASCADE), `resource_id` (FK, SET NULL), `name` (String 150)
+- `billing_type` (Enum: FIXED, PER_DAY, PER_HOUR), `requires_deposit` (Boolean), `deleted_at`
+- Represents a sellable tariff/pricepoint that decrements a resource (e.g., "Inteira", "Meia")
+- **REMOVED:** `stock_quantity` — now managed by `ReservaResource`
+- Unique constraint: `(category_id, name)`
+- Relationships: `category` → ReservaCategory, `resource` → ReservaResource
 
 **`Reserva`** — table `sistur_reservas` — **VERSIONED**
 - `id`, `group_id` (String 36, UUID — links all versions), `version` (Integer)
@@ -392,6 +425,29 @@ Foundational API backend for a generic booking/reservation system. Designed as a
 - `quantity` (Integer), `locked_price` (Numeric 10,2 — price snapshot)
 - `deleted_at` (enables soft-delete of items from a booking)
 - Unique constraint: `(reserva_id, item_id)`
+
+**`ReservaConfig`** — table `sistur_reserva_config` — **NEW (Dynamic Configuration)**
+- `id`, `source_id` (FK, CASCADE, nullable for global settings), `config_key` (String 100), `config_value` (JSON)
+- `description` (String 255, optional), `criado_em`, `atualizado_em` (DateTime)
+- Key-value store for module settings (e.g., service tax, dynamic pricing rules, deposit percentages)
+- Unique constraint: `(source_id, config_key)` — prevents duplicate keys per source
+- Can be global (source_id=NULL) or per-venue (source_id=integer)
+
+**Example ReservaConfig keys:**
+```json
+{
+  "taxa_servico": 10.0,
+  "precificacao_dinamica": true,
+  "margem_lucro_minima": 25.0,
+  "limite_antecedencia_dias": 90,
+  "email_confirmacao": true,
+  "percentual_deposito": 30.0,
+  "regras_grupo": {
+    "minimo_pessoas": 10,
+    "desconto_percentual": 15
+  }
+}
+```
 
 ### Enums
 
@@ -456,16 +512,23 @@ Unlike older models that use `ativo: Boolean`, Reservas uses `deleted_at: DateTi
 
 ### Migration
 
-After model file created, run:
+After model changes, run:
 ```bash
-flask db migrate -m "Add reservas module: sources, categories, items, reservas, item_links"
+# Generate migration from SQLAlchemy models
+flask db migrate -m "Refactor reservas: add 3-tier inventory (resources), dynamic config, refactor items"
 flask db upgrade
 ```
 
 On VPS:
 ```bash
+# VPS deployment automatically runs db upgrade via GitHub Actions
+# Manual trigger (if needed):
 docker exec -it sistur-flask-app flask db upgrade
 ```
+
+**Migration strategy for existing data:**
+- If upgrading from old schema (single items with stock), see `docs/reservas/MIGRATION.md` for data transformation scripts
+- New installations: schema created cleanly from models
 
 ---
 

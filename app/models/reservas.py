@@ -3,11 +3,19 @@
 """
 Módulo de Reservas — foundational models for generic booking system.
 
+ARQUITETURA 3-TIER — Inventory Model:
+  1. ReservaSource (venue/location) → owns Resources, Categories, Items, Config
+  2. ReservaResource (physical inventory) → stock pool que múltiplos items podem compartilhar
+     Exemplo: 'Capacidade Day Use' (50 spots) used by both 'Inteira' e 'Meia' tariffs
+  3. ReservaItem (tariff/pricing) → pricepoint que decrémenta um Resource
+     Cada item aponta a um Resource + Category
+
 Padrões especiais:
   1. Soft Delete: `deleted_at` timestamp (NOT `ativo` boolean) — ativo = deleted_at IS NULL
   2. Versioning: `Reserva` nunca é atualizado in-place. Edições criam nova versão (row).
      Todas as versões compartilham o mesmo `group_id` UUID. Chave única: (group_id, version).
      Versão anterior é marcada `status=ARCHIVED_VERSION` quando nova versão é criada.
+  3. Dynamic Config: `ReservaConfig` é key-value store JSON para settings globais ou por-source.
 
 Permissões RBAC dinâmicas: inserir novo `ReservaSource` automaticamente cria permissões
 para roles super_admin via SQLAlchemy event listener.
@@ -84,6 +92,18 @@ class ReservaSource(db.Model):
         cascade="all, delete-orphan",
         lazy="select",
     )
+    resources = db.relationship(
+        "ReservaResource",
+        back_populates="source",
+        cascade="all, delete-orphan",
+        lazy="select",
+    )
+    config = db.relationship(
+        "ReservaConfig",
+        back_populates="source",
+        cascade="all, delete-orphan",
+        lazy="select",
+    )
 
     def __repr__(self) -> str:
         return f"<ReservaSource id={self.id} name={self.name!r} active={self.is_active}>"
@@ -121,24 +141,96 @@ class ReservaCategory(db.Model):
 
     # Relationships
     source = db.relationship("ReservaSource", back_populates="categories")
+    items = db.relationship(
+        "ReservaItem",
+        back_populates="category",
+        cascade="all, delete-orphan",
+        lazy="select",
+    )
 
     def __repr__(self) -> str:
         return f"<ReservaCategory id={self.id} source_id={self.source_id} name={self.name!r}>"
 
 
-class ReservaItem(db.Model):
+class ReservaResource(db.Model):
     """
-    Item disponível para incluir em uma reserva (ex: cama, lanche, atividade).
+    Recurso físico (inventory) — quantidade de stock que pode ser compartilhada por múltiplos items.
+
+    Exemplo:
+      - 'Capacidade Day Use' (50 spots) — pode ser decrementada por items 'Inteira' e 'Meia'
+      - 'Churrasqueira Grande' (1 unit) — reservável independentemente
 
     stock_quantity: NULL = estoque infinito. Integer >= 0 = quantidade limitada.
+    deleted_at: soft-delete timestamp — ativo = deleted_at IS NULL.
+    """
+
+    __tablename__ = "sistur_reserva_resources"
+
+    id = db.Column(db.Integer, primary_key=True)
+    source_id = db.Column(
+        db.Integer,
+        db.ForeignKey("sistur_reserva_sources.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    name = db.Column(db.String(150), nullable=False)
+    stock_quantity = db.Column(db.Integer, nullable=True)
+    deleted_at = db.Column(db.DateTime, nullable=True, default=None)
+    criado_em = db.Column(
+        db.DateTime,
+        default=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
+
+    __table_args__ = (
+        db.UniqueConstraint("source_id", "name", name="uq_reserva_resource_source_name"),
+    )
+
+    # Relationships
+    source = db.relationship("ReservaSource", back_populates="resources")
+    items = db.relationship(
+        "ReservaItem",
+        back_populates="resource",
+        cascade="all, delete-orphan",
+        lazy="select",
+    )
+
+    def __repr__(self) -> str:
+        return (
+            f"<ReservaResource id={self.id} source_id={self.source_id} "
+            f"name={self.name!r} stock={self.stock_quantity}>"
+        )
+
+
+class ReservaItem(db.Model):
+    """
+    Item/Tariff — pricepoint vendável que decrémenta um ReservaResource.
+
+    Múltiplos items podem referenciar o mesmo resource (ex: 'Inteira' e 'Meia'
+    ambos decrëmentam 'Capacidade Day Use'). A category agrupa items por tipo.
+
+    billing_type: Como cobrar (FIXED, PER_DAY, PER_HOUR).
+    requires_deposit: Se requer depósito/caução para reservação.
+    deleted_at: soft-delete timestamp — ativo = deleted_at IS NULL.
     """
 
     __tablename__ = "sistur_reserva_items"
 
     id = db.Column(db.Integer, primary_key=True)
+    category_id = db.Column(
+        db.Integer,
+        db.ForeignKey("sistur_reserva_categories.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    resource_id = db.Column(
+        db.Integer,
+        db.ForeignKey("sistur_reserva_resources.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
     name = db.Column(db.String(150), nullable=False)
     billing_type = db.Column(db.Enum(BillingType), nullable=False)
-    stock_quantity = db.Column(db.Integer, nullable=True)
     requires_deposit = db.Column(db.Boolean, default=False, nullable=False)
     deleted_at = db.Column(db.DateTime, nullable=True, default=None)
     criado_em = db.Column(
@@ -147,8 +239,19 @@ class ReservaItem(db.Model):
         nullable=False,
     )
 
+    __table_args__ = (
+        db.UniqueConstraint("category_id", "name", name="uq_reserva_item_category_name"),
+    )
+
+    # Relationships
+    category = db.relationship("ReservaCategory", back_populates="items")
+    resource = db.relationship("ReservaResource", back_populates="items")
+
     def __repr__(self) -> str:
-        return f"<ReservaItem id={self.id} name={self.name!r} billing={self.billing_type.value}>"
+        return (
+            f"<ReservaItem id={self.id} name={self.name!r} category_id={self.category_id} "
+            f"resource_id={self.resource_id} billing={self.billing_type.value}>"
+        )
 
 
 class Reserva(db.Model):
@@ -261,6 +364,60 @@ class ReservaItemLink(db.Model):
         return (
             f"<ReservaItemLink reserva_id={self.reserva_id} item_id={self.item_id} "
             f"qty={self.quantity} price={self.locked_price}>"
+        )
+
+
+class ReservaConfig(db.Model):
+    """
+    Configuração dinâmica — key-value store JSON para settings de reservas.
+
+    scope_id: NULL = global a todos sources. Integer = específico para um source.
+
+    Exemplos de config_key:
+      - 'taxa_servico' (float): 10.0
+      - 'precificacao_dinamica' (bool): true
+      - 'margem_lucro_minima' (float): 25.0
+      - 'limite_antecedencia_dias' (int): 90
+      - 'email_confirmacao' (bool): true
+
+    config_value: JSON field — pode conter qualquer estrutura (object, array, scalar).
+    """
+
+    __tablename__ = "sistur_reserva_config"
+
+    id = db.Column(db.Integer, primary_key=True)
+    source_id = db.Column(
+        db.Integer,
+        db.ForeignKey("sistur_reserva_sources.id", ondelete="CASCADE"),
+        nullable=True,
+        index=True,
+    )
+    config_key = db.Column(db.String(100), nullable=False)
+    config_value = db.Column(db.JSON, nullable=False)
+    description = db.Column(db.String(255), nullable=True)
+    criado_em = db.Column(
+        db.DateTime,
+        default=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
+    atualizado_em = db.Column(
+        db.DateTime,
+        default=lambda: datetime.now(timezone.utc),
+        onupdate=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
+
+    __table_args__ = (
+        db.UniqueConstraint("source_id", "config_key", name="uq_reserva_config_source_key"),
+    )
+
+    # Relationships
+    source = db.relationship("ReservaSource", back_populates="config")
+
+    def __repr__(self) -> str:
+        return (
+            f"<ReservaConfig id={self.id} source_id={self.source_id} "
+            f"key={self.config_key!r} value={self.config_value}>"
         )
 
 
