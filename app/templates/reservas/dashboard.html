@@ -133,6 +133,10 @@
         <div class="stat-value">{{ total_reservas }}</div>
         <div class="stat-label">Reservas Ativas</div>
       </div>
+      <div class="card stat-card">
+        <div class="stat-value">{{ total_items }}</div>
+        <div class="stat-label">Itens / Tarifas</div>
+      </div>
       {% if status_dict.get('PENDING', 0) > 0 %}
       <div class="card stat-card">
         <div class="stat-value">{{ status_dict.get('PENDING', 0) }}</div>
@@ -168,6 +172,10 @@
         <a href="{{ url_for('reservas.admin_listar_recursos') }}"
           style="display: inline-block; padding: 0.75rem 1rem; background: #f59e0b; color: white; text-decoration: none; border-radius: 8px; font-weight: 500; transition: background 0.15s;">
           📦 Gerenciar Recursos
+        </a>
+        <a href="{{ url_for('reservas.admin_listar_itens') }}"
+          style="display: inline-block; padding: 0.75rem 1rem; background: #8b5cf6; color: white; text-decoration: none; border-radius: 8px; font-weight: 500; transition: background 0.15s;">
+          🏷️ Gerenciar Itens/Tarifas
         </a>
       </div>
     </div>

@@ -25,13 +25,13 @@ from __future__ import annotations
 
 from datetime import date
 
-from flask import Blueprint, abort, jsonify, render_template, request, session
+from flask import Blueprint, abort, jsonify, redirect, render_template, request, session, url_for
 
 from app.blueprints.portal.routes import login_required
 from app.core.permissions import require_permission
 from app.extensions import db
 from app.models.funcionario import Funcionario
-from app.models.reservas import Reserva, ReservaSource, ReservaCategory, ReservaResource
+from app.models.reservas import Reserva, ReservaSource, ReservaCategory, ReservaResource, ReservaItem, BillingType
 from app.services.configuracao_service import ConfiguracaoService
 from app.services.reserva_pricing_service import ReservaPricingService
 from app.services.reserva_service import ReservaService
@@ -112,8 +112,8 @@ def _serializar_reserva(r: Reserva, *, include_items: bool = False) -> dict:
 def index():
     """Exibe o dashboard principal do módulo Reservas.
 
-    Mostra contadores: total de fontes (venues), total de reservas ativas
-    e resumo de status das reservas.
+    Mostra contadores: total de fontes (venues), total de reservas ativas,
+    total de itens/tarifas e resumo de status das reservas.
 
     Returns:
         Renderização de reservas/dashboard.html.
@@ -138,10 +138,16 @@ def index():
     status_dict = {status.value: count for status, count in status_counts}
     total_reservas = sum(status_dict.values())
 
+    # Conta de itens ativos
+    total_items = db.session.query(ReservaItem).filter(
+        ReservaItem.deleted_at.is_(None)
+    ).count()
+
     return render_template(
         "reservas/dashboard.html",
         total_sources=total_sources,
         total_reservas=total_reservas,
+        total_items=total_items,
         status_dict=status_dict,
     )
 
@@ -1164,6 +1170,386 @@ def admin_deletar_recurso(resource_id):
     from flask import flash
     flash(f"Recurso '{resource.name}' deletado com sucesso.", "success")
     return __import__('flask').redirect(__import__('flask').url_for("reservas.admin_listar_recursos"))
+
+
+# ---------------------------------------------------------------------------
+# ReservaItem Admin Routes (Pricing/Tariffs)
+# ---------------------------------------------------------------------------
+
+
+@bp.route("/admin/itens", methods=["GET"])
+@login_required
+@require_permission("reservas", "create")
+def admin_listar_itens():
+    """Lista todos os ReservaItem ativos (deleted_at IS NULL).
+
+    Returns:
+        Template com tabela de itens, mostrando nome, preço, categoria, recurso, data criação.
+    """
+    items = db.session.query(ReservaItem).filter(
+        ReservaItem.deleted_at.is_(None)
+    ).order_by(ReservaItem.criado_em.desc()).all()
+
+    return render_template("reservas/admin/items_list.html", items=items)
+
+
+@bp.route("/admin/itens/novo", methods=["GET", "POST"])
+@login_required
+@require_permission("reservas", "create")
+def admin_criar_item():
+    """GET: Exibe formulário vazio. POST: Cria novo ReservaItem.
+
+    Returns:
+        GET: Template com formulário vazio.
+        POST: Redirect para admin_listar_itens() ou renderiza formulário com erro.
+    """
+    # Query active categories and resources for dropdowns
+    categories = db.session.query(ReservaCategory).filter(
+        ReservaCategory.deleted_at.is_(None)
+    ).order_by(ReservaCategory.name).all()
+
+    resources = db.session.query(ReservaResource).filter(
+        ReservaResource.deleted_at.is_(None)
+    ).order_by(ReservaResource.name).all()
+
+    if request.method == "GET":
+        return render_template(
+            "reservas/admin/item_form.html",
+            item=None,
+            categories=categories,
+            resources=resources
+        )
+
+    # POST: Create new item
+    name = request.form.get("name", "").strip()
+    category_id = request.form.get("category_id", "").strip()
+    resource_id = request.form.get("resource_id", "").strip()
+    price_input = request.form.get("price", "").strip()
+    billing_type = request.form.get("billing_type", "").strip()
+    requires_deposit = request.form.get("requires_deposit") == "on"
+
+    # Validate required fields
+    if not name:
+        return render_template(
+            "reservas/admin/item_form.html",
+            item=None,
+            categories=categories,
+            resources=resources,
+            error="Nome do item é obrigatório."
+        ), 400
+
+    if not category_id:
+        return render_template(
+            "reservas/admin/item_form.html",
+            item=None,
+            categories=categories,
+            resources=resources,
+            error="Categoria é obrigatória."
+        ), 400
+
+    if not price_input:
+        return render_template(
+            "reservas/admin/item_form.html",
+            item=None,
+            categories=categories,
+            resources=resources,
+            error="Preço é obrigatório."
+        ), 400
+
+    if not billing_type:
+        return render_template(
+            "reservas/admin/item_form.html",
+            item=None,
+            categories=categories,
+            resources=resources,
+            error="Tipo de cobrança é obrigatório."
+        ), 400
+
+    # Parse and validate category_id
+    try:
+        category_id = int(category_id)
+    except ValueError:
+        return render_template(
+            "reservas/admin/item_form.html",
+            item=None,
+            categories=categories,
+            resources=resources,
+            error="Categoria inválida."
+        ), 400
+
+    # Verify category exists and is active
+    category = db.session.get(ReservaCategory, category_id)
+    if not category or category.deleted_at is not None:
+        return render_template(
+            "reservas/admin/item_form.html",
+            item=None,
+            categories=categories,
+            resources=resources,
+            error="Categoria inválida."
+        ), 400
+
+    # Parse and validate price
+    try:
+        price = float(price_input)
+        if price < 0:
+            raise ValueError("Preço não pode ser negativo.")
+    except ValueError as e:
+        return render_template(
+            "reservas/admin/item_form.html",
+            item=None,
+            categories=categories,
+            resources=resources,
+            error=f"Preço inválido: {str(e)}"
+        ), 400
+
+    # Validate billing_type
+    valid_billing_types = [bt.value for bt in BillingType]
+    if billing_type not in valid_billing_types:
+        return render_template(
+            "reservas/admin/item_form.html",
+            item=None,
+            categories=categories,
+            resources=resources,
+            error="Tipo de cobrança inválido."
+        ), 400
+
+    # Parse and validate resource_id (optional)
+    resource = None
+    if resource_id:
+        try:
+            resource_id = int(resource_id)
+            resource = db.session.get(ReservaResource, resource_id)
+            if resource and resource.deleted_at is not None:
+                resource = None
+        except ValueError:
+            resource = None
+
+    # Check unique constraint (category_id, name)
+    existing = db.session.query(ReservaItem).filter(
+        ReservaItem.category_id == category_id,
+        ReservaItem.name == name,
+        ReservaItem.deleted_at.is_(None)
+    ).first()
+
+    if existing:
+        return render_template(
+            "reservas/admin/item_form.html",
+            item=None,
+            categories=categories,
+            resources=resources,
+            error=f"Item '{name}' já existe nesta categoria."
+        ), 400
+
+    # Create item
+    item = ReservaItem(
+        category_id=category_id,
+        resource_id=resource.id if resource else None,
+        name=name,
+        price=price,
+        billing_type=billing_type,
+        requires_deposit=requires_deposit
+    )
+    db.session.add(item)
+    db.session.commit()
+
+    from flask import flash
+    flash(f"Item '{name}' criado com sucesso.", "success")
+    return redirect(url_for("reservas.admin_listar_itens"))
+
+
+@bp.route("/admin/itens/<int:item_id>/editar", methods=["GET", "POST"])
+@login_required
+@require_permission("reservas", "create")
+def admin_editar_item(item_id):
+    """GET: Exibe formulário preenchido. POST: Atualiza ReservaItem.
+
+    Args:
+        item_id: ID do ReservaItem a editar.
+
+    Returns:
+        GET: Template com formulário preenchido.
+        POST: Redirect para admin_listar_itens() ou renderiza formulário com erro.
+    """
+    item = db.session.get(ReservaItem, item_id)
+    if not item or item.deleted_at is not None:
+        abort(404)
+
+    # Query active categories and resources for dropdowns
+    categories = db.session.query(ReservaCategory).filter(
+        ReservaCategory.deleted_at.is_(None)
+    ).order_by(ReservaCategory.name).all()
+
+    resources = db.session.query(ReservaResource).filter(
+        ReservaResource.deleted_at.is_(None)
+    ).order_by(ReservaResource.name).all()
+
+    if request.method == "GET":
+        return render_template(
+            "reservas/admin/item_form.html",
+            item=item,
+            categories=categories,
+            resources=resources
+        )
+
+    # POST: Update item
+    name = request.form.get("name", "").strip()
+    category_id = request.form.get("category_id", "").strip()
+    resource_id = request.form.get("resource_id", "").strip()
+    price_input = request.form.get("price", "").strip()
+    billing_type = request.form.get("billing_type", "").strip()
+    requires_deposit = request.form.get("requires_deposit") == "on"
+
+    # Validate required fields
+    if not name:
+        return render_template(
+            "reservas/admin/item_form.html",
+            item=item,
+            categories=categories,
+            resources=resources,
+            error="Nome do item é obrigatório."
+        ), 400
+
+    if not category_id:
+        return render_template(
+            "reservas/admin/item_form.html",
+            item=item,
+            categories=categories,
+            resources=resources,
+            error="Categoria é obrigatória."
+        ), 400
+
+    if not price_input:
+        return render_template(
+            "reservas/admin/item_form.html",
+            item=item,
+            categories=categories,
+            resources=resources,
+            error="Preço é obrigatório."
+        ), 400
+
+    if not billing_type:
+        return render_template(
+            "reservas/admin/item_form.html",
+            item=item,
+            categories=categories,
+            resources=resources,
+            error="Tipo de cobrança é obrigatório."
+        ), 400
+
+    # Parse and validate category_id
+    try:
+        category_id = int(category_id)
+    except ValueError:
+        return render_template(
+            "reservas/admin/item_form.html",
+            item=item,
+            categories=categories,
+            resources=resources,
+            error="Categoria inválida."
+        ), 400
+
+    # Verify category exists and is active
+    category = db.session.get(ReservaCategory, category_id)
+    if not category or category.deleted_at is not None:
+        return render_template(
+            "reservas/admin/item_form.html",
+            item=item,
+            categories=categories,
+            resources=resources,
+            error="Categoria inválida."
+        ), 400
+
+    # Parse and validate price
+    try:
+        price = float(price_input)
+        if price < 0:
+            raise ValueError("Preço não pode ser negativo.")
+    except ValueError as e:
+        return render_template(
+            "reservas/admin/item_form.html",
+            item=item,
+            categories=categories,
+            resources=resources,
+            error=f"Preço inválido: {str(e)}"
+        ), 400
+
+    # Validate billing_type
+    valid_billing_types = [bt.value for bt in BillingType]
+    if billing_type not in valid_billing_types:
+        return render_template(
+            "reservas/admin/item_form.html",
+            item=item,
+            categories=categories,
+            resources=resources,
+            error="Tipo de cobrança inválido."
+        ), 400
+
+    # Parse and validate resource_id (optional)
+    resource = None
+    if resource_id:
+        try:
+            resource_id = int(resource_id)
+            resource = db.session.get(ReservaResource, resource_id)
+            if resource and resource.deleted_at is not None:
+                resource = None
+        except ValueError:
+            resource = None
+
+    # Check unique constraint (category_id, name) excluding current item
+    existing = db.session.query(ReservaItem).filter(
+        ReservaItem.id != item_id,
+        ReservaItem.category_id == category_id,
+        ReservaItem.name == name,
+        ReservaItem.deleted_at.is_(None)
+    ).first()
+
+    if existing:
+        return render_template(
+            "reservas/admin/item_form.html",
+            item=item,
+            categories=categories,
+            resources=resources,
+            error=f"Item '{name}' já existe nesta categoria."
+        ), 400
+
+    # Update item
+    item.category_id = category_id
+    item.resource_id = resource.id if resource else None
+    item.name = name
+    item.price = price
+    item.billing_type = billing_type
+    item.requires_deposit = requires_deposit
+    db.session.commit()
+
+    from flask import flash
+    flash(f"Item '{name}' atualizado com sucesso.", "success")
+    return redirect(url_for("reservas.admin_listar_itens"))
+
+
+@bp.route("/admin/itens/<int:item_id>/deletar", methods=["POST"])
+@login_required
+@require_permission("reservas", "create")
+def admin_deletar_item(item_id):
+    """Soft-delete de um ReservaItem (marca com deleted_at).
+
+    Args:
+        item_id: ID do ReservaItem a deletar.
+
+    Returns:
+        Redirect para admin_listar_itens()
+    """
+    item = db.session.get(ReservaItem, item_id)
+
+    if not item or item.deleted_at is not None:
+        abort(404)
+
+    from datetime import datetime, timezone
+    item.deleted_at = datetime.now(timezone.utc)
+    db.session.commit()
+
+    from flask import flash
+    flash(f"Item '{item.name}' deletado com sucesso.", "success")
+    return redirect(url_for("reservas.admin_listar_itens"))
 
 
 # ---------------------------------------------------------------------------

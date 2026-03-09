@@ -1,0 +1,307 @@
+<!DOCTYPE html>
+<!--
+  Copyright (c) 2026 Jordan Barbosa Machado — All Rights Reserved
+  Reservas — Admin: Criar/Editar Item/Tarifa
+-->
+<html lang="pt-BR">
+
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Reservas | {% if item %}Editar{% else %}Novo{% endif %} Item</title>
+
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap"
+    rel="stylesheet" />
+
+  <style>
+    body {
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      background: #f0fdfa;
+    }
+
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 50;
+      background: rgba(255, 255, 255, 0.85);
+      backdrop-filter: blur(16px);
+      border-bottom: 1px solid rgba(0, 0, 0, 0.06);
+    }
+
+    .topbar-inner {
+      max-width: 700px;
+      margin: 0 auto;
+      padding: 0 1.5rem;
+      height: 60px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.375rem;
+      padding: 0.75rem 1rem;
+      border-radius: 8px;
+      font-weight: 600;
+      font-size: 0.875rem;
+      text-decoration: none;
+      cursor: pointer;
+      border: none;
+      transition: all 0.15s ease;
+    }
+
+    .btn-primary {
+      background: #0d9488;
+      color: white;
+    }
+
+    .btn-primary:hover {
+      background: #0f766e;
+    }
+
+    .btn-secondary {
+      background: #e2e8f0;
+      color: #334155;
+    }
+
+    .btn-secondary:hover {
+      background: #cbd5e1;
+    }
+
+    .card {
+      background: white;
+      border: 1px solid #e2e8f0;
+      border-radius: 12px;
+      padding: 1.5rem;
+      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
+    }
+
+    .form-group {
+      margin-bottom: 1.5rem;
+    }
+
+    .form-label {
+      display: block;
+      font-weight: 600;
+      font-size: 0.875rem;
+      color: #1e293b;
+      margin-bottom: 0.5rem;
+    }
+
+    .form-label-required::after {
+      content: " *";
+      color: #ef4444;
+    }
+
+    .form-input,
+    .form-select {
+      width: 100%;
+      padding: 0.75rem;
+      border: 1px solid #cbd5e1;
+      border-radius: 8px;
+      font-size: 0.875rem;
+      font-family: inherit;
+      transition: all 0.15s ease;
+    }
+
+    .form-input:focus,
+    .form-select:focus {
+      outline: none;
+      border-color: #0d9488;
+      box-shadow: 0 0 0 3px rgba(13, 148, 136, 0.1);
+    }
+
+    .checkbox-group {
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+      padding: 0.75rem;
+      background: #f0fdfa;
+      border: 1px solid #ccfbf1;
+      border-radius: 8px;
+      margin-bottom: 1.5rem;
+    }
+
+    .checkbox-input {
+      width: 1.25rem;
+      height: 1.25rem;
+      cursor: pointer;
+      accent-color: #0d9488;
+    }
+
+    .checkbox-label {
+      flex: 1;
+      cursor: pointer;
+      font-weight: 500;
+      color: #0f766e;
+      margin: 0;
+    }
+
+    .alert-error {
+      background: #fee2e2;
+      border: 1px solid #fca5a5;
+      border-radius: 8px;
+      padding: 1rem;
+      color: #991b1b;
+      font-size: 0.875rem;
+      margin-bottom: 1.5rem;
+    }
+
+    .form-actions {
+      display: flex;
+      gap: 1rem;
+      margin-top: 2rem;
+    }
+
+    .helper-text {
+      font-size: 0.8125rem;
+      color: #64748b;
+      margin-top: 0.375rem;
+    }
+  </style>
+</head>
+
+<body>
+  <!-- Topbar -->
+  <div class="topbar">
+    <div class="topbar-inner">
+      <h1 style="font-size: 1.25rem; font-weight: 700; color: #0f766e; margin: 0;">
+        {% if item %}Editar Item{% else %}Novo Item{% endif %}
+      </h1>
+      <a href="{{ url_for('reservas.admin_listar_itens') }}" class="btn btn-secondary">
+        ← Voltar
+      </a>
+    </div>
+  </div>
+
+  <!-- Content -->
+  <main style="max-width: 700px; margin: 0 auto; padding: 2rem 1.5rem;">
+
+    <!-- Error Alert -->
+    {% if error %}
+    <div class="alert-error">⚠️ {{ error }}</div>
+    {% endif %}
+
+    <!-- Formulário -->
+    <div class="card">
+      <form method="POST" action="{% if item %}{{ url_for('reservas.admin_editar_item', item_id=item.id) }}{% else %}{{ url_for('reservas.admin_criar_item') }}{% endif %}">
+
+        <div class="form-group">
+          <label class="form-label form-label-required">Categoria</label>
+          <select name="category_id"
+                  class="form-select"
+                  required>
+            <option value="">Selecione uma categoria...</option>
+            {% for category in categories %}
+            <option value="{{ category.id }}"
+                    {% if item and item.category_id == category.id %}selected{% elif not item and categories|length > 0 and category.id == categories[0].id %}selected{% endif %}>
+              {{ category.name }}
+            </option>
+            {% endfor %}
+          </select>
+          <p class="helper-text">
+            Selecione a categoria ao qual este item pertence.
+          </p>
+        </div>
+
+        <div class="form-group">
+          <label class="form-label form-label-required">Nome do Item / Tarifa</label>
+          <input type="text"
+                 name="name"
+                 class="form-input"
+                 value="{{ item.name if item else '' }}"
+                 placeholder="Ex: Day Use Inteira, Day Use Meia, Camping Tent, Passeio de Barco..."
+                 required />
+          <p class="helper-text">
+            Nome que identifica este item vendável (tarifa, combinação, opção).
+          </p>
+        </div>
+
+        <div class="form-group">
+          <label class="form-label form-label-required">Preço</label>
+          <input type="number"
+                 name="price"
+                 class="form-input"
+                 value="{{ "%.2f"|format(item.price|float) if item else '' }}"
+                 placeholder="0.00"
+                 step="0.01"
+                 min="0"
+                 required />
+          <p class="helper-text">
+            Preço unitário (será multiplicado de acordo com o tipo de cobrança).
+          </p>
+        </div>
+
+        <div class="form-group">
+          <label class="form-label form-label-required">Tipo de Cobrança</label>
+          <select name="billing_type"
+                  class="form-select"
+                  required>
+            <option value="">Selecione o tipo...</option>
+            <option value="FIXED" {% if item and item.billing_type.value == 'FIXED' %}selected{% endif %}>
+              Fixo (um valor único)
+            </option>
+            <option value="PER_DAY" {% if item and item.billing_type.value == 'PER_DAY' %}selected{% endif %}>
+              Por Dia (preço × dias de estadia)
+            </option>
+            <option value="PER_HOUR" {% if item and item.billing_type.value == 'PER_HOUR' %}selected{% endif %}>
+              Por Hora (preço × horas)
+            </option>
+          </select>
+          <p class="helper-text">
+            Define como o preço é calculado: fixo uma vez, multiplicado por dias, ou multiplicado por horas.
+          </p>
+        </div>
+
+        <div class="form-group">
+          <label class="form-label">Recurso / Inventário Físico</label>
+          <select name="resource_id"
+                  class="form-select">
+            <option value="">Nenhum (opcional)</option>
+            {% for resource in resources %}
+            <option value="{{ resource.id }}"
+                    {% if item and item.resource_id == resource.id %}selected{% endif %}>
+              {{ resource.name }}
+            </option>
+            {% endfor %}
+          </select>
+          <p class="helper-text">
+            Selecione qual recurso físico este item consome (ex: "Capacidade Day Use"). Deixe em branco se não há inventário físico.
+          </p>
+        </div>
+
+        <!-- Requires Deposit Checkbox -->
+        <div class="checkbox-group">
+          <input type="checkbox"
+                 id="requires_deposit"
+                 name="requires_deposit"
+                 class="checkbox-input"
+                 {% if item and item.requires_deposit %}checked{% endif %} />
+          <label for="requires_deposit" class="checkbox-label">
+            Requer depósito/caução
+          </label>
+        </div>
+
+        <!-- Ações -->
+        <div class="form-actions">
+          <button type="submit" class="btn btn-primary">
+            {% if item %}💾 Salvar Alterações{% else %}➕ Criar Item{% endif %}
+          </button>
+          <a href="{{ url_for('reservas.admin_listar_itens') }}" class="btn btn-secondary">
+            ✕ Cancelar
+          </a>
+        </div>
+
+      </form>
+    </div>
+
+  </main>
+</body>
+
+</html>
