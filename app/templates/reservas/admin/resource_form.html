@@ -1,323 +1,135 @@
-<!DOCTYPE html>
-<!--
-  Copyright (c) 2026 Jordan Barbosa Machado — All Rights Reserved
-  Reservas — Admin: Criar/Editar Recurso (Capacity/Inventory)
--->
-<html lang="pt-BR">
+{% extends 'reservas/reservas_base.html' %}
 
-<head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Reservas | {% if resource %}Editar{% else %}Novo{% endif %} Recurso</title>
+{% block html_title %}{% if resource %}Editar Recurso{% else %}Novo Recurso{% endif %}{% endblock %}
 
-  <script src="https://cdn.tailwindcss.com"></script>
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link
-    href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap"
-    rel="stylesheet" />
+{% block page_title %}
+  {% if resource %}Editar Recurso{% else %}Novo Recurso{% endif %}
+{% endblock %}
 
-  <style>
-    body {
-      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
-      background: #f0fdfa;
-    }
+{% block page_actions %}
+<a href="{{ url_for('reservas.admin_listar_recursos') }}"
+   class="inline-flex items-center gap-1.5 px-3.5 py-2 text-sm font-semibold text-slate-600
+          bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors">
+  ← Voltar
+</a>
+{% endblock %}
 
-    .topbar {
-      position: sticky;
-      top: 0;
-      z-index: 50;
-      background: rgba(255, 255, 255, 0.85);
-      backdrop-filter: blur(16px);
-      border-bottom: 1px solid rgba(0, 0, 0, 0.06);
-    }
+{% block reservas_content %}
 
-    .topbar-inner {
-      max-width: 700px;
-      margin: 0 auto;
-      padding: 0 1.5rem;
-      height: 60px;
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-    }
+<div class="max-w-lg">
 
-    .btn {
-      display: inline-flex;
-      align-items: center;
-      gap: 0.375rem;
-      padding: 0.75rem 1rem;
-      border-radius: 8px;
-      font-weight: 600;
-      font-size: 0.875rem;
-      text-decoration: none;
-      cursor: pointer;
-      border: none;
-      transition: all 0.15s ease;
-    }
-
-    .btn-primary {
-      background: #0d9488;
-      color: white;
-    }
-
-    .btn-primary:hover {
-      background: #0f766e;
-    }
-
-    .btn-secondary {
-      background: #e2e8f0;
-      color: #334155;
-    }
-
-    .btn-secondary:hover {
-      background: #cbd5e1;
-    }
-
-    .card {
-      background: white;
-      border: 1px solid #e2e8f0;
-      border-radius: 12px;
-      padding: 1.5rem;
-      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
-    }
-
-    .form-group {
-      margin-bottom: 1.5rem;
-    }
-
-    .form-label {
-      display: block;
-      font-weight: 600;
-      font-size: 0.875rem;
-      color: #1e293b;
-      margin-bottom: 0.5rem;
-    }
-
-    .form-label-required::after {
-      content: " *";
-      color: #ef4444;
-    }
-
-    .form-input,
-    .form-select {
-      width: 100%;
-      padding: 0.75rem;
-      border: 1px solid #cbd5e1;
-      border-radius: 8px;
-      font-size: 0.875rem;
-      font-family: inherit;
-      transition: all 0.15s ease;
-    }
-
-    .form-input:focus,
-    .form-select:focus {
-      outline: none;
-      border-color: #0d9488;
-      box-shadow: 0 0 0 3px rgba(13, 148, 136, 0.1);
-    }
-
-    .form-input:disabled {
-      background: #f1f5f9;
-      color: #94a3b8;
-      cursor: not-allowed;
-    }
-
-    .checkbox-group {
-      display: flex;
-      align-items: center;
-      gap: 0.5rem;
-      padding: 0.75rem;
-      background: #f0fdfa;
-      border: 1px solid #ccfbf1;
-      border-radius: 8px;
-      margin-bottom: 1.5rem;
-    }
-
-    .checkbox-input {
-      width: 1.25rem;
-      height: 1.25rem;
-      cursor: pointer;
-      accent-color: #0d9488;
-    }
-
-    .checkbox-label {
-      flex: 1;
-      cursor: pointer;
-      font-weight: 500;
-      color: #0f766e;
-      margin: 0;
-    }
-
-    .capacity-input-group {
-      display: flex;
-      gap: 0.75rem;
-      align-items: flex-end;
-    }
-
-    .capacity-input-group .form-input {
-      flex: 1;
-    }
-
-    .capacity-unit {
-      padding: 0.75rem;
-      color: #64748b;
-      font-size: 0.875rem;
-      font-weight: 500;
-    }
-
-    .alert-error {
-      background: #fee2e2;
-      border: 1px solid #fca5a5;
-      border-radius: 8px;
-      padding: 1rem;
-      color: #991b1b;
-      font-size: 0.875rem;
-      margin-bottom: 1.5rem;
-    }
-
-    .form-actions {
-      display: flex;
-      gap: 1rem;
-      margin-top: 2rem;
-    }
-
-    .helper-text {
-      font-size: 0.8125rem;
-      color: #64748b;
-      margin-top: 0.375rem;
-    }
-  </style>
-</head>
-
-<body>
-  <!-- Topbar -->
-  <div class="topbar">
-    <div class="topbar-inner">
-      <h1 style="font-size: 1.25rem; font-weight: 700; color: #0f766e; margin: 0;">
-        {% if resource %}Editar Recurso{% else %}Novo Recurso{% endif %}
-      </h1>
-      <a href="{{ url_for('reservas.admin_listar_recursos') }}" class="btn btn-secondary">
-        ← Voltar
-      </a>
-    </div>
+  {% if error %}
+  <div class="flex items-start gap-3 px-4 py-3 bg-red-50 border border-red-200
+              rounded-lg mb-5 text-sm">
+    <span class="text-red-500 text-base shrink-0 mt-0.5">⚠️</span>
+    <span class="text-red-800 font-medium">{{ error }}</span>
   </div>
+  {% endif %}
 
-  <!-- Content -->
-  <main style="max-width: 700px; margin: 0 auto; padding: 2rem 1.5rem;">
+  <div class="bg-white rounded-xl border border-slate-200 shadow-sm p-6">
+    <form method="POST"
+          action="{% if resource %}{{ url_for('reservas.admin_editar_recurso', resource_id=resource.id) }}{% else %}{{ url_for('reservas.admin_criar_recurso') }}{% endif %}">
 
-    <!-- Error Alert -->
-    {% if error %}
-    <div class="alert-error">⚠️ {{ error }}</div>
-    {% endif %}
+      <!-- Source dropdown -->
+      <div class="mb-5">
+        <label class="r-label r-label-req" for="source_id">Local / Venue</label>
+        <select id="source_id" name="source_id" class="r-select" required>
+          <option value="">Selecione um local...</option>
+          {% for source in sources %}
+          <option value="{{ source.id }}"
+                  {% if resource and resource.source_id == source.id %}selected
+                  {% elif not resource and loop.first %}selected{% endif %}>
+            {{ source.name }}
+          </option>
+          {% endfor %}
+        </select>
+        <p class="r-hint">Local ao qual este recurso físico pertence.</p>
+      </div>
 
-    <!-- Formulário -->
-    <div class="card">
-      <form method="POST" action="{% if resource %}{{ url_for('reservas.admin_editar_recurso', resource_id=resource.id) }}{% else %}{{ url_for('reservas.admin_criar_recurso') }}{% endif %}">
+      <!-- Name -->
+      <div class="mb-5">
+        <label class="r-label r-label-req" for="name">Nome do Recurso</label>
+        <input type="text"
+               id="name"
+               name="name"
+               class="r-input"
+               value="{{ resource.name if resource else '' }}"
+               placeholder="Ex: Capacidade Day Use, Churrasqueira, Salas de Reunião..."
+               required />
+        <p class="r-hint">Nome que identifica este recurso (capacidade, equipamento, espaço físico).</p>
+      </div>
 
-        <div class="form-group">
-          <label class="form-label form-label-required">Local / Fonte</label>
-          <select name="source_id"
-                  class="form-select"
-                  required>
-            <option value="">Selecione um local...</option>
-            {% for source in sources %}
-            <option value="{{ source.id }}"
-                    {% if resource and resource.source_id == source.id %}selected{% elif not resource and source.id == sources[0].id %}selected{% endif %}>
-              {{ source.name }}
-            </option>
-            {% endfor %}
-          </select>
-          <p class="helper-text">
-            Selecione o local (venue) ao qual este recurso pertence.
-          </p>
-        </div>
-
-        <div class="form-group">
-          <label class="form-label form-label-required">Nome do Recurso</label>
-          <input type="text"
-                 name="name"
-                 class="form-input"
-                 value="{{ resource.name if resource else '' }}"
-                 placeholder="Ex: Capacidade Day Use, Churrasqueira Grande, Salas de Reunião..."
-                 required />
-          <p class="helper-text">
-            Nome que identifica este recurso físico (capacidade, equipamento, etc).
-          </p>
-        </div>
-
-        <!-- Unlimited Checkbox -->
-        <div class="checkbox-group">
+      <!-- Unlimited checkbox -->
+      <div class="mb-5">
+        <label class="r-check-wrap" for="is_unlimited">
           <input type="checkbox"
                  id="is_unlimited"
                  name="is_unlimited"
-                 class="checkbox-input"
                  {% if resource and resource.stock_quantity is none %}checked{% endif %} />
-          <label for="is_unlimited" class="checkbox-label">
-            Sem limite de capacidade/estoque
-          </label>
+          <span>Sem limite de capacidade/estoque (∞ Ilimitado)</span>
+        </label>
+      </div>
+
+      <!-- Capacity -->
+      <div class="mb-5">
+        <label class="r-label r-label-req" for="stock_quantity">Capacidade Máxima</label>
+        <div class="flex items-center gap-3">
+          <input type="number"
+                 id="stock_quantity"
+                 name="stock_quantity"
+                 class="r-input flex-1"
+                 value="{{ resource.stock_quantity if resource and resource.stock_quantity is not none else '' }}"
+                 placeholder="Ex: 100"
+                 min="0"
+                 {% if resource and resource.stock_quantity is none %}disabled{% endif %} />
+          <span class="text-sm text-slate-500 font-medium whitespace-nowrap">unidades</span>
         </div>
+        <p class="r-hint">Quantas vagas/spots estão disponíveis. Marque "Sem limite" para estoque infinito.</p>
+      </div>
 
-        <div class="form-group">
-          <label class="form-label form-label-required" for="stock_quantity">Capacidade Máxima</label>
-          <div class="capacity-input-group">
-            <input type="number"
-                   id="stock_quantity"
-                   name="stock_quantity"
-                   class="form-input"
-                   value="{{ resource.stock_quantity if resource and resource.stock_quantity is not none else '' }}"
-                   placeholder="100"
-                   min="0"
-                   {% if resource and resource.stock_quantity is none %}disabled{% endif %} />
-            <div class="capacity-unit">unidades</div>
-          </div>
-          <p class="helper-text">
-            Informe quantas unidades/spots estão disponíveis, ou marque "Sem limite" para estoque infinito.
-          </p>
-        </div>
+      <div class="flex items-center gap-3 pt-2">
+        <button type="submit"
+                class="inline-flex items-center gap-1.5 px-4 py-2.5 bg-teal-600 hover:bg-teal-700
+                       text-white text-sm font-semibold rounded-lg transition-colors">
+          {% if resource %}💾 Salvar Alterações{% else %}➕ Criar Recurso{% endif %}
+        </button>
+        <a href="{{ url_for('reservas.admin_listar_recursos') }}"
+           class="inline-flex items-center px-4 py-2.5 text-sm font-semibold text-slate-600
+                  bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors">
+          Cancelar
+        </a>
+      </div>
 
-        <!-- Ações -->
-        <div class="form-actions">
-          <button type="submit" class="btn btn-primary">
-            {% if resource %}💾 Salvar Alterações{% else %}➕ Criar Recurso{% endif %}
-          </button>
-          <a href="{{ url_for('reservas.admin_listar_recursos') }}" class="btn btn-secondary">
-            ✕ Cancelar
-          </a>
-        </div>
+    </form>
+  </div>
 
-      </form>
-    </div>
+</div>
 
-  </main>
+{% endblock %}
 
-  <script>
-    // Handle unlimited checkbox interaction
-    const unlimitedCheckbox = document.getElementById('is_unlimited');
-    const stockInput = document.getElementById('stock_quantity');
+{% block extra_js %}
+<script>
+  (function () {
+    const cb    = document.getElementById('is_unlimited');
+    const input = document.getElementById('stock_quantity');
+    if (!cb || !input) return;
 
-    if (unlimitedCheckbox && stockInput) {
-      // Initial state
-      updateStockInput();
-
-      // Listen for checkbox changes
-      unlimitedCheckbox.addEventListener('change', updateStockInput);
-
-      function updateStockInput() {
-        if (unlimitedCheckbox.checked) {
-          stockInput.disabled = true;
-          stockInput.value = '';
-          stockInput.style.backgroundColor = '#f1f5f9';
-          stockInput.style.color = '#94a3b8';
-        } else {
-          stockInput.disabled = false;
-          stockInput.style.backgroundColor = '';
-          stockInput.style.color = '';
-          stockInput.focus();
-        }
+    function sync() {
+      if (cb.checked) {
+        input.disabled = true;
+        input.value = '';
+        input.style.background = '#f1f5f9';
+        input.style.color = '#94a3b8';
+      } else {
+        input.disabled = false;
+        input.style.background = '';
+        input.style.color = '';
+        input.focus();
       }
     }
-  </script>
-</body>
 
-</html>
+    cb.addEventListener('change', sync);
+    sync();
+  })();
+</script>
+{% endblock %}

@@ -1,417 +1,167 @@
-<!DOCTYPE html>
-<!--
-  Copyright (c) 2026 Jordan Barbosa Machado — All Rights Reserved
-  Reservas — Dashboard (SaaS sidebar layout)
--->
-<html lang="pt-BR">
+{% extends 'reservas/reservas_base.html' %}
 
-<head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Reservas | Visão Geral</title>
+{# ─── Browser tab title ─── #}
+{% block html_title %}Visão Geral{% endblock %}
 
-  <script src="https://cdn.tailwindcss.com"></script>
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link
-    href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap"
-    rel="stylesheet" />
+{# ─── Topbar title ─── #}
+{% block page_title %}Visão Geral{% endblock %}
 
-  <style>
-    body {
-      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
-    }
+{# ─── Topbar subtitle ─── #}
+{% block page_subtitle %}
+<p class="text-xs text-slate-400 mt-0.5 hidden sm:block">Módulo Reservas</p>
+{% endblock %}
 
-    /* Sidebar nav item active state */
-    .nav-item-active {
-      background-color: #0d9488;
-      color: white !important;
-    }
+{# ─── Topbar right: live date badge ─── #}
+{% block page_actions %}
+<div id="r-date-badge"
+     class="hidden sm:flex items-center gap-1.5 text-xs font-medium text-slate-500
+            bg-slate-50 border border-slate-200 rounded-lg px-3 py-2">
+  <svg class="w-3.5 h-3.5 text-teal-500 shrink-0" fill="none" stroke="currentColor"
+       stroke-width="2" viewBox="0 0 24 24">
+    <path stroke-linecap="round" stroke-linejoin="round"
+          d="M6.75 3v2.25M17.25 3v2.25M3 18.75V7.5a2.25 2.25 0 012.25-2.25h13.5A2.25 2.25 0 0121 7.5v11.25m-18 0A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75m-18 0v-7.5" />
+  </svg>
+  <span id="r-date-text"></span>
+</div>
+{% endblock %}
 
-    .nav-item-active:hover {
-      background-color: #0f766e !important;
-    }
+{# ─── Page body ─── #}
+{% block reservas_content %}
 
-    /* Sidebar nav item default state */
-    .nav-item {
-      color: #94a3b8;
-      transition: background-color 0.15s ease, color 0.15s ease;
-    }
+<!-- ── Metrics Grid ── -->
+<div class="grid grid-cols-2 lg:grid-cols-4 gap-4 lg:gap-5 mb-7">
 
-    .nav-item:hover {
-      background-color: #1e293b;
-      color: #f1f5f9;
-    }
-
-    /* Metric card icon containers */
-    .metric-icon-teal   { background-color: #ccfbf1; color: #0f766e; }
-    .metric-icon-blue   { background-color: #dbeafe; color: #1d4ed8; }
-    .metric-icon-purple { background-color: #ede9fe; color: #7c3aed; }
-    .metric-icon-amber  { background-color: #fef3c7; color: #92400e; }
-    .metric-icon-green  { background-color: #dcfce7; color: #166534; }
-
-    /* Sidebar transition */
-    .sidebar {
-      transition: transform 0.25s ease;
-    }
-
-    /* Kanban column ghost */
-    .kanban-col {
-      border: 2px dashed #e2e8f0;
-      border-radius: 10px;
-      min-height: 160px;
-    }
-  </style>
-</head>
-
-<body class="bg-slate-100 min-h-screen">
-
-  <!-- ========================================================
-       SIDEBAR OVERLAY (mobile)
-       ======================================================== -->
-  <div id="sidebar-overlay"
-       class="fixed inset-0 bg-black/40 z-30 hidden lg:hidden"
-       onclick="closeSidebar()">
+  <!-- Locais / Venues -->
+  <div class="bg-white rounded-xl border border-slate-200 shadow-sm p-5
+              flex items-start gap-4">
+    <div class="ico-teal w-12 h-12 rounded-xl flex items-center justify-center
+                text-xl shrink-0">📍</div>
+    <div>
+      <div class="text-3xl font-extrabold text-slate-800 leading-none">{{ total_sources }}</div>
+      <div class="text-slate-500 text-sm font-medium mt-1">Locais / Venues</div>
+    </div>
   </div>
 
-  <!-- ========================================================
-       SIDEBAR
-       ======================================================== -->
-  <aside id="sidebar"
-         class="sidebar fixed inset-y-0 left-0 z-40 w-64 bg-slate-900 flex flex-col
-                -translate-x-full lg:translate-x-0">
-
-    <!-- Brand -->
-    <div class="flex items-center gap-3 px-5 py-5 border-b border-slate-700/60 shrink-0">
-      <div class="w-9 h-9 bg-teal-500 rounded-xl flex items-center justify-center shrink-0">
-        <svg class="w-5 h-5 text-white" fill="none" stroke="currentColor" stroke-width="2.5"
-             viewBox="0 0 24 24">
-          <path stroke-linecap="round" stroke-linejoin="round"
-                d="M6.75 3v2.25M17.25 3v2.25M3 18.75V7.5a2.25 2.25 0 012.25-2.25h13.5A2.25 2.25 0 0121 7.5v11.25m-18 0A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75m-18 0v-7.5A2.25 2.25 0 015.25 9h13.5A2.25 2.25 0 0121 11.25v7.5" />
-        </svg>
-      </div>
-      <div>
-        <div class="text-white font-bold text-sm leading-tight">Reservas</div>
-        <div class="text-slate-400 text-xs">Sistur Bookings</div>
-      </div>
+  <!-- Reservas Ativas -->
+  <div class="bg-white rounded-xl border border-slate-200 shadow-sm p-5
+              flex items-start gap-4">
+    <div class="ico-blue w-12 h-12 rounded-xl flex items-center justify-center
+                text-xl shrink-0">📋</div>
+    <div>
+      <div class="text-3xl font-extrabold text-slate-800 leading-none">{{ total_reservas }}</div>
+      <div class="text-slate-500 text-sm font-medium mt-1">Reservas Ativas</div>
     </div>
-
-    <!-- Navigation -->
-    <nav class="flex-1 overflow-y-auto px-3 py-5 space-y-7">
-
-      <!-- ── Pillar 1: PDV / OPERACIONAL ── -->
-      <div>
-        <p class="px-3 mb-2 text-[10px] font-bold text-slate-500 uppercase tracking-[0.1em]">
-          🎯 PDV / Operacional
-        </p>
-        <a href="#"
-           class="nav-item flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium">
-          <span class="text-base w-5 text-center">🎫</span>
-          Nova Reserva (Balcão)
-        </a>
-      </div>
-
-      <!-- ── Pillar 2: RADAR / GESTÃO ── -->
-      <div>
-        <p class="px-3 mb-2 text-[10px] font-bold text-slate-500 uppercase tracking-[0.1em]">
-          📊 Radar / Gestão
-        </p>
-        <a href="{{ url_for('reservas.index') }}"
-           class="nav-item nav-item-active flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium">
-          <span class="text-base w-5 text-center">📈</span>
-          Visão Geral
-        </a>
-        <a href="#"
-           class="nav-item flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium mt-0.5">
-          <span class="text-base w-5 text-center">🗺️</span>
-          Mapa de Ativos
-        </a>
-      </div>
-
-      <!-- ── Pillar 3: CONFIGURAÇÕES ── -->
-      <div>
-        <p class="px-3 mb-2 text-[10px] font-bold text-slate-500 uppercase tracking-[0.1em]">
-          ⚙️ Configurações (Admin)
-        </p>
-        <a href="{{ url_for('reservas.admin_listar_sources') }}"
-           class="nav-item flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium">
-          <span class="text-base w-5 text-center">📍</span>
-          Locais & Categorias
-        </a>
-        <a href="{{ url_for('reservas.admin_listar_recursos') }}"
-           class="nav-item flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium mt-0.5">
-          <span class="text-base w-5 text-center">📦</span>
-          Recursos Físicos
-        </a>
-        <a href="{{ url_for('reservas.admin_listar_itens') }}"
-           class="nav-item flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium mt-0.5">
-          <span class="text-base w-5 text-center">🏷️</span>
-          Itens & Tarifas
-        </a>
-      </div>
-
-    </nav>
-
-    <!-- Bottom: back to portal -->
-    <div class="px-3 py-4 border-t border-slate-700/60 shrink-0">
-      <a href="{{ url_for('portal.dashboard') }}"
-         class="nav-item flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium">
-        <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2"
-             viewBox="0 0 24 24">
-          <path stroke-linecap="round" stroke-linejoin="round"
-                d="M9 15L3 9m0 0l6-6M3 9h12a6 6 0 010 12h-3" />
-        </svg>
-        Voltar ao Portal
-      </a>
-    </div>
-
-  </aside>
-
-  <!-- ========================================================
-       MAIN CONTENT (offset by sidebar on lg+)
-       ======================================================== -->
-  <div class="lg:ml-64 flex flex-col min-h-screen">
-
-    <!-- ── Top Header ── -->
-    <header class="sticky top-0 z-20 bg-white border-b border-slate-200
-                   flex items-center justify-between px-6 lg:px-8 h-16 shrink-0">
-
-      <!-- Left: hamburger (mobile) + title -->
-      <div class="flex items-center gap-4">
-        <button type="button"
-                onclick="openSidebar()"
-                class="lg:hidden flex items-center justify-center w-10 h-10 rounded-lg
-                       text-slate-500 hover:bg-slate-100 transition-colors">
-          <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2"
-               viewBox="0 0 24 24">
-            <path stroke-linecap="round" stroke-linejoin="round"
-                  d="M3.75 6.75h16.5M3.75 12h16.5m-16.5 5.25h16.5" />
-          </svg>
-        </button>
-
-        <div>
-          <h1 class="text-lg font-bold text-slate-800 leading-none">Visão Geral</h1>
-          <p class="text-xs text-slate-400 mt-0.5 hidden sm:block">Módulo Reservas</p>
-        </div>
-      </div>
-
-      <!-- Right: date badge -->
-      <div class="flex items-center gap-3">
-        <div id="current-date"
-             class="hidden sm:flex items-center gap-1.5 text-xs font-medium
-                    text-slate-500 bg-slate-50 border border-slate-200
-                    rounded-lg px-3 py-2">
-          <svg class="w-3.5 h-3.5 text-teal-500" fill="none" stroke="currentColor"
-               stroke-width="2" viewBox="0 0 24 24">
-            <path stroke-linecap="round" stroke-linejoin="round"
-                  d="M6.75 3v2.25M17.25 3v2.25M3 18.75V7.5a2.25 2.25 0 012.25-2.25h13.5A2.25 2.25 0 0121 7.5v11.25m-18 0A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75m-18 0v-7.5" />
-          </svg>
-          <span></span>
-        </div>
-      </div>
-
-    </header>
-
-    <!-- ── Page Content ── -->
-    <main class="flex-1 p-6 lg:p-8">
-
-      <!-- ── Metrics Grid ── -->
-      <div class="grid grid-cols-2 lg:grid-cols-4 gap-4 lg:gap-5 mb-8">
-
-        <!-- Locais / Venues -->
-        <div class="bg-white rounded-xl border border-slate-200 shadow-sm p-5 flex items-start gap-4">
-          <div class="metric-icon-teal w-12 h-12 rounded-xl flex items-center justify-center
-                      text-xl shrink-0">
-            📍
-          </div>
-          <div class="min-w-0">
-            <div class="text-3xl font-extrabold text-slate-800 leading-none">{{ total_sources }}</div>
-            <div class="text-slate-500 text-sm font-medium mt-1 leading-snug">Locais / Venues</div>
-          </div>
-        </div>
-
-        <!-- Reservas Ativas -->
-        <div class="bg-white rounded-xl border border-slate-200 shadow-sm p-5 flex items-start gap-4">
-          <div class="metric-icon-blue w-12 h-12 rounded-xl flex items-center justify-center
-                      text-xl shrink-0">
-            📋
-          </div>
-          <div class="min-w-0">
-            <div class="text-3xl font-extrabold text-slate-800 leading-none">{{ total_reservas }}</div>
-            <div class="text-slate-500 text-sm font-medium mt-1 leading-snug">Reservas Ativas</div>
-          </div>
-        </div>
-
-        <!-- Itens / Tarifas -->
-        <div class="bg-white rounded-xl border border-slate-200 shadow-sm p-5 flex items-start gap-4">
-          <div class="metric-icon-purple w-12 h-12 rounded-xl flex items-center justify-center
-                      text-xl shrink-0">
-            🏷️
-          </div>
-          <div class="min-w-0">
-            <div class="text-3xl font-extrabold text-slate-800 leading-none">{{ total_items }}</div>
-            <div class="text-slate-500 text-sm font-medium mt-1 leading-snug">Itens / Tarifas</div>
-          </div>
-        </div>
-
-        <!-- Aguardando Pagamento -->
-        <div class="bg-white rounded-xl border border-slate-200 shadow-sm p-5 flex items-start gap-4">
-          <div class="metric-icon-amber w-12 h-12 rounded-xl flex items-center justify-center
-                      text-xl shrink-0">
-            ⏳
-          </div>
-          <div class="min-w-0">
-            <div class="text-3xl font-extrabold text-slate-800 leading-none">
-              {{ status_dict.get('PENDING', 0) }}
-            </div>
-            <div class="text-slate-500 text-sm font-medium mt-1 leading-snug">Aguard. Pagamento</div>
-          </div>
-        </div>
-
-      </div>
-
-      <!-- ── Status Strip ── -->
-      {% set paid_count    = status_dict.get('PAID', 0) %}
-      {% set cancel_count  = status_dict.get('CANCELED', 0) %}
-      {% set done_count    = status_dict.get('COMPLETED', 0) %}
-      {% if paid_count > 0 or cancel_count > 0 or done_count > 0 %}
-      <div class="flex flex-wrap gap-3 mb-8">
-        {% if paid_count > 0 %}
-        <div class="flex items-center gap-2 bg-white border border-slate-200 rounded-lg
-                    px-4 py-2.5 shadow-sm">
-          <span class="w-2 h-2 rounded-full bg-green-500 shrink-0"></span>
-          <span class="text-sm font-medium text-slate-700">{{ paid_count }}</span>
-          <span class="text-sm text-slate-500">Pagas</span>
-        </div>
-        {% endif %}
-        {% if done_count > 0 %}
-        <div class="flex items-center gap-2 bg-white border border-slate-200 rounded-lg
-                    px-4 py-2.5 shadow-sm">
-          <span class="w-2 h-2 rounded-full bg-teal-500 shrink-0"></span>
-          <span class="text-sm font-medium text-slate-700">{{ done_count }}</span>
-          <span class="text-sm text-slate-500">Concluídas</span>
-        </div>
-        {% endif %}
-        {% if cancel_count > 0 %}
-        <div class="flex items-center gap-2 bg-white border border-slate-200 rounded-lg
-                    px-4 py-2.5 shadow-sm">
-          <span class="w-2 h-2 rounded-full bg-red-400 shrink-0"></span>
-          <span class="text-sm font-medium text-slate-700">{{ cancel_count }}</span>
-          <span class="text-sm text-slate-500">Canceladas</span>
-        </div>
-        {% endif %}
-      </div>
-      {% endif %}
-
-      <!-- ── Kanban Placeholder ── -->
-      <div class="bg-white rounded-xl border border-slate-200 shadow-sm">
-
-        <!-- Card header -->
-        <div class="flex items-center justify-between px-6 py-4 border-b border-slate-100">
-          <div class="flex items-center gap-3">
-            <h2 class="text-base font-semibold text-slate-800">Reservas de Hoje</h2>
-            <span class="text-xs font-semibold bg-slate-100 text-slate-500
-                         px-2.5 py-1 rounded-full">Kanban</span>
-          </div>
-          <button disabled
-                  class="text-xs font-semibold text-slate-400 bg-slate-50 border border-slate-200
-                         rounded-lg px-3 py-1.5 cursor-not-allowed opacity-60">
-            Em breve
-          </button>
-        </div>
-
-        <!-- Kanban columns -->
-        <div class="p-6 grid grid-cols-1 sm:grid-cols-3 gap-4">
-
-          <!-- Column: Pendente -->
-          <div class="kanban-col p-4">
-            <div class="flex items-center gap-2 mb-3">
-              <span class="w-2.5 h-2.5 rounded-full bg-amber-400 shrink-0"></span>
-              <span class="text-xs font-bold text-slate-500 uppercase tracking-wide">Pendente</span>
-            </div>
-            <div class="flex flex-col items-center justify-center h-24 text-slate-300">
-              <svg class="w-8 h-8 mb-2" fill="none" stroke="currentColor" stroke-width="1.5"
-                   viewBox="0 0 24 24">
-                <path stroke-linecap="round" stroke-linejoin="round"
-                      d="M19.5 14.25v-2.625a3.375 3.375 0 00-3.375-3.375h-1.5A1.125 1.125 0 0113.5 7.125v-1.5a3.375 3.375 0 00-3.375-3.375H8.25m0 12.75h7.5m-7.5 3H12M10.5 2.25H5.625c-.621 0-1.125.504-1.125 1.125v17.25c0 .621.504 1.125 1.125 1.125h12.75c.621 0 1.125-.504 1.125-1.125V11.25a9 9 0 00-9-9z" />
-              </svg>
-              <p class="text-xs">Lista de reservas ativas aparecerá aqui...</p>
-            </div>
-          </div>
-
-          <!-- Column: Confirmado -->
-          <div class="kanban-col p-4">
-            <div class="flex items-center gap-2 mb-3">
-              <span class="w-2.5 h-2.5 rounded-full bg-blue-400 shrink-0"></span>
-              <span class="text-xs font-bold text-slate-500 uppercase tracking-wide">Confirmado</span>
-            </div>
-            <div class="flex flex-col items-center justify-center h-24 text-slate-300">
-              <svg class="w-8 h-8 mb-2" fill="none" stroke="currentColor" stroke-width="1.5"
-                   viewBox="0 0 24 24">
-                <path stroke-linecap="round" stroke-linejoin="round"
-                      d="M9 12.75L11.25 15 15 9.75M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
-              </svg>
-              <p class="text-xs">Lista de reservas ativas aparecerá aqui...</p>
-            </div>
-          </div>
-
-          <!-- Column: Check-in Hoje -->
-          <div class="kanban-col p-4">
-            <div class="flex items-center gap-2 mb-3">
-              <span class="w-2.5 h-2.5 rounded-full bg-teal-400 shrink-0"></span>
-              <span class="text-xs font-bold text-slate-500 uppercase tracking-wide">Check-in Hoje</span>
-            </div>
-            <div class="flex flex-col items-center justify-center h-24 text-slate-300">
-              <svg class="w-8 h-8 mb-2" fill="none" stroke="currentColor" stroke-width="1.5"
-                   viewBox="0 0 24 24">
-                <path stroke-linecap="round" stroke-linejoin="round"
-                      d="M15.75 9V5.25A2.25 2.25 0 0013.5 3h-6a2.25 2.25 0 00-2.25 2.25v13.5A2.25 2.25 0 007.5 21h6a2.25 2.25 0 002.25-2.25V15m3 0l3-3m0 0l-3-3m3 3H9" />
-              </svg>
-              <p class="text-xs">Lista de reservas ativas aparecerá aqui...</p>
-            </div>
-          </div>
-
-        </div>
-      </div>
-      <!-- / Kanban -->
-
-    </main>
   </div>
-  <!-- / Main Content -->
 
-  <!-- ========================================================
-       JAVASCRIPT — date + sidebar toggle
-       ======================================================== -->
-  <script>
-    // Inject current date
-    (function () {
-      const el = document.getElementById('current-date');
-      if (!el) return;
-      const now = new Date();
-      const formatted = now.toLocaleDateString('pt-BR', {
-        weekday: 'short', day: '2-digit', month: 'short', year: 'numeric'
-      });
-      el.querySelector('span').textContent = formatted;
-      el.classList.remove('hidden');
-      el.classList.add('flex');
-    })();
+  <!-- Itens / Tarifas -->
+  <div class="bg-white rounded-xl border border-slate-200 shadow-sm p-5
+              flex items-start gap-4">
+    <div class="ico-purple w-12 h-12 rounded-xl flex items-center justify-center
+                text-xl shrink-0">🏷️</div>
+    <div>
+      <div class="text-3xl font-extrabold text-slate-800 leading-none">{{ total_items }}</div>
+      <div class="text-slate-500 text-sm font-medium mt-1">Itens / Tarifas</div>
+    </div>
+  </div>
 
-    // Mobile sidebar
-    const sidebar  = document.getElementById('sidebar');
-    const overlay  = document.getElementById('sidebar-overlay');
+  <!-- Aguardando Pagamento -->
+  <div class="bg-white rounded-xl border border-slate-200 shadow-sm p-5
+              flex items-start gap-4">
+    <div class="ico-amber w-12 h-12 rounded-xl flex items-center justify-center
+                text-xl shrink-0">⏳</div>
+    <div>
+      <div class="text-3xl font-extrabold text-slate-800 leading-none">
+        {{ status_dict.get('PENDING', 0) }}
+      </div>
+      <div class="text-slate-500 text-sm font-medium mt-1">Aguard. Pagamento</div>
+    </div>
+  </div>
 
-    function openSidebar() {
-      sidebar.classList.remove('-translate-x-full');
-      overlay.classList.remove('hidden');
-      document.body.style.overflow = 'hidden';
-    }
+</div>
 
-    function closeSidebar() {
-      sidebar.classList.add('-translate-x-full');
-      overlay.classList.add('hidden');
-      document.body.style.overflow = '';
-    }
-  </script>
+<!-- ── Status strip (only shown when non-zero) ── -->
+{% set paid_count   = status_dict.get('PAID', 0) %}
+{% set cancel_count = status_dict.get('CANCELED', 0) %}
+{% set done_count   = status_dict.get('COMPLETED', 0) %}
+{% if paid_count > 0 or cancel_count > 0 or done_count > 0 %}
+<div class="flex flex-wrap gap-3 mb-7">
+  {% if paid_count > 0 %}
+  <div class="flex items-center gap-2 bg-white border border-slate-200
+              rounded-lg px-4 py-2.5 shadow-sm">
+    <span class="w-2.5 h-2.5 rounded-full bg-green-500 shrink-0"></span>
+    <span class="text-sm font-semibold text-slate-700">{{ paid_count }}</span>
+    <span class="text-sm text-slate-500">Pagas</span>
+  </div>
+  {% endif %}
+  {% if done_count > 0 %}
+  <div class="flex items-center gap-2 bg-white border border-slate-200
+              rounded-lg px-4 py-2.5 shadow-sm">
+    <span class="w-2.5 h-2.5 rounded-full bg-teal-500 shrink-0"></span>
+    <span class="text-sm font-semibold text-slate-700">{{ done_count }}</span>
+    <span class="text-sm text-slate-500">Concluídas</span>
+  </div>
+  {% endif %}
+  {% if cancel_count > 0 %}
+  <div class="flex items-center gap-2 bg-white border border-slate-200
+              rounded-lg px-4 py-2.5 shadow-sm">
+    <span class="w-2.5 h-2.5 rounded-full bg-red-400 shrink-0"></span>
+    <span class="text-sm font-semibold text-slate-700">{{ cancel_count }}</span>
+    <span class="text-sm text-slate-500">Canceladas</span>
+  </div>
+  {% endif %}
+</div>
+{% endif %}
 
-</body>
-</html>
+<!-- ── Kanban Placeholder ── -->
+<div class="bg-white rounded-xl border border-slate-200 shadow-sm">
+
+  <div class="flex items-center justify-between px-6 py-4 border-b border-slate-100">
+    <div class="flex items-center gap-3">
+      <h2 class="text-sm font-bold text-slate-700">Reservas de Hoje</h2>
+      <span class="text-xs font-bold bg-slate-100 text-slate-500
+                   px-2.5 py-1 rounded-full">Kanban</span>
+    </div>
+    <span class="text-xs font-semibold text-slate-400 bg-slate-50 border border-slate-200
+                 rounded-lg px-3 py-1.5">Em breve</span>
+  </div>
+
+  <div class="p-5 grid grid-cols-1 sm:grid-cols-3 gap-4">
+
+    {% for col_label, col_dot in [('Pendente','bg-amber-400'),('Confirmado','bg-blue-400'),('Check-in Hoje','bg-teal-400')] %}
+    <div class="kanban-col p-4">
+      <div class="flex items-center gap-2 mb-3">
+        <span class="w-2.5 h-2.5 rounded-full {{ col_dot }} shrink-0"></span>
+        <span class="text-[10px] font-bold text-slate-500 uppercase tracking-wide">{{ col_label }}</span>
+      </div>
+      <div class="flex flex-col items-center justify-center h-24 text-slate-300">
+        <svg class="w-8 h-8 mb-2" fill="none" stroke="currentColor" stroke-width="1.5"
+             viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round"
+                d="M19.5 14.25v-2.625a3.375 3.375 0 00-3.375-3.375h-1.5A1.125 1.125 0 0113.5 7.125v-1.5a3.375 3.375 0 00-3.375-3.375H8.25m0 12.75h7.5m-7.5 3H12" />
+        </svg>
+        <p class="text-xs text-center">Lista de reservas ativas aparecerá aqui...</p>
+      </div>
+    </div>
+    {% endfor %}
+
+  </div>
+</div>
+
+{% endblock %}
+
+{# ─── Date badge JS ─── #}
+{% block extra_js %}
+<script>
+  (function () {
+    const txt = document.getElementById('r-date-text');
+    const badge = document.getElementById('r-date-badge');
+    if (!txt || !badge) return;
+    const now = new Date();
+    txt.textContent = now.toLocaleDateString('pt-BR', {
+      weekday: 'short', day: '2-digit', month: 'short', year: 'numeric'
+    });
+    badge.classList.remove('hidden');
+    badge.classList.add('flex');
+  })();
+</script>
+{% endblock %}
