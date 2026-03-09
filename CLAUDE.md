@@ -491,7 +491,8 @@ This keeps the RBAC system in sync with new booking sources without manual inter
 | `GET /reservas/api/sources` | GET | ✅ | reservas.view | List sources with categories (JSON) |
 | `GET /reservas/api/disponibilidade` | GET | ✅ | reservas.view | Check item availability for date range |
 | `GET /reservas/api/<int:id>` | GET | ✅ | reservas.view | Get reservation with items (JSON) |
-| `POST /reservas/api/` | POST | ✅ | reservas.create | Create new reservation |
+| `POST /reservas/api/` | POST | ✅ | reservas.create | Create new reservation with server-side price validation |
+| `POST /reservas/api/internal/ingest` | POST | ✅ | reservas.create | Internal API for POS/legacy integration (same price validation) |
 
 #### Public Routes (No Authentication Required)
 
@@ -614,6 +615,108 @@ This keeps the RBAC system in sync with new booking sources without manual inter
 **Example ReservaConfig (service_fee_percent):**
 ```json
 8.1
+```
+
+### Server-Side Pricing Validation (Anti-Fraud Double-Check)
+
+**Critical Security Pattern:** Before persisting a `Reserva`, the system performs a **server-side price recalculation** and compares it against the frontend-submitted total. This prevents price manipulation attacks.
+
+#### How It Works
+
+When `ReservaService.criar()` is called (either via `POST /reservas/api/` or `POST /reservas/api/internal/ingest`):
+
+1. **Frontend Submission:** Client sends `items` list with `price_override` for each item (expected total price per item)
+2. **Server Calculates:** System calls `ReservaPricingService.calculate()` using the same dates and items
+3. **Price Comparison:** Sum of frontend `price_override` is compared against server-calculated `total`
+4. **Validation:** If absolute difference > 0.01 (floating-point tolerance):
+   - Raise `ValueError` with divergence message
+   - Return `400 Bad Request` to client with error details
+5. **Persistence:** If valid, save pricing snapshots to `Reserva` and `ReservaItemLink` for audit trail
+
+#### Pricing Snapshot Columns
+
+**`Reserva` model** stores:
+- `subtotal_amount` (Numeric 10,2) — sum of all items before discounts
+- `discount_amount` (Numeric 10,2) — total discount applied (early bird + flat discounts)
+- `service_fee_amount` (Numeric 10,2) — service fee calculated
+- `total_amount` (Numeric 10,2) — final total (subtotal - discount + fee)
+
+**`ReservaItemLink` model** stores per item:
+- `unit_price` (Numeric 10,2) — calculated unit price from service
+- `item_total` (Numeric 10,2) — quantity × unit_price (× days if applicable)
+
+These snapshots provide:
+- **Audit trail:** Historical record of calculated prices at booking time
+- **Dispute resolution:** Proof of what was charged vs. what customer claims
+- **Regulatory compliance:** Documentation for financial audits
+
+#### Example Validation Flow
+
+**Frontend sends:**
+```json
+{
+  "source_id": 1,
+  "check_in_date": "2026-04-01",
+  "check_out_date": "2026-04-05",
+  "items": [
+    {"item_id": 1, "quantity": 2, "price_override": 800.00},
+    {"item_id": 2, "quantity": 1, "price_override": 50.00}
+  ]
+}
+```
+
+**Server calculates (ReservaPricingService):**
+- Item 1: 100 × 2 × 4 days = 800.00 ✅
+- Item 2: 50 × 1 = 50.00 ✅
+- Subtotal: 850.00
+- Early bird discount: -85.00 (10%)
+- Service fee: 61.65 (8.1%)
+- **Server total: 826.65**
+
+**Frontend total:** 800.00 + 50.00 = 850.00
+
+**Difference:** |850.00 - 826.65| = 23.35 > 0.01 **→ REJECTED!**
+
+Error response:
+```json
+{
+  "erro": "Divergência de preço: O valor calculado pelo servidor (826.65) difere do valor enviado (850.00). Diferença: 23.35."
+}
+```
+
+**Frontend fixes** by calling pricing simulation endpoint to get correct total, then resubmits with correct `price_override`.
+
+#### Internal Ingestion Endpoint
+
+**Route:** `POST /reservas/api/internal/ingest`
+
+**Access:** Requires `reservas.create` permission (admin/internal only)
+
+**Purpose:** Internal API for systems integrating with SISTUR (POS, WordPress, legacy tools, etc.). Same pricing validation as authenticated API.
+
+**Request body:** Same as `POST /reservas/api/`
+
+**Response:**
+```json
+{
+  "reserva": {
+    "id": 123,
+    "group_id": "550e8400-e29b-41d4-a716-446655440000",
+    "version": 1,
+    "customer_name": "João Silva",
+    "status": "PENDING",
+    "check_in_date": "2026-04-01",
+    "check_out_date": "2026-04-05",
+    "expires_at": "2026-03-09T15:15:00Z",
+    "items": [...]
+  },
+  "pricing": {
+    "subtotal": 850.00,
+    "discount": 85.00,
+    "service_fee": 61.65,
+    "total": 826.65
+  }
+}
 ```
 
 ### Soft Delete Pattern

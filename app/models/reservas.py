@@ -293,6 +293,11 @@ class Reserva(db.Model):
     check_out_date = db.Column(db.Date, nullable=True)
     expires_at = db.Column(db.DateTime, nullable=True)
     metadata_info = db.Column(db.JSON, nullable=True)
+    # Pricing snapshots (server-calculated, for audit trail)
+    subtotal_amount = db.Column(db.Numeric(10, 2), nullable=True)
+    discount_amount = db.Column(db.Numeric(10, 2), nullable=True)
+    service_fee_amount = db.Column(db.Numeric(10, 2), nullable=True)
+    total_amount = db.Column(db.Numeric(10, 2), nullable=True)
     deleted_at = db.Column(db.DateTime, nullable=True, default=None)
     criado_em = db.Column(
         db.DateTime,
@@ -352,6 +357,9 @@ class ReservaItemLink(db.Model):
     )
     quantity = db.Column(db.Integer, nullable=False, default=1)
     locked_price = db.Column(db.Numeric(10, 2), nullable=False)
+    # Pricing breakdown from ReservaPricingService (server-calculated snapshot)
+    unit_price = db.Column(db.Numeric(10, 2), nullable=True)  # Price per unit from service calculation
+    item_total = db.Column(db.Numeric(10, 2), nullable=True)  # quantity × unit_price (× days if applicable)
     deleted_at = db.Column(db.DateTime, nullable=True, default=None)
 
     __table_args__ = (

@@ -32,6 +32,7 @@ from app.models.reservas import (
     ReservaStatus,
 )
 from app.services.base import BaseService
+from app.services.reserva_pricing_service import ReservaPricingService
 
 
 class ReservaService(BaseService):
@@ -50,6 +51,10 @@ class ReservaService(BaseService):
         "check_in_date",
         "check_out_date",
         "expires_at",
+        "subtotal_amount",
+        "discount_amount",
+        "service_fee_amount",
+        "total_amount",
     ]
 
     @classmethod
@@ -67,14 +72,22 @@ class ReservaService(BaseService):
         *,
         ator_id: int | None = None,
     ) -> Reserva:
-        """Cria uma nova reserva com itens associados.
+        """Cria uma nova reserva com itens associados e validação de preço server-side.
 
         Implementa a lógica de booking com:
         - Lookup ou criação dinâmica de fonte e categoria
         - Validação de disponibilidade de estoque
+        - Server-side pricing validation via ReservaPricingService (anti-fraud)
         - Soft lock por 15 minutos (expires_at)
         - Versioning (group_id + version=1)
-        - Logging de auditoria
+        - Logging de auditoria com snapshots de preço
+
+        Server-side Pricing Validation (Double-Check):
+        Antes de persistir, o método:
+        1. Chama ReservaPricingService.calculate() para calcular o preço correto
+        2. Compara o total calculado contra o total enviado pelo frontend
+        3. Se a diferença for > 0.01, levanta ValueError (divergência de preço)
+        4. Se válido, salva os snapshots de preço na Reserva e ReservaItemLink
 
         Args:
             source_name: Nome da fonte/venue (cria se não existir)
@@ -84,15 +97,15 @@ class ReservaService(BaseService):
             origin: ReservaOrigin.WEB ou ReservaOrigin.BALCAO
             check_in_date: Data de check-in
             check_out_date: Data de check-out (opcional)
-            items_payload: Lista de dicts com "item_id", "quantity", "price_override"
+            items_payload: Lista de dicts com "item_id", "quantity", "price_override" (total esperado do frontend)
             metadata_info: Dicionário de metadados genéricos adicionais (opcional)
             ator_id: ID do usuário fazendo a ação (para auditoria)
 
         Returns:
-            Instância de Reserva persistida no banco de dados.
+            Instância de Reserva persistida no banco de dados com snapshots de preço.
 
         Raises:
-            ValueError: Se validação falhar (campos obrigatórios, datas, itens)
+            ValueError: Se validação falhar (campos obrigatórios, datas, itens, ou divergência de preço)
         """
         # 1. Validações básicas
         cls._require(source_name, "source_name")
@@ -163,6 +176,7 @@ class ReservaService(BaseService):
         # 7. Process items and validate stock
         validated_items = []
         seen_item_ids = set()
+        frontend_total_price = Decimal("0.00")
 
         for entry in items_payload:
             item_id = entry.get("item_id")
@@ -197,13 +211,38 @@ class ReservaService(BaseService):
                     item, check_in_date, check_out_date, quantity
                 )
 
+            price_override_decimal = Decimal(str(price_override))
+            frontend_total_price += price_override_decimal
+
             validated_items.append({
                 "item": item,
                 "quantity": quantity,
-                "price_override": Decimal(str(price_override)),
+                "price_override": price_override_decimal,
             })
 
-        # 8. Create Reserva
+        # 8. Server-side pricing validation (Anti-Fraud)
+        # Call ReservaPricingService to calculate the correct total
+        pricing_result = ReservaPricingService.calculate(
+            source_id=source.id,
+            check_in_date=check_in_date,
+            check_out_date=check_out_date or check_in_date,
+            items=[{"item_id": entry["item"].id, "quantity": entry["quantity"]}
+                   for entry in validated_items],
+        )
+
+        server_total = Decimal(str(pricing_result["total"]))
+
+        # Compare frontend total against server-calculated total
+        # Allow tolerance of 0.01 for floating-point rounding
+        price_difference = abs(server_total - frontend_total_price)
+        if price_difference > Decimal("0.01"):
+            raise ValueError(
+                f"Divergência de preço: O valor calculado pelo servidor ({float(server_total):.2f}) "
+                f"difere do valor enviado ({float(frontend_total_price):.2f}). "
+                f"Diferença: {float(price_difference):.2f}."
+            )
+
+        # 9. Create Reserva with pricing snapshots
         group_id = str(uuid.uuid4())
         expires_at = datetime.now(timezone.utc) + timedelta(minutes=15)
 
@@ -220,17 +259,31 @@ class ReservaService(BaseService):
             check_out_date=check_out_date,
             expires_at=expires_at,
             metadata_info=metadata_info,
+            # Store pricing snapshots from server calculation
+            subtotal_amount=Decimal(str(pricing_result["subtotal"])),
+            discount_amount=Decimal(str(pricing_result["discount_amount"])),
+            service_fee_amount=Decimal(str(pricing_result["service_fee"])),
+            total_amount=server_total,
         )
         db.session.add(reserva)
         db.session.flush()  # get PK
 
-        # 9. Create ReservaItemLink rows
+        # 10. Create ReservaItemLink rows with pricing snapshots
+        # Map item_id to its breakdown from pricing service
+        breakdown_map = {item["item_id"]: item for item in pricing_result["items_breakdown"]}
+
         for entry in validated_items:
+            item_id = entry["item"].id
+            breakdown = breakdown_map.get(item_id, {})
+
             link = ReservaItemLink(
                 reserva_id=reserva.id,
-                item_id=entry["item"].id,
+                item_id=item_id,
                 quantity=entry["quantity"],
                 locked_price=entry["price_override"],
+                # Store pricing breakdown from server calculation
+                unit_price=Decimal(str(breakdown.get("unit_price", 0))),
+                item_total=Decimal(str(breakdown.get("item_total", 0))),
             )
             db.session.add(link)
 

@@ -533,3 +533,94 @@ def simular_preco():
         }), 500
 
     return jsonify(result), 200
+
+
+# ---------------------------------------------------------------------------
+# Internal Ingestion API Routes (Require Internal API Key or Admin Auth)
+# ---------------------------------------------------------------------------
+
+
+@bp.route("/api/internal/ingest", methods=["POST"])
+@require_permission("reservas", "create")
+def api_internal_ingest():
+    """Internal API para ingestão de reservas com validação server-side de preço.
+
+    Endpoint interno para sistemas que integram com SISTUR (POS, WordPress, etc.).
+    Implementa double-check de preço: calcula o total servidor-side e rejeita
+    se houver divergência > 0.01 com o valor enviado pelo frontend.
+
+    Request body (JSON):
+        source_name: str — nome da fonte (cria se não existir)
+        category_name: str — nome da categoria
+        customer_name: str — nome do cliente
+        customer_document: str — CPF ou CNPJ (opcional)
+        origin: str — "WEB" ou "BALCAO"
+        check_in_date: str — data de check-in (YYYY-MM-DD)
+        check_out_date: str — data de check-out (YYYY-MM-DD, opcional)
+        items: list — [{"item_id": int, "quantity": int, "price_override": str}]
+        metadata_info: dict — metadados customizados (opcional)
+
+    Returns:
+        201 JSON com reserva criada, pricing snapshots e expires_at
+        400 Se validação falhar ou divergência de preço detectada
+        422 Se request payload estiver malformado
+
+    Error examples:
+        - Divergência de preço: "Divergência de preço: O valor calculado pelo servidor (100.00) difere do valor enviado (105.00). Diferença: 5.00."
+        - Item não encontrado: "Item com ID 999 não encontrado."
+        - Estoque insuficiente: "Estoque insuficiente para o item 'Inteira'. Disponível: 5, solicitado: 10."
+    """
+    data = request.get_json(silent=True) or {}
+
+    # Validate required fields
+    required = ["source_name", "category_name", "customer_name", "origin",
+                "check_in_date", "items"]
+    for field in required:
+        if not data.get(field):
+            return jsonify({"erro": f"Campo obrigatório ausente: '{field}'."}), 400
+
+    # Parse dates
+    try:
+        check_in = date.fromisoformat(data["check_in_date"])
+        check_out = (
+            date.fromisoformat(data["check_out_date"])
+            if data.get("check_out_date")
+            else None
+        )
+    except ValueError:
+        return jsonify({"erro": "Formato de data inválido. Use YYYY-MM-DD."}), 400
+
+    # Create reservation with server-side pricing validation
+    try:
+        reserva = ReservaService.criar(
+            source_name=data["source_name"],
+            category_name=data["category_name"],
+            customer_name=data["customer_name"],
+            customer_document=data.get("customer_document"),
+            origin=data["origin"],
+            check_in_date=check_in,
+            check_out_date=check_out,
+            items_payload=data["items"],
+            metadata_info=data.get("metadata_info"),  # Sweep arbitrary fields
+            ator_id=_get_ator_id(),
+        )
+    except ValueError as exc:
+        # Return 400 with specific error message (includes price divergence)
+        return jsonify({"erro": str(exc)}), 400
+    except Exception as exc:
+        # Log unexpected errors
+        import sys
+        print(f"Error in api_internal_ingest: {exc}", file=sys.stderr)
+        return jsonify({
+            "erro": "Erro ao processar ingesta. Tente novamente mais tarde."
+        }), 500
+
+    return jsonify({
+        "reserva": _serializar_reserva(reserva, include_items=True),
+        "pricing": {
+            "subtotal": float(reserva.subtotal_amount),
+            "discount": float(reserva.discount_amount),
+            "service_fee": float(reserva.service_fee_amount),
+            "total": float(reserva.total_amount),
+        }
+    }), 201
