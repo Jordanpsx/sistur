@@ -187,6 +187,7 @@ class Reserva(db.Model):
     check_in_date = db.Column(db.Date, nullable=False, index=True)
     check_out_date = db.Column(db.Date, nullable=True)
     expires_at = db.Column(db.DateTime, nullable=True)
+    metadata_info = db.Column(db.JSON, nullable=True)
     deleted_at = db.Column(db.DateTime, nullable=True, default=None)
     criado_em = db.Column(
         db.DateTime,

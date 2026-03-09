@@ -21,6 +21,9 @@ services:
       - .env
     ports:
       - "${APP_PORT:-8083}:5000"
+    networks:
+      - sistur_shared_net
+      - default
 
   qr-reader:
     build: ./qr_service
@@ -40,3 +43,7 @@ services:
 
 volumes:
   sistur_db_data:
+
+networks:
+  sistur_shared_net:
+    external: true

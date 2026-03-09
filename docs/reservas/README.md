@@ -207,6 +207,43 @@ List all active bookings.
 
 ---
 
+#### `GET /api/public/reservas/catalogo`
+
+Retrieve a nested catalog of Active Venues -> Categories and all Active Items. Headless public API version of the venues dashboard route. Unauthenticated by default.
+
+**Response:** `200 application/json`
+
+```json
+{
+  "sources": [
+    {
+      "id": 1,
+      "name": "Cachoeira",
+      "is_active": true,
+      "categories": [
+        {
+          "id": 1,
+          "name": "Day Use"
+        }
+      ]
+    }
+  ],
+  "items": [
+    {
+      "id": 1,
+      "name": "Cama individual",
+      "billing_type": "PER_DAY",
+      "stock_quantity": 10,
+      "requires_deposit": false
+    }
+  ]
+}
+```
+
+**Audit:** No (read-only)
+
+---
+
 #### `GET /reservas/sources`
 
 List all active venues (ReservaSource).
@@ -503,6 +540,50 @@ Create a new booking with items. Returns a 15-minute soft lock via `expires_at` 
 | Missing permission | 403 | `{"erro": "NAO_AUTORIZADO"}` |
 
 **Audit:** Yes (`AuditService.log_create("reservas", ...)`)
+
+---
+
+#### `POST /api/internal/reservas/ingest`
+
+Headless Endpoint to ingest standard reservations without authentication via Bearer token (intended for systems on `sistur_shared_net` using `QR_SERVICE_TOKEN`). Automatically applies PENDING state + 15 min lock and stores arbitrary payload fields within `metadata_info`.
+
+**Auth required:** Internal system authorization token only
+
+**Request body (JSON):**
+
+```json
+{
+  "item_id": 1,
+  "source_name": "Cachoeira",
+  "category_name": "Day Use",
+  "customer_name": "João Silva",
+  "check_in_date": "2026-03-15",
+  "price_override": "150.00",
+  "pet_name": "Rex",
+  "license_plate": "ABC1234"
+}
+```
+
+**Field descriptions:**
+
+- `item_id` (int, required): ID of the item booked.
+- `source_name` (string, required): Name of venue.
+- `category_name` (string, required): Name of category.
+- `customer_name` (string, required): Customer name.
+- `check_in_date` (string YYYY-MM-DD, required): Check in date.
+- `price_override` (string decimal, **required**): Specific price snapshots setup matching locked prices mechanism.
+- `*` (Any, optional): All remaining payload keys are moved to `metadata_info`.
+
+**Response:** `201 Created`
+
+```json
+{
+  "sucesso": true,
+  "reserva_id": 1,
+  "group_id": "550e8400-e29b-41d4-a716-446655440000",
+  "expires_at": "2026-03-15T09:15:00Z"
+}
+```
 
 ---
 

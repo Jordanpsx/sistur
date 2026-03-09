@@ -63,6 +63,7 @@ class ReservaService(BaseService):
         check_in_date: date,
         check_out_date: date | None,
         items_payload: list[dict],
+        metadata_info: dict | None = None,
         *,
         ator_id: int | None = None,
     ) -> Reserva:
@@ -84,6 +85,7 @@ class ReservaService(BaseService):
             check_in_date: Data de check-in
             check_out_date: Data de check-out (opcional)
             items_payload: Lista de dicts com "item_id", "quantity", "price_override"
+            metadata_info: Dicionário de metadados genéricos adicionais (opcional)
             ator_id: ID do usuário fazendo a ação (para auditoria)
 
         Returns:
@@ -217,6 +219,7 @@ class ReservaService(BaseService):
             check_in_date=check_in_date,
             check_out_date=check_out_date,
             expires_at=expires_at,
+            metadata_info=metadata_info,
         )
         db.session.add(reserva)
         db.session.flush()  # get PK

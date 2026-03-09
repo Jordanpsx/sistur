@@ -112,3 +112,86 @@ def qr_scan():
             "data_completa": data_completa,
         },
     }), 201
+
+
+@bp.route("/reservas/ingest", methods=["POST"])
+def ingest_reserva():
+    """Recebe carga genérica de nova reserva e mapeia para a API interna.
+
+    JSON body:
+        item_id (int): Obrigatório. ID do item (ReservaItem) da reserva principal.
+        source_name (str): Obrigatório. Nome da fonte.
+        category_name (str): Obrigatório. Nome da categoria.
+        customer_name (str): Obrigatório.
+        check_in_date (str): YYYY-MM-DD. Obrigatório.
+        quantity (int): Opcional. Padrão 1.
+        price_override (str): Obrigatório.
+        ...outros campos... colocados no metadata_info.
+
+    Returns:
+        JSON da reserva criada com soft lock 15min.
+    """
+    from datetime import date
+    from flask import request
+    from app.services.reserva_service import ReservaService
+    from app.models.reservas import ReservaOrigin
+
+    data = request.get_json(silent=True)
+    if not data:
+        return jsonify({"erro": "Body JSON ausente."}), 400
+
+    required = ["item_id", "source_name", "category_name", "customer_name", "check_in_date", "price_override"]
+    for field in required:
+        if field not in data:
+            return jsonify({"erro": f"Campo obrigatório ausente: '{field}'."}), 400
+
+    try:
+        check_in = date.fromisoformat(data["check_in_date"])
+        check_out = date.fromisoformat(data["check_out_date"]) if data.get("check_out_date") else None
+    except ValueError:
+        return jsonify({"erro": "Formato de data inválido. Use YYYY-MM-DD."}), 400
+
+    item_id = data.pop("item_id")
+    source_name = data.pop("source_name")
+    category_name = data.pop("category_name")
+    customer_name = data.pop("customer_name")
+    check_in_date = data.pop("check_in_date")
+    check_out_date = data.pop("check_out_date", None)
+    customer_document = data.pop("customer_document", None)
+    origin_str = data.pop("origin", "WEB")
+    
+    quantity = data.pop("quantity", 1)
+    price_override = data.pop("price_override")
+
+    items_payload = [{
+        "item_id": item_id,
+        "quantity": quantity,
+        "price_override": price_override,
+    }]
+
+    # All remaining fields in data are metadata
+    metadata_info = data
+
+    try:
+        reserva = ReservaService.criar(
+            source_name=source_name,
+            category_name=category_name,
+            customer_name=customer_name,
+            customer_document=customer_document,
+            origin=origin_str,
+            check_in_date=check_in,
+            check_out_date=check_out,
+            items_payload=items_payload,
+            metadata_info=metadata_info,
+            ator_id=None, # Machine/System action
+        )
+    except ValueError as exc:
+        return jsonify({"erro": str(exc)}), 400
+
+    return jsonify({
+        "sucesso": True,
+        "reserva_id": reserva.id,
+        "group_id": reserva.group_id,
+        "expires_at": reserva.expires_at.isoformat() if reserva.expires_at else None,
+    }), 201
+

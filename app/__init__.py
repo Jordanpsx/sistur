@@ -114,6 +114,9 @@ def create_app(config_name: str = "default") -> Flask:
     from app.blueprints.api_internal.routes import bp as api_internal_bp
     app.register_blueprint(api_internal_bp, url_prefix="/api/internal")
 
+    from app.blueprints.api_public import bp as api_public_bp
+    app.register_blueprint(api_public_bp, url_prefix="/api/public")
+
     from app.blueprints.avisos.routes import bp as avisos_bp
     app.register_blueprint(avisos_bp, url_prefix="/avisos")
 
