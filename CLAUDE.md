@@ -480,13 +480,141 @@ This keeps the RBAC system in sync with new booking sources without manual inter
 
 ### Routes (Headless API)
 
-| Route | Method | Status | Description |
-|---|---|---|---|
-| `GET /reservas/` | GET | 501 | List all reservas (placeholder) |
-| `GET /reservas/sources` | GET | 501 | List all sources (placeholder) |
-| `GET /reservas/<int:reserva_id>` | GET | 501 | Retrieve single reserva (placeholder) |
+#### Authenticated Routes (Require Login + Permission)
 
-All routes currently return `{"status": "not_implemented"}` with HTTP 501. Actual business logic will be implemented in `ReservaService` and additional routes as the feature matures.
+| Route | Method | Auth | Permission | Description |
+|---|---|---|---|---|
+| `GET /reservas/` | GET | ✅ | reservas.view | Dashboard overview |
+| `GET /reservas/sources` | GET | ✅ | reservas.view | List all sources (venues) |
+| `GET /reservas/<int:id>` | GET | ✅ | reservas.view | Get reservation details |
+| `GET /reservas/api/` | GET | ✅ | reservas.view | List reservations (paginated JSON) |
+| `GET /reservas/api/sources` | GET | ✅ | reservas.view | List sources with categories (JSON) |
+| `GET /reservas/api/disponibilidade` | GET | ✅ | reservas.view | Check item availability for date range |
+| `GET /reservas/api/<int:id>` | GET | ✅ | reservas.view | Get reservation with items (JSON) |
+| `POST /reservas/api/` | POST | ✅ | reservas.create | Create new reservation |
+
+#### Public Routes (No Authentication Required)
+
+| Route | Method | Auth | Description |
+|---|---|---|---|
+| `POST /reservas/api/public/simular` | POST | ❌ | **[NEW]** Simulate pricing calculation in real-time (for checkout carts) |
+
+### Pricing Simulation Endpoint
+
+**Route:** `POST /reservas/api/public/simular`
+
+**Access:** Public (no authentication required)
+
+**Purpose:** Frontend-facing endpoint to calculate reservation totals in real-time as customers build their cart. No data is saved to the database.
+
+**Request body (JSON):**
+```json
+{
+  "source_id": 1,
+  "check_in_date": "2026-04-01",
+  "check_out_date": "2026-04-05",
+  "items": [
+    {"item_id": 1, "quantity": 2},
+    {"item_id": 2, "quantity": 1}
+  ]
+}
+```
+
+**Response (200 OK):**
+```json
+{
+  "items_breakdown": [
+    {
+      "item_id": 1,
+      "item_name": "Inteira",
+      "quantity": 2,
+      "unit_price": 100.0,
+      "billing_type": "PER_DAY",
+      "num_days": 4,
+      "item_total": 800.0
+    },
+    {
+      "item_id": 2,
+      "item_name": "Meia",
+      "quantity": 1,
+      "unit_price": 50.0,
+      "billing_type": "FIXED",
+      "num_days": null,
+      "item_total": 50.0
+    }
+  ],
+  "subtotal": 850.0,
+  "discount_amount": 85.0,
+  "discount_details": {
+    "early_bird": {
+      "name": "Early Bird",
+      "percent": 10,
+      "days_in_advance": 45,
+      "required_days": 30
+    }
+  },
+  "service_fee": 61.65,
+  "service_fee_details": {
+    "percent": 8.1,
+    "amount": 61.65
+  },
+  "total": 826.65
+}
+```
+
+**Error response (400 Bad Request):**
+```json
+{
+  "erro": "ReservaItem 999 not found or deleted"
+}
+```
+
+**Validation rules:**
+- All fields (source_id, check_in_date, check_out_date, items) are required
+- Dates must be ISO format (YYYY-MM-DD)
+- check_in_date must be before check_out_date
+- items must be a non-empty list
+- Each item must have item_id (quantity defaults to 1)
+- item_id must reference a valid, active ReservaItem in the specified source
+- Returns 400 if any validation fails
+- Returns 500 if unexpected error occurs
+
+### Pricing Calculation Logic
+
+**Step 1: Base Price Calculation**
+- Fetch `ReservaItem.price` for each item
+- Multiply by quantity
+- If `billing_type == PER_DAY`: multiply by number of days between check_in and check_out
+- If `billing_type == PER_HOUR`: multiply by number of hours
+- If `billing_type == FIXED`: use as-is (no date multiplication)
+
+**Step 2: Apply Dynamic Pricing Rules**
+- Fetch `ReservaConfig` for the source looking for key: `pricing_rules`
+- If `early_bird_enabled: true`:
+  - Calculate days until check_in
+  - If >= `early_bird_days`: apply `early_bird_discount_percent`
+- If `flat_discount_percent`: apply fixed discount percentage
+- Discount cannot exceed subtotal (result ≥ 0)
+
+**Step 3: Calculate Service Fee**
+- Fetch `ReservaConfig` for key: `service_fee_percent`
+- Apply percentage to (subtotal - discount)
+- Return fee details for UI transparency
+
+**Example ReservaConfig (pricing_rules):**
+```json
+{
+  "early_bird_enabled": true,
+  "early_bird_days": 30,
+  "early_bird_discount_percent": 10,
+  "flat_discount_percent": 0
+}
+```
+
+**Example ReservaConfig (service_fee_percent):**
+```json
+8.1
+```
 
 ### Soft Delete Pattern
 

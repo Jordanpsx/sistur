@@ -33,6 +33,7 @@ from app.extensions import db
 from app.models.funcionario import Funcionario
 from app.models.reservas import Reserva, ReservaSource
 from app.services.configuracao_service import ConfiguracaoService
+from app.services.reserva_pricing_service import ReservaPricingService
 from app.services.reserva_service import ReservaService
 
 bp = Blueprint("reservas", __name__)
@@ -406,3 +407,129 @@ def api_criar():
     return jsonify({
         "reserva": _serializar_reserva(reserva, include_items=True),
     }), 201
+
+
+# ---------------------------------------------------------------------------
+# Public API Routes (No Auth Required)
+# ---------------------------------------------------------------------------
+
+
+@bp.route("/api/public/simular", methods=["POST"])
+def simular_preco():
+    """Simula cálculo de preço de reserva (public, sem autenticação).
+
+    Endpoint público para frontends calcularem totais em tempo real durante
+    construção do carrinho. Não salva nada no banco — apenas calcula.
+
+    Request body (JSON):
+        source_id: int — ID da fonte (venue)
+        check_in_date: str — data de check-in (YYYY-MM-DD)
+        check_out_date: str — data de check-out (YYYY-MM-DD)
+        items: list — [{"item_id": int, "quantity": int}]
+
+    Returns:
+        200 JSON com breakdown detalhado de preços:
+            {
+                "items_breakdown": [
+                    {"item_id": 1, "item_name": "Inteira", "quantity": 2,
+                     "unit_price": 100.0, "billing_type": "FIXED", "item_total": 200.0},
+                    ...
+                ],
+                "subtotal": 500.0,
+                "discount_amount": 50.0,
+                "discount_details": {
+                    "early_bird": {"name": "Early Bird", "percent": 10, ...}
+                },
+                "service_fee": 40.5,
+                "service_fee_details": {"percent": 8.1, "amount": 40.5},
+                "total": 490.5
+            }
+        400 Se validação falhar (missing fields, invalid dates, etc.)
+    """
+    data = request.get_json(silent=True) or {}
+
+    # Validar campos obrigatórios
+    required_fields = ["source_id", "check_in_date", "check_out_date", "items"]
+    for field in required_fields:
+        if field not in data:
+            return jsonify({
+                "erro": f"Campo obrigatório ausente: '{field}'."
+            }), 400
+
+    # Parse source_id
+    try:
+        source_id = int(data["source_id"])
+    except (ValueError, TypeError):
+        return jsonify({
+            "erro": "source_id deve ser um número inteiro."
+        }), 400
+
+    # Parse dates
+    try:
+        check_in_date = date.fromisoformat(data["check_in_date"])
+        check_out_date = date.fromisoformat(data["check_out_date"])
+    except ValueError:
+        return jsonify({
+            "erro": "Formato de data inválido. Use YYYY-MM-DD."
+        }), 400
+
+    # Validar items
+    if not isinstance(data["items"], list):
+        return jsonify({
+            "erro": "items deve ser uma lista."
+        }), 400
+
+    if not data["items"]:
+        return jsonify({
+            "erro": "items não pode estar vazio."
+        }), 400
+
+    # Validar cada item
+    for item in data["items"]:
+        if not isinstance(item, dict):
+            return jsonify({
+                "erro": "Cada item deve ser um objeto JSON."
+            }), 400
+
+        if "item_id" not in item:
+            return jsonify({
+                "erro": "Cada item deve conter 'item_id'."
+            }), 400
+
+        try:
+            int(item["item_id"])
+        except (ValueError, TypeError):
+            return jsonify({
+                "erro": f"item_id deve ser um número inteiro."
+            }), 400
+
+        # quantity é opcional, padrão 1
+        quantity = item.get("quantity", 1)
+        try:
+            int(quantity)
+        except (ValueError, TypeError):
+            return jsonify({
+                "erro": f"quantity deve ser um número inteiro."
+            }), 400
+
+    # Calcular preço
+    try:
+        result = ReservaPricingService.calculate(
+            source_id=source_id,
+            check_in_date=check_in_date,
+            check_out_date=check_out_date,
+            items=data["items"],
+        )
+    except ValueError as exc:
+        return jsonify({
+            "erro": str(exc)
+        }), 400
+    except Exception as exc:
+        # Log unexpected errors
+        import sys
+        print(f"Error in simular_preco: {exc}", file=sys.stderr)
+        return jsonify({
+            "erro": "Erro ao calcular preço. Tente novamente mais tarde."
+        }), 500
+
+    return jsonify(result), 200

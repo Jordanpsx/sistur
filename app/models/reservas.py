@@ -209,7 +209,8 @@ class ReservaItem(db.Model):
     Múltiplos items podem referenciar o mesmo resource (ex: 'Inteira' e 'Meia'
     ambos decrëmentam 'Capacidade Day Use'). A category agrupa items por tipo.
 
-    billing_type: Como cobrar (FIXED, PER_DAY, PER_HOUR).
+    price: Preço unitário (Numeric 10,2). Combinado com billing_type para calcular total.
+    billing_type: Como cobrar (FIXED=preço fixo; PER_DAY=multiplicar por dias; PER_HOUR=por hora).
     requires_deposit: Se requer depósito/caução para reservação.
     deleted_at: soft-delete timestamp — ativo = deleted_at IS NULL.
     """
@@ -230,6 +231,7 @@ class ReservaItem(db.Model):
         index=True,
     )
     name = db.Column(db.String(150), nullable=False)
+    price = db.Column(db.Numeric(10, 2), nullable=False)
     billing_type = db.Column(db.Enum(BillingType), nullable=False)
     requires_deposit = db.Column(db.Boolean, default=False, nullable=False)
     deleted_at = db.Column(db.DateTime, nullable=True, default=None)
