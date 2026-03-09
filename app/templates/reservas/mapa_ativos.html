@@ -1,0 +1,252 @@
+{% extends 'reservas/reservas_base.html' %}
+
+{% block html_title %}Mapa de Ativos{% endblock %}
+
+{% block page_title %}Mapa de Ativos{% endblock %}
+
+{% block page_subtitle %}
+<p class="text-xs text-slate-400 mt-0.5 hidden sm:block">
+  Ocupação em tempo real dos recursos físicos
+</p>
+{% endblock %}
+
+{# ── Right: date navigator ── #}
+{% block page_actions %}
+<nav class="flex items-center gap-1" aria-label="Navegação de data">
+
+  <a href="{{ url_for('reservas.mapa_ativos', date=prev_date.isoformat()) }}"
+     class="flex items-center justify-center w-8 h-8 rounded-lg text-slate-500
+            bg-slate-50 border border-slate-200 hover:bg-slate-100 transition-colors"
+     title="Dia anterior">
+    <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.5"
+         viewBox="0 0 24 24">
+      <path stroke-linecap="round" stroke-linejoin="round" d="M15.75 19.5L8.25 12l7.5-7.5" />
+    </svg>
+  </a>
+
+  <div class="flex items-center gap-1.5 px-3 py-1.5 bg-white border border-slate-200
+              rounded-lg text-sm font-semibold text-slate-700 min-w-[120px] justify-center">
+    {% if selected_date == today %}
+    <span class="w-2 h-2 rounded-full bg-teal-500 shrink-0"></span>
+    <span>Hoje</span>
+    {% else %}
+    <span>{{ selected_date.strftime('%d/%m/%Y') }}</span>
+    {% endif %}
+  </div>
+
+  <a href="{{ url_for('reservas.mapa_ativos', date=next_date.isoformat()) }}"
+     class="flex items-center justify-center w-8 h-8 rounded-lg text-slate-500
+            bg-slate-50 border border-slate-200 hover:bg-slate-100 transition-colors"
+     title="Próximo dia">
+    <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.5"
+         viewBox="0 0 24 24">
+      <path stroke-linecap="round" stroke-linejoin="round" d="M8.25 4.5l7.5 7.5-7.5 7.5" />
+    </svg>
+  </a>
+
+  {% if selected_date != today %}
+  <a href="{{ url_for('reservas.mapa_ativos') }}"
+     class="ml-1 px-3 py-1.5 text-xs font-semibold text-teal-700 bg-teal-50
+            border border-teal-200 rounded-lg hover:bg-teal-100 transition-colors">
+    Hoje
+  </a>
+  {% endif %}
+
+</nav>
+{% endblock %}
+
+{# ── Page body ── #}
+{% block reservas_content %}
+
+{# ── Summary metrics strip ── #}
+<div class="flex flex-wrap gap-3 mb-6">
+  <div class="flex items-center gap-2 bg-white border border-slate-200 rounded-lg
+              px-4 py-2.5 shadow-sm shrink-0">
+    <span class="w-2.5 h-2.5 rounded-full bg-slate-300 shrink-0"></span>
+    <span class="text-sm font-bold text-slate-700">{{ total_slots }}</span>
+    <span class="text-sm text-slate-500">slots totais</span>
+  </div>
+  <div class="flex items-center gap-2 bg-white border border-green-200 rounded-lg
+              px-4 py-2.5 shadow-sm shrink-0">
+    <span class="w-2.5 h-2.5 rounded-full bg-green-500 shrink-0"></span>
+    <span class="text-sm font-bold text-green-700">{{ total_available }}</span>
+    <span class="text-sm text-slate-500">disponíveis</span>
+  </div>
+  <div class="flex items-center gap-2 bg-white border border-red-200 rounded-lg
+              px-4 py-2.5 shadow-sm shrink-0">
+    <span class="w-2.5 h-2.5 rounded-full bg-red-500 shrink-0"></span>
+    <span class="text-sm font-bold text-red-700">{{ total_occupied }}</span>
+    <span class="text-sm text-slate-500">ocupadas</span>
+  </div>
+  {% if total_slots > 0 %}
+  <div class="flex items-center gap-2 bg-white border border-slate-200 rounded-lg
+              px-4 py-2.5 shadow-sm shrink-0">
+    <span class="text-sm font-bold text-slate-700">
+      {{ ((total_occupied / total_slots) * 100) | round(0) | int }}%
+    </span>
+    <span class="text-sm text-slate-500">ocupação</span>
+  </div>
+  {% endif %}
+</div>
+
+{# ── No resources state ── #}
+{% if not resource_map %}
+<div class="bg-white rounded-xl border border-slate-200 shadow-sm py-20 text-center">
+  <div class="text-5xl mb-4">📦</div>
+  <p class="text-slate-700 font-semibold text-base">Nenhum recurso com estoque finito</p>
+  <p class="text-slate-400 text-sm mt-2 max-w-sm mx-auto">
+    Para visualizar o mapa de ocupação, cadastre recursos com capacidade definida
+    (diferentes de "Ilimitado") em
+    <a href="{{ url_for('reservas.admin_listar_recursos') }}"
+       class="text-teal-600 hover:underline font-medium">Recursos Físicos</a>.
+  </p>
+</div>
+
+{% else %}
+
+{# ── Per-resource sections ── #}
+{% for item in resource_map %}
+
+{#
+  Occupancy level colour mapping:
+    empty  → header teal/green neutral
+    low    → green  (< 50 %)
+    medium → amber  (50 – 84 %)
+    high   → red    (≥ 85 %)
+#}
+{% if item.occ_level == 'high' %}
+  {% set hdr_bg = 'bg-red-50 border-red-200' %}
+  {% set hdr_dot = 'bg-red-500' %}
+  {% set hdr_count_color = 'text-red-700' %}
+  {% set bar_color = 'bg-red-400' %}
+{% elif item.occ_level == 'medium' %}
+  {% set hdr_bg = 'bg-amber-50 border-amber-200' %}
+  {% set hdr_dot = 'bg-amber-400' %}
+  {% set hdr_count_color = 'text-amber-700' %}
+  {% set bar_color = 'bg-amber-400' %}
+{% else %}
+  {% set hdr_bg = 'bg-green-50 border-green-200' %}
+  {% set hdr_dot = 'bg-green-500' %}
+  {% set hdr_count_color = 'text-green-700' %}
+  {% set bar_color = 'bg-green-400' %}
+{% endif %}
+
+<div class="bg-white rounded-xl border border-slate-200 shadow-sm mb-6 overflow-hidden">
+
+  {# Resource header #}
+  <div class="flex items-center justify-between px-5 py-3.5 border-b {{ hdr_bg }}">
+    <div class="flex items-center gap-3 min-w-0">
+      <span class="w-3 h-3 rounded-full {{ hdr_dot }} shrink-0"></span>
+      <div class="min-w-0">
+        <h2 class="text-sm font-bold text-slate-800 leading-tight truncate">
+          {{ item.resource.name }}
+        </h2>
+        {% if item.source_name != '—' %}
+        <p class="text-xs text-slate-500 mt-0.5">{{ item.source_name }}</p>
+        {% endif %}
+      </div>
+    </div>
+
+    <div class="flex items-center gap-4 shrink-0 ml-4">
+      {# Occupancy label #}
+      <div class="text-right hidden sm:block">
+        <div class="text-xs text-slate-500 leading-none">Ocupadas</div>
+        <div class="text-sm font-bold {{ hdr_count_color }} mt-0.5 leading-none">
+          {{ item.occupied }}/{{ item.total }}
+        </div>
+      </div>
+
+      {# Mini progress bar #}
+      <div class="hidden md:block w-24 h-2 bg-slate-200 rounded-full overflow-hidden">
+        {% set pct = ((item.occupied / item.total) * 100) | round(0) | int if item.total else 0 %}
+        <div class="{{ bar_color }} h-full rounded-full transition-all"
+             style="width: {{ pct }}%;"></div>
+      </div>
+    </div>
+  </div>
+
+  {# Slot grid #}
+  <div class="p-4 grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-3">
+    {% for slot in item.slots %}
+
+    {% if not slot.is_occupied %}
+    {# ── FREE slot ── #}
+    <div class="border-2 border-green-300 bg-green-50 rounded-xl p-3
+                flex flex-col items-center text-center select-none">
+      <span class="text-[10px] font-bold text-green-400 leading-none">#{{ slot.slot_number }}</span>
+      <svg class="w-5 h-5 text-green-400 mt-2 mb-1" fill="none" stroke="currentColor"
+           stroke-width="2" viewBox="0 0 24 24">
+        <path stroke-linecap="round" stroke-linejoin="round"
+              d="M9 12.75L11.25 15 15 9.75M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+      </svg>
+      <span class="text-xs font-semibold text-green-700 leading-tight">Livre</span>
+    </div>
+
+    {% elif slot.has_deposit %}
+    {# ── OCCUPIED with deposit (caução) — purple ── #}
+    <a href="{{ url_for('reservas.detalhe', reserva_id=slot.reserva_id) }}"
+       class="border-2 border-purple-400 bg-purple-50 rounded-xl p-3
+              flex flex-col items-center text-center
+              hover:bg-purple-100 hover:border-purple-500 transition-colors">
+      <span class="text-[10px] font-bold text-purple-400 leading-none">#{{ slot.slot_number }}</span>
+      <svg class="w-5 h-5 text-purple-500 mt-2 mb-1" fill="none" stroke="currentColor"
+           stroke-width="2" viewBox="0 0 24 24">
+        <path stroke-linecap="round" stroke-linejoin="round"
+              d="M15.75 6a3.75 3.75 0 11-7.5 0 3.75 3.75 0 017.5 0zM4.501 20.118a7.5 7.5 0 0114.998 0A17.933 17.933 0 0112 21.75c-2.676 0-5.216-.584-7.499-1.632z" />
+      </svg>
+      <span class="text-xs font-semibold text-purple-800 leading-tight text-center break-words w-full">
+        {{ slot.customer_name | truncate(18, true, '…') }}
+      </span>
+      <span class="mt-1.5 text-[9px] font-bold text-purple-700 bg-purple-200
+                   px-1.5 py-0.5 rounded-full leading-none uppercase tracking-wide">
+        Caução
+      </span>
+    </a>
+
+    {% else %}
+    {# ── OCCUPIED without deposit — red ── #}
+    <a href="{{ url_for('reservas.detalhe', reserva_id=slot.reserva_id) }}"
+       class="border-2 border-red-300 bg-red-50 rounded-xl p-3
+              flex flex-col items-center text-center
+              hover:bg-red-100 hover:border-red-400 transition-colors">
+      <span class="text-[10px] font-bold text-red-400 leading-none">#{{ slot.slot_number }}</span>
+      <svg class="w-5 h-5 text-red-400 mt-2 mb-1" fill="none" stroke="currentColor"
+           stroke-width="2" viewBox="0 0 24 24">
+        <path stroke-linecap="round" stroke-linejoin="round"
+              d="M15.75 6a3.75 3.75 0 11-7.5 0 3.75 3.75 0 017.5 0zM4.501 20.118a7.5 7.5 0 0114.998 0A17.933 17.933 0 0112 21.75c-2.676 0-5.216-.584-7.499-1.632z" />
+      </svg>
+      <span class="text-xs font-semibold text-red-700 leading-tight text-center break-words w-full">
+        {{ slot.customer_name | truncate(18, true, '…') }}
+      </span>
+    </a>
+
+    {% endif %}
+    {% endfor %}
+  </div>
+
+  {# Legend (only on first resource or always) #}
+
+</div>
+{% endfor %}
+
+{# ── Global legend ── #}
+<div class="flex flex-wrap items-center gap-4 mt-2 px-1">
+  <p class="text-xs font-semibold text-slate-400 uppercase tracking-wide">Legenda:</p>
+  <div class="flex items-center gap-1.5">
+    <span class="w-4 h-4 rounded border-2 border-green-300 bg-green-50 inline-block"></span>
+    <span class="text-xs text-slate-500">Livre</span>
+  </div>
+  <div class="flex items-center gap-1.5">
+    <span class="w-4 h-4 rounded border-2 border-red-300 bg-red-50 inline-block"></span>
+    <span class="text-xs text-slate-500">Ocupado</span>
+  </div>
+  <div class="flex items-center gap-1.5">
+    <span class="w-4 h-4 rounded border-2 border-purple-400 bg-purple-50 inline-block"></span>
+    <span class="text-xs text-slate-500">Ocupado + Caução</span>
+  </div>
+</div>
+
+{% endif %}
+{# / resource_map check #}
+
+{% endblock %}

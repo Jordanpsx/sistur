@@ -31,7 +31,10 @@ from app.blueprints.portal.routes import login_required
 from app.core.permissions import require_permission
 from app.extensions import db
 from app.models.funcionario import Funcionario
-from app.models.reservas import Reserva, ReservaSource, ReservaCategory, ReservaResource, ReservaItem, BillingType
+from app.models.reservas import (
+    Reserva, ReservaSource, ReservaCategory, ReservaResource,
+    ReservaItem, ReservaItemLink, BillingType, ReservaStatus,
+)
 from app.services.configuracao_service import ConfiguracaoService
 from app.services.reserva_pricing_service import ReservaPricingService
 from app.services.reserva_service import ReservaService
@@ -1550,6 +1553,162 @@ def admin_deletar_item(item_id):
     from flask import flash
     flash(f"Item '{item.name}' deletado com sucesso.", "success")
     return redirect(url_for("reservas.admin_listar_itens"))
+
+
+# ---------------------------------------------------------------------------
+# Mapa de Ativos — Visual Slot-Based Occupancy Radar
+# ---------------------------------------------------------------------------
+
+
+@bp.route("/radar/ativos", methods=["GET"])
+@login_required
+@require_permission("reservas", "view")
+def mapa_ativos():
+    """Exibe o mapa visual de ocupação de recursos físicos para uma data.
+
+    Gera um grid de slots para cada recurso com estoque finito, colorindo
+    cada slot conforme o estado: livre (verde), ocupado sem caução (vermelho),
+    ocupado com caução (roxo).
+
+    Query params:
+        date (str): Data no formato YYYY-MM-DD. Default: hoje.
+
+    Returns:
+        Renderização de reservas/mapa_ativos.html com dados por recurso.
+    """
+    from datetime import date as _date, timedelta
+    from collections import defaultdict
+
+    # ── Resolve selected date ──────────────────────────────────────────────
+    date_str = request.args.get("date", "").strip()
+    try:
+        selected_date = _date.fromisoformat(date_str) if date_str else _date.today()
+    except ValueError:
+        selected_date = _date.today()
+
+    today = _date.today()
+    prev_date = selected_date - timedelta(days=1)
+    next_date = selected_date + timedelta(days=1)
+
+    # ── Query all finite resources (stock_quantity not null and > 0) ───────
+    resources = (
+        db.session.query(ReservaResource)
+        .filter(
+            ReservaResource.deleted_at.is_(None),
+            ReservaResource.stock_quantity.isnot(None),
+            ReservaResource.stock_quantity > 0,
+        )
+        .order_by(ReservaResource.source_id, ReservaResource.name)
+        .all()
+    )
+
+    # ── Single query: all active links for all resources on selected_date ──
+    if resources:
+        resource_ids = [r.id for r in resources]
+        raw_links = (
+            db.session.query(ReservaItemLink, Reserva, ReservaItem)
+            .join(Reserva, ReservaItemLink.reserva_id == Reserva.id)
+            .join(ReservaItem, ReservaItemLink.item_id == ReservaItem.id)
+            .filter(
+                ReservaItem.resource_id.in_(resource_ids),
+                ReservaItem.deleted_at.is_(None),
+                ReservaItemLink.deleted_at.is_(None),
+                ReservaItemLink.item_id.isnot(None),
+                Reserva.deleted_at.is_(None),
+                Reserva.status.in_([ReservaStatus.PENDING, ReservaStatus.PAID]),
+                Reserva.check_in_date <= selected_date,
+                Reserva.check_out_date >= selected_date,
+            )
+            .all()
+        )
+    else:
+        raw_links = []
+
+    # ── Group occupation entries by resource_id ────────────────────────────
+    # Each booking with quantity=N occupies N sequential slots.
+    occupations_by_resource = defaultdict(list)
+    for link, reserva, item in raw_links:
+        qty = max(link.quantity or 1, 1)
+        for _ in range(qty):
+            occupations_by_resource[item.resource_id].append(
+                {
+                    "customer_name": reserva.customer_name or "Sem nome",
+                    "has_deposit": bool(item.requires_deposit),
+                    "reserva_id": reserva.id,
+                }
+            )
+
+    # ── Build per-resource slot grid ───────────────────────────────────────
+    resource_map = []
+    total_slots_all = 0
+    total_occupied_all = 0
+
+    for resource in resources:
+        occs = occupations_by_resource.get(resource.id, [])
+        total = resource.stock_quantity
+        occupied_count = min(len(occs), total)
+
+        slots = []
+        for i in range(total):
+            if i < len(occs):
+                occ = occs[i]
+                slots.append(
+                    {
+                        "slot_number": i + 1,
+                        "is_occupied": True,
+                        "customer_name": occ["customer_name"],
+                        "has_deposit": occ["has_deposit"],
+                        "reserva_id": occ["reserva_id"],
+                    }
+                )
+            else:
+                slots.append(
+                    {
+                        "slot_number": i + 1,
+                        "is_occupied": False,
+                        "customer_name": None,
+                        "has_deposit": False,
+                        "reserva_id": None,
+                    }
+                )
+
+        # Occupancy ratio used for header colour in template
+        ratio = occupied_count / total if total else 0
+        if ratio == 0:
+            occ_level = "empty"
+        elif ratio < 0.5:
+            occ_level = "low"
+        elif ratio < 0.85:
+            occ_level = "medium"
+        else:
+            occ_level = "high"
+
+        resource_map.append(
+            {
+                "resource": resource,
+                "source_name": resource.source.name if resource.source else "—",
+                "slots": slots,
+                "total": total,
+                "occupied": occupied_count,
+                "available": total - occupied_count,
+                "occ_level": occ_level,
+            }
+        )
+
+        total_slots_all += total
+        total_occupied_all += occupied_count
+
+    return render_template(
+        "reservas/mapa_ativos.html",
+        resource_map=resource_map,
+        selected_date=selected_date,
+        prev_date=prev_date,
+        next_date=next_date,
+        today=today,
+        total_slots=total_slots_all,
+        total_occupied=total_occupied_all,
+        total_available=total_slots_all - total_occupied_all,
+    )
 
 
 # ---------------------------------------------------------------------------

@@ -169,6 +169,7 @@
   #}
   {% set ep = request.endpoint or '' %}
   {% set _is_index    = (ep == 'reservas.index') %}
+  {% set _is_mapa     = (ep == 'reservas.mapa_ativos') %}
   {% set _is_sources  = ep in [
       'reservas.admin_listar_sources',  'reservas.admin_criar_source',
       'reservas.admin_editar_source',   'reservas.admin_deletar_source',
@@ -229,8 +230,9 @@
           <span class="text-base w-5 text-center leading-none">📈</span>
           Visão Geral
         </a>
-        <a href="#"
-           class="r-nav-item flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium mt-0.5">
+        <a href="{{ url_for('reservas.mapa_ativos') }}"
+           class="r-nav-item {{ 'r-nav-active' if _is_mapa else '' }}
+                  flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium mt-0.5">
           <span class="text-base w-5 text-center leading-none">🗺️</span>
           Mapa de Ativos
         </a>
