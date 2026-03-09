@@ -31,7 +31,7 @@ from app.blueprints.portal.routes import login_required
 from app.core.permissions import require_permission
 from app.extensions import db
 from app.models.funcionario import Funcionario
-from app.models.reservas import Reserva, ReservaSource, ReservaCategory
+from app.models.reservas import Reserva, ReservaSource, ReservaCategory, ReservaResource
 from app.services.configuracao_service import ConfiguracaoService
 from app.services.reserva_pricing_service import ReservaPricingService
 from app.services.reserva_service import ReservaService
@@ -904,6 +904,266 @@ def admin_deletar_categoria(category_id):
     return __import__('flask').redirect(
         __import__('flask').url_for("reservas.admin_listar_categorias", source_id=source_id)
     )
+
+
+# ---------------------------------------------------------------------------
+# Admin: ReservaResource Management (Physical Inventory)
+# ---------------------------------------------------------------------------
+
+
+@bp.route("/admin/recursos", methods=["GET"])
+@login_required
+@require_permission("reservas", "create")
+def admin_listar_recursos():
+    """Lista todos os ReservaResource (capacidades/estoque físico) ativos.
+
+    Returns:
+        Renderização de reservas/admin/resources_list.html.
+    """
+    # Fetch all active resources with their sources
+    resources = db.session.query(ReservaResource).filter(
+        ReservaResource.deleted_at.is_(None)
+    ).order_by(ReservaResource.name).all()
+
+    return render_template(
+        "reservas/admin/resources_list.html",
+        resources=resources,
+    )
+
+
+@bp.route("/admin/recursos/novo", methods=["GET", "POST"])
+@login_required
+@require_permission("reservas", "create")
+def admin_criar_recurso():
+    """Cria um novo ReservaResource (capacity/inventory pool).
+
+    GET: Renderiza formulário em branco
+    POST: Processa submissão do formulário
+
+    Returns:
+        GET: Renderização de reservas/admin/resource_form.html
+        POST: Redirect para admin_listar_recursos() ou renderiza form com erros
+    """
+    # Fetch all active sources for dropdown
+    sources = db.session.query(ReservaSource).filter(
+        ReservaSource.deleted_at.is_(None)
+    ).order_by(ReservaSource.name).all()
+
+    if request.method == "POST":
+        source_id = request.form.get("source_id", "")
+        name = request.form.get("name", "").strip()
+        stock_input = request.form.get("stock_quantity", "").strip()
+        is_unlimited = request.form.get("is_unlimited", "off") == "on"
+
+        try:
+            source_id = int(source_id)
+        except (ValueError, TypeError):
+            return render_template(
+                "reservas/admin/resource_form.html",
+                resource=None,
+                sources=sources,
+                error="Fonte é obrigatória."
+            ), 400
+
+        if not name:
+            return render_template(
+                "reservas/admin/resource_form.html",
+                resource=None,
+                sources=sources,
+                error="Nome do recurso é obrigatório."
+            ), 400
+
+        # Verify source exists
+        source = db.session.get(ReservaSource, source_id)
+        if not source or source.deleted_at is not None:
+            return render_template(
+                "reservas/admin/resource_form.html",
+                resource=None,
+                sources=sources,
+                error="Fonte inválida."
+            ), 400
+
+        # Check if resource name already exists in this source
+        existing = db.session.query(ReservaResource).filter(
+            ReservaResource.source_id == source_id,
+            ReservaResource.name == name,
+            ReservaResource.deleted_at.is_(None)
+        ).first()
+
+        if existing:
+            return render_template(
+                "reservas/admin/resource_form.html",
+                resource=None,
+                sources=sources,
+                error=f"Recurso '{name}' já existe nesta fonte."
+            ), 400
+
+        # Handle stock quantity: unlimited (NULL) or integer
+        stock_quantity = None
+        if not is_unlimited:
+            if not stock_input:
+                return render_template(
+                    "reservas/admin/resource_form.html",
+                    resource=None,
+                    sources=sources,
+                    error="Informe a capacidade ou marque 'Sem limite'."
+                ), 400
+            try:
+                stock_quantity = int(stock_input)
+                if stock_quantity < 0:
+                    raise ValueError("Capacidade não pode ser negativa.")
+            except ValueError as e:
+                return render_template(
+                    "reservas/admin/resource_form.html",
+                    resource=None,
+                    sources=sources,
+                    error=f"Capacidade inválida: {str(e)}"
+                ), 400
+
+        # Create resource
+        resource = ReservaResource(
+            source_id=source_id,
+            name=name,
+            stock_quantity=stock_quantity
+        )
+        db.session.add(resource)
+        db.session.commit()
+
+        from flask import flash
+        flash(f"Recurso '{name}' criado com sucesso.", "success")
+        return __import__('flask').redirect(__import__('flask').url_for("reservas.admin_listar_recursos"))
+
+    return render_template("reservas/admin/resource_form.html", resource=None, sources=sources)
+
+
+@bp.route("/admin/recursos/<int:resource_id>/editar", methods=["GET", "POST"])
+@login_required
+@require_permission("reservas", "create")
+def admin_editar_recurso(resource_id):
+    """Edita um ReservaResource existente.
+
+    GET: Renderiza formulário preenchido
+    POST: Processa atualização
+
+    Returns:
+        GET: Renderização de reservas/admin/resource_form.html
+        POST: Redirect ou formulário com erros
+    """
+    resource = db.session.get(ReservaResource, resource_id)
+
+    if not resource or resource.deleted_at is not None:
+        abort(404)
+
+    # Fetch all active sources for dropdown
+    sources = db.session.query(ReservaSource).filter(
+        ReservaSource.deleted_at.is_(None)
+    ).order_by(ReservaSource.name).all()
+
+    if request.method == "POST":
+        source_id = request.form.get("source_id", "")
+        name = request.form.get("name", "").strip()
+        stock_input = request.form.get("stock_quantity", "").strip()
+        is_unlimited = request.form.get("is_unlimited", "off") == "on"
+
+        try:
+            source_id = int(source_id)
+        except (ValueError, TypeError):
+            return render_template(
+                "reservas/admin/resource_form.html",
+                resource=resource,
+                sources=sources,
+                error="Fonte é obrigatória."
+            ), 400
+
+        if not name:
+            return render_template(
+                "reservas/admin/resource_form.html",
+                resource=resource,
+                sources=sources,
+                error="Nome do recurso é obrigatório."
+            ), 400
+
+        # Verify source exists
+        source = db.session.get(ReservaSource, source_id)
+        if not source or source.deleted_at is not None:
+            return render_template(
+                "reservas/admin/resource_form.html",
+                resource=resource,
+                sources=sources,
+                error="Fonte inválida."
+            ), 400
+
+        # Check if resource name already exists in this source (excluding current)
+        existing = db.session.query(ReservaResource).filter(
+            ReservaResource.id != resource_id,
+            ReservaResource.source_id == source_id,
+            ReservaResource.name == name,
+            ReservaResource.deleted_at.is_(None)
+        ).first()
+
+        if existing:
+            return render_template(
+                "reservas/admin/resource_form.html",
+                resource=resource,
+                sources=sources,
+                error=f"Recurso '{name}' já existe nesta fonte."
+            ), 400
+
+        # Handle stock quantity
+        stock_quantity = None
+        if not is_unlimited:
+            if not stock_input:
+                return render_template(
+                    "reservas/admin/resource_form.html",
+                    resource=resource,
+                    sources=sources,
+                    error="Informe a capacidade ou marque 'Sem limite'."
+                ), 400
+            try:
+                stock_quantity = int(stock_input)
+                if stock_quantity < 0:
+                    raise ValueError("Capacidade não pode ser negativa.")
+            except ValueError as e:
+                return render_template(
+                    "reservas/admin/resource_form.html",
+                    resource=resource,
+                    sources=sources,
+                    error=f"Capacidade inválida: {str(e)}"
+                ), 400
+
+        resource.source_id = source_id
+        resource.name = name
+        resource.stock_quantity = stock_quantity
+        db.session.commit()
+
+        from flask import flash
+        flash(f"Recurso '{name}' atualizado com sucesso.", "success")
+        return __import__('flask').redirect(__import__('flask').url_for("reservas.admin_listar_recursos"))
+
+    return render_template("reservas/admin/resource_form.html", resource=resource, sources=sources)
+
+
+@bp.route("/admin/recursos/<int:resource_id>/deletar", methods=["POST"])
+@login_required
+@require_permission("reservas", "create")
+def admin_deletar_recurso(resource_id):
+    """Soft-delete de um ReservaResource (marca com deleted_at).
+
+    Returns:
+        Redirect para admin_listar_recursos()
+    """
+    resource = db.session.get(ReservaResource, resource_id)
+
+    if not resource or resource.deleted_at is not None:
+        abort(404)
+
+    from datetime import datetime, timezone
+    resource.deleted_at = datetime.now(timezone.utc)
+    db.session.commit()
+
+    from flask import flash
+    flash(f"Recurso '{resource.name}' deletado com sucesso.", "success")
+    return __import__('flask').redirect(__import__('flask').url_for("reservas.admin_listar_recursos"))
 
 
 # ---------------------------------------------------------------------------

@@ -1,0 +1,268 @@
+<!DOCTYPE html>
+<!--
+  Copyright (c) 2026 Jordan Barbosa Machado — All Rights Reserved
+  Reservas — Admin: Gerenciar Recursos (Capacidades/Estoque Físico)
+-->
+<html lang="pt-BR">
+
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Reservas | Gerenciar Recursos</title>
+
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap"
+    rel="stylesheet" />
+
+  <style>
+    body {
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      background: #f0fdfa;
+    }
+
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 50;
+      background: rgba(255, 255, 255, 0.85);
+      backdrop-filter: blur(16px);
+      border-bottom: 1px solid rgba(0, 0, 0, 0.06);
+    }
+
+    .topbar-inner {
+      max-width: 1100px;
+      margin: 0 auto;
+      padding: 0 1.5rem;
+      height: 60px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.5rem;
+      padding: 0.75rem 1rem;
+      border-radius: 8px;
+      font-weight: 600;
+      font-size: 0.875rem;
+      text-decoration: none;
+      cursor: pointer;
+      border: none;
+      transition: all 0.15s ease;
+    }
+
+    .btn-primary {
+      background: #0d9488;
+      color: white;
+    }
+
+    .btn-primary:hover {
+      background: #0f766e;
+    }
+
+    .btn-secondary {
+      background: #e2e8f0;
+      color: #334155;
+    }
+
+    .btn-secondary:hover {
+      background: #cbd5e1;
+    }
+
+    .btn-danger {
+      background: #ef4444;
+      color: white;
+    }
+
+    .btn-danger:hover {
+      background: #dc2626;
+    }
+
+    .btn-small {
+      padding: 0.5rem 0.75rem;
+      font-size: 0.8125rem;
+    }
+
+    .card {
+      background: white;
+      border: 1px solid #e2e8f0;
+      border-radius: 12px;
+      padding: 1.5rem;
+      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
+    }
+
+    .alert-success {
+      background: #dcfce7;
+      border: 1px solid #86efac;
+      border-radius: 8px;
+      padding: 1rem;
+      color: #166534;
+      font-size: 0.875rem;
+      margin-bottom: 1.5rem;
+    }
+
+    .table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.875rem;
+    }
+
+    .table thead {
+      background: #f8fafc;
+      border-bottom: 2px solid #e2e8f0;
+    }
+
+    .table th {
+      padding: 0.75rem;
+      text-align: left;
+      font-weight: 600;
+      color: #475569;
+    }
+
+    .table td {
+      padding: 0.75rem;
+      border-bottom: 1px solid #e2e8f0;
+    }
+
+    .table tbody tr:hover {
+      background: #f8fafc;
+    }
+
+    .empty-state {
+      text-align: center;
+      padding: 3rem 1.5rem;
+      color: #64748b;
+    }
+
+    .empty-state-icon {
+      font-size: 2.5rem;
+      margin-bottom: 1rem;
+    }
+
+    .badge {
+      display: inline-block;
+      padding: 0.25rem 0.75rem;
+      border-radius: 999px;
+      font-size: 0.75rem;
+      font-weight: 600;
+      letter-spacing: 0.02em;
+      text-transform: uppercase;
+    }
+
+    .badge-unlimited {
+      background: #fef3c7;
+      color: #92400e;
+    }
+
+    .badge-limited {
+      background: #dbeafe;
+      color: #1e40af;
+    }
+  </style>
+</head>
+
+<body>
+  <!-- Topbar -->
+  <div class="topbar">
+    <div class="topbar-inner">
+      <h1 style="font-size: 1.25rem; font-weight: 700; color: #0f766e; margin: 0;">
+        Gerenciar Recursos
+      </h1>
+      <a href="{{ url_for('reservas.index') }}" class="btn btn-secondary">
+        ← Voltar
+      </a>
+    </div>
+  </div>
+
+  <!-- Content -->
+  <main style="max-width: 1100px; margin: 0 auto; padding: 2rem 1.5rem;">
+
+    <!-- Flash Messages -->
+    {% with messages = get_flashed_messages(with_categories=true) %}
+      {% if messages %}
+        {% for category, message in messages %}
+          {% if category == 'success' %}
+          <div class="alert-success">✓ {{ message }}</div>
+          {% endif %}
+        {% endfor %}
+      {% endif %}
+    {% endwith %}
+
+    <!-- Header com botão novo -->
+    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1.5rem;">
+      <h2 style="font-size: 1.125rem; font-weight: 600; color: #0f766e; margin: 0;">
+        Capacidades / Estoque Físico
+      </h2>
+      <a href="{{ url_for('reservas.admin_criar_recurso') }}" class="btn btn-primary">
+        ➕ Novo Recurso
+      </a>
+    </div>
+
+    <!-- Lista de Recursos -->
+    <div class="card">
+      {% if resources %}
+      <table class="table">
+        <thead>
+          <tr>
+            <th>Nome do Recurso</th>
+            <th>Local/Fonte</th>
+            <th>Capacidade</th>
+            <th>Criado em</th>
+            <th style="width: 140px;">Ações</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for resource in resources %}
+          <tr>
+            <td style="font-weight: 500; color: #0f766e;">{{ resource.name }}</td>
+            <td style="color: #64748b;">
+              <span style="font-weight: 500;">{{ resource.source.name if resource.source else '—' }}</span>
+            </td>
+            <td>
+              {% if resource.stock_quantity is none %}
+              <span class="badge badge-unlimited">∞ Ilimitado</span>
+              {% else %}
+              <span class="badge badge-limited">{{ resource.stock_quantity }} unidade(s)</span>
+              {% endif %}
+            </td>
+            <td style="color: #64748b; font-size: 0.8125rem;">
+              {{ resource.criado_em.strftime('%d/%m/%Y %H:%M') if resource.criado_em else '—' }}
+            </td>
+            <td>
+              <div style="display: flex; gap: 0.5rem;">
+                <a href="{{ url_for('reservas.admin_editar_recurso', resource_id=resource.id) }}"
+                   class="btn btn-secondary btn-small" title="Editar">
+                  ✏️
+                </a>
+                <form method="POST" action="{{ url_for('reservas.admin_deletar_recurso', resource_id=resource.id) }}"
+                      style="display: inline;" onsubmit="return confirm('Tem certeza que deseja deletar este recurso?');">
+                  <button type="submit" class="btn btn-danger btn-small" title="Deletar">
+                    🗑️
+                  </button>
+                </form>
+              </div>
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      {% else %}
+      <div class="empty-state">
+        <div class="empty-state-icon">📦</div>
+        <p style="margin: 0 0 1rem 0; font-weight: 500;">Nenhum recurso cadastrado</p>
+        <p style="margin: 0; color: #94a3b8; font-size: 0.8125rem;">
+          Clique no botão "Novo Recurso" para criar sua primeira capacidade/estoque.
+        </p>
+      </div>
+      {% endif %}
+    </div>
+
+  </main>
+</body>
+
+</html>
