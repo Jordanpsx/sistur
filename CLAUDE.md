@@ -1016,6 +1016,54 @@ pip install -r requirements.txt
 
 **Flask-Migrate** is configured for automatic schema versioning. Use it whenever models change.
 
+### ⚠️ CRITICAL: Migration File Integrity Rules (Added 2026-03-09)
+
+These rules prevent database corruption from ghost migration IDs and chain breaks:
+
+1. **Always check physical migration files first**
+   ```bash
+   ls -la migrations/versions/
+   ```
+   Before proposing any schema change, verify which migration files actually exist in the repository.
+
+2. **Sequential integrity is mandatory**
+   - Every migration must have the correct `down_revision` pointing to the previous migration
+   - Never create migrations with arbitrary revision IDs
+   - If the chain is broken, stop and investigate before proceeding
+
+3. **Never write migration files manually** ⛔
+   - ALWAYS use `flask db migrate` to auto-generate migration files
+   - Alembic auto-generates unique revision IDs and maintains chain integrity
+   - Manual migrations introduce "ghost" IDs that corrupt the migration history
+
+4. **In-container migrations (VPS)**
+   ```bash
+   # Generate inside container (ensures correct Alembic environment)
+   docker exec -it sistur-flask-app flask db migrate -m "Descriptive message"
+
+   # Verify chain before upgrading
+   docker exec -it sistur-flask-app flask db history
+
+   # Check current head
+   docker exec -it sistur-flask-app flask db current
+
+   # Apply pending migrations
+   docker exec -it sistur-flask-app flask db upgrade
+   ```
+
+5. **Verify schema after every migration**
+   ```bash
+   # On VPS: check table structure
+   docker exec -it sistur-mysql mysql -u sistur_user -p sistur_prod -e "DESC sistur_reserva_items;"
+   ```
+
+6. **Never reference phantom migration IDs**
+   - IDs like `12793ae5bbb3` are "ghosts" if the files don't exist
+   - Always use `flask db history` to see actual chain
+   - If history is corrupted, manual synchronization is required (see VPS runbook)
+
+**Current Production Head:** `c8d9e0f1a2b3` (price column on ReservaItem)
+
 ### Initial Setup (VPS after first deployment)
 
 ```bash
@@ -1031,15 +1079,25 @@ flask db upgrade
 When you **modify or add SQLAlchemy models**:
 
 ```bash
-# 1. Auto-generate migration from model changes
+# 1. Verify the last migration in migrations/versions/
+ls -la migrations/versions/ | tail -1
+
+# 2. Auto-generate migration from model changes
 flask db migrate -m "Descriptive message of what changed"
 
-# 2. Review the generated migration file in migrations/versions/
-# 3. Commit to git
-git add migrations/ && git commit -m "...migration..."
+# 3. Review the generated migration file
+cat migrations/versions/XXXXX_*.py | head -20
 
-# 4. On VPS: deployment automatically runs `flask db upgrade`
+# 4. Test locally (if database available)
+flask db upgrade
+
+# 5. Commit to git
+git add migrations/ && git commit -m "feat: add new columns to model"
+
+# 6. On VPS: deployment auto-runs `flask db upgrade`
 #    (configured in .github/workflows/deploy.yml)
+#    OR manually:
+docker exec -it sistur-flask-app flask db upgrade
 ```
 
 ### Common Commands
@@ -1051,7 +1109,7 @@ git add migrations/ && git commit -m "...migration..."
 | `flask db upgrade` | Apply pending migrations to database |
 | `flask db downgrade` | Rollback to previous schema version |
 | `flask db current` | Show current schema revision |
-| `flask db history` | View migration history |
+| `flask db history` | View migration history (shows revision chain) |
 
 **Important:** Never edit migration files manually — they are version-controlled source of truth.
 

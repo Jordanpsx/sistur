@@ -184,6 +184,94 @@ Simply adding service methods, routes, or read-only queries does NOT require a m
 - If you forget to migrate locally, the VPS deployment will still work, but the app will crash when accessing the new model fields
 - The `flask db upgrade` command on VPS is **idempotent** — it only applies pending migrations
 
+### Critical Migration File Integrity Rules
+
+**These rules prevent database corruption and migration chain breaks:**
+
+#### 1. Physical File Integrity — Always Check
+
+Before pushing a migration:
+```bash
+# Verify migration files exist in migrations/versions/
+ls -la migrations/versions/ | tail -5
+
+# Check file naming pattern: {revision_id}_{message}.py
+# Example: c8d9e0f1a2b3_add_price_to_reserva_items.py
+```
+
+**Never assume** a revision ID exists without seeing the actual `.py` file. Ghost revisions (IDs in `down_revision` that don't have a `.py` file) cause deployment failures.
+
+#### 2. Sequential Integrity — down_revision Chain
+
+Every migration file **must** have a valid `down_revision` that points to an existing previous migration.
+
+**Verify chain:**
+```python
+# In migrations/versions/{revision_id}_{message}.py:
+
+revision = 'c8d9e0f1a2b3'        # Current migration ID
+down_revision = 'b7c8d9e0f1a2'   # Must exist as a .py file in migrations/versions/
+```
+
+**To verify on VPS:**
+```bash
+docker exec -it sistur-flask-app flask db current      # Shows current head
+docker exec -it sistur-flask-app flask db history      # Shows full chain
+```
+
+If `flask db history` shows a gap (e.g., references a phantom revision), the chain is broken — database will fail to upgrade.
+
+#### 3. Always Use `flask db migrate` in Container
+
+**Never manually create migration files.** The Alembic auto-generation ensures:
+- Correct revision ID generation
+- Proper `down_revision` linkage
+- Valid upgrade() and downgrade() functions
+
+```bash
+# CORRECT (in repository root, Flask app running):
+flask db migrate -m "Your descriptive message"
+
+# WRONG — never do this:
+# 1. Manually creating {revision_id}_{message}.py
+# 2. Guessing a revision_id
+# 3. Copying and editing an existing migration
+```
+
+**Exception:** If local MySQL database is unavailable, temporarily use existing migration files as templates (following Alembic patterns exactly), but always communicate this to the team and verify the migration runs correctly on VPS staging before merging.
+
+#### 4. Current Production Head
+
+After each migration deployment, record the current production revision:
+
+```bash
+# On VPS after flask db upgrade succeeds:
+docker exec -it sistur-flask-app flask db current
+```
+
+**Current production head:** `c8d9e0f1a2b3` (add_price_to_reserva_items)
+
+**Update this value in CLAUDE.md after every deploy** so the team knows the baseline for next migrations.
+
+#### 5. Schema Verification After Migration
+
+After running `flask db upgrade`, verify the schema changed as expected:
+
+```bash
+# SSH into VPS
+docker exec -it sistur-flask-app-mysql mysql -u user -p dbname
+
+# Inside MySQL CLI:
+SHOW TABLES LIKE 'sistur_reserva%';        # Verify new tables exist
+DESC sistur_reserva_items;                 # Verify columns added/removed
+SHOW CREATE TABLE sistur_reserva_items\G; # Full schema with indexes
+```
+
+**If schema doesn't match models,** the migration may have failed silently. Check app logs:
+```bash
+docker logs sistur-flask-app | grep -i alembic
+```
+
 ---
 
 ## Rule #10 — Mobile-First UI (Non-Negotiable)
