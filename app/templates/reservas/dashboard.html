@@ -112,39 +112,129 @@
 </div>
 {% endif %}
 
-<!-- ── Kanban Placeholder ── -->
+<!-- ── Visão Semanal ── -->
 <div class="bg-white rounded-xl border border-slate-200 shadow-sm">
 
-  <div class="flex items-center justify-between px-6 py-4 border-b border-slate-100">
+  {# Header com navegação de semana #}
+  <div class="flex items-center justify-between px-5 py-4 border-b border-slate-100">
     <div class="flex items-center gap-3">
-      <h2 class="text-sm font-bold text-slate-700">Reservas de Hoje</h2>
-      <span class="text-xs font-bold bg-slate-100 text-slate-500
-                   px-2.5 py-1 rounded-full">Kanban</span>
+      <h2 class="text-sm font-bold text-slate-700">Visão Semanal</h2>
+      <span class="text-xs font-medium text-slate-500">
+        {{ monday.strftime('%d/%m') }} – {{ sunday.strftime('%d/%m/%Y') }}
+      </span>
     </div>
-    <span class="text-xs font-semibold text-slate-400 bg-slate-50 border border-slate-200
-                 rounded-lg px-3 py-1.5">Em breve</span>
+    <div class="flex items-center gap-2">
+      {# Weekly summary pills #}
+      {% if week_total_count > 0 %}
+      <span class="hidden sm:inline-flex items-center gap-1.5 text-xs font-semibold
+                   text-slate-600 bg-slate-50 border border-slate-200 rounded-lg px-3 py-1.5">
+        {{ week_total_count }} reserva{{ 's' if week_total_count != 1 else '' }}
+      </span>
+      <span class="hidden md:inline-flex items-center gap-1.5 text-xs font-semibold
+                   text-green-700 bg-green-50 border border-green-200 rounded-lg px-3 py-1.5">
+        R$ {{ "%.2f"|format(week_total_revenue|float) }}
+      </span>
+      {% endif %}
+      {# Navigation #}
+      <nav class="flex items-center gap-1" aria-label="Navegação de semana">
+        <a href="{{ url_for('reservas.index', week_offset=week_offset - 1) }}"
+           class="flex items-center justify-center w-8 h-8 rounded-lg text-slate-500
+                  bg-slate-50 border border-slate-200 hover:bg-slate-100 transition-colors"
+           title="Semana anterior">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M15.75 19.5L8.25 12l7.5-7.5" />
+          </svg>
+        </a>
+        {% if week_offset != 0 %}
+        <a href="{{ url_for('reservas.index') }}"
+           class="px-2.5 py-1.5 text-xs font-semibold text-teal-700 bg-teal-50
+                  border border-teal-200 rounded-lg hover:bg-teal-100 transition-colors">
+          Hoje
+        </a>
+        {% endif %}
+        <a href="{{ url_for('reservas.index', week_offset=week_offset + 1) }}"
+           class="flex items-center justify-center w-8 h-8 rounded-lg text-slate-500
+                  bg-slate-50 border border-slate-200 hover:bg-slate-100 transition-colors"
+           title="Próxima semana">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M8.25 4.5l7.5 7.5-7.5 7.5" />
+          </svg>
+        </a>
+      </nav>
+    </div>
   </div>
 
-  <div class="p-5 grid grid-cols-1 sm:grid-cols-3 gap-4">
+  {# 7-day grid #}
+  <div class="p-4 grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-3">
+    {% set day_names = ['Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb', 'Dom'] %}
+    {% for day in days_data %}
+    {% set is_weekend = loop.index0 >= 5 %}
 
-    {% for col_label, col_dot in [('Pendente','bg-amber-400'),('Confirmado','bg-blue-400'),('Check-in Hoje','bg-teal-400')] %}
-    <div class="kanban-col p-4">
-      <div class="flex items-center gap-2 mb-3">
-        <span class="w-2.5 h-2.5 rounded-full {{ col_dot }} shrink-0"></span>
-        <span class="text-[10px] font-bold text-slate-500 uppercase tracking-wide">{{ col_label }}</span>
+    <div class="rounded-xl border flex flex-col min-h-[140px]
+                {% if day.is_today %}border-teal-400 bg-teal-50
+                {% elif is_weekend %}border-slate-200 bg-slate-50
+                {% else %}border-slate-200 bg-white{% endif %}">
+
+      {# Day header #}
+      <div class="px-3 pt-3 pb-2 border-b
+                  {% if day.is_today %}border-teal-200{% else %}border-slate-100{% endif %}">
+        <div class="flex items-center justify-between">
+          <span class="text-[10px] font-bold uppercase tracking-wide
+                       {% if day.is_today %}text-teal-600{% elif is_weekend %}text-slate-400{% else %}text-slate-400{% endif %}">
+            {{ day_names[loop.index0] }}
+          </span>
+          {% if day.count > 0 %}
+          <span class="text-[10px] font-bold text-white bg-teal-500 rounded-full
+                       w-4 h-4 flex items-center justify-center leading-none">
+            {{ day.count }}
+          </span>
+          {% endif %}
+        </div>
+        <div class="text-base font-extrabold mt-0.5 leading-none
+                    {% if day.is_today %}text-teal-700{% else %}text-slate-700{% endif %}">
+          {{ day.date.strftime('%d') }}
+        </div>
+        {% if day.revenue > 0 %}
+        <div class="text-[10px] font-semibold text-green-600 mt-1 leading-none">
+          R$ {{ "%.0f"|format(day.revenue|float) }}
+        </div>
+        {% endif %}
       </div>
-      <div class="flex flex-col items-center justify-center h-24 text-slate-300">
-        <svg class="w-8 h-8 mb-2" fill="none" stroke="currentColor" stroke-width="1.5"
-             viewBox="0 0 24 24">
-          <path stroke-linecap="round" stroke-linejoin="round"
-                d="M19.5 14.25v-2.625a3.375 3.375 0 00-3.375-3.375h-1.5A1.125 1.125 0 0113.5 7.125v-1.5a3.375 3.375 0 00-3.375-3.375H8.25m0 12.75h7.5m-7.5 3H12" />
-        </svg>
-        <p class="text-xs text-center">Lista de reservas ativas aparecerá aqui...</p>
+
+      {# Reservation mini-cards #}
+      <div class="p-2 flex flex-col gap-1.5 flex-1">
+        {% if day.reservas %}
+          {% for entry in day.reservas %}
+          {% set r = entry.reserva %}
+          <a href="{{ url_for('reservas.detalhe', reserva_id=r.id) }}"
+             class="block rounded-lg px-2 py-1.5 text-left transition-colors
+                    {% if r.status.value == 'PAID' %}bg-green-100 hover:bg-green-200 border border-green-200
+                    {% elif r.status.value == 'COMPLETED' %}bg-teal-100 hover:bg-teal-200 border border-teal-200
+                    {% else %}bg-amber-50 hover:bg-amber-100 border border-amber-200{% endif %}">
+            <div class="text-[11px] font-semibold text-slate-800 truncate leading-tight">
+              {{ r.customer_name | truncate(20, true, '…') }}
+            </div>
+            {% if entry.category_name != '—' %}
+            <div class="text-[9px] font-bold uppercase tracking-wide mt-0.5
+                        {% if r.status.value == 'PAID' %}text-green-700
+                        {% elif r.status.value == 'COMPLETED' %}text-teal-700
+                        {% else %}text-amber-700{% endif %}">
+              {{ entry.category_name | truncate(16, true, '…') }}
+            </div>
+            {% endif %}
+          </a>
+          {% endfor %}
+        {% else %}
+          <div class="flex-1 flex items-center justify-center">
+            <span class="text-[10px] text-slate-300 text-center">—</span>
+          </div>
+        {% endif %}
       </div>
+
     </div>
     {% endfor %}
-
   </div>
+
 </div>
 
 {% endblock %}

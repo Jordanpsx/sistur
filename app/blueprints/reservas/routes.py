@@ -23,7 +23,8 @@ correspondente (@require_permission).
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, timedelta
+from decimal import Decimal
 
 from flask import Blueprint, abort, jsonify, redirect, render_template, request, session, url_for
 
@@ -115,21 +116,23 @@ def _serializar_reserva(r: Reserva, *, include_items: bool = False) -> dict:
 def index():
     """Exibe o dashboard principal do módulo Reservas.
 
-    Mostra contadores: total de fontes (venues), total de reservas ativas,
-    total de itens/tarifas e resumo de status das reservas.
+    Mostra contadores de fontes, reservas, itens e status geral.
+    Também renderiza a visão semanal (Seg–Dom) com navegação por semanas
+    via parâmetro `week_offset` (int, padrão 0 = semana atual).
+
+    Query params:
+        week_offset (int): Deslocamento em semanas a partir da semana atual.
 
     Returns:
         Renderização de reservas/dashboard.html.
     """
-    from app.models.reservas import ReservaStatus
     from sqlalchemy import func
 
-    # Conta de fontes ativas
+    # ── Métricas globais ──────────────────────────────────────────────────────
     total_sources = db.session.query(ReservaSource).filter(
         ReservaSource.deleted_at.is_(None)
     ).count()
 
-    # Contagem por status (apenas reservas ativas, excluindo versões arquivadas)
     status_counts = db.session.query(
         Reserva.status,
         func.count(Reserva.id).label("count")
@@ -141,10 +144,66 @@ def index():
     status_dict = {status.value: count for status, count in status_counts}
     total_reservas = sum(status_dict.values())
 
-    # Conta de itens ativos
     total_items = db.session.query(ReservaItem).filter(
         ReservaItem.deleted_at.is_(None)
     ).count()
+
+    # ── Visão Semanal ─────────────────────────────────────────────────────────
+    week_offset = request.args.get("week_offset", 0, type=int)
+    today = date.today()
+    monday = today - timedelta(days=today.weekday()) + timedelta(weeks=week_offset)
+    sunday = monday + timedelta(days=6)
+
+    weekly_reservas = db.session.query(Reserva).filter(
+        Reserva.deleted_at.is_(None),
+        Reserva.status.in_([
+            ReservaStatus.PENDING,
+            ReservaStatus.PAID,
+            ReservaStatus.COMPLETED,
+        ]),
+        Reserva.check_in_date >= monday,
+        Reserva.check_in_date <= sunday,
+    ).order_by(Reserva.check_in_date, Reserva.criado_em).all()
+
+    # Pré-carrega category name para evitar N+1 nos mini-cards
+    _cat_cache: dict[int, str] = {}
+    for r in weekly_reservas:
+        if r.category_id and r.category_id not in _cat_cache:
+            cat = db.session.get(ReservaCategory, r.category_id)
+            _cat_cache[r.category_id] = cat.name if cat else "—"
+
+    # Agrega por dia da semana (0=Seg … 6=Dom)
+    days_data = []
+    week_total_count = 0
+    week_total_revenue = Decimal("0")
+
+    for i in range(7):
+        day_date = monday + timedelta(days=i)
+        day_reservas = [r for r in weekly_reservas if r.check_in_date == day_date]
+        day_revenue = Decimal("0")
+        enriched = []
+        for r in day_reservas:
+            # Soma locked_price × quantity dos items ativos da reserva
+            total = sum(
+                Decimal(str(link.locked_price or 0)) * (link.quantity or 1)
+                for link in r.items
+                if link.deleted_at is None
+            )
+            day_revenue += total
+            enriched.append({
+                "reserva": r,
+                "total": total,
+                "category_name": _cat_cache.get(r.category_id, "—") if r.category_id else "—",
+            })
+        week_total_count += len(day_reservas)
+        week_total_revenue += day_revenue
+        days_data.append({
+            "date": day_date,
+            "is_today": day_date == today,
+            "reservas": enriched,
+            "count": len(day_reservas),
+            "revenue": day_revenue,
+        })
 
     return render_template(
         "reservas/dashboard.html",
@@ -152,6 +211,14 @@ def index():
         total_reservas=total_reservas,
         total_items=total_items,
         status_dict=status_dict,
+        # visão semanal
+        days_data=days_data,
+        monday=monday,
+        sunday=sunday,
+        week_offset=week_offset,
+        week_total_count=week_total_count,
+        week_total_revenue=week_total_revenue,
+        today=today,
     )
 
 
