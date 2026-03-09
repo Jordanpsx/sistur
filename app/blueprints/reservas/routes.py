@@ -31,7 +31,7 @@ from app.blueprints.portal.routes import login_required
 from app.core.permissions import require_permission
 from app.extensions import db
 from app.models.funcionario import Funcionario
-from app.models.reservas import Reserva, ReservaSource
+from app.models.reservas import Reserva, ReservaSource, ReservaCategory
 from app.services.configuracao_service import ConfiguracaoService
 from app.services.reserva_pricing_service import ReservaPricingService
 from app.services.reserva_service import ReservaService
@@ -533,6 +533,377 @@ def simular_preco():
         }), 500
 
     return jsonify(result), 200
+
+
+# ---------------------------------------------------------------------------
+# Admin CRUD Routes (ReservaSource & ReservaCategory Management)
+# ---------------------------------------------------------------------------
+
+
+@bp.route("/admin/sources", methods=["GET"])
+@login_required
+@require_permission("reservas", "create")
+def admin_listar_sources():
+    """Lista todas as ReservaSource (venues) ativas para gerenciamento.
+
+    Returns:
+        Renderização de reservas/admin/sources_list.html.
+    """
+    sources = db.session.query(ReservaSource).filter(
+        ReservaSource.deleted_at.is_(None)
+    ).order_by(ReservaSource.name).all()
+
+    return render_template(
+        "reservas/admin/sources_list.html",
+        sources=sources,
+    )
+
+
+@bp.route("/admin/sources/novo", methods=["GET", "POST"])
+@login_required
+@require_permission("reservas", "create")
+def admin_criar_source():
+    """Cria uma nova ReservaSource (venue).
+
+    GET: Renderiza formulário em branco
+    POST: Processa submissão do formulário
+
+    Returns:
+        GET: Renderização de reservas/admin/source_form.html
+        POST: Redirect para admin_listar_sources() ou renderiza form com erros
+    """
+    if request.method == "POST":
+        name = request.form.get("name", "").strip()
+
+        if not name:
+            return render_template(
+                "reservas/admin/source_form.html",
+                source=None,
+                error="Nome da fonte é obrigatório."
+            ), 400
+
+        # Check if name already exists (active records)
+        existing = db.session.query(ReservaSource).filter(
+            ReservaSource.name == name,
+            ReservaSource.deleted_at.is_(None)
+        ).first()
+
+        if existing:
+            return render_template(
+                "reservas/admin/source_form.html",
+                source=None,
+                error=f"Fonte '{name}' já existe."
+            ), 400
+
+        # Create source
+        source = ReservaSource(name=name)
+        db.session.add(source)
+        db.session.commit()
+
+        from flask import flash
+        flash(f"Fonte '{name}' criada com sucesso.", "success")
+        return __import__('flask').redirect(__import__('flask').url_for("reservas.admin_listar_sources"))
+
+    return render_template("reservas/admin/source_form.html", source=None)
+
+
+@bp.route("/admin/sources/<int:source_id>/editar", methods=["GET", "POST"])
+@login_required
+@require_permission("reservas", "create")
+def admin_editar_source(source_id):
+    """Edita uma ReservaSource existente.
+
+    GET: Renderiza formulário preenchido
+    POST: Processa atualização
+
+    Returns:
+        GET: Renderização de reservas/admin/source_form.html
+        POST: Redirect ou formulário com erros
+    """
+    source = db.session.get(ReservaSource, source_id)
+
+    if not source or source.deleted_at is not None:
+        abort(404)
+
+    if request.method == "POST":
+        name = request.form.get("name", "").strip()
+
+        if not name:
+            return render_template(
+                "reservas/admin/source_form.html",
+                source=source,
+                error="Nome da fonte é obrigatório."
+            ), 400
+
+        # Check if name already exists (excluding current record)
+        existing = db.session.query(ReservaSource).filter(
+            ReservaSource.id != source_id,
+            ReservaSource.name == name,
+            ReservaSource.deleted_at.is_(None)
+        ).first()
+
+        if existing:
+            return render_template(
+                "reservas/admin/source_form.html",
+                source=source,
+                error=f"Fonte '{name}' já existe."
+            ), 400
+
+        source.name = name
+        db.session.commit()
+
+        from flask import flash
+        flash(f"Fonte '{name}' atualizada com sucesso.", "success")
+        return __import__('flask').redirect(__import__('flask').url_for("reservas.admin_listar_sources"))
+
+    return render_template("reservas/admin/source_form.html", source=source)
+
+
+@bp.route("/admin/sources/<int:source_id>/deletar", methods=["POST"])
+@login_required
+@require_permission("reservas", "create")
+def admin_deletar_source(source_id):
+    """Soft-delete de uma ReservaSource (marca com deleted_at).
+
+    Returns:
+        Redirect para admin_listar_sources()
+    """
+    source = db.session.get(ReservaSource, source_id)
+
+    if not source or source.deleted_at is not None:
+        abort(404)
+
+    from datetime import datetime, timezone
+    source.deleted_at = datetime.now(timezone.utc)
+    db.session.commit()
+
+    from flask import flash
+    flash(f"Fonte '{source.name}' deletada com sucesso.", "success")
+    return __import__('flask').redirect(__import__('flask').url_for("reservas.admin_listar_sources"))
+
+
+@bp.route("/admin/sources/<int:source_id>/categorias", methods=["GET"])
+@login_required
+@require_permission("reservas", "create")
+def admin_listar_categorias(source_id):
+    """Lista todas as ReservaCategory para uma fonte específica.
+
+    Returns:
+        Renderização de reservas/admin/categories_list.html.
+    """
+    source = db.session.get(ReservaSource, source_id)
+
+    if not source or source.deleted_at is not None:
+        abort(404)
+
+    categories = db.session.query(ReservaCategory).filter(
+        ReservaCategory.source_id == source_id,
+        ReservaCategory.deleted_at.is_(None)
+    ).order_by(ReservaCategory.name).all()
+
+    return render_template(
+        "reservas/admin/categories_list.html",
+        source=source,
+        categories=categories,
+    )
+
+
+@bp.route("/admin/categorias/nova", methods=["GET", "POST"])
+@login_required
+@require_permission("reservas", "create")
+def admin_criar_categoria():
+    """Cria uma nova ReservaCategory.
+
+    GET: Renderiza formulário com dropdown de fonte
+    POST: Processa submissão
+
+    Returns:
+        GET: Renderização de reservas/admin/category_form.html
+        POST: Redirect ou formulário com erros
+    """
+    # Fetch all active sources for dropdown
+    sources = db.session.query(ReservaSource).filter(
+        ReservaSource.deleted_at.is_(None)
+    ).order_by(ReservaSource.name).all()
+
+    if request.method == "POST":
+        source_id = request.form.get("source_id", "")
+        name = request.form.get("name", "").strip()
+
+        try:
+            source_id = int(source_id)
+        except (ValueError, TypeError):
+            return render_template(
+                "reservas/admin/category_form.html",
+                category=None,
+                sources=sources,
+                error="Fonte é obrigatória."
+            ), 400
+
+        if not name:
+            return render_template(
+                "reservas/admin/category_form.html",
+                category=None,
+                sources=sources,
+                error="Nome da categoria é obrigatório."
+            ), 400
+
+        # Verify source exists
+        source = db.session.get(ReservaSource, source_id)
+        if not source or source.deleted_at is not None:
+            return render_template(
+                "reservas/admin/category_form.html",
+                category=None,
+                sources=sources,
+                error="Fonte inválida."
+            ), 400
+
+        # Check if category name already exists in this source
+        existing = db.session.query(ReservaCategory).filter(
+            ReservaCategory.source_id == source_id,
+            ReservaCategory.name == name,
+            ReservaCategory.deleted_at.is_(None)
+        ).first()
+
+        if existing:
+            return render_template(
+                "reservas/admin/category_form.html",
+                category=None,
+                sources=sources,
+                error=f"Categoria '{name}' já existe nesta fonte."
+            ), 400
+
+        # Create category
+        category = ReservaCategory(source_id=source_id, name=name)
+        db.session.add(category)
+        db.session.commit()
+
+        from flask import flash
+        flash(f"Categoria '{name}' criada com sucesso.", "success")
+        return __import__('flask').redirect(
+            __import__('flask').url_for("reservas.admin_listar_categorias", source_id=source_id)
+        )
+
+    return render_template(
+        "reservas/admin/category_form.html",
+        category=None,
+        sources=sources,
+    )
+
+
+@bp.route("/admin/categorias/<int:category_id>/editar", methods=["GET", "POST"])
+@login_required
+@require_permission("reservas", "create")
+def admin_editar_categoria(category_id):
+    """Edita uma ReservaCategory existente.
+
+    GET: Renderiza formulário preenchido
+    POST: Processa atualização
+
+    Returns:
+        GET: Renderização de reservas/admin/category_form.html
+        POST: Redirect ou formulário com erros
+    """
+    category = db.session.get(ReservaCategory, category_id)
+
+    if not category or category.deleted_at is not None:
+        abort(404)
+
+    # Fetch all active sources for dropdown
+    sources = db.session.query(ReservaSource).filter(
+        ReservaSource.deleted_at.is_(None)
+    ).order_by(ReservaSource.name).all()
+
+    if request.method == "POST":
+        source_id = request.form.get("source_id", "")
+        name = request.form.get("name", "").strip()
+
+        try:
+            source_id = int(source_id)
+        except (ValueError, TypeError):
+            return render_template(
+                "reservas/admin/category_form.html",
+                category=category,
+                sources=sources,
+                error="Fonte é obrigatória."
+            ), 400
+
+        if not name:
+            return render_template(
+                "reservas/admin/category_form.html",
+                category=category,
+                sources=sources,
+                error="Nome da categoria é obrigatório."
+            ), 400
+
+        # Verify source exists
+        source = db.session.get(ReservaSource, source_id)
+        if not source or source.deleted_at is not None:
+            return render_template(
+                "reservas/admin/category_form.html",
+                category=category,
+                sources=sources,
+                error="Fonte inválida."
+            ), 400
+
+        # Check if category name already exists in this source (excluding current record)
+        existing = db.session.query(ReservaCategory).filter(
+            ReservaCategory.id != category_id,
+            ReservaCategory.source_id == source_id,
+            ReservaCategory.name == name,
+            ReservaCategory.deleted_at.is_(None)
+        ).first()
+
+        if existing:
+            return render_template(
+                "reservas/admin/category_form.html",
+                category=category,
+                sources=sources,
+                error=f"Categoria '{name}' já existe nesta fonte."
+            ), 400
+
+        category.source_id = source_id
+        category.name = name
+        db.session.commit()
+
+        from flask import flash
+        flash(f"Categoria '{name}' atualizada com sucesso.", "success")
+        return __import__('flask').redirect(
+            __import__('flask').url_for("reservas.admin_listar_categorias", source_id=source_id)
+        )
+
+    return render_template(
+        "reservas/admin/category_form.html",
+        category=category,
+        sources=sources,
+    )
+
+
+@bp.route("/admin/categorias/<int:category_id>/deletar", methods=["POST"])
+@login_required
+@require_permission("reservas", "create")
+def admin_deletar_categoria(category_id):
+    """Soft-delete de uma ReservaCategory (marca com deleted_at).
+
+    Returns:
+        Redirect para admin_listar_categorias() com source_id da categoria
+    """
+    category = db.session.get(ReservaCategory, category_id)
+
+    if not category or category.deleted_at is not None:
+        abort(404)
+
+    source_id = category.source_id
+
+    from datetime import datetime, timezone
+    category.deleted_at = datetime.now(timezone.utc)
+    db.session.commit()
+
+    from flask import flash
+    flash(f"Categoria '{category.name}' deletada com sucesso.", "success")
+    return __import__('flask').redirect(
+        __import__('flask').url_for("reservas.admin_listar_categorias", source_id=source_id)
+    )
 
 
 # ---------------------------------------------------------------------------

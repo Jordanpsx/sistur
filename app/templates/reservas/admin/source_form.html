@@ -1,0 +1,190 @@
+<!DOCTYPE html>
+<!--
+  Copyright (c) 2026 Jordan Barbosa Machado — All Rights Reserved
+  Reservas — Admin: Criar/Editar Fonte (Venue)
+-->
+<html lang="pt-BR">
+
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Reservas | {% if source %}Editar{% else %}Novo{% endif %} Local</title>
+
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap"
+    rel="stylesheet" />
+
+  <style>
+    body {
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      background: #f0fdfa;
+    }
+
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 50;
+      background: rgba(255, 255, 255, 0.85);
+      backdrop-filter: blur(16px);
+      border-bottom: 1px solid rgba(0, 0, 0, 0.06);
+    }
+
+    .topbar-inner {
+      max-width: 700px;
+      margin: 0 auto;
+      padding: 0 1.5rem;
+      height: 60px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.375rem;
+      padding: 0.75rem 1rem;
+      border-radius: 8px;
+      font-weight: 600;
+      font-size: 0.875rem;
+      text-decoration: none;
+      cursor: pointer;
+      border: none;
+      transition: all 0.15s ease;
+    }
+
+    .btn-primary {
+      background: #0d9488;
+      color: white;
+    }
+
+    .btn-primary:hover {
+      background: #0f766e;
+    }
+
+    .btn-secondary {
+      background: #e2e8f0;
+      color: #334155;
+    }
+
+    .btn-secondary:hover {
+      background: #cbd5e1;
+    }
+
+    .card {
+      background: white;
+      border: 1px solid #e2e8f0;
+      border-radius: 12px;
+      padding: 1.5rem;
+      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
+    }
+
+    .form-group {
+      margin-bottom: 1.5rem;
+    }
+
+    .form-label {
+      display: block;
+      font-weight: 600;
+      font-size: 0.875rem;
+      color: #1e293b;
+      margin-bottom: 0.5rem;
+    }
+
+    .form-label-required::after {
+      content: " *";
+      color: #ef4444;
+    }
+
+    .form-input {
+      width: 100%;
+      padding: 0.75rem;
+      border: 1px solid #cbd5e1;
+      border-radius: 8px;
+      font-size: 0.875rem;
+      font-family: inherit;
+      transition: all 0.15s ease;
+    }
+
+    .form-input:focus {
+      outline: none;
+      border-color: #0d9488;
+      box-shadow: 0 0 0 3px rgba(13, 148, 136, 0.1);
+    }
+
+    .alert-error {
+      background: #fee2e2;
+      border: 1px solid #fca5a5;
+      border-radius: 8px;
+      padding: 1rem;
+      color: #991b1b;
+      font-size: 0.875rem;
+      margin-bottom: 1.5rem;
+    }
+
+    .form-actions {
+      display: flex;
+      gap: 1rem;
+      margin-top: 2rem;
+    }
+  </style>
+</head>
+
+<body>
+  <!-- Topbar -->
+  <div class="topbar">
+    <div class="topbar-inner">
+      <h1 style="font-size: 1.25rem; font-weight: 700; color: #0f766e; margin: 0;">
+        {% if source %}Editar Local{% else %}Novo Local{% endif %}
+      </h1>
+      <a href="{{ url_for('reservas.admin_listar_sources') }}" class="btn btn-secondary">
+        ← Voltar
+      </a>
+    </div>
+  </div>
+
+  <!-- Content -->
+  <main style="max-width: 700px; margin: 0 auto; padding: 2rem 1.5rem;">
+
+    <!-- Error Alert -->
+    {% if error %}
+    <div class="alert-error">⚠️ {{ error }}</div>
+    {% endif %}
+
+    <!-- Formulário -->
+    <div class="card">
+      <form method="POST" action="{% if source %}{{ url_for('reservas.admin_editar_source', source_id=source.id) }}{% else %}{{ url_for('reservas.admin_criar_source') }}{% endif %}">
+
+        <div class="form-group">
+          <label class="form-label form-label-required">Nome da Fonte (Venue)</label>
+          <input type="text"
+                 name="name"
+                 class="form-input"
+                 value="{{ source.name if source else '' }}"
+                 placeholder="Ex: Cachoeira, Vinhedo, Resort..."
+                 required />
+          <p style="font-size: 0.8125rem; color: #64748b; margin-top: 0.375rem;">
+            Nome único que identifica este local/venue de reservas.
+          </p>
+        </div>
+
+        <!-- Ações -->
+        <div class="form-actions">
+          <button type="submit" class="btn btn-primary">
+            {% if source %}💾 Salvar Alterações{% else %}➕ Criar Fonte{% endif %}
+          </button>
+          <a href="{{ url_for('reservas.admin_listar_sources') }}" class="btn btn-secondary">
+            ✕ Cancelar
+          </a>
+        </div>
+
+      </form>
+    </div>
+
+  </main>
+</body>
+
+</html>

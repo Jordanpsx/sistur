@@ -123,11 +123,6 @@
   <!-- Content -->
   <main style="max-width: 1100px; margin: 0 auto; padding: 2rem 1.5rem;">
 
-    <!-- Alert -->
-    <div class="alert" style="margin-bottom: 2rem;">
-      ℹ️ O módulo de Reservas está em desenvolvimento. Funcionalidades completas em breve.
-    </div>
-
     <!-- Estatísticas -->
     <div class="grid" style="margin-bottom: 2rem;">
       <div class="card stat-card">
@@ -160,7 +155,15 @@
       <div style="display: flex; gap: 1rem; flex-wrap: wrap;">
         <a href="{{ url_for('reservas.listar_fontes') }}"
           style="display: inline-block; padding: 0.75rem 1rem; background: #0d9488; color: white; text-decoration: none; border-radius: 8px; font-weight: 500; transition: background 0.15s;">
-          Ver Locais
+          📍 Ver Locais
+        </a>
+        <a href="{{ url_for('reservas.admin_listar_sources') }}"
+          style="display: inline-block; padding: 0.75rem 1rem; background: #6366f1; color: white; text-decoration: none; border-radius: 8px; font-weight: 500; transition: background 0.15s;">
+          ⚙️ Gerenciar Locais
+        </a>
+        <a href="{{ url_for('reservas.admin_criar_source') }}"
+          style="display: inline-block; padding: 0.75rem 1rem; background: #10b981; color: white; text-decoration: none; border-radius: 8px; font-weight: 500; transition: background 0.15s;">
+          ➕ Novo Local
         </a>
       </div>
     </div>
