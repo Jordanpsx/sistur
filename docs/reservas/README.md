@@ -235,11 +235,24 @@ List all active bookings.
 
 ---
 
-#### `GET /api/public/reservas/catalogo`
+#### `GET /reservas/api/public/catalogo`
 
-Retrieve a nested catalog of Active Venues -> Categories and all Active Items. Headless public API version of the venues dashboard route. Unauthenticated by default.
+Retorna catálogo público de fontes (venues), categorias e itens disponíveis para reserva.
+Endpoint público — não requer autenticação.
 
-**Response:** `200 application/json`
+Itens vinculados a um `ReservaResource` com `stock_quantity = 0` são excluídos automaticamente.
+Quantidades de estoque nunca são expostas na resposta.
+
+**Auth required:** No
+**Permission required:** None
+
+**Query params:**
+
+| Param | Type | Required | Description |
+|---|---|---|---|
+| `source_id` | int | No | Filtra resultado para uma única fonte pelo ID. Se omitido, retorna todas as fontes ativas. |
+
+**Success response:** `200 application/json`
 
 ```json
 {
@@ -247,28 +260,48 @@ Retrieve a nested catalog of Active Venues -> Categories and all Active Items. H
     {
       "id": 1,
       "name": "Cachoeira",
-      "is_active": true,
       "categories": [
         {
           "id": 1,
-          "name": "Day Use"
+          "name": "Day Use",
+          "items": [
+            {
+              "id": 1,
+              "name": "Inteira",
+              "price": 100.0,
+              "billing_type": "FIXED",
+              "requires_deposit": false
+            },
+            {
+              "id": 2,
+              "name": "Meia",
+              "price": 50.0,
+              "billing_type": "FIXED",
+              "requires_deposit": false
+            }
+          ]
         }
       ]
-    }
-  ],
-  "items": [
-    {
-      "id": 1,
-      "name": "Cama individual",
-      "billing_type": "PER_DAY",
-      "stock_quantity": 10,
-      "requires_deposit": false
     }
   ]
 }
 ```
 
-**Audit:** No (read-only)
+**billing_type values:** `FIXED`, `PER_DAY`, `PER_HOUR`
+
+**Error responses:**
+
+| Cenário | Status | Body |
+|---|---|---|
+| `source_id` não é inteiro válido | 400 | `{"erro": "source_id deve ser um número inteiro."}` |
+| Fonte não encontrada ou inativa | 200 | `{"sources": []}` (lista vazia, não 404) |
+| Erro inesperado | 500 | `{"erro": "Erro ao carregar catálogo. Tente novamente mais tarde."}` |
+
+**Notes:**
+- Categorias com `items: []` são incluídas; o frontend pode ocultá-las se desejar.
+- Se `modulo.reservas` estiver desativado em Configurações, retorna `403` (igual a todos os outros endpoints do blueprint).
+
+**Audit:** Não (somente leitura)
 
 ---
 

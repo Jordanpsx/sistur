@@ -18,7 +18,7 @@ from decimal import Decimal
 
 from sqlalchemy import and_, func, or_
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import contains_eager
+from sqlalchemy.orm import contains_eager, selectinload
 
 from app.core.audit import AuditService
 from app.extensions import db
@@ -28,6 +28,7 @@ from app.models.reservas import (
     ReservaItem,
     ReservaItemLink,
     ReservaOrigin,
+    ReservaResource,
     ReservaSource,
     ReservaStatus,
 )
@@ -412,6 +413,81 @@ class ReservaService(BaseService):
         )
 
         return sources
+
+    @staticmethod
+    def catalogo(source_id: int | None = None) -> list[dict]:
+        """Retorna catálogo público de fontes, categorias e itens disponíveis.
+
+        Usado pelo endpoint público GET /reservas/api/public/catalogo.
+        Não expõe quantidades de estoque — apenas exclui itens esgotados.
+
+        Regras de inclusão de itens:
+          - Incluído: sem resource vinculado (resource_id IS NULL)
+          - Incluído: resource com stock_quantity IS NULL (ilimitado)
+          - Incluído: resource com stock_quantity > 0
+          - Excluído: resource com stock_quantity = 0 (esgotado)
+
+        Args:
+            source_id: Se informado, filtra pela fonte específica. Se None,
+                       retorna todas as fontes ativas.
+
+        Returns:
+            Lista de dicts no formato:
+            [{"id": int, "name": str, "categories": [{"id": int, "name": str,
+            "items": [{"id": int, "name": str, "price": float,
+            "billing_type": str, "requires_deposit": bool}]}]}]
+        """
+        source_query = (
+            db.session.query(ReservaSource)
+            .filter(
+                ReservaSource.deleted_at.is_(None),
+                ReservaSource.is_active == True,
+            )
+            .options(
+                selectinload(ReservaSource.categories)
+                .selectinload(ReservaCategory.items)
+                .selectinload(ReservaItem.resource)
+            )
+            .order_by(ReservaSource.name)
+        )
+
+        if source_id is not None:
+            source_query = source_query.filter(ReservaSource.id == source_id)
+
+        sources = source_query.all()
+
+        result = []
+        for source in sources:
+            categories_out = []
+            for category in source.categories:
+                if category.deleted_at is not None:
+                    continue
+                items_out = []
+                for item in category.items:
+                    if item.deleted_at is not None:
+                        continue
+                    # Excluir itens cujo resource existe e está esgotado (stock_quantity == 0)
+                    if item.resource is not None and item.resource.stock_quantity == 0:
+                        continue
+                    items_out.append({
+                        "id": item.id,
+                        "name": item.name,
+                        "price": float(item.price),
+                        "billing_type": item.billing_type.value,
+                        "requires_deposit": item.requires_deposit,
+                    })
+                categories_out.append({
+                    "id": category.id,
+                    "name": category.name,
+                    "items": items_out,
+                })
+            result.append({
+                "id": source.id,
+                "name": source.name,
+                "categories": categories_out,
+            })
+
+        return result
 
     @classmethod
     def verificar_disponibilidade(

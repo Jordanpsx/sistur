@@ -714,6 +714,31 @@ Retrieve a single booking by ID.
 
 ---
 
+### `GET /reservas/api/public/catalogo`
+
+Retorna catálogo público de fontes, categorias e itens disponíveis. Não requer autenticação.
+
+**Auth required:** No
+**Permission required:** None
+**Query params:** `source_id` (int, opcional) — filtra por fonte específica
+**Response:** `200 application/json` — lista de fontes com categorias e itens aninhados
+**Errors:** `400` se `source_id` não for inteiro; `500` em erro inesperado
+**Notes:** Itens com `resource.stock_quantity = 0` são excluídos automaticamente. Quantidades de estoque nunca são expostas.
+**For full schema, see `docs/reservas/README.md` → `GET /reservas/api/public/catalogo`.**
+
+---
+
+### `POST /reservas/api/public/simular`
+
+Simula cálculo de preço de reserva em tempo real. Não requer autenticação.
+
+**Auth required:** No
+**Permission required:** None
+**Response:** `200 application/json` — breakdown de preços (subtotal, desconto, taxa de serviço, total)
+**For full schema, see `docs/reservas/README.md` → `POST /reservas/api/public/simular`.**
+
+---
+
 ### Planned endpoints (not yet implemented)
 
 | Method | Path | Purpose |

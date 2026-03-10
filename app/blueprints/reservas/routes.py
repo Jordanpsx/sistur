@@ -611,6 +611,67 @@ def simular_preco():
     return jsonify(result), 200
 
 
+@bp.route("/api/public/catalogo", methods=["GET"])
+def api_catalogo_publico():
+    """Retorna catálogo público de fontes, categorias e itens disponíveis (sem autenticação).
+
+    Endpoint público para exibição a clientes sem necessidade de login.
+    Itens com estoque esgotado (resource.stock_quantity = 0) são excluídos
+    automaticamente. Quantidades de estoque nunca são expostas na resposta.
+
+    Query params:
+        source_id (int, opcional): Filtra por fonte específica pelo ID.
+                                   Se omitido, retorna todas as fontes ativas.
+                                   Se não-inteiro, retorna 400.
+                                   Se não encontrado ou inativo, retorna sources: [].
+
+    Returns:
+        200 JSON:
+            {
+                "sources": [
+                    {
+                        "id": 1,
+                        "name": "Cachoeira",
+                        "categories": [
+                            {
+                                "id": 1,
+                                "name": "Day Use",
+                                "items": [
+                                    {
+                                        "id": 1,
+                                        "name": "Inteira",
+                                        "price": 100.0,
+                                        "billing_type": "FIXED",
+                                        "requires_deposit": false
+                                    }
+                                ]
+                            }
+                        ]
+                    }
+                ]
+            }
+        400 Se source_id não for um inteiro válido.
+        500 Em caso de erro inesperado.
+    """
+    source_id_raw = request.args.get("source_id")
+    source_id: int | None = None
+
+    if source_id_raw is not None:
+        try:
+            source_id = int(source_id_raw)
+        except (ValueError, TypeError):
+            return jsonify({"erro": "source_id deve ser um número inteiro."}), 400
+
+    try:
+        sources = ReservaService.catalogo(source_id=source_id)
+    except Exception as exc:
+        import sys
+        print(f"Error in api_catalogo_publico: {exc}", file=sys.stderr)
+        return jsonify({"erro": "Erro ao carregar catálogo. Tente novamente mais tarde."}), 500
+
+    return jsonify({"sources": sources}), 200
+
+
 # ---------------------------------------------------------------------------
 # Admin CRUD Routes (ReservaSource & ReservaCategory Management)
 # ---------------------------------------------------------------------------
