@@ -8,14 +8,27 @@ from datetime import date, datetime, timedelta, timezone
 
 import pytest
 
-from app.models.reservas import Reserva, ReservaItem, ReservaStatus, ReservaSource, ReservaCategory
+from app.models.reservas import Reserva, ReservaItem, ReservaStatus, ReservaSource, ReservaCategory, ReservaResource
 from app.services.reserva_service import ReservaService
 from app.core.audit import AuditLog
 
 @pytest.fixture
 def reserva_item(db):
     """Cria um ReservaItem fixo para os testes."""
-    item = ReservaItem(name="Chalé 1", billing_type="PER_DAY", stock_quantity=1, requires_deposit=False)
+    source = ReservaSource(name="Cachoeira")
+    cat = ReservaCategory(name="Day Use", source=source)
+    resource = ReservaResource(name="Acesso", stock_quantity=1, source=source)
+    
+    item = ReservaItem(
+        name="Chalé 1", 
+        billing_type="PER_DAY", 
+        price=150.00,
+        requires_deposit=False,
+        category=cat,
+        resource=resource
+    )
+    db.session.add(cat)
+    db.session.add(resource)
     db.session.add(item)
     db.session.commit()
     return item
@@ -29,6 +42,7 @@ def test_criar_reserva_sucesso(db, reserva_item):
     }]
     
     check_in = date.today()
+    check_out = check_in + timedelta(days=1)
     
     reserva = ReservaService.criar(
         source_name="Cachoeira",
@@ -37,7 +51,7 @@ def test_criar_reserva_sucesso(db, reserva_item):
         customer_document="12345678901",
         origin="WEB",
         check_in_date=check_in,
-        check_out_date=None,
+        check_out_date=check_out,
         items_payload=payload,
         metadata_info={"pet_name": "Rex"}
     )
@@ -75,6 +89,7 @@ def test_detalhe_sucesso(db, reserva_item):
     }]
     
     check_in = date.today()
+    check_out = check_in + timedelta(days=1)
     reserva = ReservaService.criar(
         source_name="Cachoeira",
         category_name="Day Use",
@@ -82,7 +97,7 @@ def test_detalhe_sucesso(db, reserva_item):
         customer_document="12345678901",
         origin="WEB",
         check_in_date=check_in,
-        check_out_date=None,
+        check_out_date=check_out,
         items_payload=payload,
     )
     

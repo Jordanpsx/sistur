@@ -206,7 +206,7 @@ class ReservaService(BaseService):
                 )
 
             # Validate stock if not unlimited
-            if item.stock_quantity is not None:
+            if item.resource and item.resource.stock_quantity is not None:
                 cls._verificar_estoque(
                     item, check_in_date, check_out_date, quantity
                 )
@@ -497,10 +497,11 @@ class ReservaService(BaseService):
         result = []
         for item in items:
             consumed = consumed_map.get(item.id, 0)
+            stock = item.resource.stock_quantity if item.resource else None
             available = (
                 None
-                if item.stock_quantity is None
-                else max(0, item.stock_quantity - consumed)
+                if stock is None
+                else max(0, stock - consumed)
             )
 
             result.append({
@@ -508,7 +509,7 @@ class ReservaService(BaseService):
                 "name": item.name,
                 "billing_type": item.billing_type.value,
                 "requires_deposit": item.requires_deposit,
-                "stock_quantity": item.stock_quantity,
+                "stock_quantity": stock,
                 "consumed": consumed,
                 "available": available,
             })
@@ -537,7 +538,9 @@ class ReservaService(BaseService):
         Raises:
             ValueError: Se estoque insuficiente
         """
-        if item.stock_quantity is None:
+        stock = item.resource.stock_quantity if item.resource else None
+
+        if stock is None:
             # Infinite stock
             return
 
@@ -583,8 +586,8 @@ class ReservaService(BaseService):
             consumed = row.total or 0
 
         # Check availability
-        if consumed + requested_qty > item.stock_quantity:
+        if consumed + requested_qty > stock:
             raise ValueError(
                 f"Estoque insuficiente para o item '{item.name}'. "
-                f"Disponível: {item.stock_quantity - consumed}, solicitado: {requested_qty}."
+                f"Disponível: {stock - consumed}, solicitado: {requested_qty}."
             )

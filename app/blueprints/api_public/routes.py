@@ -55,7 +55,7 @@ def catalogo():
                 "id": i.id,
                 "name": i.name,
                 "billing_type": i.billing_type.value,
-                "stock_quantity": i.stock_quantity,
+                "stock_quantity": i.resource.stock_quantity if i.resource else None,
                 "requires_deposit": i.requires_deposit,
             }
             for i in active_items

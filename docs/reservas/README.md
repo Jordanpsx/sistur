@@ -58,18 +58,39 @@ A category of bookings within a source (e.g., "Day Use", "Camping").
 }
 ```
 
-### ReservaItem
+### ReservaResource
 
-An item available for booking (e.g., "Cama", "Lanche", "Atividade").
+Physical inventory resource pool that multiple items can share (e.g., "Day Use Capacity", "Large Grill").
 
 **JSON schema (read):**
 
 ```json
 {
   "id": 1,
+  "source_id": 1,
+  "name": "Capacidade Day Use",
+  "stock_quantity": 50,
+  "deleted_at": null,
+  "criado_em": "2026-02-24T18:30:00Z"
+}
+```
+
+**Stock:** `null` = unlimited inventory; integer ≥ 0 = limited quantity
+
+### ReservaItem
+
+An item/tariff available for booking (e.g., "Cama", "Lanche", "Atividade"). It points to a `ReservaResource` to decrement stock.
+
+**JSON schema (read):**
+
+```json
+{
+  "id": 1,
+  "category_id": 1,
+  "resource_id": 1,
   "name": "Cama individual",
+  "price": "150.00",
   "billing_type": "PER_DAY",
-  "stock_quantity": 10,
   "requires_deposit": false,
   "deleted_at": null,
   "criado_em": "2026-02-24T18:30:00Z"
@@ -80,8 +101,6 @@ An item available for booking (e.g., "Cama", "Lanche", "Atividade").
 - `FIXED` — fixed price per booking
 - `PER_DAY` — charged per day in the reservation window
 - `PER_HOUR` — charged by the hour
-
-**Stock:** `null` = unlimited inventory; integer ≥ 0 = limited quantity
 
 ### Reserva
 
@@ -103,6 +122,11 @@ The booking itself. Uses **versioning**: edits create new rows with same `group_
   "check_in_date": "2026-03-15",
   "check_out_date": "2026-03-17",
   "expires_at": "2026-03-15T09:15:00Z",
+  "subtotal_amount": "300.00",
+  "discount_amount": "0.00",
+  "service_fee_amount": "0.00",
+  "total_amount": "300.00",
+  "metadata_info": null,
   "deleted_at": null,
   "criado_em": "2026-02-24T18:30:00Z",
   "atualizado_em": "2026-02-24T18:30:00Z",
@@ -113,6 +137,8 @@ The booking itself. Uses **versioning**: edits create new rows with same `group_
       "item_id": 1,
       "quantity": 2,
       "locked_price": "150.00",
+      "unit_price": "150.00",
+      "item_total": "300.00",
       "deleted_at": null
     }
   ]
@@ -143,6 +169,8 @@ Association between a booking and an item, with a quantity and price snapshot.
   "item_id": 1,
   "quantity": 2,
   "locked_price": "150.00",
+  "unit_price": "150.00",
+  "item_total": "300.00",
   "deleted_at": null
 }
 ```
@@ -237,6 +265,39 @@ Retrieve a nested catalog of Active Venues -> Categories and all Active Items. H
       "requires_deposit": false
     }
   ]
+}
+```
+
+**Audit:** No (read-only)
+
+---
+
+#### `POST /api/public/simular`
+
+Simulate booking price calculation (public, no authentication required). Used by frontends to calculate real-time totals during checkout.
+
+**Response:** `200 application/json`
+
+```json
+{
+  "items_breakdown": [
+    {
+      "item_id": 1,
+      "item_name": "Inteira",
+      "quantity": 2,
+      "unit_price": 100.0,
+      "billing_type": "FIXED",
+      "item_total": 200.0
+    }
+  ],
+  "subtotal": 500.0,
+  "discount_amount": 50.0,
+  "discount_details": {
+    "early_bird": {"name": "Early Bird", "percent": 10}
+  },
+  "service_fee": 40.5,
+  "service_fee_details": {"percent": 8.1, "amount": 40.5},
+  "total": 490.5
 }
 ```
 
