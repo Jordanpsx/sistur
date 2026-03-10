@@ -118,32 +118,52 @@ def qr_scan():
 def ingest_reserva():
     """Recebe carga genérica de nova reserva e mapeia para a API interna.
 
+    Suporta dois formatos de itens:
+    - Item único: item_id + quantity + price_override no topo do payload.
+    - Múltiplos itens: campo items=[{item_id, quantity, price_override}, ...].
+
     JSON body:
-        item_id (int): Obrigatório. ID do item (ReservaItem) da reserva principal.
         source_name (str): Obrigatório. Nome da fonte.
         category_name (str): Obrigatório. Nome da categoria.
         customer_name (str): Obrigatório.
         check_in_date (str): YYYY-MM-DD. Obrigatório.
+
+        # Formato item único:
+        item_id (int): Obrigatório se items ausente.
+        price_override (str/float): Obrigatório se items ausente.
         quantity (int): Opcional. Padrão 1.
-        price_override (str): Obrigatório.
-        ...outros campos... colocados no metadata_info.
+
+        # Formato múltiplos itens:
+        items (list): Lista de {item_id, quantity, price_override}.
+
+        # Opcionais:
+        check_out_date (str): YYYY-MM-DD.
+        customer_document (str): CPF/CNPJ.
+        origin (str): WEB|BALCAO. Padrão WEB.
+        metadata_info (dict): Metadados adicionais explícitos.
+        ...outros campos: incorporados ao metadata_info.
 
     Returns:
         JSON da reserva criada com soft lock 15min.
     """
     from datetime import date
-    from flask import request
     from app.services.reserva_service import ReservaService
-    from app.models.reservas import ReservaOrigin
 
     data = request.get_json(silent=True)
     if not data:
         return jsonify({"erro": "Body JSON ausente."}), 400
 
-    required = ["item_id", "source_name", "category_name", "customer_name", "check_in_date", "price_override"]
+    # Campos base obrigatórios
+    required = ["source_name", "category_name", "customer_name", "check_in_date"]
     for field in required:
         if field not in data:
             return jsonify({"erro": f"Campo obrigatório ausente: '{field}'."}), 400
+
+    # Deve ter items array OU item_id + price_override
+    has_items_array = bool(data.get("items"))
+    has_single_item = "item_id" in data and "price_override" in data
+    if not has_items_array and not has_single_item:
+        return jsonify({"erro": "Payload deve conter 'items' (array) ou 'item_id' + 'price_override'."}), 400
 
     try:
         check_in = date.fromisoformat(data["check_in_date"])
@@ -151,26 +171,25 @@ def ingest_reserva():
     except ValueError:
         return jsonify({"erro": "Formato de data inválido. Use YYYY-MM-DD."}), 400
 
-    item_id = data.pop("item_id")
     source_name = data.pop("source_name")
     category_name = data.pop("category_name")
     customer_name = data.pop("customer_name")
-    check_in_date = data.pop("check_in_date")
-    check_out_date = data.pop("check_out_date", None)
+    data.pop("check_in_date")
+    data.pop("check_out_date", None)
     customer_document = data.pop("customer_document", None)
     origin_str = data.pop("origin", "WEB")
-    
-    quantity = data.pop("quantity", 1)
-    price_override = data.pop("price_override")
 
-    items_payload = [{
-        "item_id": item_id,
-        "quantity": quantity,
-        "price_override": price_override,
-    }]
+    if has_items_array:
+        items_payload = data.pop("items")
+    else:
+        item_id = data.pop("item_id")
+        quantity = data.pop("quantity", 1)
+        price_override = data.pop("price_override")
+        items_payload = [{"item_id": item_id, "quantity": quantity, "price_override": price_override}]
 
-    # All remaining fields in data are metadata
-    metadata_info = data
+    # metadata_info explícito se presente; campos restantes são incorporados
+    explicit_meta = data.pop("metadata_info", {}) or {}
+    metadata_info = {**data, **explicit_meta}
 
     try:
         reserva = ReservaService.criar(
