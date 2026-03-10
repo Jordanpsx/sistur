@@ -231,6 +231,7 @@ class ReservaItem(db.Model):
         index=True,
     )
     name = db.Column(db.String(150), nullable=False)
+    internal_slug = db.Column(db.String(100), unique=True, nullable=True, index=True)
     price = db.Column(db.Numeric(10, 2), nullable=False)
     billing_type = db.Column(db.Enum(BillingType), nullable=False)
     requires_deposit = db.Column(db.Boolean, default=False, nullable=False)

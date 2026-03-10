@@ -109,3 +109,45 @@ def test_detalhe_nao_encontrado(db):
     """Testa buscar uma reserva inexistente."""
     with pytest.raises(ValueError, match="Reserva não encontrada."):
         ReservaService.detalhe(9999)
+
+
+def test_catalogo_inclui_internal_slug(db):
+    """Verifica que catalogo() retorna internal_slug no JSON de itens, incluindo None para itens sem slug."""
+    from app.models.reservas import BillingType
+
+    source = ReservaSource(name="CatalogoTeste", is_active=True)
+    db.session.add(source)
+    db.session.flush()
+
+    cat = ReservaCategory(source_id=source.id, name="Cat")
+    db.session.add(cat)
+    db.session.flush()
+
+    item_com_slug = ReservaItem(
+        category_id=cat.id,
+        name="Inteira",
+        price=100.0,
+        billing_type=BillingType.FIXED,
+        internal_slug="dayuse_inteira",
+    )
+    item_sem_slug = ReservaItem(
+        category_id=cat.id,
+        name="Meia",
+        price=50.0,
+        billing_type=BillingType.FIXED,
+        internal_slug=None,
+    )
+    db.session.add_all([item_com_slug, item_sem_slug])
+    db.session.commit()
+
+    resultado = ReservaService.catalogo(source_id=source.id)
+
+    assert len(resultado) == 1
+    items_out = resultado[0]["categories"][0]["items"]
+    slugs = {i["name"]: i["internal_slug"] for i in items_out}
+
+    assert slugs["Inteira"] == "dayuse_inteira"
+    assert slugs["Meia"] is None
+    # price deve ser float, nunca Decimal
+    for item_out in items_out:
+        assert isinstance(item_out["price"], float)

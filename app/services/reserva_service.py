@@ -471,6 +471,7 @@ class ReservaService(BaseService):
                         continue
                     items_out.append({
                         "id": item.id,
+                        "internal_slug": item.internal_slug,
                         "name": item.name,
                         "price": float(item.price),
                         "billing_type": item.billing_type.value,

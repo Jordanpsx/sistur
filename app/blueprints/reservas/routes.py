@@ -1358,6 +1358,7 @@ def admin_criar_item():
     price_input = request.form.get("price", "").strip()
     billing_type = request.form.get("billing_type", "").strip()
     requires_deposit = request.form.get("requires_deposit") == "on"
+    internal_slug = request.form.get("internal_slug", "").strip() or None
 
     # Validate required fields
     if not name:
@@ -1476,6 +1477,7 @@ def admin_criar_item():
         category_id=category_id,
         resource_id=resource.id if resource else None,
         name=name,
+        internal_slug=internal_slug,
         price=price,
         billing_type=billing_type,
         requires_deposit=requires_deposit
@@ -1529,6 +1531,7 @@ def admin_editar_item(item_id):
     price_input = request.form.get("price", "").strip()
     billing_type = request.form.get("billing_type", "").strip()
     requires_deposit = request.form.get("requires_deposit") == "on"
+    internal_slug = request.form.get("internal_slug", "").strip() or None
 
     # Validate required fields
     if not name:
@@ -1647,6 +1650,7 @@ def admin_editar_item(item_id):
     item.category_id = category_id
     item.resource_id = resource.id if resource else None
     item.name = name
+    item.internal_slug = internal_slug
     item.price = price
     item.billing_type = billing_type
     item.requires_deposit = requires_deposit

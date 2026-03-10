@@ -59,6 +59,22 @@
         <p class="r-hint">Nome comercial exibido para o cliente.</p>
       </div>
 
+      <!-- Internal Slug -->
+      <div class="mb-5">
+        <label class="r-label" for="internal_slug">
+          Slug Interno <span class="text-slate-400 font-normal">(opcional)</span>
+        </label>
+        <input type="text"
+               id="internal_slug"
+               name="internal_slug"
+               class="r-input"
+               value="{{ item.internal_slug if item and item.internal_slug else '' }}"
+               placeholder="Ex: dayuse_inteira"
+               pattern="[a-z0-9_]+"
+               title="Apenas letras minúsculas, números e underscores" />
+        <p class="r-hint">Identificador único para integração com o site (ex: dayuse_inteira). Letras minúsculas e sem espaços.</p>
+      </div>
+
       <!-- Price -->
       <div class="mb-5">
         <label class="r-label r-label-req" for="price">Preço (R$)</label>
