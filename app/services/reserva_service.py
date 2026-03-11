@@ -401,6 +401,10 @@ class ReservaService(BaseService):
         *,
         items_payload: list[dict],
         metadata_info: dict | None = None,
+        customer_name: str | None = None,
+        customer_document: str | None = None,
+        check_in_date: date | None = None,
+        check_out_date: date | None = None,
         ator_id: int | None = None,
     ) -> Reserva:
         """Atualiza uma reserva criando nova versão imutável (group_id + version+1).
@@ -409,10 +413,17 @@ class ReservaService(BaseService):
         status=ARCHIVED_VERSION e uma nova linha é inserida com version incrementado,
         preservando o group_id original para rastreabilidade histórica.
 
+        Se o total recalculado for diferente do anterior e o status era PAID,
+        o sistema automaticamente rebaixa para PENDING (cliente deve diferença).
+
         Args:
             reserva_id: ID da versão atual da reserva a ser editada.
             items_payload: Lista de dicts com 'item_id', 'quantity', 'price_override'.
             metadata_info: Metadados adicionais (opcional; sobrescreve o anterior se fornecido).
+            customer_name: Novo nome do cliente (opcional; copia anterior se omitido).
+            customer_document: Novo CPF/CNPJ do cliente (opcional).
+            check_in_date: Nova data de check-in (opcional).
+            check_out_date: Nova data de check-out (opcional).
             ator_id: ID do usuário executando a ação (para auditoria).
 
         Returns:
@@ -431,6 +442,10 @@ class ReservaService(BaseService):
 
         snapshot_anterior = cls._snapshot(reserva_anterior, cls._CAMPOS_SNAPSHOT)
 
+        # Resolver datas efetivas (override ou herdar do anterior)
+        efetivo_check_in = check_in_date if check_in_date is not None else reserva_anterior.check_in_date
+        efetivo_check_out = check_out_date if check_out_date is not None else (reserva_anterior.check_out_date or reserva_anterior.check_in_date)
+
         # Recalcular preço server-side
         if items_payload:
             item_ids = [it["item_id"] for it in items_payload]
@@ -439,8 +454,8 @@ class ReservaService(BaseService):
 
             pricing = ReservaPricingService.calculate(
                 source_id=source_id,
-                check_in_date=reserva_anterior.check_in_date,
-                check_out_date=reserva_anterior.check_out_date or reserva_anterior.check_in_date,
+                check_in_date=efetivo_check_in,
+                check_out_date=efetivo_check_out,
                 items=items_payload,
             )
             frontend_total = sum(
@@ -458,31 +473,44 @@ class ReservaService(BaseService):
         # Arquivar versão anterior
         reserva_anterior.status = ReservaStatus.ARCHIVED_VERSION
 
+        # Determinar novo total para análise de status
+        novo_total = Decimal(str(pricing["total"])) if pricing else reserva_anterior.total_amount
+        total_anterior = reserva_anterior.total_amount or Decimal("0")
+
         # Criar nova versão
         nova = Reserva(
             group_id=reserva_anterior.group_id,
             version=reserva_anterior.version + 1,
             source_id=reserva_anterior.source_id,
             category_id=reserva_anterior.category_id,
-            customer_name=reserva_anterior.customer_name,
-            customer_document=reserva_anterior.customer_document,
+            customer_name=customer_name if customer_name else reserva_anterior.customer_name,
+            customer_document=customer_document if customer_document is not None else reserva_anterior.customer_document,
             origin=reserva_anterior.origin,
-            status=reserva_anterior.status if reserva_anterior.status != ReservaStatus.ARCHIVED_VERSION else ReservaStatus.PENDING,
-            check_in_date=reserva_anterior.check_in_date,
-            check_out_date=reserva_anterior.check_out_date,
+            status=ReservaStatus.PENDING,  # provisório; corrigido abaixo
+            check_in_date=efetivo_check_in,
+            check_out_date=efetivo_check_out,
             expires_at=reserva_anterior.expires_at,
             metadata_info=metadata_info if metadata_info is not None else reserva_anterior.metadata_info,
             subtotal_amount=Decimal(str(pricing["subtotal"])) if pricing else reserva_anterior.subtotal_amount,
             discount_amount=Decimal(str(pricing["discount_amount"])) if pricing else reserva_anterior.discount_amount,
             service_fee_amount=Decimal(str(pricing["service_fee"])) if pricing else reserva_anterior.service_fee_amount,
-            total_amount=Decimal(str(pricing["total"])) if pricing else reserva_anterior.total_amount,
+            total_amount=novo_total,
         )
-        # Corrigir status: nova versão herda status original (não ARCHIVED_VERSION)
+        # Herdar status anterior; rebaixar PAID→PENDING se total aumentou
         status_anterior = snapshot_anterior.get("status")
         try:
-            nova.status = ReservaStatus[status_anterior] if status_anterior else ReservaStatus.PENDING
+            status_herdado = ReservaStatus[status_anterior] if status_anterior else ReservaStatus.PENDING
         except KeyError:
+            status_herdado = ReservaStatus.PENDING
+
+        if (
+            status_herdado == ReservaStatus.PAID
+            and pricing
+            and novo_total > total_anterior + Decimal("0.01")
+        ):
             nova.status = ReservaStatus.PENDING
+        else:
+            nova.status = status_herdado
 
         db.session.add(nova)
         db.session.flush()

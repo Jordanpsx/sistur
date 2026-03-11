@@ -813,6 +813,225 @@ def api_catalogo_publico():
 
 
 # ---------------------------------------------------------------------------
+# Admin HTML Routes — Reservation Edit
+# ---------------------------------------------------------------------------
+
+
+@bp.route("/admin/reservas/<int:reserva_id>/editar", methods=["GET"])
+@login_required
+@require_permission("reservas", "edit")
+def admin_editar_reserva_form(reserva_id: int):
+    """Exibe o formulário de edição de uma reserva existente.
+
+    Carrega a reserva ativa, todos os itens disponíveis na categoria e
+    os itens atualmente vinculados para pré-preencher o formulário.
+
+    Args:
+        reserva_id: ID da reserva a editar.
+
+    Returns:
+        Renderização de reservas/admin/reserva_edit.html ou abort 404.
+    """
+    reserva = db.session.get(Reserva, reserva_id)
+
+    if not reserva or reserva.deleted_at is not None:
+        abort(404)
+
+    if reserva.status == ReservaStatus.ARCHIVED_VERSION:
+        abort(404)
+
+    # Itens disponíveis para a categoria desta reserva
+    itens_disponiveis = []
+    if reserva.category_id:
+        itens_disponiveis = db.session.query(ReservaItem).filter(
+            ReservaItem.category_id == reserva.category_id,
+            ReservaItem.deleted_at.is_(None),
+        ).order_by(ReservaItem.name).all()
+
+    # Mapa item_id → quantidade atual (apenas links ativos)
+    qtd_atual: dict[int, int] = {
+        link.item_id: link.quantity
+        for link in reserva.items
+        if link.deleted_at is None and link.item_id is not None
+    }
+
+    # Telefone do metadata_info
+    telefone_atual = ""
+    if reserva.metadata_info:
+        telefone_atual = reserva.metadata_info.get("telefone", "")
+
+    return render_template(
+        "reservas/admin/reserva_edit.html",
+        reserva=reserva,
+        itens_disponiveis=itens_disponiveis,
+        qtd_atual=qtd_atual,
+        telefone_atual=telefone_atual,
+    )
+
+
+@bp.route("/admin/reservas/<int:reserva_id>/editar", methods=["POST"])
+@login_required
+@require_permission("reservas", "edit")
+def admin_editar_reserva_submit(reserva_id: int):
+    """Processa o formulário de edição de reserva e cria nova versão imutável.
+
+    Fluxo:
+    1. Valida dados do formulário (cliente, datas, itens)
+    2. Calcula preços server-side via ReservaPricingService
+    3. Passa preços calculados como price_override para ReservaService.atualizar()
+       (garante que a validação anti-fraude passe com divergência zero)
+    4. Redireciona para detalhe da nova versão em caso de sucesso
+
+    Form fields:
+        customer_name: str — nome do cliente
+        customer_document: str — CPF/CNPJ (opcional)
+        telefone: str — telefone do cliente (salvo em metadata_info)
+        check_in_date: str — data ISO YYYY-MM-DD
+        check_out_date: str — data ISO YYYY-MM-DD (opcional)
+        items_<item_id>: int — quantidade para cada item (0 = remover)
+
+    Returns:
+        Redirect para detalhe da reserva atualizada em caso de sucesso.
+        Renderiza o formulário com erro (HTTP 400) em caso de falha.
+    """
+    from flask import flash
+
+    reserva = db.session.get(Reserva, reserva_id)
+
+    if not reserva or reserva.deleted_at is not None:
+        abort(404)
+
+    if reserva.status == ReservaStatus.ARCHIVED_VERSION:
+        abort(404)
+
+    # 1. Coletar dados do formulário
+    customer_name = request.form.get("customer_name", "").strip()
+    customer_document = request.form.get("customer_document", "").strip() or None
+    telefone = request.form.get("telefone", "").strip()
+    check_in_str = request.form.get("check_in_date", "").strip()
+    check_out_str = request.form.get("check_out_date", "").strip()
+
+    if not customer_name:
+        return _render_edit_form_error(reserva, "Nome do cliente é obrigatório.")
+
+    # 2. Parsear datas
+    try:
+        check_in = date.fromisoformat(check_in_str) if check_in_str else reserva.check_in_date
+        check_out = date.fromisoformat(check_out_str) if check_out_str else reserva.check_out_date
+    except ValueError:
+        return _render_edit_form_error(reserva, "Formato de data inválido. Use YYYY-MM-DD.")
+
+    if check_out and check_out < check_in:
+        return _render_edit_form_error(reserva, "Data de check-out não pode ser anterior ao check-in.")
+
+    # 3. Coletar itens com quantidade > 0 do formulário (campo: items_<item_id>)
+    itens_form: list[dict] = []
+    for key, value in request.form.items():
+        if key.startswith("items_"):
+            try:
+                item_id = int(key[len("items_"):])
+                quantity = int(value)
+            except (ValueError, TypeError):
+                continue
+            if quantity > 0:
+                itens_form.append({"item_id": item_id, "quantity": quantity})
+
+    if not itens_form:
+        return _render_edit_form_error(reserva, "A reserva deve conter ao menos um item com quantidade > 0.")
+
+    # 4. Calcular preços server-side (nunca confiar no cliente)
+    source_id = reserva.source_id
+    if not source_id:
+        first_item = db.session.get(ReservaItem, itens_form[0]["item_id"])
+        source_id = first_item.category.source_id if first_item else None
+
+    if not source_id:
+        return _render_edit_form_error(reserva, "Não foi possível determinar a fonte (venue) desta reserva.")
+
+    try:
+        pricing = ReservaPricingService.calculate(
+            source_id=source_id,
+            check_in_date=check_in,
+            check_out_date=check_out or check_in,
+            items=itens_form,
+        )
+    except ValueError as exc:
+        return _render_edit_form_error(reserva, f"Erro no cálculo de preço: {exc}")
+
+    # 5. Injetar price_override = item_total calculado (satisfaz validação anti-fraude)
+    breakdown_map = {entry["item_id"]: entry["item_total"] for entry in pricing["items_breakdown"]}
+    items_payload = [
+        {
+            "item_id": it["item_id"],
+            "quantity": it["quantity"],
+            "price_override": breakdown_map.get(it["item_id"], 0),
+        }
+        for it in itens_form
+    ]
+
+    # 6. Construir novo metadata_info preservando campos existentes
+    meta_anterior = dict(reserva.metadata_info or {})
+    if telefone:
+        meta_anterior["telefone"] = telefone
+    meta_anterior["editado_por_admin"] = True
+
+    # 7. Delegar atualização ao service
+    try:
+        nova = ReservaService.atualizar(
+            reserva_id,
+            items_payload=items_payload,
+            metadata_info=meta_anterior,
+            customer_name=customer_name,
+            customer_document=customer_document,
+            check_in_date=check_in,
+            check_out_date=check_out,
+            ator_id=_get_ator_id(),
+        )
+    except ValueError as exc:
+        return _render_edit_form_error(reserva, str(exc))
+
+    flash(f"Reserva #{reserva_id} atualizada. Nova versão: #{nova.id} (v{nova.version}).", "success")
+    return redirect(url_for("reservas.detalhe", reserva_id=nova.id))
+
+
+def _render_edit_form_error(reserva: "Reserva", error: str):
+    """Recarrega o formulário de edição com mensagem de erro preservando contexto.
+
+    Args:
+        reserva: Instância da reserva em edição.
+        error: Mensagem de erro a exibir no formulário.
+
+    Returns:
+        Renderização de reservas/admin/reserva_edit.html com status 400.
+    """
+    itens_disponiveis = []
+    if reserva.category_id:
+        itens_disponiveis = db.session.query(ReservaItem).filter(
+            ReservaItem.category_id == reserva.category_id,
+            ReservaItem.deleted_at.is_(None),
+        ).order_by(ReservaItem.name).all()
+
+    qtd_atual: dict[int, int] = {
+        link.item_id: link.quantity
+        for link in reserva.items
+        if link.deleted_at is None and link.item_id is not None
+    }
+
+    telefone_atual = ""
+    if reserva.metadata_info:
+        telefone_atual = reserva.metadata_info.get("telefone", "")
+
+    return render_template(
+        "reservas/admin/reserva_edit.html",
+        reserva=reserva,
+        itens_disponiveis=itens_disponiveis,
+        qtd_atual=qtd_atual,
+        telefone_atual=telefone_atual,
+        error=error,
+    ), 400
+
+
+# ---------------------------------------------------------------------------
 # Admin CRUD Routes (ReservaSource & ReservaCategory Management)
 # ---------------------------------------------------------------------------
 
