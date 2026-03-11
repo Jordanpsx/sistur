@@ -11,33 +11,33 @@ from __future__ import annotations
 
 import hmac
 
-from flask import Blueprint, abort, current_app, jsonify, request
+import os
+import logging
+from functools import wraps
+from flask import Blueprint, abort, jsonify, request
 
 bp = Blueprint("api_internal", __name__)
 
+logger = logging.getLogger(__name__)
+QR_SERVICE_TOKEN = os.environ.get('QR_SERVICE_TOKEN')
 
-def _verificar_token_servico() -> None:
-    """Valida o token Bearer do cabeçalho Authorization contra QR_SERVICE_TOKEN.
-
-    Raises:
-        abort(401): Se o token estiver ausente, mal formatado ou inválido.
-    """
-    auth_header = request.headers.get("Authorization", "")
-    if not auth_header.startswith("Bearer "):
-        abort(401)
-    token = auth_header[7:]
-    expected = current_app.config.get("QR_SERVICE_TOKEN", "")
-    if not expected or not hmac.compare_digest(token, expected):
-        abort(401)
-
-
-@bp.before_request
-def autenticar():
-    """Intercepta todas as requisições do blueprint para validar o token de serviço."""
-    _verificar_token_servico()
+def require_internal_token(f):
+    @wraps(f)
+    def decorated_function(*args, **kwargs):
+        if not QR_SERVICE_TOKEN:
+            logger.warning("QR_SERVICE_TOKEN is undefined. Denying access.")
+            abort(401)
+        
+        auth_header = request.headers.get("Authorization", "")
+        if auth_header != f"Bearer {QR_SERVICE_TOKEN}":
+            abort(401)
+            
+        return f(*args, **kwargs)
+    return decorated_function
 
 
 @bp.route("/ponto/qr-scan", methods=["POST"])
+@require_internal_token
 def qr_scan():
     """Recebe leitura de QR code do scanner e registra batida de ponto.
 
@@ -115,6 +115,7 @@ def qr_scan():
 
 
 @bp.route("/reservas/ingest", methods=["POST"])
+@require_internal_token
 def ingest_reserva():
     """Recebe carga genérica de nova reserva e mapeia para a API interna.
 
