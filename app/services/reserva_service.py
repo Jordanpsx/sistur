@@ -395,6 +395,39 @@ class ReservaService(BaseService):
         return reserva
 
     @classmethod
+    def historico_versoes(cls, reserva_id: int) -> list[Reserva]:
+        """Retorna todas as versões de uma reserva ordenadas da mais antiga para a mais recente.
+
+        Busca o group_id da reserva indicada e recupera todas as linhas que
+        compartilham esse group_id, incluindo versões arquivadas e canceladas.
+        Versões soft-deletadas (deleted_at IS NOT NULL) também são incluídas
+        para garantir rastreabilidade completa do histórico.
+
+        Args:
+            reserva_id: ID de qualquer versão da reserva (atual ou arquivada).
+
+        Returns:
+            Lista de Reserva ordenada por version ASC (v1 primeiro, vN atual por último).
+            Itens (ReservaItemLink) são carregados via selectinload.
+
+        Raises:
+            ValueError: Se nenhuma reserva for encontrada com o ID informado.
+        """
+        # Busca a reserva alvo — aceita qualquer status (inclusive ARCHIVED_VERSION)
+        reserva_ref = db.session.get(Reserva, reserva_id)
+        if not reserva_ref:
+            raise ValueError("Reserva não encontrada.")
+
+        versoes = (
+            db.session.query(Reserva)
+            .filter(Reserva.group_id == reserva_ref.group_id)
+            .options(selectinload(Reserva.items).selectinload(ReservaItemLink.item))
+            .order_by(Reserva.version.asc())
+            .all()
+        )
+        return versoes
+
+    @classmethod
     def atualizar(
         cls,
         reserva_id: int,

@@ -8,6 +8,7 @@ Rotas HTML (Dashboard)
 GET  /reservas/                      → index()          # dashboard do módulo (suporta ?view=lista)
 GET  /reservas/sources               → listar_fontes()  # listagem de venues
 GET  /reservas/<int:reserva_id>      → detalhe()        # detalhe de uma reserva
+GET  /reservas/admin/reservas/<int:id>/historico → admin_historico_reserva() # histórico de versões
 
 Rotas JSON API (Headless)
 -------------------------
@@ -992,6 +993,44 @@ def admin_editar_reserva_submit(reserva_id: int):
 
     flash(f"Reserva #{reserva_id} atualizada. Nova versão: #{nova.id} (v{nova.version}).", "success")
     return redirect(url_for("reservas.detalhe", reserva_id=nova.id))
+
+
+@bp.route("/admin/reservas/<int:reserva_id>/historico", methods=["GET"])
+@login_required
+@require_permission("reservas", "view")
+def admin_historico_reserva(reserva_id: int):
+    """Exibe o histórico completo de versões de uma reserva na interface admin.
+
+    Recupera todas as versões (arquivadas, ativas, canceladas) que compartilham
+    o mesmo group_id da reserva indicada. A visualização é somente-leitura —
+    versões históricas não são editáveis.
+
+    Args:
+        reserva_id: ID de qualquer versão da reserva (ativa ou arquivada).
+
+    Returns:
+        Renderização de reservas/admin/reserva_historico.html ou abort 404.
+    """
+    try:
+        versoes = ReservaService.historico_versoes(reserva_id)
+    except ValueError:
+        abort(404)
+
+    # Versão de referência = a que foi solicitada na URL (qualquer versão)
+    reserva_ref = db.session.get(Reserva, reserva_id)
+
+    # Versão atual = a que não é ARCHIVED_VERSION e não está deletada
+    versao_atual = next(
+        (v for v in reversed(versoes) if v.status != ReservaStatus.ARCHIVED_VERSION and v.deleted_at is None),
+        versoes[-1] if versoes else reserva_ref,
+    )
+
+    return render_template(
+        "reservas/admin/reserva_historico.html",
+        versoes=versoes,
+        reserva_ref=reserva_ref,
+        versao_atual=versao_atual,
+    )
 
 
 def _render_edit_form_error(reserva: "Reserva", error: str):

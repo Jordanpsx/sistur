@@ -12,6 +12,11 @@
 {% endblock %}
 
 {% block page_actions %}
+<a href="{{ url_for('reservas.admin_historico_reserva', reserva_id=reserva.id) }}"
+   class="inline-flex items-center gap-1.5 px-3.5 py-2 text-sm font-semibold text-slate-500
+          bg-white border border-slate-200 hover:bg-slate-50 rounded-lg transition-colors">
+  🕐 Histórico
+</a>
 <a href="{{ url_for('reservas.detalhe', reserva_id=reserva.id) }}"
    class="inline-flex items-center gap-1.5 px-3.5 py-2 text-sm font-semibold text-slate-600
           bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors">
