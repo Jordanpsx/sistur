@@ -53,8 +53,8 @@ class ReservaPricingService:
         if not items:
             raise ValueError("Items list cannot be empty")
 
-        if check_in_date >= check_out_date:
-            raise ValueError("check_in_date must be before check_out_date")
+        if check_in_date > check_out_date:
+            raise ValueError("check_in_date não pode ser posterior a check_out_date.")
 
         # Step 1: Calcular base (items × preço)
         items_breakdown = []
@@ -87,7 +87,7 @@ class ReservaPricingService:
 
             # Calculate item total
             item_price = Decimal(str(item.price))
-            num_days = (check_out_date - check_in_date).days
+            num_days = max((check_out_date - check_in_date).days, 1)
 
             if item.billing_type == BillingType.FIXED:
                 item_total = item_price * Decimal(quantity)

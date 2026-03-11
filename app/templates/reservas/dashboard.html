@@ -112,7 +112,191 @@
 </div>
 {% endif %}
 
+<!-- ── Seletor de Visualização ── -->
+<div class="flex items-center gap-2 mb-5">
+  <a href="{{ url_for('reservas.index', view='semanal') }}"
+     class="px-3 py-1.5 text-xs font-semibold rounded-lg border transition-colors
+            {{ 'bg-teal-600 text-white border-teal-600' if view == 'semanal' else 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50' }}">
+    Visão Semanal
+  </a>
+  <a href="{{ url_for('reservas.index', view='lista') }}"
+     class="px-3 py-1.5 text-xs font-semibold rounded-lg border transition-colors
+            {{ 'bg-teal-600 text-white border-teal-600' if view == 'lista' else 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50' }}">
+    Visão de Lista
+  </a>
+</div>
+
+{% if view == 'lista' %}
+<!-- ── Visão de Lista ── -->
+<div class="bg-white rounded-xl border border-slate-200 shadow-sm mb-6">
+
+  {# Barra de filtros #}
+  <form method="get" action="{{ url_for('reservas.index') }}"
+        class="flex flex-wrap items-end gap-3 px-5 py-4 border-b border-slate-100">
+    <input type="hidden" name="view" value="lista">
+
+    <div class="flex-1 min-w-[180px]">
+      <label class="block text-xs font-semibold text-slate-500 mb-1">Busca</label>
+      <input type="text" name="q" value="{{ q_lista }}"
+             placeholder="Nome, CPF ou Telefone…"
+             class="w-full text-sm border border-slate-200 rounded-lg px-3 py-2
+                    focus:outline-none focus:ring-2 focus:ring-teal-400">
+    </div>
+
+    <div class="min-w-[140px]">
+      <label class="block text-xs font-semibold text-slate-500 mb-1">Status</label>
+      <select name="status"
+              class="w-full text-sm border border-slate-200 rounded-lg px-3 py-2
+                     focus:outline-none focus:ring-2 focus:ring-teal-400">
+        <option value="">Todos</option>
+        <option value="PENDING"   {{ 'selected' if status_lista == 'PENDING' }}>Pendente</option>
+        <option value="PAID"      {{ 'selected' if status_lista == 'PAID' }}>Pago</option>
+        <option value="COMPLETED" {{ 'selected' if status_lista == 'COMPLETED' }}>Concluído</option>
+        <option value="CANCELED"  {{ 'selected' if status_lista == 'CANCELED' }}>Cancelado</option>
+      </select>
+    </div>
+
+    <div class="min-w-[140px]">
+      <label class="block text-xs font-semibold text-slate-500 mb-1">Categoria</label>
+      <select name="categoria_id"
+              class="w-full text-sm border border-slate-200 rounded-lg px-3 py-2
+                     focus:outline-none focus:ring-2 focus:ring-teal-400">
+        <option value="">Todas</option>
+        {% for cat in categorias %}
+        <option value="{{ cat.id }}" {{ 'selected' if categoria_id_lista == cat.id }}>
+          {{ cat.name }}
+        </option>
+        {% endfor %}
+      </select>
+    </div>
+
+    <button type="submit"
+            class="px-4 py-2 text-sm font-semibold bg-teal-600 text-white rounded-lg
+                   hover:bg-teal-700 transition-colors whitespace-nowrap">
+      Filtrar
+    </button>
+    {% if q_lista or status_lista or categoria_id_lista %}
+    <a href="{{ url_for('reservas.index', view='lista') }}"
+       class="px-4 py-2 text-sm font-semibold text-slate-600 bg-slate-100
+              rounded-lg hover:bg-slate-200 transition-colors whitespace-nowrap">
+      Limpar
+    </a>
+    {% endif %}
+  </form>
+
+  {# Resultado #}
+  <div class="px-5 py-3 border-b border-slate-100">
+    <span class="text-xs text-slate-500">
+      {{ lista_total }} reserva{{ 's' if lista_total != 1 else '' }} encontrada{{ 's' if lista_total != 1 else '' }}
+    </span>
+  </div>
+
+  {% if reservas_lista %}
+  {# Tabela (desktop) #}
+  <div class="hidden md:block overflow-x-auto">
+    <table class="w-full text-sm">
+      <thead>
+        <tr class="text-left text-xs font-semibold text-slate-500 uppercase tracking-wide
+                   border-b border-slate-100">
+          <th class="px-5 py-3">Data Check-in</th>
+          <th class="px-5 py-3">Cliente</th>
+          <th class="px-5 py-3">CPF</th>
+          <th class="px-5 py-3">Telefone</th>
+          <th class="px-5 py-3">Categoria</th>
+          <th class="px-5 py-3">Status</th>
+          <th class="px-5 py-3 text-right">Total</th>
+        </tr>
+      </thead>
+      <tbody class="divide-y divide-slate-50">
+        {% for r in reservas_lista %}
+        {% set tel = r.metadata_info.get('telefone', '—') if r.metadata_info else '—' %}
+        <tr class="hover:bg-slate-50 transition-colors">
+          <td class="px-5 py-3 font-mono text-slate-700 whitespace-nowrap">
+            {{ r.check_in_date.strftime('%d/%m/%Y') if r.check_in_date else '—' }}
+          </td>
+          <td class="px-5 py-3">
+            <a href="{{ url_for('reservas.detalhe', reserva_id=r.id) }}"
+               class="font-semibold text-slate-800 hover:text-teal-600 transition-colors">
+              {{ r.customer_name }}
+            </a>
+          </td>
+          <td class="px-5 py-3 font-mono text-slate-500 text-xs">
+            {{ r.customer_document or '—' }}
+          </td>
+          <td class="px-5 py-3 text-slate-500 text-xs">{{ tel }}</td>
+          <td class="px-5 py-3 text-slate-600 text-xs">
+            {{ r.category.name if r.category else '—' }}
+          </td>
+          <td class="px-5 py-3">
+            {% set sv = r.status.value %}
+            <span class="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold
+                         {{ 'bg-green-100 text-green-700' if sv == 'PAID' else
+                            'bg-teal-100 text-teal-700' if sv == 'COMPLETED' else
+                            'bg-red-100 text-red-600' if sv == 'CANCELED' else
+                            'bg-amber-100 text-amber-700' }}">
+              {{ sv }}
+            </span>
+          </td>
+          <td class="px-5 py-3 text-right font-semibold text-slate-700">
+            {% if r.total_amount %}
+            R$ {{ "%.2f"|format(r.total_amount|float) }}
+            {% else %}—{% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+
+  {# Cards (mobile) #}
+  <div class="md:hidden divide-y divide-slate-100">
+    {% for r in reservas_lista %}
+    {% set tel = r.metadata_info.get('telefone', '') if r.metadata_info else '' %}
+    <a href="{{ url_for('reservas.detalhe', reserva_id=r.id) }}"
+       class="flex items-start justify-between px-5 py-4 hover:bg-slate-50 transition-colors">
+      <div class="flex-1 min-w-0">
+        <div class="font-semibold text-slate-800 text-sm truncate">{{ r.customer_name }}</div>
+        {% if r.customer_document %}
+        <div class="text-xs text-slate-500 font-mono mt-0.5">{{ r.customer_document }}</div>
+        {% endif %}
+        {% if tel %}
+        <div class="text-xs text-slate-400 mt-0.5">📞 {{ tel }}</div>
+        {% endif %}
+        <div class="text-xs text-slate-500 mt-1">
+          {{ r.check_in_date.strftime('%d/%m/%Y') if r.check_in_date else '—' }}
+          {% if r.category %} · {{ r.category.name }}{% endif %}
+        </div>
+      </div>
+      <div class="ml-3 text-right shrink-0">
+        {% set sv = r.status.value %}
+        <span class="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold
+                     {{ 'bg-green-100 text-green-700' if sv == 'PAID' else
+                        'bg-teal-100 text-teal-700' if sv == 'COMPLETED' else
+                        'bg-red-100 text-red-600' if sv == 'CANCELED' else
+                        'bg-amber-100 text-amber-700' }}">
+          {{ sv }}
+        </span>
+        {% if r.total_amount %}
+        <div class="text-xs font-semibold text-slate-700 mt-1">
+          R$ {{ "%.2f"|format(r.total_amount|float) }}
+        </div>
+        {% endif %}
+      </div>
+    </a>
+    {% endfor %}
+  </div>
+
+  {% else %}
+  <div class="px-5 py-12 text-center">
+    <p class="text-sm text-slate-400">Nenhuma reserva encontrada.</p>
+  </div>
+  {% endif %}
+
+</div>
+{% endif %}
+
 <!-- ── Visão Semanal ── -->
+{% if view == 'semanal' %}
 <div class="bg-white rounded-xl border border-slate-200 shadow-sm">
 
   {# Header com navegação de semana #}
@@ -214,6 +398,17 @@
             <div class="text-[11px] font-semibold text-slate-800 truncate leading-tight">
               {{ r.customer_name | truncate(20, true, '…') }}
             </div>
+            {% if r.customer_document %}
+            <div class="text-[9px] text-slate-500 font-mono leading-none mt-0.5 truncate">
+              {{ r.customer_document }}
+            </div>
+            {% endif %}
+            {% set tel = r.metadata_info.get('telefone', '') if r.metadata_info else '' %}
+            {% if tel %}
+            <div class="text-[9px] text-slate-400 leading-none mt-0.5 truncate">
+              📞 {{ tel }}
+            </div>
+            {% endif %}
             {% if entry.category_name != '—' %}
             <div class="text-[9px] font-bold uppercase tracking-wide mt-0.5
                         {% if r.status.value == 'PAID' %}text-green-700
@@ -236,6 +431,7 @@
   </div>
 
 </div>
+{% endif %}
 
 {% endblock %}
 
