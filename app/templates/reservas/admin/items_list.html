@@ -21,7 +21,14 @@
 
 {% block reservas_content %}
 
-{% if not items %}
+<!-- Custom Styles for Accordion Chevrons -->
+<style>
+  details .details-chevron { transition: transform 0.2s ease; }
+  details[open] > summary .details-chevron { transform: rotate(180deg); }
+  details summary::-webkit-details-marker { display: none; }
+</style>
+
+{% if not sorted_groups and not ungrouped_items %}
 <div class="bg-white rounded-xl border border-slate-200 shadow-sm py-16 text-center">
   <div class="text-5xl mb-4">🏷️</div>
   <p class="text-slate-700 font-semibold">Nenhum item cadastrado</p>
@@ -34,82 +41,137 @@
 </div>
 
 {% else %}
-<div class="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
-  <table class="r-table">
-    <thead>
-      <tr>
-        <th>Item / Tarifa</th>
-        <th class="hidden sm:table-cell">Grupo</th>
-        <th>Preço</th>
-        <th class="hidden sm:table-cell">Cobrança</th>
-        <th class="hidden md:table-cell">Categoria</th>
-        <th class="hidden md:table-cell">Criado em</th>
-        <th style="width: 110px;">Ações</th>
-      </tr>
-    </thead>
-    <tbody>
-      {% for item in items %}
-      <tr>
-        <td>
-          <div class="font-semibold text-slate-800">{{ item.name }}</div>
-          {% if item.requires_deposit %}
-          <div class="text-xs text-amber-600 font-medium mt-0.5">⚠ Requer depósito</div>
-          {% endif %}
-        </td>
-        <td class="hidden sm:table-cell">
-          {% if item.group and not item.group.deleted_at %}
-          <span class="inline-flex items-center gap-1 px-2 py-0.5 bg-teal-50 text-teal-700
-                       text-xs font-semibold rounded-full border border-teal-200">
-            🗂️ {{ item.group.display_path }}
-          </span>
-          {% else %}
-          <span class="text-slate-300 text-xs">—</span>
-          {% endif %}
-        </td>
-        <td class="font-semibold text-teal-700">
-          R$ {{ "%.2f"|format(item.price|float) }}
-        </td>
-        <td class="hidden sm:table-cell">
-          {% if item.billing_type.value == 'FIXED' %}
-          <span class="r-badge r-badge-fixed">Fixo</span>
-          {% elif item.billing_type.value == 'PER_DAY' %}
-          <span class="r-badge r-badge-day">Por Dia</span>
-          {% else %}
-          <span class="r-badge r-badge-hour">Por Hora</span>
-          {% endif %}
-        </td>
-        <td class="hidden md:table-cell text-slate-500 text-sm">
-          {{ item.category.name if item.category else '—' }}
-        </td>
-        <td class="hidden md:table-cell text-slate-400 text-xs">
-          {{ item.criado_em.strftime('%d/%m/%Y') if item.criado_em else '—' }}
-        </td>
-        <td>
-          <div class="flex items-center gap-1.5">
-            <a href="{{ url_for('reservas.admin_editar_item', item_id=item.id) }}"
-               class="inline-flex items-center px-2.5 py-1.5 rounded-lg text-xs font-semibold
-                      text-slate-600 bg-slate-100 hover:bg-slate-200 transition-colors"
-               title="Editar">
-              ✏️
-            </a>
-            <form method="POST"
-                  action="{{ url_for('reservas.admin_deletar_item', item_id=item.id) }}"
-                  class="inline"
-                  onsubmit="return confirm('Deletar o item \'{{ item.name }}\'?')">
-              <button type="submit"
-                      class="inline-flex items-center px-2.5 py-1.5 rounded-lg text-xs font-semibold
-                             text-red-600 bg-red-50 hover:bg-red-100 transition-colors"
-                      title="Deletar">
-                🗑️
-              </button>
-            </form>
-          </div>
-        </td>
-      </tr>
-      {% endfor %}
-    </tbody>
-  </table>
-</div>
+
+    {# 1. Render Grouped Items #}
+    {% for group_data in sorted_groups %}
+    <details class="mb-4" open>
+        <summary class="flex items-center gap-3 px-4 py-3.5 rounded-xl bg-white border border-slate-200 cursor-pointer
+                        hover:border-teal-200 hover:bg-teal-50/30 transition-all select-none list-none shadow-sm">
+            <span class="text-xl shrink-0">🗂️</span>
+            <div class="flex-1 min-w-0">
+                <h3 class="font-bold text-slate-800 text-base truncate">
+                    {{ group_data.group.display_path }}
+                </h3>
+            </div>
+            <div class="flex items-center gap-3 shrink-0">
+                <span class="text-[10px] font-bold bg-slate-100 text-slate-500 px-2.5 py-1 rounded-full uppercase tracking-wider border border-slate-200">
+                    {{ group_data.items|length }} tarifas
+                </span>
+                <svg class="w-5 h-5 text-slate-400 details-chevron" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7" />
+                </svg>
+            </div>
+        </summary>
+
+        <div class="mt-2 overflow-hidden bg-white rounded-xl border border-slate-200 shadow-sm ml-6 border-l-2 border-slate-100 pl-4">
+            <table class="r-table">
+                <thead>
+                    <tr>
+                        <th>Item / Tarifa</th>
+                        <th>Preço</th>
+                        <th class="hidden sm:table-cell">Cobrança</th>
+                        <th class="hidden md:table-cell">Categoria</th>
+                        <th style="width: 100px;">Ações</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for item in group_data.items %}
+                    <tr>
+                        <td>
+                            <div class="font-semibold text-slate-800">{{ item.name }}</div>
+                            {% if item.requires_deposit %}
+                            <div class="text-xs text-amber-600 font-medium mt-0.5">⚠ Requer depósito</div>
+                            {% endif %}
+                        </td>
+                        <td class="font-semibold text-teal-700">
+                            R$ {{ "%.2f"|format(item.price|float) }}
+                        </td>
+                        <td class="hidden sm:table-cell">
+                            {% if item.billing_type.value == 'FIXED' %}
+                            <span class="r-badge r-badge-fixed">Fixo</span>
+                            {% elif item.billing_type.value == 'PER_DAY' %}
+                            <span class="r-badge r-badge-day">Por Dia</span>
+                            {% else %}
+                            <span class="r-badge r-badge-hour">Por Hora</span>
+                            {% endif %}
+                        </td>
+                        <td class="hidden md:table-cell text-slate-500 text-sm">
+                            {{ item.category.name if item.category else '—' }}
+                        </td>
+                        <td>
+                            <div class="flex items-center gap-1.5">
+                                <a href="{{ url_for('reservas.admin_editar_item', item_id=item.id) }}"
+                                   class="inline-flex items-center px-2 py-1.5 rounded-lg text-slate-600 bg-slate-100 hover:bg-slate-200 transition-colors"
+                                   title="Editar">✏️</a>
+                                <form method="POST"
+                                      action="{{ url_for('reservas.admin_deletar_item', item_id=item.id) }}"
+                                      class="inline"
+                                      onsubmit="return confirm('Deletar o item \'{{ item.name }}\'?')">
+                                  <button type="submit"
+                                          class="inline-flex items-center px-2 py-1.5 rounded-lg text-red-600 bg-red-50 hover:bg-red-100 transition-colors"
+                                          title="Deletar">🗑️</button>
+                                </form>
+                            </div>
+                        </td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </details>
+    {% endfor %}
+
+    {# 2. Render Ungrouped Items #}
+    {% if ungrouped_items %}
+    <div class="mt-8">
+        <h4 class="text-xs font-bold text-slate-400 uppercase tracking-widest px-4 mb-3">Tarifas sem Grupo</h4>
+        <div class="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
+            <table class="r-table">
+                <thead>
+                    <tr>
+                        <th>Item / Tarifa</th>
+                        <th>Preço</th>
+                        <th class="hidden sm:table-cell">Cobrança</th>
+                        <th class="hidden md:table-cell">Categoria</th>
+                        <th style="width: 100px;">Ações</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for item in ungrouped_items %}
+                    <tr>
+                        <td>
+                            <div class="font-semibold text-slate-800">{{ item.name }}</div>
+                        </td>
+                        <td class="font-semibold text-teal-700">
+                            R$ {{ "%.2f"|format(item.price|float) }}
+                        </td>
+                        <td class="hidden sm:table-cell">
+                          {% if item.billing_type.value == 'FIXED' %}
+                          <span class="r-badge r-badge-fixed">Fixo</span>
+                          {% elif item.billing_type.value == 'PER_DAY' %}
+                          <span class="r-badge r-badge-day">Por Dia</span>
+                          {% else %}
+                          <span class="r-badge r-badge-hour">Por Hora</span>
+                          {% endif %}
+                        </td>
+                        <td class="hidden md:table-cell text-slate-500 text-sm">
+                          {{ item.category.name if item.category else '—' }}
+                        </td>
+                        <td>
+                            <div class="flex items-center gap-1.5">
+                                <a href="{{ url_for('reservas.admin_editar_item', item_id=item.id) }}"
+                                   class="inline-flex items-center px-2 py-1.5 rounded-lg text-slate-600 bg-slate-100 hover:bg-slate-200 transition-colors"
+                                   title="Editar">✏️</a>
+                            </div>
+                        </td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+    {% endif %}
+
 {% endif %}
 
 {% endblock %}

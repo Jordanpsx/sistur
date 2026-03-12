@@ -1539,17 +1539,42 @@ def admin_deletar_categoria(category_id):
 def admin_listar_recursos():
     """Lista todos os ReservaResource (capacidades/estoque físico) ativos.
 
-    Returns:
-        Renderização de reservas/admin/resources_list.html.
+    Organiza os dados em uma estrutura de árvore baseada em ReservaGroup.
     """
-    # Fetch all active resources with their sources
-    resources = db.session.query(ReservaResource).filter(
+    # 1. Fetch all active groups (ordered)
+    all_groups = db.session.query(ReservaGroup).filter(
+        ReservaGroup.deleted_at.is_(None)
+    ).order_by(ReservaGroup.sort_order, ReservaGroup.name).all()
+
+    # 2. Fetch all active resources
+    all_resources = db.session.query(ReservaResource).filter(
         ReservaResource.deleted_at.is_(None)
     ).order_by(ReservaResource.name).all()
 
+    # 3. Organize recursively
+    resources_by_group = {}
+    ungrouped_resources = []
+    for r in all_resources:
+        if r.group_id:
+            if r.group_id not in resources_by_group:
+                resources_by_group[r.group_id] = []
+            resources_by_group[r.group_id].append(r)
+        else:
+            ungrouped_resources.append(r)
+
+    # Build tree
+    group_map = {g.id: {"group": g, "children": [], "resources": resources_by_group.get(g.id, [])} for g in all_groups}
+    root_groups = []
+    for g in all_groups:
+        if g.parent_id and g.parent_id in group_map:
+            group_map[g.parent_id]["children"].append(group_map[g.id])
+        else:
+            root_groups.append(group_map[g.id])
+
     return render_template(
         "reservas/admin/resources_list.html",
-        resources=resources,
+        root_groups=root_groups,
+        ungrouped_resources=ungrouped_resources,
     )
 
 
@@ -2112,23 +2137,35 @@ def admin_deletar_grupo(group_id: int):
 @login_required
 @require_permission("reservas", "create")
 def admin_listar_itens():
-    """Lista todos os ReservaItem ativos (deleted_at IS NULL).
-
-    Returns:
-        Template com tabela de itens, mostrando nome, grupo, preço, categoria, recurso.
+    """Lista todos os ReservaItem ativos (deleted_at IS NULL) agrupados por ReservaGroup.
     """
-    items = db.session.query(ReservaItem).filter(
+    all_items = db.session.query(ReservaItem).filter(
         ReservaItem.deleted_at.is_(None)
-    ).order_by(ReservaItem.criado_em.desc()).all()
+    ).order_by(ReservaItem.name).all()
 
-    groups = (
-        db.session.query(ReservaGroup)
-        .filter(ReservaGroup.deleted_at.is_(None))
-        .order_by(ReservaGroup.sort_order, ReservaGroup.name)
-        .all()
+    # Grouping by ReservaGroup
+    grouped_items = {} # group_id -> {"group": group_obj, "items": [...]}
+    ungrouped_items = []
+
+    for item in all_items:
+        if item.group_id:
+            if item.group_id not in grouped_items:
+                grouped_items[item.group_id] = {"group": item.group, "items": []}
+            grouped_items[item.group_id]["items"].append(item)
+        else:
+            ungrouped_items.append(item)
+
+    # Sort groups by sort_order/name
+    sorted_groups = sorted(
+        grouped_items.values(),
+        key=lambda x: (x["group"].sort_order, x["group"].name)
     )
 
-    return render_template("reservas/admin/items_list.html", items=items, groups=groups)
+    return render_template(
+        "reservas/admin/items_list.html",
+        sorted_groups=sorted_groups,
+        ungrouped_items=ungrouped_items
+    )
 
 
 @bp.route("/admin/itens/novo", methods=["GET", "POST"])
