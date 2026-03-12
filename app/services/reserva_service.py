@@ -176,23 +176,17 @@ class ReservaService(BaseService):
 
         # 7. Process items and validate stock
         validated_items = []
-        seen_item_ids = set()
+        seen_resource_ids: set[int] = set()
         frontend_total_price = Decimal("0.00")
         # Acumulador de consumo por recurso neste payload (previne overbooking
-        # quando múltiplos itens do mesmo recurso estão no mesmo pedido)
+        # quando múltiplos itens consomem o mesmo recurso físico no mesmo pedido)
         resource_consumed_in_payload: dict[int, int] = {}
 
         for entry in items_payload:
             item_id = entry.get("item_id")
             quantity = entry.get("quantity", 1)
             price_override = entry.get("price_override")
-
-            # Check for duplicates
-            if item_id in seen_item_ids:
-                raise ValueError(
-                    "Itens duplicados no payload: use um único entry por item_id."
-                )
-            seen_item_ids.add(item_id)
+            resource_id_raw = entry.get("resource_id")
 
             # Fetch item
             item = db.session.query(ReservaItem).filter(
@@ -209,21 +203,47 @@ class ReservaService(BaseService):
                     f"Item {item_id}: campo 'price_override' é obrigatório."
                 )
 
-            # Validate stock if not unlimited — passa consumo acumulado do mesmo
-            # recurso já processado neste payload para evitar overbooking intra-request
-            if item.resource and item.resource.stock_quantity is not None:
-                extra = resource_consumed_in_payload.get(item.resource_id, 0)
-                cls._verificar_estoque(
-                    item, check_in_date, check_out_date, quantity,
-                    extra_consumed=extra,
-                )
-                resource_consumed_in_payload[item.resource_id] = extra + quantity
+            # Resolver resource_id (opcional — itens sem recurso físico são permitidos)
+            resource = None
+            resource_id: int | None = None
+            if resource_id_raw is not None:
+                try:
+                    resource_id = int(resource_id_raw)
+                except (ValueError, TypeError):
+                    raise ValueError(f"Item {item_id}: resource_id deve ser inteiro.")
+
+                resource = db.session.query(ReservaResource).filter(
+                    ReservaResource.id == resource_id,
+                    ReservaResource.deleted_at.is_(None),
+                ).first()
+
+                if not resource:
+                    raise ValueError(
+                        f"Item {item_id}: recurso ID {resource_id} não encontrado."
+                    )
+
+                # Prevenir dupla reserva do mesmo ativo na mesma requisição
+                if resource_id in seen_resource_ids:
+                    raise ValueError(
+                        f"Recurso '{resource.name}' aparece mais de uma vez no payload."
+                    )
+                seen_resource_ids.add(resource_id)
+
+                # Validar estoque do recurso (inclui acumulação intra-payload)
+                if resource.stock_quantity is not None:
+                    extra = resource_consumed_in_payload.get(resource_id, 0)
+                    cls._verificar_estoque(
+                        resource, check_in_date, check_out_date, quantity,
+                        extra_consumed=extra,
+                    )
+                    resource_consumed_in_payload[resource_id] = extra + quantity
 
             price_override_decimal = Decimal(str(price_override))
             frontend_total_price += price_override_decimal
 
             validated_items.append({
                 "item": item,
+                "resource_id": resource_id,
                 "quantity": quantity,
                 "price_override": price_override_decimal,
             })
@@ -287,6 +307,7 @@ class ReservaService(BaseService):
             link = ReservaItemLink(
                 reserva_id=reserva.id,
                 item_id=item_id,
+                resource_id=entry["resource_id"],
                 quantity=entry["quantity"],
                 locked_price=entry["price_override"],
                 # Store pricing breakdown from server calculation
@@ -564,6 +585,7 @@ class ReservaService(BaseService):
                 link = ReservaItemLink(
                     reserva_id=nova.id,
                     item_id=it["item_id"],
+                    resource_id=it.get("resource_id"),
                     quantity=it.get("quantity", 1),
                     locked_price=Decimal(str(it.get("price_override", item.price))),
                 )
@@ -574,6 +596,7 @@ class ReservaService(BaseService):
                     novo_link = ReservaItemLink(
                         reserva_id=nova.id,
                         item_id=link_anterior.item_id,
+                        resource_id=link_anterior.resource_id,
                         quantity=link_anterior.quantity,
                         locked_price=link_anterior.locked_price,
                         unit_price=link_anterior.unit_price,
@@ -808,9 +831,6 @@ class ReservaService(BaseService):
                 for item in category.items:
                     if item.deleted_at is not None:
                         continue
-                    # Excluir itens cujo resource existe e está esgotado (stock_quantity == 0)
-                    if item.resource is not None and item.resource.stock_quantity == 0:
-                        continue
                     items_out.append({
                         "id": item.id,
                         "internal_slug": item.internal_slug,
@@ -913,100 +933,62 @@ class ReservaService(BaseService):
             ReservaItem.deleted_at.is_(None)
         ).all()
 
-        # Construir mapa de consumo por recurso (resource_id → total consumido),
-        # somando o consumo de todos os itens irmãos que compartilham o mesmo recurso.
-        # Isso garante que o campo "consumed" e "available" reflitam o pool real
-        # de capacidade, e não apenas o consumo de uma única tarifa.
-        resource_consumed_map: dict[int, int] = {}
-        for item in items:
-            if item.resource_id is not None and item.id in item_consumed_map:
-                resource_consumed_map[item.resource_id] = (
-                    resource_consumed_map.get(item.resource_id, 0)
-                    + item_consumed_map[item.id]
-                )
-
-        # Build result
+        # Build result: consumo por item (items não têm mais resource_id próprio;
+        # disponibilidade de recursos físicos é consultada via verificar_disponibilidade_recursos)
         result = []
         for item in items:
-            stock = item.resource.stock_quantity if item.resource else None
-
-            if item.resource_id is not None:
-                # Consumo agregado ao nível do recurso (todos os itens irmãos)
-                consumed = resource_consumed_map.get(item.resource_id, 0)
-            else:
-                # Item sem recurso compartilhado: consumo individual
-                consumed = item_consumed_map.get(item.id, 0)
-
-            available = (
-                None
-                if stock is None
-                else max(0, stock - consumed)
-            )
+            consumed = item_consumed_map.get(item.id, 0)
 
             result.append({
                 "item_id": item.id,
                 "name": item.name,
                 "billing_type": item.billing_type.value,
                 "requires_deposit": item.requires_deposit,
-                "stock_quantity": stock,
+                "stock_quantity": None,   # sem recurso fixo no catálogo
                 "consumed": consumed,
-                "available": available,
+                "available": None,        # usar verificar_disponibilidade_recursos para recursos físicos
             })
 
         return result
 
     @classmethod
-    def _verificar_estoque(
+    def verificar_disponibilidade_recursos(
         cls,
-        item: ReservaItem,
+        source_id: int,
         check_in: date,
-        check_out: date | None,
-        requested_qty: int,
-        extra_consumed: int = 0,
-    ) -> None:
-        """Verifica se há estoque suficiente no recurso compartilhado para um período.
+        check_out: date,
+    ) -> list[dict]:
+        """Calcula a disponibilidade de recursos físicos de uma fonte para um período.
 
-        Agrega o consumo de TODOS os itens que referenciam o mesmo ReservaResource,
-        evitando overbooking quando múltiplas tarifas (ex: Inteira + Meia) compartilham
-        o mesmo pool físico de capacidade.
+        Retorna cada ativo (ReservaResource) com seu status de disponibilidade,
+        agrupado pelo ReservaGroup para exibição em accordion no painel do atendente.
 
-        Utiliza a mesma lógica de sobreposição de datas que `verificar_disponibilidade`.
+        Regras:
+        - stock_quantity NULL = infinito (is_available sempre True)
+        - Conta consumo de ReservaItemLink.resource_id em reservas PENDING/PAID
+        - Ignora CANCELED e ARCHIVED_VERSION
+        - PENDING conta apenas se expires_at > agora
 
         Args:
-            item: ReservaItem a verificar (usado para obter resource_id e stock)
+            source_id: ID da fonte (venue) a verificar
             check_in: Data de início
-            check_out: Data de término (ou None para 1 dia)
-            requested_qty: Quantidade solicitada para este item
-            extra_consumed: Quantidade já consumida por itens anteriores no mesmo
-                payload de criação (acumulação intra-requisição). Padrão: 0.
+            check_out: Data de término
 
-        Raises:
-            ValueError: Se estoque insuficiente no recurso compartilhado
+        Returns:
+            Lista de dicts com {resource_id, name, description, image_url,
+            stock_quantity, consumed, available, is_available, group_id,
+            group_name, group_path} ordenados por group_path, name.
         """
-        stock = item.resource.stock_quantity if item.resource else None
+        if check_out < check_in:
+            raise ValueError("check_out deve ser >= check_in.")
 
-        if stock is None:
-            # Estoque infinito
-            return
-
-        resource_id = item.resource_id
-
-        # Encontrar todos os item_ids que compartilham o mesmo recurso
-        sibling_ids = [
-            row.id
-            for row in db.session.query(ReservaItem.id).filter(
-                ReservaItem.resource_id == resource_id,
-                ReservaItem.deleted_at.is_(None),
-            ).all()
-        ]
-
-        # Encontrar reservas com sobreposição de datas
+        # Encontrar reservas com sobreposição de datas nesta fonte
         effective_checkout = func.coalesce(Reserva.check_out_date, Reserva.check_in_date)
-        req_out_effective = check_out or check_in
 
-        overlapping_ids = (
-            db.session.query(Reserva.id)
-            .filter(
+        overlapping_ids_list = [
+            row.id
+            for row in db.session.query(Reserva.id).filter(
+                Reserva.source_id == source_id,
                 Reserva.deleted_at.is_(None),
                 Reserva.status != ReservaStatus.ARCHIVED_VERSION,
                 Reserva.status != ReservaStatus.CANCELED,
@@ -1017,24 +999,146 @@ class ReservaService(BaseService):
                     ),
                     Reserva.status == ReservaStatus.PAID,
                 ),
-                Reserva.check_in_date <= req_out_effective,
+                Reserva.check_in_date <= check_out,
                 effective_checkout >= check_in,
-            )
-            .all()
-        )
+            ).all()
+        ]
 
-        overlapping_ids_list = [row.id for row in overlapping_ids]
-
-        # Agregar consumo de TODOS os itens irmãos (mesmo recurso)
-        consumed = 0
-        if overlapping_ids_list and sibling_ids:
-            row = (
+        # Agregar consumo por resource_id nas reservas sobrepostas
+        resource_consumed_map: dict[int, int] = {}
+        if overlapping_ids_list:
+            rows = (
                 db.session.query(
-                    func.sum(ReservaItemLink.quantity).label("total"),
+                    ReservaItemLink.resource_id,
+                    func.sum(ReservaItemLink.quantity).label("total_consumed"),
                 )
                 .filter(
                     ReservaItemLink.reserva_id.in_(overlapping_ids_list),
-                    ReservaItemLink.item_id.in_(sibling_ids),
+                    ReservaItemLink.resource_id.isnot(None),
+                    ReservaItemLink.deleted_at.is_(None),
+                )
+                .group_by(ReservaItemLink.resource_id)
+                .all()
+            )
+            resource_consumed_map = {row.resource_id: row.total_consumed for row in rows}
+
+        # Buscar todos os recursos ativos da fonte
+        resources = (
+            db.session.query(ReservaResource)
+            .filter(
+                ReservaResource.source_id == source_id,
+                ReservaResource.deleted_at.is_(None),
+            )
+            .order_by(ReservaResource.name)
+            .all()
+        )
+
+        result = []
+        for resource in resources:
+            stock = resource.stock_quantity
+            consumed = resource_consumed_map.get(resource.id, 0)
+
+            if stock is None:
+                available = None
+                is_available = True
+            else:
+                available = max(0, stock - consumed)
+                is_available = available > 0
+
+            group_id = resource.group_id
+            group_name = None
+            group_path = None
+            if resource.group and resource.group.deleted_at is None:
+                group_name = resource.group.name
+                group_path = resource.group.display_path
+
+            result.append({
+                "resource_id": resource.id,
+                "name": resource.name,
+                "description": resource.description,
+                "image_url": resource.image_url,
+                "stock_quantity": stock,
+                "consumed": consumed,
+                "available": available,
+                "is_available": is_available,
+                "group_id": group_id,
+                "group_name": group_name,
+                "group_path": group_path,
+            })
+
+        # Ordenar por group_path (None por último), depois name
+        result.sort(key=lambda r: (r["group_path"] or "\xff", r["name"]))
+        return result
+
+    @classmethod
+    def _verificar_estoque(
+        cls,
+        resource: "ReservaResource",
+        check_in: date,
+        check_out: date | None,
+        requested_qty: int,
+        extra_consumed: int = 0,
+        exclude_reserva_id: int | None = None,
+    ) -> None:
+        """Verifica se há estoque disponível em um recurso físico para um período.
+
+        Implementa a verificação de disponibilidade com Seleção Dinâmica de Recurso:
+        consulta diretamente na coluna resource_id de ReservaItemLink, eliminando
+        a necessidade de agregar "itens irmãos" (o recurso é o nível correto de agregação).
+
+        Args:
+            resource: ReservaResource (ativo físico) a verificar
+            check_in: Data de início
+            check_out: Data de término (ou None para 1 dia)
+            requested_qty: Quantidade solicitada para este recurso
+            extra_consumed: Consumo já acumulado por outros itens no mesmo payload
+                (previne overbooking intra-request). Padrão: 0.
+            exclude_reserva_id: ID de reserva a excluir da contagem (útil em edições,
+                para não contar a própria reserva que está sendo atualizada).
+
+        Raises:
+            ValueError: Se estoque insuficiente para o recurso solicitado
+        """
+        stock = resource.stock_quantity
+
+        if stock is None:
+            # Estoque infinito — sem restrição
+            return
+
+        # Encontrar reservas ativas que se sobrepõem ao período solicitado
+        effective_checkout = func.coalesce(Reserva.check_out_date, Reserva.check_in_date)
+        req_out_effective = check_out or check_in
+
+        overlap_filter = [
+            Reserva.deleted_at.is_(None),
+            Reserva.status != ReservaStatus.ARCHIVED_VERSION,
+            Reserva.status != ReservaStatus.CANCELED,
+            or_(
+                and_(
+                    Reserva.status == ReservaStatus.PENDING,
+                    Reserva.expires_at > datetime.now(timezone.utc),
+                ),
+                Reserva.status == ReservaStatus.PAID,
+            ),
+            Reserva.check_in_date <= req_out_effective,
+            effective_checkout >= check_in,
+        ]
+        if exclude_reserva_id is not None:
+            overlap_filter.append(Reserva.id != exclude_reserva_id)
+
+        overlapping_ids_list = [
+            row.id
+            for row in db.session.query(Reserva.id).filter(*overlap_filter).all()
+        ]
+
+        # Agregar consumo deste recurso específico nas reservas sobrepostas
+        consumed = 0
+        if overlapping_ids_list:
+            row = (
+                db.session.query(func.sum(ReservaItemLink.quantity).label("total"))
+                .filter(
+                    ReservaItemLink.reserva_id.in_(overlapping_ids_list),
+                    ReservaItemLink.resource_id == resource.id,
                     ReservaItemLink.deleted_at.is_(None),
                 )
                 .first()
@@ -1044,9 +1148,8 @@ class ReservaService(BaseService):
         # Verificar disponibilidade considerando consumo intra-payload
         total_needed = consumed + extra_consumed + requested_qty
         if total_needed > stock:
-            resource_name = item.resource.name
             available = max(0, stock - consumed - extra_consumed)
             raise ValueError(
-                f"Estoque insuficiente para o recurso '{resource_name}'. "
+                f"Estoque insuficiente para o recurso '{resource.name}'. "
                 f"Disponível: {available}, solicitado: {requested_qty}."
             )

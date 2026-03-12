@@ -144,6 +144,7 @@
       <h2 class="text-sm font-bold text-slate-700 mb-1">🛒 Itens da Reserva</h2>
       <p class="text-xs text-slate-500 mb-4">
         Defina a quantidade de cada item. Itens com quantidade 0 serão removidos.
+        Para itens com recurso físico, selecione o ativo no accordion abaixo.
         O preço será recalculado automaticamente pelo servidor.
       </p>
 
@@ -151,45 +152,71 @@
       <div class="divide-y divide-slate-100">
         {% for item in itens_disponiveis %}
         {% set qty_atual = qtd_atual.get(item.id, 0) %}
-        <div class="flex items-center gap-4 py-3">
+        <div class="py-3">
 
-          {# Item info #}
-          <div class="flex-1 min-w-0">
-            <div class="text-sm font-semibold text-slate-800">{{ item.name }}</div>
-            <div class="text-xs text-slate-500 mt-0.5">
-              R$ {{ "%.2f"|format(item.price|float) }}
-              {% if item.billing_type.value == 'PER_DAY' %}/ dia
-              {% elif item.billing_type.value == 'PER_HOUR' %}/ hora
-              {% else %}fixo{% endif %}
+          {# Cabeçalho do item: info + stepper #}
+          <div class="flex items-center gap-4">
+
+            {# Item info #}
+            <div class="flex-1 min-w-0">
+              <div class="text-sm font-semibold text-slate-800">{{ item.name }}</div>
+              <div class="text-xs text-slate-500 mt-0.5">
+                R$ {{ "%.2f"|format(item.price|float) }}
+                {% if item.billing_type.value == 'PER_DAY' %}/ dia
+                {% elif item.billing_type.value == 'PER_HOUR' %}/ hora
+                {% else %}fixo{% endif %}
+              </div>
+            </div>
+
+            {# Quantity stepper #}
+            <div class="flex items-center gap-2 shrink-0">
+              <button type="button"
+                      class="qty-btn w-8 h-8 rounded-lg border border-slate-200 bg-slate-50
+                             hover:bg-slate-100 text-slate-600 font-bold text-lg
+                             flex items-center justify-center transition-colors"
+                      data-action="dec"
+                      data-target="qty_{{ item.id }}">−</button>
+
+              <input type="number"
+                     id="qty_{{ item.id }}"
+                     name="items_{{ item.id }}"
+                     value="{{ qty_atual }}"
+                     min="0"
+                     max="999"
+                     class="w-16 text-center text-sm font-semibold border border-slate-200
+                            rounded-lg px-2 py-1.5 focus:outline-none focus:ring-2
+                            focus:ring-teal-400 qty-input" />
+
+              <button type="button"
+                      class="qty-btn w-8 h-8 rounded-lg border border-slate-200 bg-slate-50
+                             hover:bg-slate-100 text-slate-600 font-bold text-lg
+                             flex items-center justify-center transition-colors"
+                      data-action="inc"
+                      data-target="qty_{{ item.id }}">+</button>
             </div>
           </div>
 
-          {# Quantity stepper #}
-          <div class="flex items-center gap-2 shrink-0">
-            <button type="button"
-                    class="qty-btn w-8 h-8 rounded-lg border border-slate-200 bg-slate-50
-                           hover:bg-slate-100 text-slate-600 font-bold text-lg
-                           flex items-center justify-center transition-colors"
-                    data-action="dec"
-                    data-target="qty_{{ item.id }}">−</button>
-
-            <input type="number"
-                   id="qty_{{ item.id }}"
-                   name="items_{{ item.id }}"
-                   value="{{ qty_atual }}"
-                   min="0"
-                   max="999"
-                   class="w-16 text-center text-sm font-semibold border border-slate-200
-                          rounded-lg px-2 py-1.5 focus:outline-none focus:ring-2
-                          focus:ring-teal-400 qty-input" />
-
-            <button type="button"
-                    class="qty-btn w-8 h-8 rounded-lg border border-slate-200 bg-slate-50
-                           hover:bg-slate-100 text-slate-600 font-bold text-lg
-                           flex items-center justify-center transition-colors"
-                    data-action="inc"
-                    data-target="qty_{{ item.id }}">+</button>
-          </div>
+          {# Seletor de recurso físico (accordion) — apenas se houver recursos cadastrados #}
+          {% if recursos_por_grupo %}
+          <details class="mt-2 resource-item-details" data-item-id="{{ item.id }}">
+            <summary class="flex items-center gap-1.5 text-xs font-semibold text-teal-600
+                            cursor-pointer list-none hover:text-teal-700 select-none">
+              <svg class="w-3.5 h-3.5 shrink-0 transition-transform details-chevron"
+                   fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7" />
+              </svg>
+              <span class="resource-summary-label">
+                {% set sel_id = resource_atual.get(item.id) %}
+                {% if sel_id %}
+                  Recurso selecionado — ID {{ sel_id }}
+                {% else %}
+                  Selecionar recurso físico (opcional)
+                {% endif %}
+              </span>
+            </summary>
+            {% include 'reservas/admin/resource_accordion.html' %}
+          </details>
+          {% endif %}
 
         </div>
         {% endfor %}
@@ -311,11 +338,124 @@
     }
   }
 
-  document.getElementById('check_in_date')?.addEventListener('change', updatePricePreview);
-  document.getElementById('check_out_date')?.addEventListener('change', updatePricePreview);
+  document.getElementById('check_in_date')?.addEventListener('change', onDatesChange);
+  document.getElementById('check_out_date')?.addEventListener('change', onDatesChange);
 
-  // Inicializa preview na carga
+  function onDatesChange() {
+    updatePricePreview();
+    loadResourceAvailability();
+  }
+
+  // ── Accordion chevron rotation ─────────────────────────────────────────
+  document.querySelectorAll('details').forEach(function (el) {
+    el.addEventListener('toggle', function () {
+      const chevron = el.querySelector('.details-chevron');
+      if (chevron) chevron.style.transform = el.open ? 'rotate(90deg)' : '';
+    });
+  });
+
+  // ── Highlight selected resource option ────────────────────────────────
+  document.querySelectorAll('.resource-accordion').forEach(function (accordion) {
+    accordion.querySelectorAll('input[type="radio"]').forEach(function (radio) {
+      radio.addEventListener('change', function () {
+        const itemId = accordion.dataset.itemId;
+        // Reset all options in this accordion
+        accordion.querySelectorAll('.resource-option').forEach(function (opt) {
+          opt.classList.remove('border-teal-300', 'bg-teal-50');
+          opt.classList.add('border-transparent');
+        });
+        // Highlight selected
+        const label = radio.closest('.resource-option');
+        if (label) {
+          label.classList.remove('border-transparent');
+          label.classList.add('border-teal-300', 'bg-teal-50');
+        }
+        // Update summary label
+        updateResourceSummaryLabel(itemId, radio.value);
+      });
+    });
+  });
+
+  function updateResourceSummaryLabel(itemId, resourceId) {
+    const details = document.querySelector('.resource-item-details[data-item-id="' + itemId + '"]');
+    if (!details) return;
+    const label = details.querySelector('.resource-summary-label');
+    if (!label) return;
+    if (!resourceId) {
+      label.textContent = 'Selecionar recurso físico (opcional)';
+    } else {
+      // Try to get the resource name from its label element
+      const radio = details.querySelector('input[value="' + resourceId + '"]');
+      const namEl = radio ? radio.closest('.resource-option')?.querySelector('.text-sm.font-semibold') : null;
+      label.textContent = namEl ? 'Recurso: ' + namEl.textContent.trim() : 'Recurso selecionado — ID ' + resourceId;
+    }
+  }
+
+  // ── AJAX: carregar disponibilidade de recursos por datas ───────────────
+  const SOURCE_ID = {{ reserva.source_id or 'null' }};
+  let availabilityMap = {}; // resource_id → {available, is_available}
+  let loadTimer = null;
+
+  function loadResourceAvailability() {
+    const ciVal = document.getElementById('check_in_date')?.value;
+    const coVal = document.getElementById('check_out_date')?.value;
+    if (!ciVal || !SOURCE_ID) return;
+
+    // Debounce 300ms
+    clearTimeout(loadTimer);
+    loadTimer = setTimeout(function () {
+      const params = new URLSearchParams({
+        source_id: SOURCE_ID,
+        check_in: ciVal,
+        check_out: coVal || ciVal,
+      });
+
+      // Set all badges to loading
+      document.querySelectorAll('.availability-badge').forEach(function (badge) {
+        badge.textContent = '...';
+        badge.className = 'availability-badge text-xs font-medium px-1.5 py-0.5 rounded-full bg-slate-100 text-slate-400';
+      });
+
+      fetch('/reservas/api/recursos/disponibilidade?' + params.toString(), {
+        headers: { 'Accept': 'application/json' }
+      })
+      .then(function (resp) { return resp.ok ? resp.json() : null; })
+      .then(function (data) {
+        if (!data || !data.recursos) return;
+        availabilityMap = {};
+        data.recursos.forEach(function (r) {
+          availabilityMap[r.resource_id] = r;
+        });
+        updateAvailabilityBadges();
+      })
+      .catch(function () {
+        document.querySelectorAll('.availability-badge').forEach(function (badge) {
+          badge.textContent = '?';
+        });
+      });
+    }, 300);
+  }
+
+  function updateAvailabilityBadges() {
+    document.querySelectorAll('.availability-badge').forEach(function (badge) {
+      const rid = parseInt(badge.dataset.resourceId, 10);
+      const info = availabilityMap[rid];
+      if (!info) return;
+      if (info.is_available) {
+        badge.textContent = info.stock_quantity !== null
+          ? 'Disponível (' + info.available + ')'
+          : 'Disponível';
+        badge.className = 'availability-badge text-xs font-medium px-1.5 py-0.5 rounded-full bg-green-100 text-green-700';
+      } else {
+        badge.textContent = 'Indisponível';
+        badge.className = 'availability-badge text-xs font-medium px-1.5 py-0.5 rounded-full bg-red-100 text-red-600';
+      }
+    });
+  }
+
+  // Inicializa ao carregar
   updatePricePreview();
+  loadResourceAvailability();
 })();
 </script>
 {% endblock %}

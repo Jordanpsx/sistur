@@ -238,14 +238,22 @@ class ReservaCategory(db.Model):
 
 class ReservaResource(db.Model):
     """
-    Recurso físico (inventory) — quantidade de stock que pode ser compartilhada por múltiplos items.
+    Recurso físico (ativo específico) — unidade física reservável pelo atendente no momento do booking.
 
-    Exemplo:
-      - 'Capacidade Day Use' (50 spots) — pode ser decrementada por items 'Inteira' e 'Meia'
-      - 'Churrasqueira Grande' (1 unit) — reservável independentemente
+    Exemplos:
+      - 'Churrasqueira A1' (stock=1) — ativo único, escolhido pelo atendente ao criar a reserva
+      - 'Capacidade Day Use' (stock=50) — pool compartilhado, decrémenta por quantidade
 
-    stock_quantity: NULL = estoque infinito. Integer >= 0 = quantidade limitada.
-    deleted_at: soft-delete timestamp — ativo = deleted_at IS NULL.
+    Arquitetura de Seleção Dinâmica:
+      O resource_id NÃO fica mais no ReservaItem (catálogo). Ele vai para ReservaItemLink
+      (a linha de pedido), onde o atendente escolhe o ativo físico em tempo de reserva.
+      Assim: 1 tarifa genérica ('Day Use Inteira') funciona com qualquer ativo físico.
+
+    group_id: Grupo visual para accordion no admin. NULL = sem grupo / nível raiz.
+    stock_quantity: NULL = estoque infinito. 1 = ativo único (ex: churrasqueira).
+    image_url: URL da imagem para galeria no painel do atendente.
+    description: Descrição opcional exibida na galeria.
+    deleted_at: soft-delete — ativo = deleted_at IS NULL.
     """
 
     __tablename__ = "sistur_reserva_resources"
@@ -257,7 +265,15 @@ class ReservaResource(db.Model):
         nullable=False,
         index=True,
     )
+    group_id = db.Column(
+        db.Integer,
+        db.ForeignKey("sistur_reserva_groups.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
     name = db.Column(db.String(150), nullable=False)
+    description = db.Column(db.Text, nullable=True)
+    image_url = db.Column(db.String(512), nullable=True)
     stock_quantity = db.Column(db.Integer, nullable=True)
     deleted_at = db.Column(db.DateTime, nullable=True, default=None)
     criado_em = db.Column(
@@ -272,26 +288,26 @@ class ReservaResource(db.Model):
 
     # Relationships
     source = db.relationship("ReservaSource", back_populates="resources")
-    items = db.relationship(
-        "ReservaItem",
-        back_populates="resource",
-        cascade="all, delete-orphan",
-        lazy="select",
-    )
+    group = db.relationship("ReservaGroup", foreign_keys=[group_id], lazy="select")
+    links = db.relationship("ReservaItemLink", back_populates="resource", lazy="select")
 
     def __repr__(self) -> str:
         return (
             f"<ReservaResource id={self.id} source_id={self.source_id} "
-            f"name={self.name!r} stock={self.stock_quantity}>"
+            f"name={self.name!r} stock={self.stock_quantity} group_id={self.group_id}>"
         )
 
 
 class ReservaItem(db.Model):
     """
-    Item/Tariff — pricepoint vendável que decrémenta um ReservaResource.
+    Item/Tariff — pricepoint genérico do catálogo de reservas.
 
-    Múltiplos items podem referenciar o mesmo resource (ex: 'Inteira' e 'Meia'
-    ambos decrëmentam 'Capacidade Day Use'). A category agrupa items por tipo.
+    Representa UMA TARIFA de preço, sem vínculo com ativo físico específico.
+    O ativo físico (ReservaResource) é escolhido pelo atendente ao criar a reserva
+    e fica gravado no ReservaItemLink, não aqui.
+
+    Exemplo: 'Day Use Inteira' (R$ 150/pessoa, FIXED) pode ser reservada em
+    qualquer churrasqueira — A1, A2, B1 — sem criar 3 itens de catálogo.
 
     price: Preço unitário (Numeric 10,2). Combinado com billing_type para calcular total.
     billing_type: Como cobrar (FIXED=preço fixo; PER_DAY=multiplicar por dias; PER_HOUR=por hora).
@@ -307,12 +323,6 @@ class ReservaItem(db.Model):
         db.Integer,
         db.ForeignKey("sistur_reserva_categories.id", ondelete="CASCADE"),
         nullable=False,
-        index=True,
-    )
-    resource_id = db.Column(
-        db.Integer,
-        db.ForeignKey("sistur_reserva_resources.id", ondelete="SET NULL"),
-        nullable=True,
         index=True,
     )
     group_id = db.Column(
@@ -339,7 +349,6 @@ class ReservaItem(db.Model):
 
     # Relationships
     category = db.relationship("ReservaCategory", back_populates="items")
-    resource = db.relationship("ReservaResource", back_populates="items")
     group = db.relationship("ReservaGroup", back_populates="items", lazy="select")
 
     @property
@@ -357,7 +366,7 @@ class ReservaItem(db.Model):
     def __repr__(self) -> str:
         return (
             f"<ReservaItem id={self.id} name={self.name!r} category_id={self.category_id} "
-            f"resource_id={self.resource_id} billing={self.billing_type.value}>"
+            f"billing={self.billing_type.value}>"
         )
 
 
@@ -439,7 +448,14 @@ class Reserva(db.Model):
 
 class ReservaItemLink(db.Model):
     """
-    Associação entre Reserva e ReservaItem com quantidade e preço fixo (snapshot).
+    Linha de pedido de reserva — associa Reserva, ReservaItem (tarifa) e ReservaResource (ativo).
+
+    O resource_id armazena QUAL ativo físico específico foi escolhido pelo atendente
+    no momento da reserva (ex: Churrasqueira A1). Isso é a implementação de
+    Seleção Dinâmica de Recurso: a tarifa é genérica, o ativo é escolhido no pedido.
+
+    Constraint: (reserva_id, resource_id) — um ativo físico não pode aparecer duas vezes
+    na mesma reserva. Se resource_id for NULL, a linha não participa desta constraint.
 
     locked_price: Preço congelado no momento da reserva (Numeric, não FK).
     deleted_at: marca exclusão lógica de item da reserva.
@@ -460,25 +476,34 @@ class ReservaItemLink(db.Model):
         nullable=True,
         index=True,
     )
+    resource_id = db.Column(
+        db.Integer,
+        db.ForeignKey("sistur_reserva_resources.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
     quantity = db.Column(db.Integer, nullable=False, default=1)
     locked_price = db.Column(db.Numeric(10, 2), nullable=False)
     # Pricing breakdown from ReservaPricingService (server-calculated snapshot)
-    unit_price = db.Column(db.Numeric(10, 2), nullable=True)  # Price per unit from service calculation
-    item_total = db.Column(db.Numeric(10, 2), nullable=True)  # quantity × unit_price (× days if applicable)
+    unit_price = db.Column(db.Numeric(10, 2), nullable=True)
+    item_total = db.Column(db.Numeric(10, 2), nullable=True)
     deleted_at = db.Column(db.DateTime, nullable=True, default=None)
 
     __table_args__ = (
-        db.UniqueConstraint("reserva_id", "item_id", name="uq_reserva_item_link"),
+        # Um ativo físico (resource) não pode aparecer duas vezes na mesma reserva.
+        # NULL resource_id não participa do constraint (MySQL: NULL != NULL).
+        db.UniqueConstraint("reserva_id", "resource_id", name="uq_reserva_resource_link"),
     )
 
     # Relationships
     reserva = db.relationship("Reserva", back_populates="items")
     item = db.relationship("ReservaItem", lazy="select")
+    resource = db.relationship("ReservaResource", back_populates="links", lazy="select")
 
     def __repr__(self) -> str:
         return (
             f"<ReservaItemLink reserva_id={self.reserva_id} item_id={self.item_id} "
-            f"qty={self.quantity} price={self.locked_price}>"
+            f"resource_id={self.resource_id} qty={self.quantity} price={self.locked_price}>"
         )
 
 

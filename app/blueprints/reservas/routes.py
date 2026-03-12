@@ -15,7 +15,8 @@ Rotas JSON API (Headless)
 GET   /reservas/api/                        → api_listar()          # lista com filtros
 GET   /reservas/api/sources                 → api_listar_fontes()   # lista de venues
 GET   /reservas/api/<int:id>                → api_detalhe(id)       # detalhe de reserva
-GET   /reservas/api/disponibilidade         → api_disponibilidade() # disponibilidade
+GET   /reservas/api/disponibilidade         → api_disponibilidade() # disponibilidade de itens
+GET   /reservas/api/recursos/disponibilidade → api_disponibilidade_recursos() # disponibilidade de ativos físicos (accordion)
 POST  /reservas/api/                        → api_criar()           # cria nova reserva
 PATCH /reservas/api/<int:id>                → api_editar(id)        # atualiza (nova versão)
 POST  /reservas/api/<int:id>/cancelar       → api_cancelar(id)      # cancela reserva
@@ -452,6 +453,58 @@ def api_disponibilidade():
     }), 200
 
 
+@bp.route("/api/recursos/disponibilidade", methods=["GET"])
+@login_required
+@require_permission("reservas", "view")
+def api_disponibilidade_recursos():
+    """Retorna disponibilidade de ativos físicos (ReservaResource) para um período (JSON API).
+
+    Usado pelo accordion de seleção de recurso no formulário de reserva do atendente.
+    Retorna cada ativo com status disponível/indisponível, agrupado por ReservaGroup.
+
+    Query params (todos obrigatórios):
+        source_id: int — ID da fonte (venue)
+        check_in: str — data de início (YYYY-MM-DD)
+        check_out: str — data de término (YYYY-MM-DD)
+
+    Returns:
+        200 JSON com lista de recursos e disponibilidade
+        400 Se parâmetros ausentes ou datas inválidas
+    """
+    source_id = request.args.get("source_id", type=int)
+    check_in_str = request.args.get("check_in")
+    check_out_str = request.args.get("check_out")
+
+    if not source_id:
+        return jsonify({"erro": "Parâmetro 'source_id' é obrigatório."}), 400
+    if not check_in_str:
+        return jsonify({"erro": "Parâmetro 'check_in' é obrigatório."}), 400
+    if not check_out_str:
+        return jsonify({"erro": "Parâmetro 'check_out' é obrigatório."}), 400
+
+    try:
+        check_in = date.fromisoformat(check_in_str)
+        check_out = date.fromisoformat(check_out_str)
+    except ValueError:
+        return jsonify({"erro": "Formato de data inválido. Use YYYY-MM-DD."}), 400
+
+    try:
+        recursos = ReservaService.verificar_disponibilidade_recursos(
+            source_id=source_id,
+            check_in=check_in,
+            check_out=check_out,
+        )
+    except ValueError as exc:
+        return jsonify({"erro": str(exc)}), 400
+
+    return jsonify({
+        "source_id": source_id,
+        "check_in": check_in.isoformat(),
+        "check_out": check_out.isoformat(),
+        "recursos": recursos,
+    }), 200
+
+
 @bp.route("/api/<int:reserva_id>", methods=["GET"])
 @login_required
 @require_permission("reservas", "view")
@@ -849,12 +902,30 @@ def admin_editar_reserva_form(reserva_id: int):
             ReservaItem.deleted_at.is_(None),
         ).order_by(ReservaItem.name).all()
 
-    # Mapa item_id → quantidade atual (apenas links ativos)
-    qtd_atual: dict[int, int] = {
-        link.item_id: link.quantity
-        for link in reserva.items
-        if link.deleted_at is None and link.item_id is not None
-    }
+    # Mapa item_id → (quantidade, resource_id) atuais (apenas links ativos)
+    qtd_atual: dict[int, int] = {}
+    resource_atual: dict[int, int] = {}
+    for link in reserva.items:
+        if link.deleted_at is None and link.item_id is not None:
+            qtd_atual[link.item_id] = link.quantity
+            if link.resource_id is not None:
+                resource_atual[link.item_id] = link.resource_id
+
+    # Recursos do source desta reserva, agrupados para o accordion
+    recursos_por_grupo: dict[str, list] = {}
+    if reserva.source_id:
+        recursos = db.session.query(ReservaResource).filter(
+            ReservaResource.source_id == reserva.source_id,
+            ReservaResource.deleted_at.is_(None),
+        ).order_by(ReservaResource.name).all()
+
+        for r in recursos:
+            group_path = (
+                r.group.display_path
+                if r.group and r.group.deleted_at is None
+                else "Sem grupo"
+            )
+            recursos_por_grupo.setdefault(group_path, []).append(r)
 
     # Telefone do metadata_info
     telefone_atual = ""
@@ -866,6 +937,8 @@ def admin_editar_reserva_form(reserva_id: int):
         reserva=reserva,
         itens_disponiveis=itens_disponiveis,
         qtd_atual=qtd_atual,
+        resource_atual=resource_atual,
+        recursos_por_grupo=recursos_por_grupo,
         telefone_atual=telefone_atual,
     )
 
@@ -926,6 +999,7 @@ def admin_editar_reserva_submit(reserva_id: int):
         return _render_edit_form_error(reserva, "Data de check-out não pode ser anterior ao check-in.")
 
     # 3. Coletar itens com quantidade > 0 do formulário (campo: items_<item_id>)
+    #    e recurso físico por item (campo: resource_<item_id>, opcional)
     itens_form: list[dict] = []
     for key, value in request.form.items():
         if key.startswith("items_"):
@@ -935,7 +1009,19 @@ def admin_editar_reserva_submit(reserva_id: int):
             except (ValueError, TypeError):
                 continue
             if quantity > 0:
-                itens_form.append({"item_id": item_id, "quantity": quantity})
+                # Verificar se foi selecionado um recurso físico para este item
+                resource_id_raw = request.form.get(f"resource_{item_id}", "").strip()
+                resource_id = None
+                if resource_id_raw:
+                    try:
+                        resource_id = int(resource_id_raw)
+                    except (ValueError, TypeError):
+                        resource_id = None
+                itens_form.append({
+                    "item_id": item_id,
+                    "quantity": quantity,
+                    "resource_id": resource_id,
+                })
 
     if not itens_form:
         return _render_edit_form_error(reserva, "A reserva deve conter ao menos um item com quantidade > 0.")
@@ -965,6 +1051,7 @@ def admin_editar_reserva_submit(reserva_id: int):
         {
             "item_id": it["item_id"],
             "quantity": it["quantity"],
+            "resource_id": it.get("resource_id"),
             "price_override": breakdown_map.get(it["item_id"], 0),
         }
         for it in itens_form
@@ -1479,32 +1566,37 @@ def admin_criar_recurso():
         GET: Renderização de reservas/admin/resource_form.html
         POST: Redirect para admin_listar_recursos() ou renderiza form com erros
     """
-    # Fetch all active sources for dropdown
+    # Fetch all active sources and groups for dropdowns
     sources = db.session.query(ReservaSource).filter(
         ReservaSource.deleted_at.is_(None)
     ).order_by(ReservaSource.name).all()
 
+    groups = db.session.query(ReservaGroup).filter(
+        ReservaGroup.deleted_at.is_(None)
+    ).order_by(ReservaGroup.name).all()
+
     if request.method == "POST":
         source_id = request.form.get("source_id", "")
         name = request.form.get("name", "").strip()
+        description = request.form.get("description", "").strip() or None
+        image_url = request.form.get("image_url", "").strip() or None
         stock_input = request.form.get("stock_quantity", "").strip()
         is_unlimited = request.form.get("is_unlimited", "off") == "on"
+        group_id_raw = request.form.get("group_id", "").strip()
 
         try:
             source_id = int(source_id)
         except (ValueError, TypeError):
             return render_template(
                 "reservas/admin/resource_form.html",
-                resource=None,
-                sources=sources,
+                resource=None, sources=sources, groups=groups,
                 error="Fonte é obrigatória."
             ), 400
 
         if not name:
             return render_template(
                 "reservas/admin/resource_form.html",
-                resource=None,
-                sources=sources,
+                resource=None, sources=sources, groups=groups,
                 error="Nome do recurso é obrigatório."
             ), 400
 
@@ -1513,8 +1605,7 @@ def admin_criar_recurso():
         if not source or source.deleted_at is not None:
             return render_template(
                 "reservas/admin/resource_form.html",
-                resource=None,
-                sources=sources,
+                resource=None, sources=sources, groups=groups,
                 error="Fonte inválida."
             ), 400
 
@@ -1528,10 +1619,20 @@ def admin_criar_recurso():
         if existing:
             return render_template(
                 "reservas/admin/resource_form.html",
-                resource=None,
-                sources=sources,
+                resource=None, sources=sources, groups=groups,
                 error=f"Recurso '{name}' já existe nesta fonte."
             ), 400
+
+        # Resolver group_id opcional
+        group_id = None
+        if group_id_raw:
+            try:
+                group_id = int(group_id_raw)
+                grp = db.session.get(ReservaGroup, group_id)
+                if not grp or grp.deleted_at is not None:
+                    group_id = None
+            except (ValueError, TypeError):
+                group_id = None
 
         # Handle stock quantity: unlimited (NULL) or integer
         stock_quantity = None
@@ -1539,8 +1640,7 @@ def admin_criar_recurso():
             if not stock_input:
                 return render_template(
                     "reservas/admin/resource_form.html",
-                    resource=None,
-                    sources=sources,
+                    resource=None, sources=sources, groups=groups,
                     error="Informe a capacidade ou marque 'Sem limite'."
                 ), 400
             try:
@@ -1550,16 +1650,18 @@ def admin_criar_recurso():
             except ValueError as e:
                 return render_template(
                     "reservas/admin/resource_form.html",
-                    resource=None,
-                    sources=sources,
+                    resource=None, sources=sources, groups=groups,
                     error=f"Capacidade inválida: {str(e)}"
                 ), 400
 
         # Create resource
         resource = ReservaResource(
             source_id=source_id,
+            group_id=group_id,
             name=name,
-            stock_quantity=stock_quantity
+            description=description,
+            image_url=image_url,
+            stock_quantity=stock_quantity,
         )
         db.session.add(resource)
         db.session.commit()
@@ -1568,7 +1670,7 @@ def admin_criar_recurso():
         flash(f"Recurso '{name}' criado com sucesso.", "success")
         return __import__('flask').redirect(__import__('flask').url_for("reservas.admin_listar_recursos"))
 
-    return render_template("reservas/admin/resource_form.html", resource=None, sources=sources)
+    return render_template("reservas/admin/resource_form.html", resource=None, sources=sources, groups=groups)
 
 
 @bp.route("/admin/recursos/<int:resource_id>/editar", methods=["GET", "POST"])
@@ -1589,32 +1691,37 @@ def admin_editar_recurso(resource_id):
     if not resource or resource.deleted_at is not None:
         abort(404)
 
-    # Fetch all active sources for dropdown
+    # Fetch all active sources and groups for dropdowns
     sources = db.session.query(ReservaSource).filter(
         ReservaSource.deleted_at.is_(None)
     ).order_by(ReservaSource.name).all()
 
+    groups = db.session.query(ReservaGroup).filter(
+        ReservaGroup.deleted_at.is_(None)
+    ).order_by(ReservaGroup.name).all()
+
     if request.method == "POST":
         source_id = request.form.get("source_id", "")
         name = request.form.get("name", "").strip()
+        description = request.form.get("description", "").strip() or None
+        image_url = request.form.get("image_url", "").strip() or None
         stock_input = request.form.get("stock_quantity", "").strip()
         is_unlimited = request.form.get("is_unlimited", "off") == "on"
+        group_id_raw = request.form.get("group_id", "").strip()
 
         try:
             source_id = int(source_id)
         except (ValueError, TypeError):
             return render_template(
                 "reservas/admin/resource_form.html",
-                resource=resource,
-                sources=sources,
+                resource=resource, sources=sources, groups=groups,
                 error="Fonte é obrigatória."
             ), 400
 
         if not name:
             return render_template(
                 "reservas/admin/resource_form.html",
-                resource=resource,
-                sources=sources,
+                resource=resource, sources=sources, groups=groups,
                 error="Nome do recurso é obrigatório."
             ), 400
 
@@ -1623,8 +1730,7 @@ def admin_editar_recurso(resource_id):
         if not source or source.deleted_at is not None:
             return render_template(
                 "reservas/admin/resource_form.html",
-                resource=resource,
-                sources=sources,
+                resource=resource, sources=sources, groups=groups,
                 error="Fonte inválida."
             ), 400
 
@@ -1639,10 +1745,20 @@ def admin_editar_recurso(resource_id):
         if existing:
             return render_template(
                 "reservas/admin/resource_form.html",
-                resource=resource,
-                sources=sources,
+                resource=resource, sources=sources, groups=groups,
                 error=f"Recurso '{name}' já existe nesta fonte."
             ), 400
+
+        # Resolver group_id opcional
+        group_id = None
+        if group_id_raw:
+            try:
+                group_id = int(group_id_raw)
+                grp = db.session.get(ReservaGroup, group_id)
+                if not grp or grp.deleted_at is not None:
+                    group_id = None
+            except (ValueError, TypeError):
+                group_id = None
 
         # Handle stock quantity
         stock_quantity = None
@@ -1650,8 +1766,7 @@ def admin_editar_recurso(resource_id):
             if not stock_input:
                 return render_template(
                     "reservas/admin/resource_form.html",
-                    resource=resource,
-                    sources=sources,
+                    resource=resource, sources=sources, groups=groups,
                     error="Informe a capacidade ou marque 'Sem limite'."
                 ), 400
             try:
@@ -1661,13 +1776,15 @@ def admin_editar_recurso(resource_id):
             except ValueError as e:
                 return render_template(
                     "reservas/admin/resource_form.html",
-                    resource=resource,
-                    sources=sources,
+                    resource=resource, sources=sources, groups=groups,
                     error=f"Capacidade inválida: {str(e)}"
                 ), 400
 
         resource.source_id = source_id
+        resource.group_id = group_id
         resource.name = name
+        resource.description = description
+        resource.image_url = image_url
         resource.stock_quantity = stock_quantity
         db.session.commit()
 
@@ -1675,7 +1792,7 @@ def admin_editar_recurso(resource_id):
         flash(f"Recurso '{name}' atualizado com sucesso.", "success")
         return __import__('flask').redirect(__import__('flask').url_for("reservas.admin_listar_recursos"))
 
-    return render_template("reservas/admin/resource_form.html", resource=resource, sources=sources)
+    return render_template("reservas/admin/resource_form.html", resource=resource, sources=sources, groups=groups)
 
 
 @bp.route("/admin/recursos/<int:resource_id>/deletar", methods=["POST"])
@@ -2024,14 +2141,10 @@ def admin_criar_item():
         GET: Template com formulário vazio.
         POST: Redirect para admin_listar_itens() ou renderiza formulário com erro.
     """
-    # Query active categories, resources and groups for dropdowns
+    # Query active categories and groups for dropdowns
     categories = db.session.query(ReservaCategory).filter(
         ReservaCategory.deleted_at.is_(None)
     ).order_by(ReservaCategory.name).all()
-
-    resources = db.session.query(ReservaResource).filter(
-        ReservaResource.deleted_at.is_(None)
-    ).order_by(ReservaResource.name).all()
 
     groups = (
         db.session.query(ReservaGroup)
@@ -2045,14 +2158,12 @@ def admin_criar_item():
             "reservas/admin/item_form.html",
             item=None,
             categories=categories,
-            resources=resources,
             groups=groups,
         )
 
     # POST: Create new item
     name = request.form.get("name", "").strip()
     category_id = request.form.get("category_id", "").strip()
-    resource_id = request.form.get("resource_id", "").strip()
     group_id_raw = request.form.get("group_id", "").strip()
     price_input = request.form.get("price", "").strip()
     billing_type = request.form.get("billing_type", "").strip()
@@ -2065,7 +2176,6 @@ def admin_criar_item():
             "reservas/admin/item_form.html",
             item=None,
             categories=categories,
-            resources=resources,
             groups=groups,
             error="Nome do item é obrigatório."
         ), 400
@@ -2075,7 +2185,6 @@ def admin_criar_item():
             "reservas/admin/item_form.html",
             item=None,
             categories=categories,
-            resources=resources,
             groups=groups,
             error="Categoria é obrigatória."
         ), 400
@@ -2085,7 +2194,7 @@ def admin_criar_item():
             "reservas/admin/item_form.html",
             item=None,
             categories=categories,
-            resources=resources,
+            groups=groups,
             error="Preço é obrigatório."
         ), 400
 
@@ -2094,7 +2203,6 @@ def admin_criar_item():
             "reservas/admin/item_form.html",
             item=None,
             categories=categories,
-            resources=resources,
             groups=groups,
             error="Tipo de cobrança é obrigatório."
         ), 400
@@ -2107,7 +2215,6 @@ def admin_criar_item():
             "reservas/admin/item_form.html",
             item=None,
             categories=categories,
-            resources=resources,
             groups=groups,
             error="Categoria inválida."
         ), 400
@@ -2119,7 +2226,6 @@ def admin_criar_item():
             "reservas/admin/item_form.html",
             item=None,
             categories=categories,
-            resources=resources,
             groups=groups,
             error="Categoria inválida."
         ), 400
@@ -2134,7 +2240,6 @@ def admin_criar_item():
             "reservas/admin/item_form.html",
             item=None,
             categories=categories,
-            resources=resources,
             groups=groups,
             error=f"Preço inválido: {str(e)}"
         ), 400
@@ -2146,21 +2251,9 @@ def admin_criar_item():
             "reservas/admin/item_form.html",
             item=None,
             categories=categories,
-            resources=resources,
             groups=groups,
             error="Tipo de cobrança inválido."
         ), 400
-
-    # Parse and validate resource_id (optional)
-    resource = None
-    if resource_id:
-        try:
-            resource_id = int(resource_id)
-            resource = db.session.get(ReservaResource, resource_id)
-            if resource and resource.deleted_at is not None:
-                resource = None
-        except ValueError:
-            resource = None
 
     # Parse group_id (optional)
     group_id = None
@@ -2185,7 +2278,6 @@ def admin_criar_item():
             "reservas/admin/item_form.html",
             item=None,
             categories=categories,
-            resources=resources,
             groups=groups,
             error=f"Item '{name}' já existe nesta categoria."
         ), 400
@@ -2193,7 +2285,6 @@ def admin_criar_item():
     # Create item
     item = ReservaItem(
         category_id=category_id,
-        resource_id=resource.id if resource else None,
         group_id=group_id,
         name=name,
         internal_slug=internal_slug,
@@ -2226,14 +2317,10 @@ def admin_editar_item(item_id):
     if not item or item.deleted_at is not None:
         abort(404)
 
-    # Query active categories, resources and groups for dropdowns
+    # Query active categories and groups for dropdowns
     categories = db.session.query(ReservaCategory).filter(
         ReservaCategory.deleted_at.is_(None)
     ).order_by(ReservaCategory.name).all()
-
-    resources = db.session.query(ReservaResource).filter(
-        ReservaResource.deleted_at.is_(None)
-    ).order_by(ReservaResource.name).all()
 
     groups = (
         db.session.query(ReservaGroup)
@@ -2247,14 +2334,12 @@ def admin_editar_item(item_id):
             "reservas/admin/item_form.html",
             item=item,
             categories=categories,
-            resources=resources,
             groups=groups,
         )
 
     # POST: Update item
     name = request.form.get("name", "").strip()
     category_id = request.form.get("category_id", "").strip()
-    resource_id = request.form.get("resource_id", "").strip()
     group_id_raw = request.form.get("group_id", "").strip()
     price_input = request.form.get("price", "").strip()
     billing_type = request.form.get("billing_type", "").strip()
@@ -2267,7 +2352,6 @@ def admin_editar_item(item_id):
             "reservas/admin/item_form.html",
             item=item,
             categories=categories,
-            resources=resources,
             groups=groups,
             error="Nome do item é obrigatório."
         ), 400
@@ -2277,7 +2361,6 @@ def admin_editar_item(item_id):
             "reservas/admin/item_form.html",
             item=item,
             categories=categories,
-            resources=resources,
             groups=groups,
             error="Categoria é obrigatória."
         ), 400
@@ -2287,7 +2370,6 @@ def admin_editar_item(item_id):
             "reservas/admin/item_form.html",
             item=item,
             categories=categories,
-            resources=resources,
             groups=groups,
             error="Preço é obrigatório."
         ), 400
@@ -2297,7 +2379,6 @@ def admin_editar_item(item_id):
             "reservas/admin/item_form.html",
             item=item,
             categories=categories,
-            resources=resources,
             groups=groups,
             error="Tipo de cobrança é obrigatório."
         ), 400
@@ -2310,7 +2391,6 @@ def admin_editar_item(item_id):
             "reservas/admin/item_form.html",
             item=item,
             categories=categories,
-            resources=resources,
             groups=groups,
             error="Categoria inválida."
         ), 400
@@ -2322,7 +2402,6 @@ def admin_editar_item(item_id):
             "reservas/admin/item_form.html",
             item=item,
             categories=categories,
-            resources=resources,
             groups=groups,
             error="Categoria inválida."
         ), 400
@@ -2337,7 +2416,6 @@ def admin_editar_item(item_id):
             "reservas/admin/item_form.html",
             item=item,
             categories=categories,
-            resources=resources,
             groups=groups,
             error=f"Preço inválido: {str(e)}"
         ), 400
@@ -2349,21 +2427,9 @@ def admin_editar_item(item_id):
             "reservas/admin/item_form.html",
             item=item,
             categories=categories,
-            resources=resources,
             groups=groups,
             error="Tipo de cobrança inválido."
         ), 400
-
-    # Parse and validate resource_id (optional)
-    resource = None
-    if resource_id:
-        try:
-            resource_id = int(resource_id)
-            resource = db.session.get(ReservaResource, resource_id)
-            if resource and resource.deleted_at is not None:
-                resource = None
-        except ValueError:
-            resource = None
 
     # Parse group_id (optional)
     group_id = None
@@ -2389,14 +2455,12 @@ def admin_editar_item(item_id):
             "reservas/admin/item_form.html",
             item=item,
             categories=categories,
-            resources=resources,
             groups=groups,
             error=f"Item '{name}' já existe nesta categoria."
         ), 400
 
     # Update item
     item.category_id = category_id
-    item.resource_id = resource.id if resource else None
     item.group_id = group_id
     item.name = name
     item.internal_slug = internal_slug
@@ -2489,12 +2553,10 @@ def mapa_ativos():
         raw_links = (
             db.session.query(ReservaItemLink, Reserva, ReservaItem)
             .join(Reserva, ReservaItemLink.reserva_id == Reserva.id)
-            .join(ReservaItem, ReservaItemLink.item_id == ReservaItem.id)
+            .outerjoin(ReservaItem, ReservaItemLink.item_id == ReservaItem.id)
             .filter(
-                ReservaItem.resource_id.in_(resource_ids),
-                ReservaItem.deleted_at.is_(None),
+                ReservaItemLink.resource_id.in_(resource_ids),
                 ReservaItemLink.deleted_at.is_(None),
-                ReservaItemLink.item_id.isnot(None),
                 Reserva.deleted_at.is_(None),
                 Reserva.status.in_([ReservaStatus.PENDING, ReservaStatus.PAID]),
                 Reserva.check_in_date <= selected_date,
@@ -2511,10 +2573,10 @@ def mapa_ativos():
     for link, reserva, item in raw_links:
         qty = max(link.quantity or 1, 1)
         for _ in range(qty):
-            occupations_by_resource[item.resource_id].append(
+            occupations_by_resource[link.resource_id].append(
                 {
                     "customer_name": reserva.customer_name or "Sem nome",
-                    "has_deposit": bool(item.requires_deposit),
+                    "has_deposit": bool(item.requires_deposit) if item else False,
                     "reserva_id": reserva.id,
                 }
             )

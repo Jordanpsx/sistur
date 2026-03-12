@@ -43,7 +43,6 @@
         <th>Preço</th>
         <th class="hidden sm:table-cell">Cobrança</th>
         <th class="hidden md:table-cell">Categoria</th>
-        <th class="hidden lg:table-cell">Recurso</th>
         <th class="hidden md:table-cell">Criado em</th>
         <th style="width: 110px;">Ações</th>
       </tr>
@@ -81,10 +80,6 @@
         </td>
         <td class="hidden md:table-cell text-slate-500 text-sm">
           {{ item.category.name if item.category else '—' }}
-        </td>
-        <td class="hidden lg:table-cell text-slate-500 text-sm">
-          {{ item.resource.name if item.resource else
-             '<span class="text-slate-300">—</span>' | safe }}
         </td>
         <td class="hidden md:table-cell text-slate-400 text-xs">
           {{ item.criado_em.strftime('%d/%m/%Y') if item.criado_em else '—' }}

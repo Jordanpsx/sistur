@@ -114,22 +114,6 @@
         <p class="r-hint">Define como o total é calculado no checkout.</p>
       </div>
 
-      <!-- Resource (optional) -->
-      <div class="mb-5">
-        <label class="r-label" for="resource_id">Recurso Físico <span class="text-slate-400 font-normal">(opcional)</span></label>
-        <select id="resource_id" name="resource_id" class="r-select">
-          <option value="">Nenhum — sem controle de estoque</option>
-          {% for resource in resources %}
-          <option value="{{ resource.id }}"
-                  {% if item and item.resource_id == resource.id %}selected{% endif %}>
-            {{ resource.name }}
-            {% if resource.stock_quantity is not none %}({{ resource.stock_quantity }} un.){% else %}(∞){% endif %}
-          </option>
-          {% endfor %}
-        </select>
-        <p class="r-hint">Recurso físico que este item consome ao ser reservado (ex: vagas de capacidade).</p>
-      </div>
-
       <!-- Group (optional) -->
       <div class="mb-5">
         <label class="r-label" for="group_id">

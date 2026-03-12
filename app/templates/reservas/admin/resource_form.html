@@ -46,6 +46,23 @@
         <p class="r-hint">Local ao qual este recurso físico pertence.</p>
       </div>
 
+      <!-- Group (optional) -->
+      <div class="mb-5">
+        <label class="r-label" for="group_id">
+          Grupo de Exibição <span class="text-slate-400 font-normal">(opcional)</span>
+        </label>
+        <select id="group_id" name="group_id" class="r-select">
+          <option value="">Nenhum — exibe sem grupo</option>
+          {% for group in groups %}
+          <option value="{{ group.id }}"
+                  {% if resource and resource.group_id == group.id %}selected{% endif %}>
+            {{ group.display_path }}
+          </option>
+          {% endfor %}
+        </select>
+        <p class="r-hint">Organiza o recurso no accordion do formulário de reserva (ex: Churrasqueiras &rsaquo; Pequenas).</p>
+      </div>
+
       <!-- Name -->
       <div class="mb-5">
         <label class="r-label r-label-req" for="name">Nome do Recurso</label>
@@ -57,6 +74,33 @@
                placeholder="Ex: Capacidade Day Use, Churrasqueira, Salas de Reunião..."
                required />
         <p class="r-hint">Nome que identifica este recurso (capacidade, equipamento, espaço físico).</p>
+      </div>
+
+      <!-- Description (optional) -->
+      <div class="mb-5">
+        <label class="r-label" for="description">
+          Descrição <span class="text-slate-400 font-normal">(opcional)</span>
+        </label>
+        <textarea id="description"
+                  name="description"
+                  class="r-input"
+                  rows="2"
+                  placeholder="Ex: Churrasqueira com cobertura, capacidade para 8 pessoas...">{{ resource.description if resource and resource.description else '' }}</textarea>
+        <p class="r-hint">Exibida na galeria do formulário de reserva.</p>
+      </div>
+
+      <!-- Image URL (optional) -->
+      <div class="mb-5">
+        <label class="r-label" for="image_url">
+          URL da Imagem <span class="text-slate-400 font-normal">(opcional)</span>
+        </label>
+        <input type="url"
+               id="image_url"
+               name="image_url"
+               class="r-input font-mono text-xs"
+               value="{{ resource.image_url if resource and resource.image_url else '' }}"
+               placeholder="https://..." />
+        <p class="r-hint">Imagem do ativo exibida no accordion de seleção de recursos.</p>
       </div>
 
       <!-- Unlimited checkbox -->
