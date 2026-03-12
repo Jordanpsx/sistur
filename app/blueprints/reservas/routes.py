@@ -2618,10 +2618,9 @@ def mapa_ativos():
                 }
             )
 
-    # ── Build per-resource slot grid ───────────────────────────────────────
-    resource_map = []
-    total_slots_all = 0
-    total_occupied_all = 0
+    # ── Map resources to groups ───────────────────────────────────────────
+    resources_by_group = defaultdict(list)
+    ungrouped_resources_data = []
 
     for resource in resources:
         occs = occupations_by_resource.get(resource.id, [])
@@ -2652,7 +2651,6 @@ def mapa_ativos():
                     }
                 )
 
-        # Occupancy ratio used for header colour in template
         ratio = occupied_count / total if total else 0
         if ratio == 0:
             occ_level = "empty"
@@ -2663,24 +2661,54 @@ def mapa_ativos():
         else:
             occ_level = "high"
 
-        resource_map.append(
-            {
-                "resource": resource,
-                "source_name": resource.source.name if resource.source else "—",
-                "slots": slots,
-                "total": total,
-                "occupied": occupied_count,
-                "available": total - occupied_count,
-                "occ_level": occ_level,
-            }
-        )
+        res_data = {
+            "resource": resource,
+            "source_name": resource.source.name if resource.source else "—",
+            "slots": slots,
+            "total": total,
+            "occupied": occupied_count,
+            "available": total - occupied_count,
+            "occ_level": occ_level,
+        }
+
+        if resource.group_id:
+            resources_by_group[resource.group_id].append(res_data)
+        else:
+            ungrouped_resources_data.append(res_data)
 
         total_slots_all += total
         total_occupied_all += occupied_count
 
+    # ── Build hierarchical group tree ─────────────────────────────────────
+    all_groups = db.session.query(ReservaGroup).filter(
+        ReservaGroup.deleted_at.is_(None)
+    ).order_by(ReservaGroup.sort_order, ReservaGroup.name).all()
+
+    group_map = {
+        g.id: {
+            "group": g,
+            "children": [],
+            "resources_list": resources_by_group.get(g.id, [])
+        } for g in all_groups
+    }
+
+    root_groups = []
+    for g in all_groups:
+        if g.parent_id and g.parent_id in group_map:
+            group_map[g.parent_id]["children"].append(group_map[g.id])
+        else:
+            root_groups.append(group_map[g.id])
+
+    # Filter out empty branches
+    def has_content(node):
+        return bool(node["resources_list"]) or any(has_content(child) for child in node["children"])
+
+    root_groups = [g for g in root_groups if has_content(g)]
+
     return render_template(
         "reservas/mapa_ativos.html",
-        resource_map=resource_map,
+        root_groups=root_groups,
+        ungrouped_resources=ungrouped_resources_data,
         selected_date=selected_date,
         prev_date=prev_date,
         next_date=next_date,

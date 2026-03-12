@@ -1200,9 +1200,21 @@ When admins edit a reservation, they can now select physical resources for each 
 - Debounced availability reload on date changes
 - Graceful fallback if AJAX fails
 
-### Public Portal: Booking Form (Future)
+### Admin: Mapa de Ativos (`mapa_ativos.html`)
 
-The public booking portal will use the same `resource_accordion.html` include template to display available resources during checkout.
+The Asset Map provides a real-time operational view of physical resource occupancy. 
+
+**Key Features:**
+- **Hierarchical Accordion View**: Resources are grouped using a nested `<details>` structure based on their `ReservaGroup` assignments (e.g., *Zona Norte › Churrasqueiras Pequenas*) or labeled as "Independent" if ungrouped.
+- **Recursive Rendering**: Implementation uses Jinja2 macros (`render_group_map`) to handle arbitrary levels of nesting.
+- **Dynamic Summary Metrics**: JavaScript-powered badges (Total, Available, Occupied) that automatically recalculate based on **visible items**. If a group is collapsed, its assets are excluded from the top-level summary, allowing operators to focus on specific zones.
+- **Asset Cards**: Compact grid-based cards showing the status of each individual slot, with visual color-coding:
+  - **Green**: Free
+  - **Red**: Occupied
+  - **Purple**: Occupied with Security Deposit (Caução)
+
+**URL**: `/reservas/mapa-ativos`
+**Permission**: `reservas` → `view`
 
 ---
 

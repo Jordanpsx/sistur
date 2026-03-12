@@ -678,6 +678,17 @@ Gera PDF da Folha de Ponto via WeasyPrint.
 > **NOTE:** For detailed request/response schemas, permissions, and business logic,
 > see `docs/reservas/README.md`. This section lists endpoints only.
 
+### `GET /reservas/mapa-ativos`
+
+Visualização operacional em tempo real da ocupação dos recursos físicos (Mapa de Ativos). Suporta agrupamento hierárquico por zonas.
+
+**Auth required:** Yes
+**Permission required:** `reservas` → `view`
+**Query params:** `date` (string YYYY-MM-DD, opcional) — Visualiza ocupação para uma data específica. Padrão: hoje.
+**Response:** `200 text/html` — `reservas/mapa_ativos.html`
+
+---
+
 ### `GET /reservas/`
 
 List all active bookings (pagination 50 per page).

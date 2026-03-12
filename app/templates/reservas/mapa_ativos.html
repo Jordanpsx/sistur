@@ -6,7 +6,7 @@
 
 {% block page_subtitle %}
 <p class="text-xs text-slate-400 mt-0.5 hidden sm:block">
-  Ocupação em tempo real dos recursos físicos
+  Ocupação em tempo real dos recursos físicos agrupados por zona
 </p>
 {% endblock %}
 
@@ -59,44 +59,58 @@
 {% block reservas_content %}
 
 {# ── Summary metrics strip ── #}
-<div class="flex flex-wrap gap-3 mb-6">
-  <div class="flex items-center gap-2 bg-white border border-slate-200 rounded-lg
-              px-4 py-2.5 shadow-sm shrink-0">
-    <span class="w-2.5 h-2.5 rounded-full bg-slate-300 shrink-0"></span>
-    <span class="text-sm font-bold text-slate-700">{{ total_slots }}</span>
-    <span class="text-sm text-slate-500">slots totais</span>
+<div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
+  <div class="flex flex-wrap gap-3" id="summary-badges">
+    <div class="flex items-center gap-2 bg-white border border-slate-200 rounded-lg
+                px-4 py-2.5 shadow-sm shrink-0">
+      <span class="w-2.5 h-2.5 rounded-full bg-slate-300 shrink-0"></span>
+      <span class="text-sm font-bold text-slate-700" id="stat-total">{{ total_slots }}</span>
+      <span class="text-sm text-slate-500">slots totais</span>
+    </div>
+    <div class="flex items-center gap-2 bg-white border border-green-200 rounded-lg
+                px-4 py-2.5 shadow-sm shrink-0">
+      <span class="w-2.5 h-2.5 rounded-full bg-green-500 shrink-0"></span>
+      <span class="text-sm font-bold text-green-700" id="stat-available">{{ total_available }}</span>
+      <span class="text-sm text-slate-500">disponíveis</span>
+    </div>
+    <div class="flex items-center gap-2 bg-white border border-red-200 rounded-lg
+                px-4 py-2.5 shadow-sm shrink-0">
+      <span class="w-2.5 h-2.5 rounded-full bg-red-500 shrink-0"></span>
+      <span class="text-sm font-bold text-red-700" id="stat-occupied">{{ total_occupied }}</span>
+      <span class="text-sm text-slate-500">ocupadas</span>
+    </div>
+    <div class="flex items-center gap-2 bg-white border border-slate-200 rounded-lg
+                px-4 py-2.5 shadow-sm shrink-0">
+      <span class="text-sm font-bold text-slate-700" id="stat-ratio">
+        {% if total_slots > 0 %}
+          {{ ((total_occupied / total_slots) * 100) | round(0) | int }}%
+        {% else %}
+          0%
+        {% endif %}
+      </span>
+      <span class="text-sm text-slate-500">ocupação</span>
+    </div>
   </div>
-  <div class="flex items-center gap-2 bg-white border border-green-200 rounded-lg
-              px-4 py-2.5 shadow-sm shrink-0">
-    <span class="w-2.5 h-2.5 rounded-full bg-green-500 shrink-0"></span>
-    <span class="text-sm font-bold text-green-700">{{ total_available }}</span>
-    <span class="text-sm text-slate-500">disponíveis</span>
+
+  <div class="flex items-center gap-2">
+    <button onclick="toggleAllGroups(true)" 
+            class="text-xs font-semibold text-slate-500 hover:text-teal-600 transition-colors bg-white border border-slate-200 px-3 py-1.5 rounded-lg shadow-sm">
+      Expandir Tudo
+    </button>
+    <button onclick="toggleAllGroups(false)"
+            class="text-xs font-semibold text-slate-500 hover:text-teal-600 transition-colors bg-white border border-slate-200 px-3 py-1.5 rounded-lg shadow-sm">
+      Recolher Tudo
+    </button>
   </div>
-  <div class="flex items-center gap-2 bg-white border border-red-200 rounded-lg
-              px-4 py-2.5 shadow-sm shrink-0">
-    <span class="w-2.5 h-2.5 rounded-full bg-red-500 shrink-0"></span>
-    <span class="text-sm font-bold text-red-700">{{ total_occupied }}</span>
-    <span class="text-sm text-slate-500">ocupadas</span>
-  </div>
-  {% if total_slots > 0 %}
-  <div class="flex items-center gap-2 bg-white border border-slate-200 rounded-lg
-              px-4 py-2.5 shadow-sm shrink-0">
-    <span class="text-sm font-bold text-slate-700">
-      {{ ((total_occupied / total_slots) * 100) | round(0) | int }}%
-    </span>
-    <span class="text-sm text-slate-500">ocupação</span>
-  </div>
-  {% endif %}
 </div>
 
 {# ── No resources state ── #}
-{% if not resource_map %}
+{% if not root_groups and not ungrouped_resources %}
 <div class="bg-white rounded-xl border border-slate-200 shadow-sm py-20 text-center">
   <div class="text-5xl mb-4">📦</div>
   <p class="text-slate-700 font-semibold text-base">Nenhum recurso com estoque finito</p>
   <p class="text-slate-400 text-sm mt-2 max-w-sm mx-auto">
-    Para visualizar o mapa de ocupação, cadastre recursos com capacidade definida
-    (diferentes de "Ilimitado") em
+    Para visualizar o mapa de ocupação, cadastre recursos com capacidade definida em
     <a href="{{ url_for('reservas.admin_listar_recursos') }}"
        class="text-teal-600 hover:underline font-medium">Recursos Físicos</a>.
   </p>
@@ -104,149 +118,242 @@
 
 {% else %}
 
-{# ── Per-resource sections ── #}
-{% for item in resource_map %}
+{# ── Macro to render a group branch recursively ── #}
+{% macro render_group_map(node, level=0) %}
+    <details class="group/map active-group-details" open ontoggle="refreshMetrics()">
+        <summary class="flex items-center justify-between px-5 py-4 cursor-pointer list-none bg-slate-50 border border-slate-200 rounded-xl mb-3 hover:bg-slate-100 transition-all shadow-sm">
+            <div class="flex items-center gap-3">
+                <span class="text-lg">{{ '📁' if level == 0 else '📂' }}</span>
+                <div>
+                    <h3 class="font-bold text-slate-800 {{ 'text-base' if level == 0 else 'text-sm' }}">
+                        {{ node.group.name }}
+                    </h3>
+                    {% if level == 0 %}
+                    <p class="text-[10px] text-slate-400 uppercase tracking-widest font-semibold mt-0.5">Grupo Principal</p>
+                    {% endif %}
+                </div>
+            </div>
+            <div class="flex items-center gap-3 shrink-0">
+                <span class="text-[10px] font-bold bg-white text-slate-500 px-2.5 py-1 rounded-full border border-slate-200 uppercase tracking-wider">
+                    {{ node.resources_list|length }} recursos
+                </span>
+                <svg class="w-5 h-5 text-slate-400 group-open/map:rotate-180 transition-transform duration-300" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7" />
+                </svg>
+            </div>
+        </summary>
 
-{#
-  Occupancy level colour mapping:
-    empty  → header teal/green neutral
-    low    → green  (< 50 %)
-    medium → amber  (50 – 84 %)
-    high   → red    (≥ 85 %)
-#}
-{% if item.occ_level == 'high' %}
-  {% set hdr_bg = 'bg-red-50 border-red-200' %}
-  {% set hdr_dot = 'bg-red-500' %}
-  {% set hdr_count_color = 'text-red-700' %}
-  {% set bar_color = 'bg-red-400' %}
-{% elif item.occ_level == 'medium' %}
-  {% set hdr_bg = 'bg-amber-50 border-amber-200' %}
-  {% set hdr_dot = 'bg-amber-400' %}
-  {% set hdr_count_color = 'text-amber-700' %}
-  {% set bar_color = 'bg-amber-400' %}
-{% else %}
-  {% set hdr_bg = 'bg-green-50 border-green-200' %}
-  {% set hdr_dot = 'bg-green-500' %}
-  {% set hdr_count_color = 'text-green-700' %}
-  {% set bar_color = 'bg-green-400' %}
-{% endif %}
+        <div class="pl-4 sm:pl-8 border-l-2 border-slate-100 ml-4 mb-6 space-y-4">
+            {# Render Child Groups #}
+            {% for child in node.children %}
+                {{ render_group_map(child, level + 1) }}
+            {% endfor %}
 
-<div class="bg-white rounded-xl border border-slate-200 shadow-sm mb-6 overflow-hidden">
-
-  {# Resource header #}
-  <div class="flex items-center justify-between px-5 py-3.5 border-b {{ hdr_bg }}">
-    <div class="flex items-center gap-3 min-w-0">
-      <span class="w-3 h-3 rounded-full {{ hdr_dot }} shrink-0"></span>
-      <div class="min-w-0">
-        <h2 class="text-sm font-bold text-slate-800 leading-tight truncate">
-          {{ item.resource.name }}
-        </h2>
-        {% if item.source_name != '—' %}
-        <p class="text-xs text-slate-500 mt-0.5">{{ item.source_name }}</p>
-        {% endif %}
-      </div>
-    </div>
-
-    <div class="flex items-center gap-4 shrink-0 ml-4">
-      {# Occupancy label #}
-      <div class="text-right hidden sm:block">
-        <div class="text-xs text-slate-500 leading-none">Ocupadas</div>
-        <div class="text-sm font-bold {{ hdr_count_color }} mt-0.5 leading-none">
-          {{ item.occupied }}/{{ item.total }}
+            {# Render Resources in this Group #}
+            {% if node.resources_list %}
+            <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6">
+                {% for item in node.resources_list %}
+                    {{ render_resource_card(item) }}
+                {% endfor %}
+            </div>
+            {% endif %}
         </div>
-      </div>
+    </details>
+{% endmacro %}
 
-      {# Mini progress bar #}
-      <div class="hidden md:block w-24 h-2 bg-slate-200 rounded-full overflow-hidden">
-        {% set pct = ((item.occupied / item.total) * 100) | round(0) | int if item.total else 0 %}
-        <div class="{{ bar_color }} h-full rounded-full transition-all"
-             style="width: {{ pct }}%;"></div>
-      </div>
-    </div>
-  </div>
-
-  {# Slot grid #}
-  <div class="p-4 grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-3">
-    {% for slot in item.slots %}
-
-    {% if not slot.is_occupied %}
-    {# ── FREE slot ── #}
-    <div class="border-2 border-green-300 bg-green-50 rounded-xl p-3
-                flex flex-col items-center text-center select-none">
-      <span class="text-[10px] font-bold text-green-400 leading-none">#{{ slot.slot_number }}</span>
-      <svg class="w-5 h-5 text-green-400 mt-2 mb-1" fill="none" stroke="currentColor"
-           stroke-width="2" viewBox="0 0 24 24">
-        <path stroke-linecap="round" stroke-linejoin="round"
-              d="M9 12.75L11.25 15 15 9.75M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
-      </svg>
-      <span class="text-xs font-semibold text-green-700 leading-tight">Livre</span>
-    </div>
-
-    {% elif slot.has_deposit %}
-    {# ── OCCUPIED with deposit (caução) — purple ── #}
-    <a href="{{ url_for('reservas.detalhe', reserva_id=slot.reserva_id) }}"
-       class="border-2 border-purple-400 bg-purple-50 rounded-xl p-3
-              flex flex-col items-center text-center
-              hover:bg-purple-100 hover:border-purple-500 transition-colors">
-      <span class="text-[10px] font-bold text-purple-400 leading-none">#{{ slot.slot_number }}</span>
-      <svg class="w-5 h-5 text-purple-500 mt-2 mb-1" fill="none" stroke="currentColor"
-           stroke-width="2" viewBox="0 0 24 24">
-        <path stroke-linecap="round" stroke-linejoin="round"
-              d="M15.75 6a3.75 3.75 0 11-7.5 0 3.75 3.75 0 017.5 0zM4.501 20.118a7.5 7.5 0 0114.998 0A17.933 17.933 0 0112 21.75c-2.676 0-5.216-.584-7.499-1.632z" />
-      </svg>
-      <span class="text-xs font-semibold text-purple-800 leading-tight text-center break-words w-full">
-        {{ slot.customer_name | truncate(18, true, '…') }}
-      </span>
-      <span class="mt-1.5 text-[9px] font-bold text-purple-700 bg-purple-200
-                   px-1.5 py-0.5 rounded-full leading-none uppercase tracking-wide">
-        Caução
-      </span>
-    </a>
-
+{# ── Macro for Asset Card ── #}
+{% macro render_resource_card(item) %}
+    {% if item.occ_level == 'high' %}
+      {% set hdr_bg = 'bg-red-50' %}
+      {% set hdr_dot = 'bg-red-500' %}
+      {% set hdr_count_color = 'text-red-700' %}
+      {% set bar_color = 'bg-red-400' %}
+    {% elif item.occ_level == 'medium' %}
+      {% set hdr_bg = 'bg-amber-50' %}
+      {% set hdr_dot = 'bg-amber-400' %}
+      {% set hdr_count_color = 'text-amber-700' %}
+      {% set bar_color = 'bg-amber-400' %}
     {% else %}
-    {# ── OCCUPIED without deposit — red ── #}
-    <a href="{{ url_for('reservas.detalhe', reserva_id=slot.reserva_id) }}"
-       class="border-2 border-red-300 bg-red-50 rounded-xl p-3
-              flex flex-col items-center text-center
-              hover:bg-red-100 hover:border-red-400 transition-colors">
-      <span class="text-[10px] font-bold text-red-400 leading-none">#{{ slot.slot_number }}</span>
-      <svg class="w-5 h-5 text-red-400 mt-2 mb-1" fill="none" stroke="currentColor"
-           stroke-width="2" viewBox="0 0 24 24">
-        <path stroke-linecap="round" stroke-linejoin="round"
-              d="M15.75 6a3.75 3.75 0 11-7.5 0 3.75 3.75 0 017.5 0zM4.501 20.118a7.5 7.5 0 0114.998 0A17.933 17.933 0 0112 21.75c-2.676 0-5.216-.584-7.499-1.632z" />
-      </svg>
-      <span class="text-xs font-semibold text-red-700 leading-tight text-center break-words w-full">
-        {{ slot.customer_name | truncate(18, true, '…') }}
-      </span>
-    </a>
-
+      {% set hdr_bg = 'bg-green-50' %}
+      {% set hdr_dot = 'bg-green-500' %}
+      {% set hdr_count_color = 'text-green-700' %}
+      {% set bar_color = 'bg-green-400' %}
     {% endif %}
+
+    <div class="resource-card bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden flex flex-col h-full hover:border-teal-300 transition-colors group/card"
+         data-total="{{ item.total }}" data-occupied="{{ item.occupied }}" data-available="{{ item.available }}">
+        {# Card Header #}
+        <div class="flex items-center justify-between px-4 py-3 border-b {{ hdr_bg }}">
+            <div class="flex items-center gap-2.5 min-w-0">
+                <span class="w-2.5 h-2.5 rounded-full {{ hdr_dot }} shrink-0"></span>
+                <div class="min-w-0">
+                    <h4 class="text-sm font-bold text-slate-800 truncate">{{ item.resource.name }}</h4>
+                    {% if item.source_name != '—' %}
+                    <p class="text-[10px] text-slate-400 font-medium">{{ item.source_name }}</p>
+                    {% endif %}
+                </div>
+            </div>
+            <div class="text-right shrink-0">
+                <div class="text-[10px] text-slate-400 font-bold uppercase tracking-tighter leading-none">Ocupação</div>
+                <div class="text-xs font-black {{ hdr_count_color }} mt-1">{{ item.occupied }}/{{ item.total }}</div>
+            </div>
+        </div>
+
+        {# Slot Grid inside Card #}
+        <div class="p-4 flex-1">
+            <div class="grid grid-cols-5 gap-2">
+                {% for slot in item.slots %}
+                    {% if not slot.is_occupied %}
+                        <div class="aspect-square rounded-md border-2 border-green-200 bg-green-50 flex items-center justify-center text-center select-none" title="Livre #{{ slot.slot_number }}">
+                            <span class="text-[9px] font-bold text-green-400">#{{ slot.slot_number }}</span>
+                        </div>
+                    {% elif slot.has_deposit %}
+                        <a href="{{ url_for('reservas.detalhe', reserva_id=slot.reserva_id) }}" 
+                           class="aspect-square rounded-md border-2 border-purple-300 bg-purple-50 flex items-center justify-center hover:bg-purple-100 transition-colors" 
+                           title="{{ slot.customer_name }} (Caução) #{{ slot.slot_number }}">
+                            <span class="text-[9px] font-bold text-purple-400">#{{ slot.slot_number }}</span>
+                        </a>
+                    {% else %}
+                        <a href="{{ url_for('reservas.detalhe', reserva_id=slot.reserva_id) }}"
+                           class="aspect-square rounded-md border-2 border-red-300 bg-red-50 flex items-center justify-center hover:bg-red-100 transition-colors"
+                           title="{{ slot.customer_name }} #{{ slot.slot_number }}">
+                            <span class="text-[9px] font-bold text-red-400">#{{ slot.slot_number }}</span>
+                        </a>
+                    {% endif %}
+                {% endfor %}
+            </div>
+        </div>
+
+        {# Progress Bar Foot #}
+        <div class="px-4 py-2 bg-slate-50 border-t border-slate-100 mt-auto">
+            {% set pct = ((item.occupied / item.total) * 100) | round(0) | int if item.total else 0 %}
+            <div class="w-full h-1.5 bg-slate-200 rounded-full overflow-hidden">
+                <div class="{{ bar_color }} h-full transition-all duration-500" style="width: {{ pct }}%;"></div>
+            </div>
+        </div>
+    </div>
+{% endmacro %}
+
+<div class="space-y-6">
+    {# Render Groups Tree #}
+    {% for root in root_groups %}
+        {{ render_group_map(root) }}
     {% endfor %}
-  </div>
 
-  {# Legend (only on first resource or always) #}
-
+    {# Render Ungrouped #}
+    {% if ungrouped_resources %}
+    <details class="group/map active-group-details" open ontoggle="refreshMetrics()">
+        <summary class="flex items-center justify-between px-5 py-4 cursor-pointer list-none bg-slate-50 border border-slate-200 rounded-xl mb-3 hover:bg-slate-100 transition-all shadow-sm">
+            <div class="flex items-center gap-3">
+                <span class="text-lg">📍</span>
+                <div>
+                    <h3 class="font-bold text-slate-800">Recursos Sem Grupo</h3>
+                    <p class="text-[10px] text-slate-400 uppercase tracking-widest font-semibold mt-0.5">Independentes</p>
+                </div>
+            </div>
+            <div class="flex items-center gap-3 shrink-0">
+                <span class="text-[10px] font-bold bg-white text-slate-500 px-2.5 py-1 rounded-full border border-slate-200 uppercase tracking-wider">
+                    {{ ungrouped_resources|length }} recursos
+                </span>
+                <svg class="w-5 h-5 text-slate-400 group-open/map:rotate-180 transition-transform duration-300" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7" />
+                </svg>
+            </div>
+        </summary>
+        <div class="pl-4 sm:pl-8 border-l-2 border-slate-100 ml-4 mb-6 pt-2">
+            <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6">
+                {% for item in ungrouped_resources %}
+                    {{ render_resource_card(item) }}
+                {% endfor %}
+            </div>
+        </div>
+    </details>
+    {% endif %}
 </div>
-{% endfor %}
 
 {# ── Global legend ── #}
-<div class="flex flex-wrap items-center gap-4 mt-2 px-1">
+<div class="flex flex-wrap items-center gap-4 mt-8 px-1 pb-6">
   <p class="text-xs font-semibold text-slate-400 uppercase tracking-wide">Legenda:</p>
   <div class="flex items-center gap-1.5">
-    <span class="w-4 h-4 rounded border-2 border-green-300 bg-green-50 inline-block"></span>
-    <span class="text-xs text-slate-500">Livre</span>
+    <span class="w-4 h-4 rounded border-2 border-green-200 bg-green-50 inline-block"></span>
+    <span class="text-xs text-slate-500 font-medium">Livre</span>
   </div>
   <div class="flex items-center gap-1.5">
     <span class="w-4 h-4 rounded border-2 border-red-300 bg-red-50 inline-block"></span>
-    <span class="text-xs text-slate-500">Ocupado</span>
+    <span class="text-xs text-slate-500 font-medium">Ocupado</span>
   </div>
   <div class="flex items-center gap-1.5">
-    <span class="w-4 h-4 rounded border-2 border-purple-400 bg-purple-50 inline-block"></span>
-    <span class="text-xs text-slate-500">Ocupado + Caução</span>
+    <span class="w-4 h-4 rounded border-2 border-purple-300 bg-purple-50 inline-block"></span>
+    <span class="text-xs text-slate-500 font-medium">Ocupado + Caução</span>
   </div>
 </div>
 
-{% endif %}
-{# / resource_map check #}
+<script>
+/**
+ * Toggles all group accordions.
+ * @param {boolean} expand - True to open, false to close.
+ */
+function toggleAllGroups(expand) {
+    const details = document.querySelectorAll('.active-group-details');
+    details.forEach(d => {
+        d.open = expand;
+    });
+    refreshMetrics();
+}
 
+/**
+ * Dynamically recalculates the summary totals based on VISIBLE (expanded) group cards.
+ */
+function refreshMetrics() {
+    let totals = { total: 0, occupied: 0, available: 0 };
+    
+    // We only count cards inside OPEN <details>
+    // Note: If nested, we only count the innermost resource card once.
+    // document.querySelectorAll('.active-group-details[open] .resource-card') picks all cards under open details.
+    // If a parent is closed, the children aren't visible, but querySelector handles the property logic.
+    // However, if we have nested groups, we must ensure we don't double count if multiple levels are open.
+    // Since cards are only at the leaves of the tree rendered in our macros, we just need to check if 
+    // all its ancestor <details> are open.
+    
+    const cards = document.querySelectorAll('.resource-card');
+    cards.forEach(card => {
+        // Check if all parent <details> are open
+        let parent = card.closest('details');
+        let allOpen = true;
+        while (parent) {
+            if (!parent.open) {
+                allOpen = false;
+                break;
+            }
+            parent = parent.parentElement.closest('details');
+        }
+        
+        if (allOpen) {
+            totals.total += parseInt(card.dataset.total || 0);
+            totals.occupied += parseInt(card.dataset.occupied || 0);
+            totals.available += parseInt(card.dataset.available || 0);
+        }
+    });
+
+    // Update UI elements
+    const elTotal = document.getElementById('stat-total');
+    const elOcc = document.getElementById('stat-occupied');
+    const elAvail = document.getElementById('stat-available');
+    const elRatio = document.getElementById('stat-ratio');
+
+    if (elTotal) elTotal.textContent = totals.total;
+    if (elOcc) elOcc.textContent = totals.occupied;
+    if (elAvail) elAvail.textContent = totals.available;
+    
+    if (elRatio) {
+        const pct = totals.total > 0 ? Math.round((totals.occupied / totals.total) * 100) : 0;
+        elRatio.textContent = pct + '%';
+    }
+}
+
+// Ensure metrics are correct on load if some groups are closed (they are open by default though)
+document.addEventListener('DOMContentLoaded', refreshMetrics);
+</script>
+
+{% endif %}
 {% endblock %}
