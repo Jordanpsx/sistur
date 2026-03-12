@@ -10,9 +10,100 @@
 
 Reservas is a **headless API backend** designed to support multiple frontends (legacy WordPress, in-house portal, physical POS counter). The system manages generic bookings across different venues ("sources"), categories, and items with support for:
 
+- **Dynamic Resource Selection:** Pricing tiers (items/tarifas) are decoupled from physical resources. Attendants choose specific resources (rooms, grills, capacity pools) **at booking time**, not in the catalog. This eliminates combinatorial explosion (5 tariffs × 50 resources = 55 records, not 250).
+- **Resource Gallery UI:** Resources display with optional thumbnails, descriptions, and real-time availability. Accordion grouping by hierarchy (e.g., "Salas › Reuniões").
 - **Soft deletion:** Records are never physically deleted; `deleted_at IS NULL` marks active records.
 - **Versioning:** Edits do not update existing rows; instead, a new row is created with the same `group_id` and incremented `version`, and the old row is marked `status=ARCHIVED_VERSION`.
 - **Dynamic RBAC:** New venues automatically create permission entries for all super-admin roles.
+
+---
+
+## Dynamic Resource Selection (Catalog Decoupling)
+
+### The Problem: Combinatorial Explosion
+
+Without proper architecture, a simple booking system with 5 tarifas (pricing tiers) × 50 physical resources (venues, rooms, grills, etc.) would require **250 catalog items**:
+
+```
+Item: "Day Use Inteira + Sala 01"      ← 1 row
+Item: "Day Use Inteira + Sala 02"      ← 1 row
+Item: "Day Use Inteira + Sala 03"      ← 1 row
+...
+Item: "Day Use Inteira + Sala 50"      ← 1 row
+Item: "Day Use Meia + Sala 01"         ← 1 row
+...
+```
+
+This makes management and pricing impossible.
+
+### The Solution: Decouple Pricing from Physical Assets
+
+**Key principle:** Tarifas (ReservaItem) are **generic pricing tiers**. Physical resources (ReservaResource) are chosen **at booking time**, not in the catalog.
+
+```
+ReservaSource (Venue: "Cachoeira")
+├── ReservaCategory (Type: "Day Use")
+│   ├── ReservaItem (Tariff: "Inteira", price=R$100, billing_type=FIXED)
+│   │   └── [NO resource_id] — resource selected at booking time
+│   └── ReservaItem (Tariff: "Meia", price=R$50, billing_type=FIXED)
+│       └── [NO resource_id] — resource selected at booking time
+├── ReservaCategory (Type: "Camping")
+│   └── ReservaItem (Tariff: "Site com Barraca", price=R$200/night)
+│       └── [NO resource_id] — resource selected at booking time
+│
+└── ReservaResource (Physical Asset: "Sala de Reunião 01", stock=1)
+    ├── group_id: 3 (hierarchy: "Salas › Reuniões")
+    ├── description: "Sala climatizada, capacidade 20 pessoas, projetor incluído"
+    ├── image_url: "https://example.com/sala-01.jpg"
+    └── Can be paired with ANY tariff via ReservaItemLink
+```
+
+**Result:** 5 + 50 = **55 records**, not 250!
+
+### Booking Flow: How Resources Are Selected
+
+1. **Customer visits booking portal**
+   - Sees 5 available tariffs (Day Use Inteira, Meia, etc.) — generic options
+   - Selects dates and quantity
+   - System shows available resources (rooms, grills, etc.) via `/api/recursos/disponibilidade`
+
+2. **Customer selects physical resource(s)**
+   - For each tariff line item, chooses one resource (or none if immaterial)
+   - Accordion UI groups resources by hierarchy (Salas › Reuniões › [Sala 01, Sala 02, ...])
+   - Real-time availability badges show if resource is free
+
+3. **At booking time (POST /reservas/api/)**
+   - System creates ReservaItemLink rows with the selected resource_id
+   - Unique constraint `(reserva_id, resource_id)` prevents double-booking the same physical asset
+   - Price is validated server-side (anti-fraud check)
+   - ReservaItemLink.locked_price captures the price snapshot
+
+### Resource Gallery Fields
+
+Resources now include optional gallery metadata for the UI:
+
+| Field | Type | Purpose |
+|---|---|---|
+| `group_id` | FK → ReservaGroup | Organizes resources in hierarchy (e.g., "Salas › Reuniões") |
+| `description` | String | Text displayed below resource name in accordion (e.g., "Climatizada, 20 pessoas, projetor") |
+| `image_url` | URL | Thumbnail image (44×44 or larger) shown in resource gallery |
+
+### Availability Calculation
+
+The `/api/recursos/disponibilidade` endpoint calculates real-time availability:
+
+```
+available = stock_quantity - consumed
+
+consumed = SUM(ReservaItemLink.quantity)
+           WHERE resource_id = ?
+           AND reserva overlaps [check_in, check_out]
+           AND reserva NOT CANCELED
+           AND reserva NOT ARCHIVED_VERSION
+           AND (status = PAID OR (status = PENDING AND expires_at > NOW))
+```
+
+If `stock_quantity IS NULL`, the resource is **unlimited** (no overbooking possible).
 
 ---
 
@@ -60,7 +151,7 @@ A category of bookings within a source (e.g., "Day Use", "Camping").
 
 ### ReservaResource
 
-Physical inventory resource pool that multiple items can share (e.g., "Day Use Capacity", "Large Grill").
+Physical inventory resource pool that multiple items can share (e.g., "Day Use Capacity", "Large Grill"). Includes gallery fields for presentation in resource selection accordion.
 
 **JSON schema (read):**
 
@@ -68,7 +159,10 @@ Physical inventory resource pool that multiple items can share (e.g., "Day Use C
 {
   "id": 1,
   "source_id": 1,
+  "group_id": 2,
   "name": "Capacidade Day Use",
+  "description": "Área para 50 pessoas, com churrascaria e piscina",
+  "image_url": "https://example.com/images/dayuse-01.jpg",
   "stock_quantity": 50,
   "deleted_at": null,
   "criado_em": "2026-02-24T18:30:00Z"
@@ -77,9 +171,14 @@ Physical inventory resource pool that multiple items can share (e.g., "Day Use C
 
 **Stock:** `null` = unlimited inventory; integer ≥ 0 = limited quantity
 
+**Gallery fields (optional):**
+- `group_id` (FK → `ReservaGroup`, nullable): Groups resources in accordion by display hierarchy (e.g., "Churrasqueiras › Pequenas")
+- `description` (string, nullable): Text description displayed below resource name in accordion
+- `image_url` (string URL, nullable): Thumbnail displayed in resource selection gallery (44×44 or larger)
+
 ### ReservaItem
 
-An item/tariff available for booking (e.g., "Cama", "Lanche", "Atividade"). It points to a `ReservaResource` to decrement stock.
+An item/tariff available for booking (e.g., "Cama", "Lanche", "Atividade"). Does **not** specify a resource — the resource is selected at booking time via `ReservaItemLink.resource_id`.
 
 **JSON schema (read):**
 
@@ -87,7 +186,6 @@ An item/tariff available for booking (e.g., "Cama", "Lanche", "Atividade"). It p
 {
   "id": 1,
   "category_id": 1,
-  "resource_id": 1,
   "name": "Cama individual",
   "price": "150.00",
   "billing_type": "PER_DAY",
@@ -101,6 +199,8 @@ An item/tariff available for booking (e.g., "Cama", "Lanche", "Atividade"). It p
 - `FIXED` — fixed price per booking
 - `PER_DAY` — charged per day in the reservation window
 - `PER_HOUR` — charged by the hour
+
+**Note:** This model is **decoupled from resources**. Multiple resources can be used with the same item in different bookings (or even in the same booking if the item appears multiple times with different resources).
 
 ### Reserva
 
@@ -135,6 +235,7 @@ The booking itself. Uses **versioning**: edits create new rows with same `group_
       "id": 1,
       "reserva_id": 1,
       "item_id": 1,
+      "resource_id": null,
       "quantity": 2,
       "locked_price": "150.00",
       "unit_price": "150.00",
@@ -158,7 +259,7 @@ The booking itself. Uses **versioning**: edits create new rows with same `group_
 
 ### ReservaItemLink
 
-Association between a booking and an item, with a quantity and price snapshot.
+Association between a booking and an item, with a **resource selection**, quantity, and price snapshot. This is where dynamic resource selection happens.
 
 **JSON schema (read):**
 
@@ -167,6 +268,7 @@ Association between a booking and an item, with a quantity and price snapshot.
   "id": 1,
   "reserva_id": 1,
   "item_id": 1,
+  "resource_id": null,
   "quantity": 2,
   "locked_price": "150.00",
   "unit_price": "150.00",
@@ -175,7 +277,18 @@ Association between a booking and an item, with a quantity and price snapshot.
 }
 ```
 
-**Note:** `locked_price` is a snapshot of the price at booking time (Numeric, not a FK). This ensures historical accuracy.
+**Key fields:**
+- `resource_id` (FK → `ReservaResource`, nullable): The physical asset selected for this line item at booking time. `null` = item does not require a physical resource (e.g., meals, fees)
+- `locked_price` — snapshot of the price at booking time (Numeric, not a FK). This ensures historical accuracy
+
+**Unique constraint:** `(reserva_id, resource_id)` — prevents the same physical asset from appearing twice in the same booking. Items without resources (resource_id IS NULL) are exempt.
+
+**Relationship:** Many-to-many via ReservaItemLink. The same item can be booked with different resources in the same reservation:
+```
+Reserva #1
+├── Item 1 (Day Use Inteira) + Resource A (Salas/Sala 01)
+└── Item 1 (Day Use Inteira) + Resource B (Salas/Sala 02)
+```
 
 ---
 
@@ -489,6 +602,100 @@ Calculate item availability for a given category and date range. This endpoint i
 
 ---
 
+#### `GET /reservas/api/recursos/disponibilidade`
+
+Get real-time resource availability grouped by resource hierarchy (for accordion UI in booking forms). This endpoint powers the dynamic resource selection feature.
+
+**Auth required:** Yes → redirects to `/portal/login`
+**Permission required:** `reservas` → `view`
+**Query parameters:**
+
+| Param | Type | Required | Description |
+|---|---|---|---|
+| `source_id` | int | Yes | ID of the venue to check resources for |
+| `check_in_date` | string (YYYY-MM-DD) | Yes | Check-in date in ISO 8601 format |
+| `check_out_date` | string (YYYY-MM-DD) | Yes | Check-out date in ISO 8601 format |
+
+**Response:** `200 application/json`
+
+```json
+{
+  "source_id": 1,
+  "check_in_date": "2026-03-15",
+  "check_out_date": "2026-03-17",
+  "recursos": {
+    "Churrasqueiras": {
+      "Pequeninhas": [
+        {
+          "id": 5,
+          "name": "Churrasqueira A",
+          "description": "Churrasqueira com cobertura, capacidade para 8 pessoas",
+          "image_url": "https://example.com/grill-a.jpg",
+          "stock_quantity": 1,
+          "consumed": 0,
+          "available": 1,
+          "is_available": true,
+          "group_id": 3,
+          "group_path": "Churrasqueiras › Pequeninhas"
+        },
+        {
+          "id": 6,
+          "name": "Churrasqueira B",
+          "description": "Churrasqueira com cobertura, capacidade para 12 pessoas",
+          "image_url": "https://example.com/grill-b.jpg",
+          "stock_quantity": 1,
+          "consumed": 1,
+          "available": 0,
+          "is_available": false,
+          "group_id": 3,
+          "group_path": "Churrasqueiras › Pequeninhas"
+        }
+      ],
+      "Grandes": [
+        {
+          "id": 7,
+          "name": "Churrasqueira C",
+          "description": null,
+          "image_url": null,
+          "stock_quantity": null,
+          "consumed": 0,
+          "available": null,
+          "is_available": true,
+          "group_id": 4,
+          "group_path": "Churrasqueiras › Grandes"
+        }
+      ]
+    }
+  }
+}
+```
+
+**Response field meanings:**
+
+- `stock_quantity`: Total available units (null = unlimited/infinite stock)
+- `consumed`: Units already booked for overlapping date ranges (aggregate across all ReservaItemLink rows with this resource_id)
+- `available`: Remaining units available (`null` if stock_quantity is null; always integer otherwise)
+- `is_available`: Boolean convenience flag (true if available > 0 or stock_quantity is null)
+- `group_path`: Full hierarchy path (e.g., "Churrasqueiras › Pequeninhas") for display
+- `group_id`: FK → ReservaGroup, used for sorting
+
+**Error responses:**
+
+| Scenario | Status | Body |
+|---|---|---|
+| Missing `source_id` | 400 | `{"erro": "Parâmetro 'source_id' é obrigatório."}` |
+| Missing `check_in_date` | 400 | `{"erro": "Parâmetro 'check_in_date' é obrigatório."}` |
+| Missing `check_out_date` | 400 | `{"erro": "Parâmetro 'check_out_date' é obrigatório."}` |
+| Invalid date format | 400 | `{"erro": "Formato de data inválido. Use YYYY-MM-DD."}` |
+| `check_out_date < check_in_date` | 400 | `{"erro": "check_out_date deve ser >= check_in_date."}` |
+| Source not found | 404 | `{"erro": "Source não encontrado."}` |
+
+**Integration:** This endpoint is called via AJAX by the reservation booking form when dates change, populating the resource selection accordion. The response is organized by group hierarchy (group_path) and sorted for consistent UI rendering.
+
+**Audit:** No (read-only)
+
+---
+
 #### `GET /reservas/api/`
 
 List all active bookings with filtering and pagination. Headless JSON API version of the HTML dashboard route.
@@ -565,8 +772,9 @@ Create a new booking with items. Returns a 15-minute soft lock via `expires_at` 
   "items": [
     {
       "item_id": 1,
+      "resource_id": 5,
       "quantity": 2,
-      "price_override": "150.00"
+      "price_override": "300.00"
     }
   ]
 }
@@ -583,8 +791,9 @@ Create a new booking with items. Returns a 15-minute soft lock via `expires_at` 
 - `check_out_date` (string YYYY-MM-DD, optional): Check-out date. If omitted, defaults to single-day booking (same as check-in).
 - `items` (array, required): At least one item must be specified.
   - `item_id` (int, required): ID of the item to book.
+  - `resource_id` (int, optional): ID of the physical resource to assign. `null` or omitted = item does not require a resource.
   - `quantity` (int, required): Number of units to book.
-  - `price_override` (string decimal, **required**): Price snapshot at booking time. Example: `"150.00"` or `"99.99"`.
+  - `price_override` (string decimal, **required**): Price snapshot at booking time. Example: `"300.00"` or `"99.99"`.
 
 **Response:** `201 Created`
 
@@ -608,7 +817,9 @@ Create a new booking with items. Returns a 15-minute soft lock via `expires_at` 
       {
         "id": 1,
         "item_id": 1,
+        "resource_id": 5,
         "item_name": "Cama individual",
+        "resource_name": "Quarto 301",
         "quantity": 2,
         "locked_price": "150.00"
       }
@@ -656,6 +867,7 @@ Endpoint headless para ingestion de reservas por sistemas internos via Bearer to
   "customer_name": "João Silva",
   "check_in_date": "2026-03-15",
   "item_id": 1,
+  "resource_id": 5,
   "quantity": 2,
   "price_override": "60.00",
   "check_out_date": "2026-03-16",
@@ -680,9 +892,9 @@ Endpoint headless para ingestion de reservas por sistemas internos via Bearer to
   "customer_document": "12345678901",
   "origin": "WEB",
   "items": [
-    {"item_id": 1, "quantity": 2, "price_override": "60.00"},
-    {"item_id": 2, "quantity": 1, "price_override": "15.00"},
-    {"item_id": 3, "quantity": 1, "price_override": "80.00"}
+    {"item_id": 1, "resource_id": 5, "quantity": 2, "price_override": "60.00"},
+    {"item_id": 2, "resource_id": null, "quantity": 1, "price_override": "15.00"},
+    {"item_id": 3, "resource_id": 7, "quantity": 1, "price_override": "80.00"}
   ],
   "metadata_info": {
     "telefone": "11999990000",
@@ -783,6 +995,7 @@ Edit an existing booking (creates a new version).
   "items": [
     {
       "item_id": 1,
+      "resource_id": 5,
       "quantity": 3,
       "price_override": "160.00"
     }
@@ -790,10 +1003,14 @@ Edit an existing booking (creates a new version).
 }
 ```
 
+**Field descriptions:**
+- `resource_id` (int, optional): ID of physical resource to assign to this line item. `null` or omitted = no resource required
+- `price_override` (string decimal): Price snapshot at booking time
+
 **Expected behavior:**
 - Mark old row as `status=ARCHIVED_VERSION`
 - Create new row with same `group_id`, incremented `version`, and updated fields
-- Create new `ReservaItemLink` rows for the new version
+- Create new `ReservaItemLink` rows for the new version (including `resource_id`)
 - Log the edit in `AuditLog` with `previous_state` and `new_state`
 - Return `200 OK` with the new booking
 
@@ -940,6 +1157,55 @@ The same logic is applied in `_verificar_estoque()` during booking creation to p
 
 ---
 
+## UI Templates & Admin Interface
+
+### Admin: Resource Management (`resource_form.html`)
+
+When creating/editing a `ReservaResource`, the admin form includes:
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `source_id` | Dropdown | ✅ | Select venue (resource belongs to) |
+| `group_id` | Dropdown | ❌ | Select display group (e.g., "Salas › Reuniões") |
+| `name` | Text | ✅ | Resource name (e.g., "Sala 01") |
+| `description` | Textarea | ❌ | Gallery description (exibida no accordion) |
+| `image_url` | URL | ❌ | Gallery thumbnail image URL |
+| `is_unlimited` | Checkbox | — | "No limit to capacity" (sets stock_quantity = NULL) |
+| `stock_quantity` | Number | ✅ | Max capacity (auto-disabled if "unlimited") |
+
+### Admin: Booking Edits (`reserva_edit.html`)
+
+When admins edit a reservation, they can now select physical resources for each tariff line item.
+
+**Resource Selection UI:**
+- Each item (tariff) has a collapsible `<details>` accordion
+- Accordion groups resources by their `ReservaGroup` hierarchy
+- Each resource displays:
+  - Thumbnail image (if available)
+  - Resource name
+  - Description (if available)
+  - **Real-time availability badge** (green = available, red = unavailable, "..." = loading)
+  - Capacity info (if stock_quantity is not null)
+- Radio buttons allow one resource per item (or "Sem recurso físico" / None)
+
+**AJAX Availability Loading:**
+- When dates change, JavaScript calls `/api/recursos/disponibilidade`
+- 300ms debounce to avoid excessive API calls
+- Availability badges update to show real-time status
+- UI automatically opens accordion groups with selected resources
+
+**JavaScript features:**
+- Accordion chevron rotation on toggle (`<details>` state)
+- Resource option highlight on selection (teal border + background)
+- Debounced availability reload on date changes
+- Graceful fallback if AJAX fails
+
+### Public Portal: Booking Form (Future)
+
+The public booking portal will use the same `resource_accordion.html` include template to display available resources during checkout.
+
+---
+
 ## Error Format
 
 All error responses follow the standard format:
@@ -1041,9 +1307,68 @@ class ReservaService:
 
 ---
 
+## Migration & Deployment
+
+### Schema Changes (Database)
+
+The Dynamic Resource Selection feature requires the following schema migrations:
+
+**`ReservaResource` model — NEW fields:**
+- `group_id` (FK → `sistur_reserva_groups.id`, nullable, SET NULL)
+- `description` (Text, nullable)
+- `image_url` (VARCHAR 512, nullable)
+
+**`ReservaItem` model — REMOVED field:**
+- `resource_id` (FK → `sistur_reserva_resources.id`) — **NO LONGER USED**
+  - Resources are now selected at booking time via `ReservaItemLink.resource_id`
+
+**`ReservaItemLink` model — ADDED field:**
+- `resource_id` (FK → `sistur_reserva_resources.id`, nullable, SET NULL)
+- **Unique constraint changed:** from `(reserva_id, item_id)` to `(reserva_id, resource_id)`
+  - Reason: Prevents the same physical asset from being booked twice in the same reservation
+
+### Running Migrations
+
+```bash
+# Local development
+flask db migrate -m "Dynamic resource selection: move resource_id to item_link, add gallery fields"
+flask db upgrade
+
+# VPS production
+docker exec -it sistur-flask-app flask db migrate -m "Dynamic resource selection: ..."
+docker exec -it sistur-flask-app flask db upgrade
+```
+
+The migration is **automatically applied** during GitHub Actions deploy (configured in `.github/workflows/deploy.yml`).
+
+### Data Migration Strategy
+
+If upgrading from a previous version where `ReservaItem.resource_id` was populated:
+
+1. **Freeze bookings:** Put system in maintenance mode (`SystemSetting.modulo.reservas = false`)
+2. **Backfill `ReservaItemLink.resource_id`:** Copy existing `ReservaItem.resource_id` to matching `ReservaItemLink` rows:
+   ```sql
+   UPDATE sistur_reserva_item_links r
+   SET resource_id = (
+     SELECT resource_id FROM sistur_reserva_items i
+     WHERE i.id = r.item_id
+   )
+   WHERE resource_id IS NULL;
+   ```
+3. **Verify:** Check that all active items have resources assigned
+4. **Resume operations:** Set `SystemSetting.modulo.reservas = true`
+
+**Note:** For new installations, no data migration is needed — the schema is created cleanly from models.
+
+---
+
 ## References
 
-- **Legacy reference:** Not applicable (Reservas is new module)
 - **Models:** `app/models/reservas.py`
 - **Blueprint:** `app/blueprints/reservas/routes.py`
-- **Service:** `app/services/reserva_service.py` (to be implemented)
+- **Service:** `app/services/reserva_service.py`
+- **Templates:**
+  - `app/templates/reservas/admin/resource_form.html` — Resource creation/editing
+  - `app/templates/reservas/admin/reserva_edit.html` — Reservation editing with resource selection
+  - `app/templates/reservas/admin/resource_accordion.html` — Reusable resource selection accordion
+- **Related:** `docs/reservas/` — Full API documentation
