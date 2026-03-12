@@ -34,6 +34,90 @@ from app.extensions import db
 
 
 # ---------------------------------------------------------------------------
+# ReservaGroup — Hierarchical grouping for admin visualization
+# ---------------------------------------------------------------------------
+
+
+class ReservaGroup(db.Model):
+    """Grupo hierárquico para organização visual de itens no painel admin.
+
+    Permite criar grupos como "Entradas" ou "Churrasqueiras" e sub-grupos
+    como "Churrasqueiras > Pequenas". Cada ReservaItem pode referenciar um
+    grupo para exibição contextual nas telas de gestão e white-label.
+
+    A hierarquia é limitada a dois níveis (grupo + sub-grupo) para simplicidade
+    operacional, embora a estrutura suporte aninhamento arbitrário via parent_id.
+
+    source_id: NULL = grupo global (disponível em qualquer fonte).
+               Integer = grupo exclusivo de uma fonte específica.
+    parent_id: NULL = grupo raiz. Integer = sub-grupo de outro grupo.
+    deleted_at: soft-delete — ativo = deleted_at IS NULL.
+    """
+
+    __tablename__ = "sistur_reserva_groups"
+
+    id = db.Column(db.Integer, primary_key=True)
+    source_id = db.Column(
+        db.Integer,
+        db.ForeignKey("sistur_reserva_sources.id", ondelete="CASCADE"),
+        nullable=True,
+        index=True,
+    )
+    parent_id = db.Column(
+        db.Integer,
+        db.ForeignKey("sistur_reserva_groups.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    name = db.Column(db.String(100), nullable=False)
+    description = db.Column(db.Text, nullable=True)
+    sort_order = db.Column(db.Integer, nullable=False, default=0)
+    deleted_at = db.Column(db.DateTime, nullable=True, default=None)
+    criado_em = db.Column(
+        db.DateTime,
+        default=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
+
+    __table_args__ = (
+        db.UniqueConstraint("source_id", "name", name="uq_reserva_group_source_name"),
+    )
+
+    # Relationships
+    source = db.relationship("ReservaSource", foreign_keys=[source_id], lazy="select")
+    parent = db.relationship(
+        "ReservaGroup",
+        remote_side="ReservaGroup.id",
+        foreign_keys=[parent_id],
+        lazy="select",
+    )
+    children = db.relationship(
+        "ReservaGroup",
+        foreign_keys=[parent_id],
+        lazy="select",
+        overlaps="parent",
+    )
+    items = db.relationship("ReservaItem", back_populates="group", lazy="select")
+
+    @property
+    def display_path(self) -> str:
+        """Retorna o caminho de exibição hierárquico do grupo.
+
+        Returns:
+            String no formato 'Grupo' ou 'Grupo > Sub-grupo'.
+        """
+        if self.parent and self.parent.deleted_at is None:
+            return f"{self.parent.name} > {self.name}"
+        return self.name
+
+    def __repr__(self) -> str:
+        return (
+            f"<ReservaGroup id={self.id} name={self.name!r} "
+            f"parent_id={self.parent_id} source_id={self.source_id}>"
+        )
+
+
+# ---------------------------------------------------------------------------
 # Enums
 # ---------------------------------------------------------------------------
 
@@ -212,6 +296,7 @@ class ReservaItem(db.Model):
     price: Preço unitário (Numeric 10,2). Combinado com billing_type para calcular total.
     billing_type: Como cobrar (FIXED=preço fixo; PER_DAY=multiplicar por dias; PER_HOUR=por hora).
     requires_deposit: Se requer depósito/caução para reservação.
+    group_id: Grupo de visualização admin (opcional). Exibe como '[Grupo] - Nome' no painel.
     deleted_at: soft-delete timestamp — ativo = deleted_at IS NULL.
     """
 
@@ -227,6 +312,12 @@ class ReservaItem(db.Model):
     resource_id = db.Column(
         db.Integer,
         db.ForeignKey("sistur_reserva_resources.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    group_id = db.Column(
+        db.Integer,
+        db.ForeignKey("sistur_reserva_groups.id", ondelete="SET NULL"),
         nullable=True,
         index=True,
     )
@@ -249,6 +340,19 @@ class ReservaItem(db.Model):
     # Relationships
     category = db.relationship("ReservaCategory", back_populates="items")
     resource = db.relationship("ReservaResource", back_populates="items")
+    group = db.relationship("ReservaGroup", back_populates="items", lazy="select")
+
+    @property
+    def display_name(self) -> str:
+        """Retorna o nome de exibição com prefixo de grupo para o painel admin.
+
+        Returns:
+            String no formato '[Grupo] - Nome' ou '[Grupo > Sub] - Nome' se o item
+            pertencer a um grupo ativo; caso contrário, retorna apenas o nome.
+        """
+        if self.group and self.group.deleted_at is None:
+            return f"[{self.group.display_path}] - {self.name}"
+        return self.name
 
     def __repr__(self) -> str:
         return (

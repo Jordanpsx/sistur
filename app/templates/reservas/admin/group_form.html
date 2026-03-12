@@ -1,0 +1,144 @@
+{% extends 'reservas/reservas_base.html' %}
+
+{% block html_title %}{% if group %}Editar Grupo{% else %}Novo Grupo{% endif %}{% endblock %}
+
+{% block page_title %}
+  {% if group %}Editar Grupo{% else %}Novo Grupo de Itens{% endif %}
+{% endblock %}
+
+{% block page_actions %}
+<a href="{{ url_for('reservas.admin_listar_grupos') }}"
+   class="inline-flex items-center gap-1.5 px-3.5 py-2 text-sm font-semibold text-slate-600
+          bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors">
+  ← Voltar
+</a>
+{% endblock %}
+
+{% block reservas_content %}
+
+<div class="max-w-lg">
+
+  {% if error %}
+  <div class="flex items-start gap-3 px-4 py-3 bg-red-50 border border-red-200
+              rounded-lg mb-5 text-sm">
+    <span class="text-red-500 text-base shrink-0 mt-0.5">⚠️</span>
+    <span class="text-red-800 font-medium">{{ error }}</span>
+  </div>
+  {% endif %}
+
+  <!-- Contextual help -->
+  <div class="flex items-start gap-3 px-4 py-3 bg-teal-50 border border-teal-200
+              rounded-lg mb-5 text-sm">
+    <span class="text-teal-600 shrink-0 mt-0.5">💡</span>
+    <span class="text-teal-800">
+      Grupos organizam itens visualmente no painel admin, exibindo-os como
+      <strong>[Grupo] - Nome do Item</strong> ou <strong>[Grupo &rsaquo; Sub] - Nome</strong>.
+      Não afetam o preço, disponibilidade ou a API pública.
+    </span>
+  </div>
+
+  <div class="bg-white rounded-xl border border-slate-200 shadow-sm p-6">
+    <form method="POST"
+          action="{% if group %}{{ url_for('reservas.admin_editar_grupo', group_id=group.id) }}{% else %}{{ url_for('reservas.admin_criar_grupo') }}{% endif %}">
+
+      <!-- Name -->
+      <div class="mb-5">
+        <label class="r-label r-label-req" for="name">Nome do Grupo</label>
+        <input type="text"
+               id="name"
+               name="name"
+               class="r-input"
+               value="{{ group.name if group else '' }}"
+               placeholder="Ex: Entradas, Churrasqueiras, Day Use..."
+               required />
+        <p class="r-hint">Nome de exibição para agrupamento visual no admin.</p>
+      </div>
+
+      <!-- Parent group (sub-group) -->
+      <div class="mb-5">
+        <label class="r-label" for="parent_id">
+          Grupo Pai <span class="text-slate-400 font-normal">(opcional)</span>
+        </label>
+        <select id="parent_id" name="parent_id" class="r-select">
+          <option value="">Nenhum — este é um grupo raiz</option>
+          {% for pg in parent_groups %}
+          <option value="{{ pg.id }}"
+                  {% if group and group.parent_id == pg.id %}selected{% endif %}>
+            {{ pg.name }}
+          </option>
+          {% endfor %}
+        </select>
+        <p class="r-hint">
+          Selecione um grupo pai para criar um sub-grupo
+          (ex: "Pequenas" dentro de "Churrasqueiras").
+        </p>
+      </div>
+
+      <!-- Source scope -->
+      <div class="mb-5">
+        <label class="r-label" for="source_id">
+          Fonte (Escopo) <span class="text-slate-400 font-normal">(opcional)</span>
+        </label>
+        <select id="source_id" name="source_id" class="r-select">
+          <option value="">Global — aparece em todas as fontes</option>
+          {% for source in sources %}
+          <option value="{{ source.id }}"
+                  {% if group and group.source_id == source.id %}selected{% endif %}>
+            {{ source.name }}
+          </option>
+          {% endfor %}
+        </select>
+        <p class="r-hint">
+          Deixe em branco para grupo global. Selecione uma fonte para
+          white-label por cliente (ex: grupos específicos do "Parque Vinhedo").
+        </p>
+      </div>
+
+      <!-- Description -->
+      <div class="mb-5">
+        <label class="r-label" for="description">
+          Descrição <span class="text-slate-400 font-normal">(opcional)</span>
+        </label>
+        <textarea id="description"
+                  name="description"
+                  class="r-input"
+                  rows="2"
+                  placeholder="Ex: Ingressos de acesso ao parque — Inteira e Meia-Entrada">{{ group.description if group and group.description else '' }}</textarea>
+        <p class="r-hint">Descrição interna para ajudar operadores a identificar o grupo.</p>
+      </div>
+
+      <!-- Sort order -->
+      <div class="mb-6">
+        <label class="r-label" for="sort_order">Ordem de Exibição</label>
+        <input type="number"
+               id="sort_order"
+               name="sort_order"
+               class="r-input"
+               value="{{ group.sort_order if group else '0' }}"
+               min="0"
+               step="1"
+               placeholder="0" />
+        <p class="r-hint">
+          Número menor aparece primeiro na listagem de itens (0 = padrão).
+        </p>
+      </div>
+
+      <div class="flex items-center gap-3">
+        <button type="submit"
+                class="inline-flex items-center gap-1.5 px-4 py-2.5 bg-teal-600 hover:bg-teal-700
+                       text-white text-sm font-semibold rounded-lg transition-colors">
+          {% if group %}💾 Salvar Alterações{% else %}➕ Criar Grupo{% endif %}
+        </button>
+        <a href="{{ url_for('reservas.admin_listar_grupos') }}"
+           class="inline-flex items-center px-4 py-2.5 text-sm font-semibold text-slate-600
+                  bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors">
+          Cancelar
+        </a>
+      </div>
+
+    </form>
+  </div>
+
+</div>
+
+{% endblock %}

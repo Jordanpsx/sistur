@@ -34,7 +34,7 @@ from app.extensions import db
 from app.models.funcionario import Funcionario
 from app.models.reservas import (
     Reserva, ReservaSource, ReservaCategory, ReservaResource,
-    ReservaItem, ReservaItemLink, BillingType, ReservaStatus,
+    ReservaItem, ReservaItemLink, ReservaGroup, BillingType, ReservaStatus,
 )
 from app.services.configuracao_service import ConfiguracaoService
 from app.services.reserva_pricing_service import ReservaPricingService
@@ -1304,6 +1304,291 @@ def admin_deletar_recurso(resource_id):
 
 
 # ---------------------------------------------------------------------------
+# ReservaGroup Admin Routes (Hierarchical Grouping)
+# ---------------------------------------------------------------------------
+
+
+@bp.route("/admin/grupos", methods=["GET"])
+@login_required
+@require_permission("reservas", "create")
+def admin_listar_grupos():
+    """Lista todos os ReservaGroup ativos (deleted_at IS NULL).
+
+    Apresenta grupos ordenados por fonte, então por sort_order e nome.
+    Sub-grupos são identificados pelo parent_id não nulo.
+
+    Returns:
+        Renderização de reservas/admin/groups_list.html.
+    """
+    groups = (
+        db.session.query(ReservaGroup)
+        .filter(ReservaGroup.deleted_at.is_(None))
+        .order_by(ReservaGroup.sort_order, ReservaGroup.name)
+        .all()
+    )
+    return render_template("reservas/admin/groups_list.html", groups=groups)
+
+
+@bp.route("/admin/grupos/novo", methods=["GET", "POST"])
+@login_required
+@require_permission("reservas", "create")
+def admin_criar_grupo():
+    """GET: Exibe formulário vazio. POST: Cria novo ReservaGroup.
+
+    Form fields:
+        name (str): Nome do grupo (obrigatório).
+        source_id (int): ID da fonte para escopo (opcional — global se vazio).
+        parent_id (int): ID do grupo pai para criar sub-grupo (opcional).
+        description (str): Descrição explicativa (opcional).
+        sort_order (int): Ordem de exibição (opcional, padrão 0).
+
+    Returns:
+        GET: Renderização de reservas/admin/group_form.html com formulário vazio.
+        POST: Redirect para admin_listar_grupos() ou formulário com erro (400).
+    """
+    from datetime import datetime, timezone
+
+    sources = (
+        db.session.query(ReservaSource)
+        .filter(ReservaSource.deleted_at.is_(None))
+        .order_by(ReservaSource.name)
+        .all()
+    )
+    parent_groups = (
+        db.session.query(ReservaGroup)
+        .filter(
+            ReservaGroup.deleted_at.is_(None),
+            ReservaGroup.parent_id.is_(None),
+        )
+        .order_by(ReservaGroup.name)
+        .all()
+    )
+
+    if request.method == "GET":
+        return render_template(
+            "reservas/admin/group_form.html",
+            group=None,
+            sources=sources,
+            parent_groups=parent_groups,
+        )
+
+    name = request.form.get("name", "").strip()
+    source_id_raw = request.form.get("source_id", "").strip()
+    parent_id_raw = request.form.get("parent_id", "").strip()
+    description = request.form.get("description", "").strip() or None
+    sort_order_raw = request.form.get("sort_order", "0").strip()
+
+    def _render_error(msg: str):
+        return render_template(
+            "reservas/admin/group_form.html",
+            group=None,
+            sources=sources,
+            parent_groups=parent_groups,
+            error=msg,
+        ), 400
+
+    if not name:
+        return _render_error("Nome do grupo é obrigatório.")
+
+    source_id = None
+    if source_id_raw:
+        try:
+            source_id = int(source_id_raw)
+        except (ValueError, TypeError):
+            return _render_error("Fonte inválida.")
+
+    parent_id = None
+    if parent_id_raw:
+        try:
+            parent_id = int(parent_id_raw)
+        except (ValueError, TypeError):
+            return _render_error("Grupo pai inválido.")
+
+    try:
+        sort_order = int(sort_order_raw) if sort_order_raw else 0
+    except (ValueError, TypeError):
+        sort_order = 0
+
+    # Verify uniqueness (source_id, name)
+    existing = (
+        db.session.query(ReservaGroup)
+        .filter(
+            ReservaGroup.source_id == source_id,
+            ReservaGroup.name == name,
+            ReservaGroup.deleted_at.is_(None),
+        )
+        .first()
+    )
+    if existing:
+        scope = "global" if source_id is None else "nesta fonte"
+        return _render_error(f"Grupo '{name}' já existe ({scope}).")
+
+    group = ReservaGroup(
+        source_id=source_id,
+        parent_id=parent_id,
+        name=name,
+        description=description,
+        sort_order=sort_order,
+    )
+    db.session.add(group)
+    db.session.commit()
+
+    from flask import flash
+    flash(f"Grupo '{name}' criado com sucesso.", "success")
+    return redirect(url_for("reservas.admin_listar_grupos"))
+
+
+@bp.route("/admin/grupos/<int:group_id>/editar", methods=["GET", "POST"])
+@login_required
+@require_permission("reservas", "create")
+def admin_editar_grupo(group_id: int):
+    """GET: Exibe formulário preenchido. POST: Atualiza ReservaGroup.
+
+    Args:
+        group_id: ID do ReservaGroup a editar.
+
+    Returns:
+        GET: Renderização de reservas/admin/group_form.html com dados preenchidos.
+        POST: Redirect para admin_listar_grupos() ou formulário com erro (400).
+
+    Raises:
+        404: Se o grupo não for encontrado ou estiver deletado.
+    """
+    group = db.session.get(ReservaGroup, group_id)
+    if not group or group.deleted_at is not None:
+        abort(404)
+
+    sources = (
+        db.session.query(ReservaSource)
+        .filter(ReservaSource.deleted_at.is_(None))
+        .order_by(ReservaSource.name)
+        .all()
+    )
+    parent_groups = (
+        db.session.query(ReservaGroup)
+        .filter(
+            ReservaGroup.deleted_at.is_(None),
+            ReservaGroup.parent_id.is_(None),
+            ReservaGroup.id != group_id,
+        )
+        .order_by(ReservaGroup.name)
+        .all()
+    )
+
+    if request.method == "GET":
+        return render_template(
+            "reservas/admin/group_form.html",
+            group=group,
+            sources=sources,
+            parent_groups=parent_groups,
+        )
+
+    name = request.form.get("name", "").strip()
+    source_id_raw = request.form.get("source_id", "").strip()
+    parent_id_raw = request.form.get("parent_id", "").strip()
+    description = request.form.get("description", "").strip() or None
+    sort_order_raw = request.form.get("sort_order", "0").strip()
+
+    def _render_error(msg: str):
+        return render_template(
+            "reservas/admin/group_form.html",
+            group=group,
+            sources=sources,
+            parent_groups=parent_groups,
+            error=msg,
+        ), 400
+
+    if not name:
+        return _render_error("Nome do grupo é obrigatório.")
+
+    source_id = None
+    if source_id_raw:
+        try:
+            source_id = int(source_id_raw)
+        except (ValueError, TypeError):
+            return _render_error("Fonte inválida.")
+
+    parent_id = None
+    if parent_id_raw:
+        try:
+            parent_id = int(parent_id_raw)
+        except (ValueError, TypeError):
+            return _render_error("Grupo pai inválido.")
+
+    # Prevent self-reference
+    if parent_id == group_id:
+        return _render_error("Um grupo não pode ser seu próprio pai.")
+
+    try:
+        sort_order = int(sort_order_raw) if sort_order_raw else 0
+    except (ValueError, TypeError):
+        sort_order = 0
+
+    # Verify uniqueness excluding current
+    existing = (
+        db.session.query(ReservaGroup)
+        .filter(
+            ReservaGroup.id != group_id,
+            ReservaGroup.source_id == source_id,
+            ReservaGroup.name == name,
+            ReservaGroup.deleted_at.is_(None),
+        )
+        .first()
+    )
+    if existing:
+        scope = "global" if source_id is None else "nesta fonte"
+        return _render_error(f"Grupo '{name}' já existe ({scope}).")
+
+    group.source_id = source_id
+    group.parent_id = parent_id
+    group.name = name
+    group.description = description
+    group.sort_order = sort_order
+    db.session.commit()
+
+    from flask import flash
+    flash(f"Grupo '{name}' atualizado com sucesso.", "success")
+    return redirect(url_for("reservas.admin_listar_grupos"))
+
+
+@bp.route("/admin/grupos/<int:group_id>/deletar", methods=["POST"])
+@login_required
+@require_permission("reservas", "create")
+def admin_deletar_grupo(group_id: int):
+    """Soft-delete de um ReservaGroup (marca deleted_at). Desvincula itens filhos.
+
+    Ao deletar um grupo, os itens vinculados a ele têm group_id resetado para NULL
+    automaticamente via ON DELETE SET NULL no banco de dados.
+
+    Args:
+        group_id: ID do ReservaGroup a deletar.
+
+    Returns:
+        Redirect para admin_listar_grupos().
+
+    Raises:
+        404: Se o grupo não for encontrado ou já estiver deletado.
+    """
+    from datetime import datetime, timezone
+
+    group = db.session.get(ReservaGroup, group_id)
+    if not group or group.deleted_at is not None:
+        abort(404)
+
+    # Soft-delete sub-groups as well
+    for child in group.children:
+        if child.deleted_at is None:
+            child.deleted_at = datetime.now(timezone.utc)
+
+    group.deleted_at = datetime.now(timezone.utc)
+    db.session.commit()
+
+    from flask import flash
+    flash(f"Grupo '{group.name}' deletado com sucesso.", "success")
+    return redirect(url_for("reservas.admin_listar_grupos"))
+
+
+# ---------------------------------------------------------------------------
 # ReservaItem Admin Routes (Pricing/Tariffs)
 # ---------------------------------------------------------------------------
 
@@ -1315,13 +1600,20 @@ def admin_listar_itens():
     """Lista todos os ReservaItem ativos (deleted_at IS NULL).
 
     Returns:
-        Template com tabela de itens, mostrando nome, preço, categoria, recurso, data criação.
+        Template com tabela de itens, mostrando nome, grupo, preço, categoria, recurso.
     """
     items = db.session.query(ReservaItem).filter(
         ReservaItem.deleted_at.is_(None)
     ).order_by(ReservaItem.criado_em.desc()).all()
 
-    return render_template("reservas/admin/items_list.html", items=items)
+    groups = (
+        db.session.query(ReservaGroup)
+        .filter(ReservaGroup.deleted_at.is_(None))
+        .order_by(ReservaGroup.sort_order, ReservaGroup.name)
+        .all()
+    )
+
+    return render_template("reservas/admin/items_list.html", items=items, groups=groups)
 
 
 @bp.route("/admin/itens/novo", methods=["GET", "POST"])
@@ -1334,7 +1626,7 @@ def admin_criar_item():
         GET: Template com formulário vazio.
         POST: Redirect para admin_listar_itens() ou renderiza formulário com erro.
     """
-    # Query active categories and resources for dropdowns
+    # Query active categories, resources and groups for dropdowns
     categories = db.session.query(ReservaCategory).filter(
         ReservaCategory.deleted_at.is_(None)
     ).order_by(ReservaCategory.name).all()
@@ -1343,18 +1635,27 @@ def admin_criar_item():
         ReservaResource.deleted_at.is_(None)
     ).order_by(ReservaResource.name).all()
 
+    groups = (
+        db.session.query(ReservaGroup)
+        .filter(ReservaGroup.deleted_at.is_(None))
+        .order_by(ReservaGroup.sort_order, ReservaGroup.name)
+        .all()
+    )
+
     if request.method == "GET":
         return render_template(
             "reservas/admin/item_form.html",
             item=None,
             categories=categories,
-            resources=resources
+            resources=resources,
+            groups=groups,
         )
 
     # POST: Create new item
     name = request.form.get("name", "").strip()
     category_id = request.form.get("category_id", "").strip()
     resource_id = request.form.get("resource_id", "").strip()
+    group_id_raw = request.form.get("group_id", "").strip()
     price_input = request.form.get("price", "").strip()
     billing_type = request.form.get("billing_type", "").strip()
     requires_deposit = request.form.get("requires_deposit") == "on"
@@ -1367,6 +1668,7 @@ def admin_criar_item():
             item=None,
             categories=categories,
             resources=resources,
+            groups=groups,
             error="Nome do item é obrigatório."
         ), 400
 
@@ -1376,6 +1678,7 @@ def admin_criar_item():
             item=None,
             categories=categories,
             resources=resources,
+            groups=groups,
             error="Categoria é obrigatória."
         ), 400
 
@@ -1394,6 +1697,7 @@ def admin_criar_item():
             item=None,
             categories=categories,
             resources=resources,
+            groups=groups,
             error="Tipo de cobrança é obrigatório."
         ), 400
 
@@ -1406,6 +1710,7 @@ def admin_criar_item():
             item=None,
             categories=categories,
             resources=resources,
+            groups=groups,
             error="Categoria inválida."
         ), 400
 
@@ -1417,6 +1722,7 @@ def admin_criar_item():
             item=None,
             categories=categories,
             resources=resources,
+            groups=groups,
             error="Categoria inválida."
         ), 400
 
@@ -1431,6 +1737,7 @@ def admin_criar_item():
             item=None,
             categories=categories,
             resources=resources,
+            groups=groups,
             error=f"Preço inválido: {str(e)}"
         ), 400
 
@@ -1442,6 +1749,7 @@ def admin_criar_item():
             item=None,
             categories=categories,
             resources=resources,
+            groups=groups,
             error="Tipo de cobrança inválido."
         ), 400
 
@@ -1456,6 +1764,17 @@ def admin_criar_item():
         except ValueError:
             resource = None
 
+    # Parse group_id (optional)
+    group_id = None
+    if group_id_raw:
+        try:
+            group_id = int(group_id_raw)
+            grp = db.session.get(ReservaGroup, group_id)
+            if not grp or grp.deleted_at is not None:
+                group_id = None
+        except (ValueError, TypeError):
+            group_id = None
+
     # Check unique constraint (category_id, name)
     existing = db.session.query(ReservaItem).filter(
         ReservaItem.category_id == category_id,
@@ -1469,6 +1788,7 @@ def admin_criar_item():
             item=None,
             categories=categories,
             resources=resources,
+            groups=groups,
             error=f"Item '{name}' já existe nesta categoria."
         ), 400
 
@@ -1476,6 +1796,7 @@ def admin_criar_item():
     item = ReservaItem(
         category_id=category_id,
         resource_id=resource.id if resource else None,
+        group_id=group_id,
         name=name,
         internal_slug=internal_slug,
         price=price,
@@ -1507,7 +1828,7 @@ def admin_editar_item(item_id):
     if not item or item.deleted_at is not None:
         abort(404)
 
-    # Query active categories and resources for dropdowns
+    # Query active categories, resources and groups for dropdowns
     categories = db.session.query(ReservaCategory).filter(
         ReservaCategory.deleted_at.is_(None)
     ).order_by(ReservaCategory.name).all()
@@ -1516,18 +1837,27 @@ def admin_editar_item(item_id):
         ReservaResource.deleted_at.is_(None)
     ).order_by(ReservaResource.name).all()
 
+    groups = (
+        db.session.query(ReservaGroup)
+        .filter(ReservaGroup.deleted_at.is_(None))
+        .order_by(ReservaGroup.sort_order, ReservaGroup.name)
+        .all()
+    )
+
     if request.method == "GET":
         return render_template(
             "reservas/admin/item_form.html",
             item=item,
             categories=categories,
-            resources=resources
+            resources=resources,
+            groups=groups,
         )
 
     # POST: Update item
     name = request.form.get("name", "").strip()
     category_id = request.form.get("category_id", "").strip()
     resource_id = request.form.get("resource_id", "").strip()
+    group_id_raw = request.form.get("group_id", "").strip()
     price_input = request.form.get("price", "").strip()
     billing_type = request.form.get("billing_type", "").strip()
     requires_deposit = request.form.get("requires_deposit") == "on"
@@ -1540,6 +1870,7 @@ def admin_editar_item(item_id):
             item=item,
             categories=categories,
             resources=resources,
+            groups=groups,
             error="Nome do item é obrigatório."
         ), 400
 
@@ -1549,6 +1880,7 @@ def admin_editar_item(item_id):
             item=item,
             categories=categories,
             resources=resources,
+            groups=groups,
             error="Categoria é obrigatória."
         ), 400
 
@@ -1558,6 +1890,7 @@ def admin_editar_item(item_id):
             item=item,
             categories=categories,
             resources=resources,
+            groups=groups,
             error="Preço é obrigatório."
         ), 400
 
@@ -1567,6 +1900,7 @@ def admin_editar_item(item_id):
             item=item,
             categories=categories,
             resources=resources,
+            groups=groups,
             error="Tipo de cobrança é obrigatório."
         ), 400
 
@@ -1579,6 +1913,7 @@ def admin_editar_item(item_id):
             item=item,
             categories=categories,
             resources=resources,
+            groups=groups,
             error="Categoria inválida."
         ), 400
 
@@ -1590,6 +1925,7 @@ def admin_editar_item(item_id):
             item=item,
             categories=categories,
             resources=resources,
+            groups=groups,
             error="Categoria inválida."
         ), 400
 
@@ -1604,6 +1940,7 @@ def admin_editar_item(item_id):
             item=item,
             categories=categories,
             resources=resources,
+            groups=groups,
             error=f"Preço inválido: {str(e)}"
         ), 400
 
@@ -1615,6 +1952,7 @@ def admin_editar_item(item_id):
             item=item,
             categories=categories,
             resources=resources,
+            groups=groups,
             error="Tipo de cobrança inválido."
         ), 400
 
@@ -1628,6 +1966,17 @@ def admin_editar_item(item_id):
                 resource = None
         except ValueError:
             resource = None
+
+    # Parse group_id (optional)
+    group_id = None
+    if group_id_raw:
+        try:
+            group_id = int(group_id_raw)
+            grp = db.session.get(ReservaGroup, group_id)
+            if not grp or grp.deleted_at is not None:
+                group_id = None
+        except (ValueError, TypeError):
+            group_id = None
 
     # Check unique constraint (category_id, name) excluding current item
     existing = db.session.query(ReservaItem).filter(
@@ -1643,12 +1992,14 @@ def admin_editar_item(item_id):
             item=item,
             categories=categories,
             resources=resources,
+            groups=groups,
             error=f"Item '{name}' já existe nesta categoria."
         ), 400
 
     # Update item
     item.category_id = category_id
     item.resource_id = resource.id if resource else None
+    item.group_id = group_id
     item.name = name
     item.internal_slug = internal_slug
     item.price = price

@@ -184,6 +184,10 @@
       'reservas.admin_listar_itens', 'reservas.admin_criar_item',
       'reservas.admin_editar_item',  'reservas.admin_deletar_item'
   ] %}
+  {% set _is_grupos   = ep in [
+      'reservas.admin_listar_grupos', 'reservas.admin_criar_grupo',
+      'reservas.admin_editar_grupo',  'reservas.admin_deletar_grupo'
+  ] %}
 
   <aside id="r-sidebar"
          class="fixed inset-y-0 left-0 z-40 w-64 bg-slate-900 flex flex-col
@@ -260,6 +264,12 @@
                   flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium mt-0.5">
           <span class="text-base w-5 text-center leading-none">🏷️</span>
           Itens &amp; Tarifas
+        </a>
+        <a href="{{ url_for('reservas.admin_listar_grupos') }}"
+           class="r-nav-item {{ 'r-nav-active' if _is_grupos else '' }}
+                  flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium mt-0.5">
+          <span class="text-base w-5 text-center leading-none">🗂️</span>
+          Grupos de Itens
         </a>
       </div>
 

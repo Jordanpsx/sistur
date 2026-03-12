@@ -39,6 +39,7 @@
     <thead>
       <tr>
         <th>Item / Tarifa</th>
+        <th class="hidden sm:table-cell">Grupo</th>
         <th>Preço</th>
         <th class="hidden sm:table-cell">Cobrança</th>
         <th class="hidden md:table-cell">Categoria</th>
@@ -54,6 +55,16 @@
           <div class="font-semibold text-slate-800">{{ item.name }}</div>
           {% if item.requires_deposit %}
           <div class="text-xs text-amber-600 font-medium mt-0.5">⚠ Requer depósito</div>
+          {% endif %}
+        </td>
+        <td class="hidden sm:table-cell">
+          {% if item.group and not item.group.deleted_at %}
+          <span class="inline-flex items-center gap-1 px-2 py-0.5 bg-teal-50 text-teal-700
+                       text-xs font-semibold rounded-full border border-teal-200">
+            🗂️ {{ item.group.display_path }}
+          </span>
+          {% else %}
+          <span class="text-slate-300 text-xs">—</span>
           {% endif %}
         </td>
         <td class="font-semibold text-teal-700">

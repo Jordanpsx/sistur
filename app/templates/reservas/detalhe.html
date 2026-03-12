@@ -242,6 +242,13 @@
           <tr style="border-bottom: 1px solid #e2e8f0;">
             <td style="padding: 0.75rem;">
               {% if link.item %}
+              {% if link.item.group and not link.item.group.deleted_at %}
+              <span style="color: #0f766e; font-size: 0.75rem; font-weight: 700;
+                           background: #ccfbf1; padding: 0.1rem 0.45rem;
+                           border-radius: 4px; margin-right: 0.35rem;">
+                {{ link.item.group.display_path }}
+              </span>
+              {% endif %}
               {{ link.item.name }}
               {% else %}
               (Item removido)
