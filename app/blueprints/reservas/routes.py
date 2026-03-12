@@ -2621,6 +2621,8 @@ def mapa_ativos():
     # ── Map resources to groups ───────────────────────────────────────────
     resources_by_group = defaultdict(list)
     ungrouped_resources_data = []
+    total_slots_all = 0
+    total_occupied_all = 0
 
     for resource in resources:
         occs = occupations_by_resource.get(resource.id, [])
