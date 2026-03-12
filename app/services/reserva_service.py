@@ -306,6 +306,7 @@ class ReservaService(BaseService):
         cls,
         *,
         source_id: int | None = None,
+        categoria_id: int | None = None,
         status: str | None = None,
         q: str | None = None,
         page: int = 1,
@@ -315,8 +316,9 @@ class ReservaService(BaseService):
 
         Args:
             source_id: Filtro por ID da fonte (opcional)
+            categoria_id: Filtro por ID de categoria (opcional)
             status: Filtro por status (PENDING, PAID, CANCELED, COMPLETED)
-            q: Busca livre por nome ou CPF do cliente
+            q: Busca livre por nome, CPF ou telefone do cliente
             page: Número da página (começa em 1)
             per_page: Quantidade de itens por página
 
@@ -336,6 +338,9 @@ class ReservaService(BaseService):
         if source_id:
             query = query.filter(Reserva.source_id == source_id)
 
+        if categoria_id:
+            query = query.filter(Reserva.category_id == categoria_id)
+
         if status:
             # Validate status is a valid enum value
             try:
@@ -350,6 +355,9 @@ class ReservaService(BaseService):
                 or_(
                     Reserva.customer_name.ilike(q_filter),
                     Reserva.customer_document.ilike(q_filter),
+                    func.json_unquote(
+                        func.json_extract(Reserva.metadata_info, "$.telefone")
+                    ).ilike(q_filter),
                 )
             )
 
@@ -385,6 +393,333 @@ class ReservaService(BaseService):
             raise ValueError("Reserva não encontrada.")
 
         return reserva
+
+    @classmethod
+    def historico_versoes(cls, reserva_id: int) -> list[Reserva]:
+        """Retorna todas as versões de uma reserva ordenadas da mais antiga para a mais recente.
+
+        Busca o group_id da reserva indicada e recupera todas as linhas que
+        compartilham esse group_id, incluindo versões arquivadas e canceladas.
+        Versões soft-deletadas (deleted_at IS NOT NULL) também são incluídas
+        para garantir rastreabilidade completa do histórico.
+
+        Args:
+            reserva_id: ID de qualquer versão da reserva (atual ou arquivada).
+
+        Returns:
+            Lista de Reserva ordenada por version ASC (v1 primeiro, vN atual por último).
+            Itens (ReservaItemLink) são carregados via selectinload.
+
+        Raises:
+            ValueError: Se nenhuma reserva for encontrada com o ID informado.
+        """
+        # Busca a reserva alvo — aceita qualquer status (inclusive ARCHIVED_VERSION)
+        reserva_ref = db.session.get(Reserva, reserva_id)
+        if not reserva_ref:
+            raise ValueError("Reserva não encontrada.")
+
+        versoes = (
+            db.session.query(Reserva)
+            .filter(Reserva.group_id == reserva_ref.group_id)
+            .options(selectinload(Reserva.items).selectinload(ReservaItemLink.item))
+            .order_by(Reserva.version.asc())
+            .all()
+        )
+        return versoes
+
+    @classmethod
+    def atualizar(
+        cls,
+        reserva_id: int,
+        *,
+        items_payload: list[dict],
+        metadata_info: dict | None = None,
+        customer_name: str | None = None,
+        customer_document: str | None = None,
+        check_in_date: date | None = None,
+        check_out_date: date | None = None,
+        ator_id: int | None = None,
+    ) -> Reserva:
+        """Atualiza uma reserva criando nova versão imutável (group_id + version+1).
+
+        Implementa o padrão de versionamento: a versão anterior é arquivada com
+        status=ARCHIVED_VERSION e uma nova linha é inserida com version incrementado,
+        preservando o group_id original para rastreabilidade histórica.
+
+        Se o total recalculado for diferente do anterior e o status era PAID,
+        o sistema automaticamente rebaixa para PENDING (cliente deve diferença).
+
+        Args:
+            reserva_id: ID da versão atual da reserva a ser editada.
+            items_payload: Lista de dicts com 'item_id', 'quantity', 'price_override'.
+            metadata_info: Metadados adicionais (opcional; sobrescreve o anterior se fornecido).
+            customer_name: Novo nome do cliente (opcional; copia anterior se omitido).
+            customer_document: Novo CPF/CNPJ do cliente (opcional).
+            check_in_date: Nova data de check-in (opcional).
+            check_out_date: Nova data de check-out (opcional).
+            ator_id: ID do usuário executando a ação (para auditoria).
+
+        Returns:
+            Nova instância de Reserva persistida (versão N+1).
+
+        Raises:
+            ValueError: Se reserva não encontrada, deletada ou já arquivada.
+        """
+        reserva_anterior = db.session.get(Reserva, reserva_id)
+
+        if not reserva_anterior or reserva_anterior.deleted_at is not None:
+            raise ValueError("Reserva não encontrada.")
+
+        if reserva_anterior.status == ReservaStatus.ARCHIVED_VERSION:
+            raise ValueError("Não é possível editar uma versão arquivada.")
+
+        snapshot_anterior = cls._snapshot(reserva_anterior, cls._CAMPOS_SNAPSHOT)
+
+        # Resolver datas efetivas (override ou herdar do anterior)
+        efetivo_check_in = check_in_date if check_in_date is not None else reserva_anterior.check_in_date
+        efetivo_check_out = check_out_date if check_out_date is not None else (reserva_anterior.check_out_date or reserva_anterior.check_in_date)
+
+        # Recalcular preço server-side
+        if items_payload:
+            item_ids = [it["item_id"] for it in items_payload]
+            first_item = db.session.get(ReservaItem, item_ids[0])
+            source_id = first_item.category.source_id if first_item else reserva_anterior.source_id
+
+            pricing = ReservaPricingService.calculate(
+                source_id=source_id,
+                check_in_date=efetivo_check_in,
+                check_out_date=efetivo_check_out,
+                items=items_payload,
+            )
+            frontend_total = sum(
+                float(it.get("price_override", 0)) for it in items_payload
+            )
+            server_total = pricing["total"]
+            if abs(frontend_total - server_total) > 0.01:
+                raise ValueError(
+                    f"Divergência de preço: calculado R$ {server_total:.2f}, "
+                    f"enviado R$ {frontend_total:.2f}."
+                )
+        else:
+            pricing = None
+
+        # Arquivar versão anterior
+        reserva_anterior.status = ReservaStatus.ARCHIVED_VERSION
+
+        # Determinar novo total para análise de status
+        novo_total = Decimal(str(pricing["total"])) if pricing else reserva_anterior.total_amount
+        total_anterior = reserva_anterior.total_amount or Decimal("0")
+
+        # Criar nova versão
+        nova = Reserva(
+            group_id=reserva_anterior.group_id,
+            version=reserva_anterior.version + 1,
+            source_id=reserva_anterior.source_id,
+            category_id=reserva_anterior.category_id,
+            customer_name=customer_name if customer_name else reserva_anterior.customer_name,
+            customer_document=customer_document if customer_document is not None else reserva_anterior.customer_document,
+            origin=reserva_anterior.origin,
+            status=ReservaStatus.PENDING,  # provisório; corrigido abaixo
+            check_in_date=efetivo_check_in,
+            check_out_date=efetivo_check_out,
+            expires_at=reserva_anterior.expires_at,
+            metadata_info=metadata_info if metadata_info is not None else reserva_anterior.metadata_info,
+            subtotal_amount=Decimal(str(pricing["subtotal"])) if pricing else reserva_anterior.subtotal_amount,
+            discount_amount=Decimal(str(pricing["discount_amount"])) if pricing else reserva_anterior.discount_amount,
+            service_fee_amount=Decimal(str(pricing["service_fee"])) if pricing else reserva_anterior.service_fee_amount,
+            total_amount=novo_total,
+        )
+        # Herdar status anterior; rebaixar PAID→PENDING se total aumentou
+        status_anterior = snapshot_anterior.get("status")
+        try:
+            status_herdado = ReservaStatus[status_anterior] if status_anterior else ReservaStatus.PENDING
+        except KeyError:
+            status_herdado = ReservaStatus.PENDING
+
+        if (
+            status_herdado == ReservaStatus.PAID
+            and pricing
+            and novo_total > total_anterior + Decimal("0.01")
+        ):
+            nova.status = ReservaStatus.PENDING
+        else:
+            nova.status = status_herdado
+
+        db.session.add(nova)
+        db.session.flush()
+
+        # Migrar item links se não foram fornecidos novos
+        if items_payload:
+            for it in items_payload:
+                item = db.session.get(ReservaItem, it["item_id"])
+                if not item:
+                    raise ValueError(f"Item {it['item_id']} não encontrado.")
+                link = ReservaItemLink(
+                    reserva_id=nova.id,
+                    item_id=it["item_id"],
+                    quantity=it.get("quantity", 1),
+                    locked_price=Decimal(str(it.get("price_override", item.price))),
+                )
+                db.session.add(link)
+        else:
+            for link_anterior in reserva_anterior.items:
+                if link_anterior.deleted_at is None:
+                    novo_link = ReservaItemLink(
+                        reserva_id=nova.id,
+                        item_id=link_anterior.item_id,
+                        quantity=link_anterior.quantity,
+                        locked_price=link_anterior.locked_price,
+                        unit_price=link_anterior.unit_price,
+                        item_total=link_anterior.item_total,
+                    )
+                    db.session.add(novo_link)
+
+        snapshot_novo = cls._snapshot(nova, cls._CAMPOS_SNAPSHOT)
+        AuditService.log_update(
+            "reservas",
+            entity_id=nova.id,
+            previous_state=snapshot_anterior,
+            new_state=snapshot_novo,
+            actor_id=ator_id,
+        )
+
+        db.session.commit()
+        return nova
+
+    @classmethod
+    def cancelar(
+        cls,
+        reserva_id: int,
+        *,
+        motivo: str | None = None,
+        ator_id: int | None = None,
+    ) -> Reserva:
+        """Cancela uma reserva criando nova versão com status=CANCELED.
+
+        Preserva o histórico de versões — a versão anterior é arquivada e
+        uma nova linha com status CANCELED é inserida.
+
+        Args:
+            reserva_id: ID da reserva ativa a ser cancelada.
+            motivo: Motivo do cancelamento (armazenado em metadata_info).
+            ator_id: ID do usuário executando a ação (para auditoria).
+
+        Returns:
+            Nova instância de Reserva com status=CANCELED.
+
+        Raises:
+            ValueError: Se reserva não encontrada, deletada ou já cancelada.
+        """
+        reserva = db.session.get(Reserva, reserva_id)
+
+        if not reserva or reserva.deleted_at is not None:
+            raise ValueError("Reserva não encontrada.")
+
+        if reserva.status == ReservaStatus.CANCELED:
+            raise ValueError("Reserva já está cancelada.")
+
+        if reserva.status == ReservaStatus.ARCHIVED_VERSION:
+            raise ValueError("Não é possível cancelar uma versão arquivada.")
+
+        snapshot_anterior = cls._snapshot(reserva, cls._CAMPOS_SNAPSHOT)
+
+        reserva.status = ReservaStatus.ARCHIVED_VERSION
+
+        nova_meta = dict(reserva.metadata_info or {})
+        if motivo:
+            nova_meta["motivo_cancelamento"] = motivo
+
+        nova = Reserva(
+            group_id=reserva.group_id,
+            version=reserva.version + 1,
+            source_id=reserva.source_id,
+            category_id=reserva.category_id,
+            customer_name=reserva.customer_name,
+            customer_document=reserva.customer_document,
+            origin=reserva.origin,
+            status=ReservaStatus.CANCELED,
+            check_in_date=reserva.check_in_date,
+            check_out_date=reserva.check_out_date,
+            expires_at=reserva.expires_at,
+            metadata_info=nova_meta,
+            subtotal_amount=reserva.subtotal_amount,
+            discount_amount=reserva.discount_amount,
+            service_fee_amount=reserva.service_fee_amount,
+            total_amount=reserva.total_amount,
+        )
+        db.session.add(nova)
+        db.session.flush()
+
+        for link in reserva.items:
+            if link.deleted_at is None:
+                novo_link = ReservaItemLink(
+                    reserva_id=nova.id,
+                    item_id=link.item_id,
+                    quantity=link.quantity,
+                    locked_price=link.locked_price,
+                    unit_price=link.unit_price,
+                    item_total=link.item_total,
+                )
+                db.session.add(novo_link)
+
+        snapshot_novo = cls._snapshot(nova, cls._CAMPOS_SNAPSHOT)
+        AuditService.log_update(
+            "reservas",
+            entity_id=nova.id,
+            previous_state=snapshot_anterior,
+            new_state=snapshot_novo,
+            actor_id=ator_id,
+        )
+
+        db.session.commit()
+        return nova
+
+    @classmethod
+    def deletar(
+        cls,
+        reserva_id: int,
+        *,
+        ator_id: int | None = None,
+    ) -> None:
+        """Soft-deleta uma reserva definindo deleted_at (nunca remove a linha).
+
+        Aplica soft delete em todas as versões do mesmo group_id para
+        garantir que o histórico completo seja oculto consistentemente.
+        Registra AuditService.log_delete() com snapshot da versão ativa.
+
+        Args:
+            reserva_id: ID da reserva a ser deletada.
+            ator_id: ID do usuário executando a ação (para auditoria).
+
+        Raises:
+            ValueError: Se reserva não encontrada ou já deletada.
+        """
+        reserva = db.session.get(Reserva, reserva_id)
+
+        if not reserva or reserva.deleted_at is not None:
+            raise ValueError("Reserva não encontrada.")
+
+        snapshot = cls._snapshot(reserva, cls._CAMPOS_SNAPSHOT)
+
+        agora = datetime.now(timezone.utc)
+
+        # Soft-deleta todas as versões do mesmo grupo
+        todas_versoes = db.session.query(Reserva).filter(
+            Reserva.group_id == reserva.group_id,
+            Reserva.deleted_at.is_(None),
+        ).all()
+
+        for versao in todas_versoes:
+            versao.deleted_at = agora
+
+        AuditService.log_delete(
+            "reservas",
+            entity_id=reserva_id,
+            previous_state=snapshot,
+            actor_id=ator_id,
+        )
+
+        db.session.commit()
 
     @classmethod
     def listar_fontes(cls) -> list[ReservaSource]:

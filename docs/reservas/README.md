@@ -639,45 +639,130 @@ Create a new booking with items. Returns a 15-minute soft lock via `expires_at` 
 
 #### `POST /api/internal/reservas/ingest`
 
-Headless Endpoint to ingest standard reservations without authentication via Bearer token (intended for systems on `sistur_shared_net` using `QR_SERVICE_TOKEN`). Automatically applies PENDING state + 15 min lock and stores arbitrary payload fields within `metadata_info`.
+Endpoint headless para ingestion de reservas por sistemas internos via Bearer token (`QR_SERVICE_TOKEN`). Aplica automaticamente status PENDING + soft lock de 15 minutos. Campos extras do payload são armazenados em `metadata_info`.
 
-**Auth required:** Internal system authorization token only
+**Auth required:** `Authorization: Bearer {QR_SERVICE_TOKEN}` — token configurado na env var do container Sistur. Sem sessão de usuário.
 
-**Request body (JSON):**
+**Suporta dois formatos de itens:**
+
+---
+
+**Formato 1 — Item único** (legado, compatível com sistemas existentes):
 
 ```json
 {
-  "item_id": 1,
   "source_name": "Cachoeira",
   "category_name": "Day Use",
   "customer_name": "João Silva",
   "check_in_date": "2026-03-15",
-  "price_override": "150.00",
-  "pet_name": "Rex",
-  "license_plate": "ABC1234"
+  "item_id": 1,
+  "quantity": 2,
+  "price_override": "60.00",
+  "check_out_date": "2026-03-16",
+  "customer_document": "12345678901",
+  "origin": "WEB",
+  "metadata_info": {
+    "telefone": "11999990000",
+    "email": "joao@email.com"
+  }
 }
 ```
 
-**Field descriptions:**
+**Formato 2 — Múltiplos itens** (WordPress plugin Day Use, multi-item bookings):
 
-- `item_id` (int, required): ID of the item booked.
-- `source_name` (string, required): Name of venue.
-- `category_name` (string, required): Name of category.
-- `customer_name` (string, required): Customer name.
-- `check_in_date` (string YYYY-MM-DD, required): Check in date.
-- `price_override` (string decimal, **required**): Specific price snapshots setup matching locked prices mechanism.
-- `*` (Any, optional): All remaining payload keys are moved to `metadata_info`.
+```json
+{
+  "source_name": "Cachoeira",
+  "category_name": "Day Use",
+  "customer_name": "João Silva",
+  "check_in_date": "2026-03-15",
+  "check_out_date": "2026-03-16",
+  "customer_document": "12345678901",
+  "origin": "WEB",
+  "items": [
+    {"item_id": 1, "quantity": 2, "price_override": "60.00"},
+    {"item_id": 2, "quantity": 1, "price_override": "15.00"},
+    {"item_id": 3, "quantity": 1, "price_override": "80.00"}
+  ],
+  "metadata_info": {
+    "telefone": "11999990000",
+    "email": "joao@email.com",
+    "hora": "10:00",
+    "forma_pagamento": "pix",
+    "trazer_pet": "nao"
+  }
+}
+```
+
+**Campos obrigatórios (ambos os formatos):**
+
+| Campo | Tipo | Descrição |
+|---|---|---|
+| `source_name` | string | Nome do venue (cria se não existir) |
+| `category_name` | string | Nome da categoria dentro do venue |
+| `customer_name` | string | Nome completo do cliente |
+| `check_in_date` | string YYYY-MM-DD | Data de entrada |
+
+**Campos obrigatórios — Formato 1 (item único):**
+
+| Campo | Tipo | Descrição |
+|---|---|---|
+| `item_id` | int | ID do item (`ReservaItem.id`) |
+| `price_override` | string decimal | Total do item (ex: `"60.00"`). Deve satisfazer validação anti-fraude do servidor |
+
+**Campos obrigatórios — Formato 2 (múltiplos itens):**
+
+| Campo | Tipo | Descrição |
+|---|---|---|
+| `items` | array | Lista de `{item_id, quantity, price_override}`. Mínimo 1 item |
+| `items[].item_id` | int | ID do item (`ReservaItem.id`) |
+| `items[].quantity` | int | Quantidade. Padrão: 1 |
+| `items[].price_override` | string decimal | Total da linha = `unit_price × quantity`. Soma de todos os `price_override` deve corresponder ao total calculado pelo servidor (tolerância de R$0,01) |
+
+**Campos opcionais (ambos os formatos):**
+
+| Campo | Tipo | Descrição |
+|---|---|---|
+| `check_out_date` | string YYYY-MM-DD | Data de saída. Para Day Use, deve ser `check_in + 1 dia` |
+| `customer_document` | string | CPF ou CNPJ |
+| `origin` | string | `"WEB"` ou `"BALCAO"`. Padrão: `"WEB"` |
+| `quantity` | int | (Formato 1 apenas) Quantidade. Padrão: 1 |
+| `metadata_info` | object | Metadados arbitrários explícitos. Mergeado com campos restantes do payload |
+| `*` | any | Campos extras são incorporados ao `metadata_info` |
+
+**Validação anti-fraude de preço:**
+
+O servidor recalcula o total via `ReservaPricingService.calculate()`. A soma de todos os `price_override` deve coincidir com o total calculado (tolerância de `0.01`). Caso haja divergência, retorna `400` com a diferença explícita.
 
 **Response:** `201 Created`
 
 ```json
 {
   "sucesso": true,
-  "reserva_id": 1,
+  "reserva_id": 42,
   "group_id": "550e8400-e29b-41d4-a716-446655440000",
   "expires_at": "2026-03-15T09:15:00Z"
 }
 ```
+
+**Error responses:**
+
+| Cenário | Status | Body |
+|---|---|---|
+| Token Bearer ausente ou inválido | 401 | `<html>401 Unauthorized</html>` |
+| Body JSON ausente | 400 | `{"erro": "Body JSON ausente."}` |
+| Campo obrigatório ausente | 400 | `{"erro": "Campo obrigatório ausente: '{field}'."}` |
+| Nem `items` nem `item_id`+`price_override` | 400 | `{"erro": "Payload deve conter 'items' (array) ou 'item_id' + 'price_override'."}` |
+| Formato de data inválido | 400 | `{"erro": "Formato de data inválido. Use YYYY-MM-DD."}` |
+| Item não encontrado | 400 | `{"erro": "Item com ID {item_id} não encontrado."}` |
+| `price_override` ausente no item | 400 | `{"erro": "Item {item_id}: campo 'price_override' é obrigatório."}` |
+| Divergência de preço anti-fraude | 400 | `{"erro": "Divergência de preço: O valor calculado pelo servidor ({server:.2f}) difere do valor enviado ({frontend:.2f}). Diferença: {diff:.2f}."}` |
+| Estoque insuficiente | 400 | `{"erro": "Estoque insuficiente para o item '{name}'. Disponível: {n}, solicitado: {q}."}` |
+| Itens duplicados | 400 | `{"erro": "Itens duplicados no payload: use um único entry por item_id."}` |
+
+**Auditoria:** Sim (`AuditService.log_create("reservas", ...)` via `ReservaService.criar()`)
+
+**Integração WordPress:** O plugin `reservas-cachoeira-girassol` usa este endpoint via `Sistur_API_Client::create_booking()` com Bearer token configurado em Settings → Sistur API. Para Day Use multi-item, envia Formato 2 com `price_override = unit_price × quantity` por item.
 
 ---
 

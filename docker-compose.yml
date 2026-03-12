@@ -17,6 +17,8 @@ services:
     restart: unless-stopped
     depends_on:
       - sistur-db
+    environment:
+      - QR_SERVICE_TOKEN=${QR_SERVICE_TOKEN}
     env_file:
       - .env
     ports:

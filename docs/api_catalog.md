@@ -739,6 +739,18 @@ Simula cálculo de preço de reserva em tempo real. Não requer autenticação.
 
 ---
 
+### `POST /api/internal/reservas/ingest`
+
+Cria reserva via token Bearer (`QR_SERVICE_TOKEN`) — endpoint machine-to-machine para integração com WordPress plugin, PDV e sistemas legados. Suporta item único (Formato 1) e múltiplos itens (Formato 2). Aplica soft lock de 15 min + validação anti-fraude de preço server-side.
+
+**Auth required:** `Authorization: Bearer {QR_SERVICE_TOKEN}` (não usa sessão)
+**Permission required:** None (autenticação por token de serviço)
+**Response:** `201 application/json` — `{sucesso, reserva_id, group_id, expires_at}`
+**Errors:** `401` (token inválido), `400` (validação de campos ou divergência de preço)
+**For full schema, see `docs/reservas/README.md` → `POST /api/internal/reservas/ingest`.**
+
+---
+
 ### Planned endpoints (not yet implemented)
 
 | Method | Path | Purpose |

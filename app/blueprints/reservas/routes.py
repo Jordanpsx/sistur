@@ -5,17 +5,21 @@ Reservas Blueprint — Sistema de reservas genérico (bookings).
 
 Rotas HTML (Dashboard)
 ---------------------
-GET  /reservas/                      → index()          # dashboard do módulo
+GET  /reservas/                      → index()          # dashboard do módulo (suporta ?view=lista)
 GET  /reservas/sources               → listar_fontes()  # listagem de venues
 GET  /reservas/<int:reserva_id>      → detalhe()        # detalhe de uma reserva
+GET  /reservas/admin/reservas/<int:id>/historico → admin_historico_reserva() # histórico de versões
 
 Rotas JSON API (Headless)
 -------------------------
-GET  /reservas/api/                  → api_listar()                  # lista com filtros
-GET  /reservas/api/sources           → api_listar_fontes()           # lista de venues
-GET  /reservas/api/<int:id>          → api_detalhe(id)               # detalhe de reserva
-GET  /reservas/api/disponibilidade   → api_disponibilidade()         # disponibilidade
-POST /reservas/api/                  → api_criar()                   # cria nova reserva
+GET   /reservas/api/                        → api_listar()          # lista com filtros
+GET   /reservas/api/sources                 → api_listar_fontes()   # lista de venues
+GET   /reservas/api/<int:id>                → api_detalhe(id)       # detalhe de reserva
+GET   /reservas/api/disponibilidade         → api_disponibilidade() # disponibilidade
+POST  /reservas/api/                        → api_criar()           # cria nova reserva
+PATCH /reservas/api/<int:id>                → api_editar(id)        # atualiza (nova versão)
+POST  /reservas/api/<int:id>/cancelar       → api_cancelar(id)      # cancela reserva
+POST  /reservas/api/<int:id>/deletar        → api_deletar(id)       # soft delete
 
 Todas as rotas exigem sessão ativa (@login_required) e a permissão
 correspondente (@require_permission).
@@ -116,17 +120,23 @@ def _serializar_reserva(r: Reserva, *, include_items: bool = False) -> dict:
 def index():
     """Exibe o dashboard principal do módulo Reservas.
 
-    Mostra contadores de fontes, reservas, itens e status geral.
-    Também renderiza a visão semanal (Seg–Dom) com navegação por semanas
-    via parâmetro `week_offset` (int, padrão 0 = semana atual).
+    Suporta dois modos de visualização via parâmetro `view`:
+    - 'semanal' (padrão): grade 7 dias com navegação por semanas
+    - 'lista': tabela paginada com busca universal e filtros por status/categoria
 
     Query params:
-        week_offset (int): Deslocamento em semanas a partir da semana atual.
+        week_offset (int): Deslocamento em semanas (somente view=semanal, padrão 0).
+        view (str): Modo de visualização — 'semanal' (padrão) ou 'lista'.
+        q (str): Busca livre por nome, CPF ou telefone (somente view=lista).
+        status (str): Filtro por status — PENDING|PAID|CANCELED|COMPLETED (lista).
+        categoria_id (int): Filtro por categoria (somente view=lista).
 
     Returns:
         Renderização de reservas/dashboard.html.
     """
     from sqlalchemy import func
+
+    view = request.args.get("view", "semanal")
 
     # ── Métricas globais ──────────────────────────────────────────────────────
     total_sources = db.session.query(ReservaSource).filter(
@@ -148,62 +158,91 @@ def index():
         ReservaItem.deleted_at.is_(None)
     ).count()
 
+    # ── Visão de Lista ────────────────────────────────────────────────────────
+    reservas_lista = []
+    lista_total = 0
+    categorias = []
+    q_lista = ""
+    status_lista = ""
+    categoria_id_lista = None
+
+    if view == "lista":
+        q_lista = request.args.get("q", "").strip()
+        status_lista = request.args.get("status", "").strip()
+        categoria_id_lista = request.args.get("categoria_id", None, type=int)
+
+        try:
+            reservas_lista, lista_total = ReservaService.listar(
+                q=q_lista or None,
+                status=status_lista or None,
+                categoria_id=categoria_id_lista,
+                per_page=50,
+            )
+        except ValueError:
+            reservas_lista, lista_total = [], 0
+
+        categorias = db.session.query(ReservaCategory).filter(
+            ReservaCategory.deleted_at.is_(None)
+        ).order_by(ReservaCategory.name).all()
+
     # ── Visão Semanal ─────────────────────────────────────────────────────────
     week_offset = request.args.get("week_offset", 0, type=int)
     today = date.today()
     monday = today - timedelta(days=today.weekday()) + timedelta(weeks=week_offset)
     sunday = monday + timedelta(days=6)
 
-    weekly_reservas = db.session.query(Reserva).filter(
-        Reserva.deleted_at.is_(None),
-        Reserva.status.in_([
-            ReservaStatus.PENDING,
-            ReservaStatus.PAID,
-            ReservaStatus.COMPLETED,
-        ]),
-        Reserva.check_in_date >= monday,
-        Reserva.check_in_date <= sunday,
-    ).order_by(Reserva.check_in_date, Reserva.criado_em).all()
-
-    # Pré-carrega category name para evitar N+1 nos mini-cards
-    _cat_cache: dict[int, str] = {}
-    for r in weekly_reservas:
-        if r.category_id and r.category_id not in _cat_cache:
-            cat = db.session.get(ReservaCategory, r.category_id)
-            _cat_cache[r.category_id] = cat.name if cat else "—"
-
-    # Agrega por dia da semana (0=Seg … 6=Dom)
+    weekly_reservas = []
     days_data = []
     week_total_count = 0
     week_total_revenue = Decimal("0")
 
-    for i in range(7):
-        day_date = monday + timedelta(days=i)
-        day_reservas = [r for r in weekly_reservas if r.check_in_date == day_date]
-        day_revenue = Decimal("0")
-        enriched = []
-        for r in day_reservas:
-            # Soma locked_price × quantity dos items ativos da reserva
-            total = sum(
-                Decimal(str(link.locked_price or 0)) * (link.quantity or 1)
-                for link in r.items
-                if link.deleted_at is None
-            )
-            day_revenue += total
-            enriched.append({
-                "reserva": r,
-                "total": total,
-                "category_name": _cat_cache.get(r.category_id, "—") if r.category_id else "—",
+    if view == "semanal":
+        weekly_reservas = db.session.query(Reserva).filter(
+            Reserva.deleted_at.is_(None),
+            Reserva.status.in_([
+                ReservaStatus.PENDING,
+                ReservaStatus.PAID,
+                ReservaStatus.COMPLETED,
+            ]),
+            Reserva.check_in_date >= monday,
+            Reserva.check_in_date <= sunday,
+        ).order_by(Reserva.check_in_date, Reserva.criado_em).all()
+
+        # Pré-carrega category name para evitar N+1 nos mini-cards
+        _cat_cache: dict[int, str] = {}
+        for r in weekly_reservas:
+            if r.category_id and r.category_id not in _cat_cache:
+                cat = db.session.get(ReservaCategory, r.category_id)
+                _cat_cache[r.category_id] = cat.name if cat else "—"
+
+        # Agrega por dia da semana (0=Seg … 6=Dom)
+        for i in range(7):
+            day_date = monday + timedelta(days=i)
+            day_reservas = [r for r in weekly_reservas if r.check_in_date == day_date]
+            day_revenue = Decimal("0")
+            enriched = []
+            for r in day_reservas:
+                # Soma locked_price × quantity dos items ativos da reserva
+                total = sum(
+                    Decimal(str(link.locked_price or 0)) * (link.quantity or 1)
+                    for link in r.items
+                    if link.deleted_at is None
+                )
+                day_revenue += total
+                enriched.append({
+                    "reserva": r,
+                    "total": total,
+                    "category_name": _cat_cache.get(r.category_id, "—") if r.category_id else "—",
+                })
+            week_total_count += len(day_reservas)
+            week_total_revenue += day_revenue
+            days_data.append({
+                "date": day_date,
+                "is_today": day_date == today,
+                "reservas": enriched,
+                "count": len(day_reservas),
+                "revenue": day_revenue,
             })
-        week_total_count += len(day_reservas)
-        week_total_revenue += day_revenue
-        days_data.append({
-            "date": day_date,
-            "is_today": day_date == today,
-            "reservas": enriched,
-            "count": len(day_reservas),
-            "revenue": day_revenue,
-        })
 
     return render_template(
         "reservas/dashboard.html",
@@ -211,6 +250,8 @@ def index():
         total_reservas=total_reservas,
         total_items=total_items,
         status_dict=status_dict,
+        # modo de visão
+        view=view,
         # visão semanal
         days_data=days_data,
         monday=monday,
@@ -219,6 +260,13 @@ def index():
         week_total_count=week_total_count,
         week_total_revenue=week_total_revenue,
         today=today,
+        # visão de lista
+        reservas_lista=reservas_lista,
+        lista_total=lista_total,
+        categorias=categorias,
+        q_lista=q_lista,
+        status_lista=status_lista,
+        categoria_id_lista=categoria_id_lista,
     )
 
 
@@ -283,8 +331,9 @@ def api_listar():
 
     Query params:
         source_id: int — filtra por ID da fonte
+        categoria_id: int — filtra por ID de categoria
         status: str — filtra por status (PENDING, PAID, CANCELED, COMPLETED)
-        q: str — busca livre (nome ou CPF do cliente)
+        q: str — busca universal (nome, CPF ou telefone do cliente)
         page: int — número da página (padrão 1)
         per_page: int — itens por página (padrão 20)
 
@@ -293,6 +342,7 @@ def api_listar():
         400 Se status inválido
     """
     source_id = request.args.get("source_id", type=int)
+    categoria_id = request.args.get("categoria_id", type=int)
     status = request.args.get("status") or None
     q = (request.args.get("q") or "").strip() or None
     page = request.args.get("page", 1, type=int)
@@ -301,6 +351,7 @@ def api_listar():
     try:
         reservas, total = ReservaService.listar(
             source_id=source_id,
+            categoria_id=categoria_id,
             status=status,
             q=q,
             page=page,
@@ -483,6 +534,96 @@ def api_criar():
     return jsonify({
         "reserva": _serializar_reserva(reserva, include_items=True),
     }), 201
+
+
+@bp.route("/api/<int:reserva_id>", methods=["PATCH"])
+@login_required
+@require_permission("reservas", "edit")
+def api_editar(reserva_id: int):
+    """Atualiza uma reserva criando nova versão imutável (JSON API).
+
+    Implementa o padrão de versionamento: a versão anterior é arquivada com
+    status=ARCHIVED_VERSION e uma nova linha é inserida com version+1.
+
+    Request body (JSON):
+        items: list — [{"item_id": int, "quantity": int, "price_override": str}]
+        metadata_info: dict — metadados adicionais (opcional)
+
+    Returns:
+        200 JSON com a nova versão da reserva
+        400 Se validação ou divergência de preço
+        404 Se reserva não encontrada
+    """
+    data = request.get_json(silent=True) or {}
+
+    try:
+        nova = ReservaService.atualizar(
+            reserva_id,
+            items_payload=data.get("items", []),
+            metadata_info=data.get("metadata_info"),
+            ator_id=_get_ator_id(),
+        )
+    except ValueError as exc:
+        msg = str(exc)
+        status_code = 404 if "não encontrada" in msg else 400
+        return jsonify({"erro": msg}), status_code
+
+    return jsonify({
+        "reserva": _serializar_reserva(nova, include_items=True),
+    }), 200
+
+
+@bp.route("/api/<int:reserva_id>/cancelar", methods=["POST"])
+@login_required
+@require_permission("reservas", "edit")
+def api_cancelar(reserva_id: int):
+    """Cancela uma reserva criando nova versão com status=CANCELED (JSON API).
+
+    Request body (JSON, opcional):
+        motivo: str — motivo do cancelamento (armazenado em metadata_info)
+
+    Returns:
+        200 JSON com a versão cancelada
+        400 Se reserva já cancelada ou inválida
+        404 Se reserva não encontrada
+    """
+    data = request.get_json(silent=True) or {}
+
+    try:
+        cancelada = ReservaService.cancelar(
+            reserva_id,
+            motivo=data.get("motivo"),
+            ator_id=_get_ator_id(),
+        )
+    except ValueError as exc:
+        msg = str(exc)
+        status_code = 404 if "não encontrada" in msg else 400
+        return jsonify({"erro": msg}), status_code
+
+    return jsonify({
+        "reserva": _serializar_reserva(cancelada, include_items=False),
+    }), 200
+
+
+@bp.route("/api/<int:reserva_id>/deletar", methods=["POST"])
+@login_required
+@require_permission("reservas", "delete")
+def api_deletar(reserva_id: int):
+    """Soft-deleta uma reserva (JSON API). Nunca remove a linha do banco.
+
+    Define deleted_at em todas as versões do mesmo group_id e registra
+    AuditLog com snapshot da versão ativa.
+
+    Returns:
+        200 JSON com mensagem de confirmação
+        404 Se reserva não encontrada ou já deletada
+    """
+    try:
+        ReservaService.deletar(reserva_id, ator_id=_get_ator_id())
+    except ValueError as exc:
+        return jsonify({"erro": str(exc)}), 404
+
+    return jsonify({"mensagem": "Reserva removida com sucesso."}), 200
 
 
 # ---------------------------------------------------------------------------
@@ -670,6 +811,263 @@ def api_catalogo_publico():
         return jsonify({"erro": "Erro ao carregar catálogo. Tente novamente mais tarde."}), 500
 
     return jsonify({"sources": sources}), 200
+
+
+# ---------------------------------------------------------------------------
+# Admin HTML Routes — Reservation Edit
+# ---------------------------------------------------------------------------
+
+
+@bp.route("/admin/reservas/<int:reserva_id>/editar", methods=["GET"])
+@login_required
+@require_permission("reservas", "edit")
+def admin_editar_reserva_form(reserva_id: int):
+    """Exibe o formulário de edição de uma reserva existente.
+
+    Carrega a reserva ativa, todos os itens disponíveis na categoria e
+    os itens atualmente vinculados para pré-preencher o formulário.
+
+    Args:
+        reserva_id: ID da reserva a editar.
+
+    Returns:
+        Renderização de reservas/admin/reserva_edit.html ou abort 404.
+    """
+    reserva = db.session.get(Reserva, reserva_id)
+
+    if not reserva or reserva.deleted_at is not None:
+        abort(404)
+
+    if reserva.status == ReservaStatus.ARCHIVED_VERSION:
+        abort(404)
+
+    # Itens disponíveis para a categoria desta reserva
+    itens_disponiveis = []
+    if reserva.category_id:
+        itens_disponiveis = db.session.query(ReservaItem).filter(
+            ReservaItem.category_id == reserva.category_id,
+            ReservaItem.deleted_at.is_(None),
+        ).order_by(ReservaItem.name).all()
+
+    # Mapa item_id → quantidade atual (apenas links ativos)
+    qtd_atual: dict[int, int] = {
+        link.item_id: link.quantity
+        for link in reserva.items
+        if link.deleted_at is None and link.item_id is not None
+    }
+
+    # Telefone do metadata_info
+    telefone_atual = ""
+    if reserva.metadata_info:
+        telefone_atual = reserva.metadata_info.get("telefone", "")
+
+    return render_template(
+        "reservas/admin/reserva_edit.html",
+        reserva=reserva,
+        itens_disponiveis=itens_disponiveis,
+        qtd_atual=qtd_atual,
+        telefone_atual=telefone_atual,
+    )
+
+
+@bp.route("/admin/reservas/<int:reserva_id>/editar", methods=["POST"])
+@login_required
+@require_permission("reservas", "edit")
+def admin_editar_reserva_submit(reserva_id: int):
+    """Processa o formulário de edição de reserva e cria nova versão imutável.
+
+    Fluxo:
+    1. Valida dados do formulário (cliente, datas, itens)
+    2. Calcula preços server-side via ReservaPricingService
+    3. Passa preços calculados como price_override para ReservaService.atualizar()
+       (garante que a validação anti-fraude passe com divergência zero)
+    4. Redireciona para detalhe da nova versão em caso de sucesso
+
+    Form fields:
+        customer_name: str — nome do cliente
+        customer_document: str — CPF/CNPJ (opcional)
+        telefone: str — telefone do cliente (salvo em metadata_info)
+        check_in_date: str — data ISO YYYY-MM-DD
+        check_out_date: str — data ISO YYYY-MM-DD (opcional)
+        items_<item_id>: int — quantidade para cada item (0 = remover)
+
+    Returns:
+        Redirect para detalhe da reserva atualizada em caso de sucesso.
+        Renderiza o formulário com erro (HTTP 400) em caso de falha.
+    """
+    from flask import flash
+
+    reserva = db.session.get(Reserva, reserva_id)
+
+    if not reserva or reserva.deleted_at is not None:
+        abort(404)
+
+    if reserva.status == ReservaStatus.ARCHIVED_VERSION:
+        abort(404)
+
+    # 1. Coletar dados do formulário
+    customer_name = request.form.get("customer_name", "").strip()
+    customer_document = request.form.get("customer_document", "").strip() or None
+    telefone = request.form.get("telefone", "").strip()
+    check_in_str = request.form.get("check_in_date", "").strip()
+    check_out_str = request.form.get("check_out_date", "").strip()
+
+    if not customer_name:
+        return _render_edit_form_error(reserva, "Nome do cliente é obrigatório.")
+
+    # 2. Parsear datas
+    try:
+        check_in = date.fromisoformat(check_in_str) if check_in_str else reserva.check_in_date
+        check_out = date.fromisoformat(check_out_str) if check_out_str else reserva.check_out_date
+    except ValueError:
+        return _render_edit_form_error(reserva, "Formato de data inválido. Use YYYY-MM-DD.")
+
+    if check_out and check_out < check_in:
+        return _render_edit_form_error(reserva, "Data de check-out não pode ser anterior ao check-in.")
+
+    # 3. Coletar itens com quantidade > 0 do formulário (campo: items_<item_id>)
+    itens_form: list[dict] = []
+    for key, value in request.form.items():
+        if key.startswith("items_"):
+            try:
+                item_id = int(key[len("items_"):])
+                quantity = int(value)
+            except (ValueError, TypeError):
+                continue
+            if quantity > 0:
+                itens_form.append({"item_id": item_id, "quantity": quantity})
+
+    if not itens_form:
+        return _render_edit_form_error(reserva, "A reserva deve conter ao menos um item com quantidade > 0.")
+
+    # 4. Calcular preços server-side (nunca confiar no cliente)
+    source_id = reserva.source_id
+    if not source_id:
+        first_item = db.session.get(ReservaItem, itens_form[0]["item_id"])
+        source_id = first_item.category.source_id if first_item else None
+
+    if not source_id:
+        return _render_edit_form_error(reserva, "Não foi possível determinar a fonte (venue) desta reserva.")
+
+    try:
+        pricing = ReservaPricingService.calculate(
+            source_id=source_id,
+            check_in_date=check_in,
+            check_out_date=check_out or check_in,
+            items=itens_form,
+        )
+    except ValueError as exc:
+        return _render_edit_form_error(reserva, f"Erro no cálculo de preço: {exc}")
+
+    # 5. Injetar price_override = item_total calculado (satisfaz validação anti-fraude)
+    breakdown_map = {entry["item_id"]: entry["item_total"] for entry in pricing["items_breakdown"]}
+    items_payload = [
+        {
+            "item_id": it["item_id"],
+            "quantity": it["quantity"],
+            "price_override": breakdown_map.get(it["item_id"], 0),
+        }
+        for it in itens_form
+    ]
+
+    # 6. Construir novo metadata_info preservando campos existentes
+    meta_anterior = dict(reserva.metadata_info or {})
+    if telefone:
+        meta_anterior["telefone"] = telefone
+    meta_anterior["editado_por_admin"] = True
+
+    # 7. Delegar atualização ao service
+    try:
+        nova = ReservaService.atualizar(
+            reserva_id,
+            items_payload=items_payload,
+            metadata_info=meta_anterior,
+            customer_name=customer_name,
+            customer_document=customer_document,
+            check_in_date=check_in,
+            check_out_date=check_out,
+            ator_id=_get_ator_id(),
+        )
+    except ValueError as exc:
+        return _render_edit_form_error(reserva, str(exc))
+
+    flash(f"Reserva #{reserva_id} atualizada. Nova versão: #{nova.id} (v{nova.version}).", "success")
+    return redirect(url_for("reservas.detalhe", reserva_id=nova.id))
+
+
+@bp.route("/admin/reservas/<int:reserva_id>/historico", methods=["GET"])
+@login_required
+@require_permission("reservas", "view")
+def admin_historico_reserva(reserva_id: int):
+    """Exibe o histórico completo de versões de uma reserva na interface admin.
+
+    Recupera todas as versões (arquivadas, ativas, canceladas) que compartilham
+    o mesmo group_id da reserva indicada. A visualização é somente-leitura —
+    versões históricas não são editáveis.
+
+    Args:
+        reserva_id: ID de qualquer versão da reserva (ativa ou arquivada).
+
+    Returns:
+        Renderização de reservas/admin/reserva_historico.html ou abort 404.
+    """
+    try:
+        versoes = ReservaService.historico_versoes(reserva_id)
+    except ValueError:
+        abort(404)
+
+    # Versão de referência = a que foi solicitada na URL (qualquer versão)
+    reserva_ref = db.session.get(Reserva, reserva_id)
+
+    # Versão atual = a que não é ARCHIVED_VERSION e não está deletada
+    versao_atual = next(
+        (v for v in reversed(versoes) if v.status != ReservaStatus.ARCHIVED_VERSION and v.deleted_at is None),
+        versoes[-1] if versoes else reserva_ref,
+    )
+
+    return render_template(
+        "reservas/admin/reserva_historico.html",
+        versoes=versoes,
+        reserva_ref=reserva_ref,
+        versao_atual=versao_atual,
+    )
+
+
+def _render_edit_form_error(reserva: "Reserva", error: str):
+    """Recarrega o formulário de edição com mensagem de erro preservando contexto.
+
+    Args:
+        reserva: Instância da reserva em edição.
+        error: Mensagem de erro a exibir no formulário.
+
+    Returns:
+        Renderização de reservas/admin/reserva_edit.html com status 400.
+    """
+    itens_disponiveis = []
+    if reserva.category_id:
+        itens_disponiveis = db.session.query(ReservaItem).filter(
+            ReservaItem.category_id == reserva.category_id,
+            ReservaItem.deleted_at.is_(None),
+        ).order_by(ReservaItem.name).all()
+
+    qtd_atual: dict[int, int] = {
+        link.item_id: link.quantity
+        for link in reserva.items
+        if link.deleted_at is None and link.item_id is not None
+    }
+
+    telefone_atual = ""
+    if reserva.metadata_info:
+        telefone_atual = reserva.metadata_info.get("telefone", "")
+
+    return render_template(
+        "reservas/admin/reserva_edit.html",
+        reserva=reserva,
+        itens_disponiveis=itens_disponiveis,
+        qtd_atual=qtd_atual,
+        telefone_atual=telefone_atual,
+        error=error,
+    ), 400
 
 
 # ---------------------------------------------------------------------------
