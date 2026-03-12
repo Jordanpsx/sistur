@@ -43,7 +43,7 @@
         </div>
         <div class="flex items-center gap-3 shrink-0">
             <span class="text-[10px] font-bold bg-slate-100 text-slate-500 px-2.5 py-1 rounded-full uppercase tracking-wider border border-slate-200">
-                {{ group_data.resources|length + group_data.children|length }} itens
+                {{ group_data.resources_list|length + group_data.children|length }} itens
             </span>
             <svg class="w-5 h-5 text-slate-400 details-chevron" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24">
                 <path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7" />
@@ -58,7 +58,7 @@
         {% endfor %}
 
         {# Render Resources in this Group #}
-        {% if group_data.resources %}
+        {% if group_data.resources_list %}
         <div class="overflow-hidden bg-white rounded-xl border border-slate-200 shadow-sm">
             <table class="r-table">
                 <thead>
@@ -70,7 +70,7 @@
                     </tr>
                 </thead>
                 <tbody>
-                    {% for resource in group_data.resources %}
+                    {% for resource in group_data.resources_list %}
                     <tr>
                         <td>
                             <div class="flex items-center gap-2">

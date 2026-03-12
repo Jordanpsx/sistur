@@ -55,7 +55,7 @@
             </div>
             <div class="flex items-center gap-3 shrink-0">
                 <span class="text-[10px] font-bold bg-slate-100 text-slate-500 px-2.5 py-1 rounded-full uppercase tracking-wider border border-slate-200">
-                    {{ group_data.items|length }} tarifas
+                    {{ group_data.items_list|length }} tarifas
                 </span>
                 <svg class="w-5 h-5 text-slate-400 details-chevron" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24">
                     <path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7" />
@@ -75,7 +75,7 @@
                     </tr>
                 </thead>
                 <tbody>
-                    {% for item in group_data.items %}
+                    {% for item in group_data.items_list %}
                     <tr>
                         <td>
                             <div class="font-semibold text-slate-800">{{ item.name }}</div>

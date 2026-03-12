@@ -1563,7 +1563,7 @@ def admin_listar_recursos():
             ungrouped_resources.append(r)
 
     # Build tree
-    group_map = {g.id: {"group": g, "children": [], "resources": resources_by_group.get(g.id, [])} for g in all_groups}
+    group_map = {g.id: {"group": g, "children": [], "resources_list": resources_by_group.get(g.id, [])} for g in all_groups}
     root_groups = []
     for g in all_groups:
         if g.parent_id and g.parent_id in group_map:
@@ -2144,14 +2144,14 @@ def admin_listar_itens():
     ).order_by(ReservaItem.name).all()
 
     # Grouping by ReservaGroup
-    grouped_items = {} # group_id -> {"group": group_obj, "items": [...]}
+    grouped_items = {} # group_id -> {"group": group_obj, "items_list": [...]}
     ungrouped_items = []
 
     for item in all_items:
         if item.group_id:
             if item.group_id not in grouped_items:
-                grouped_items[item.group_id] = {"group": item.group, "items": []}
-            grouped_items[item.group_id]["items"].append(item)
+                grouped_items[item.group_id] = {"group": item.group, "items_list": []}
+            grouped_items[item.group_id]["items_list"].append(item)
         else:
             ungrouped_items.append(item)
 
