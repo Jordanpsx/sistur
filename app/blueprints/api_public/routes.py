@@ -54,8 +54,10 @@ def catalogo():
             {
                 "id": i.id,
                 "name": i.name,
+                "internal_slug": i.internal_slug,
+                "price": float(i.price),
                 "billing_type": i.billing_type.value,
-                "stock_quantity": i.resource.stock_quantity if i.resource else None,
+                "stock_quantity": None,  # Resources are now decoupled
                 "requires_deposit": i.requires_deposit,
             }
             for i in active_items

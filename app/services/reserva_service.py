@@ -811,7 +811,6 @@ class ReservaService(BaseService):
             .options(
                 selectinload(ReservaSource.categories)
                 .selectinload(ReservaCategory.items)
-                .selectinload(ReservaItem.resource)
             )
             .order_by(ReservaSource.name)
         )

@@ -381,6 +381,7 @@ Quantidades de estoque nunca são expostas na resposta.
             {
               "id": 1,
               "name": "Inteira",
+              "internal_slug": "dayuse_inteira",
               "price": 100.0,
               "billing_type": "FIXED",
               "requires_deposit": false
@@ -388,6 +389,7 @@ Quantidades de estoque nunca são expostas na resposta.
             {
               "id": 2,
               "name": "Meia",
+              "internal_slug": "dayuse_meia",
               "price": 50.0,
               "billing_type": "FIXED",
               "requires_deposit": false
