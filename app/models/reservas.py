@@ -42,15 +42,16 @@ class ReservaGroup(db.Model):
     """Grupo hierárquico para organização visual de itens no painel admin.
 
     Permite criar grupos como "Entradas" ou "Churrasqueiras" e sub-grupos
-    como "Churrasqueiras > Pequenas". Cada ReservaItem pode referenciar um
-    grupo para exibição contextual nas telas de gestão e white-label.
+    como "Churrasqueiras > Pequenas > Cobertas". Cada ReservaItem ou
+    ReservaResource pode referenciar um grupo para exibição contextual
+    nas telas de gestão e white-label.
 
-    A hierarquia é limitada a dois níveis (grupo + sub-grupo) para simplicidade
-    operacional, embora a estrutura suporte aninhamento arbitrário via parent_id.
+    A hierarquia suporta profundidade arbitrária via parent_id (N níveis).
+    O atributo display_path percorre toda a cadeia de ancestrais.
 
     source_id: NULL = grupo global (disponível em qualquer fonte).
                Integer = grupo exclusivo de uma fonte específica.
-    parent_id: NULL = grupo raiz. Integer = sub-grupo de outro grupo.
+    parent_id: NULL = grupo raiz. Integer = sub-grupo de outro grupo (qualquer profundidade).
     deleted_at: soft-delete — ativo = deleted_at IS NULL.
     """
 
@@ -101,14 +102,47 @@ class ReservaGroup(db.Model):
 
     @property
     def display_path(self) -> str:
-        """Retorna o caminho de exibição hierárquico do grupo.
+        """Retorna o caminho de exibição hierárquico completo do grupo.
+
+        Percorre toda a cadeia de ancestrais (N níveis) para construir o breadcrumb.
+        Protege contra referências circulares via conjunto visited.
 
         Returns:
-            String no formato 'Grupo' ou 'Grupo > Sub-grupo'.
+            String no formato 'Raiz > Intermediário > Folha' para qualquer profundidade.
         """
-        if self.parent and self.parent.deleted_at is None:
-            return f"{self.parent.name} > {self.name}"
-        return self.name
+        parts = [self.name]
+        current = self
+        visited: set[int] = set()
+        while current.parent and current.parent.deleted_at is None:
+            if current.parent.id in visited:
+                break  # guarda contra referência circular
+            visited.add(current.parent.id)
+            parts.insert(0, current.parent.name)
+            current = current.parent
+        return " > ".join(parts)
+
+    def to_dict_recursive(self) -> dict:
+        """Serializa o grupo e todos os seus descendentes ativos em estrutura JSON aninhada.
+
+        Percorre a árvore de filhos recursivamente. Útil para endpoints de API que
+        precisam retornar a hierarquia completa de grupos em uma única chamada.
+
+        Returns:
+            Dict com id, name, description, sort_order, source_id e lista children recursiva.
+        """
+        return {
+            "id": self.id,
+            "name": self.name,
+            "display_path": self.display_path,
+            "description": self.description,
+            "sort_order": self.sort_order,
+            "source_id": self.source_id,
+            "children": [
+                child.to_dict_recursive()
+                for child in self.children
+                if child.deleted_at is None
+            ],
+        }
 
     def __repr__(self) -> str:
         return (

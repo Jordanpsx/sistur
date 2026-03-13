@@ -911,21 +911,40 @@ def admin_editar_reserva_form(reserva_id: int):
             if link.resource_id is not None:
                 resource_atual[link.item_id] = link.resource_id
 
-    # Recursos do source desta reserva, agrupados para o accordion
-    recursos_por_grupo: dict[str, list] = {}
+    # Recursos do source desta reserva em estrutura de árvore para o accordion N-níveis
+    grupos_tree: list = []
+    recursos_sem_grupo: list = []
     if reserva.source_id:
         recursos = db.session.query(ReservaResource).filter(
             ReservaResource.source_id == reserva.source_id,
             ReservaResource.deleted_at.is_(None),
         ).order_by(ReservaResource.name).all()
 
+        all_groups = db.session.query(ReservaGroup).filter(
+            ReservaGroup.deleted_at.is_(None)
+        ).order_by(ReservaGroup.sort_order, ReservaGroup.name).all()
+
+        resources_by_group_id: dict[int, list] = {}
         for r in recursos:
-            group_path = (
-                r.group.display_path
-                if r.group and r.group.deleted_at is None
-                else "Sem grupo"
-            )
-            recursos_por_grupo.setdefault(group_path, []).append(r)
+            if r.group_id:
+                resources_by_group_id.setdefault(r.group_id, []).append(r)
+            else:
+                recursos_sem_grupo.append(r)
+
+        group_map = {
+            g.id: {"group": g, "children": [], "resources_list": resources_by_group_id.get(g.id, [])}
+            for g in all_groups
+        }
+        for g in all_groups:
+            if g.parent_id and g.parent_id in group_map:
+                group_map[g.parent_id]["children"].append(group_map[g.id])
+            else:
+                grupos_tree.append(group_map[g.id])
+
+        def _has_resources(node: dict) -> bool:
+            return bool(node["resources_list"]) or any(_has_resources(c) for c in node["children"])
+
+        grupos_tree = [g for g in grupos_tree if _has_resources(g)]
 
     # Telefone do metadata_info
     telefone_atual = ""
@@ -938,7 +957,8 @@ def admin_editar_reserva_form(reserva_id: int):
         itens_disponiveis=itens_disponiveis,
         qtd_atual=qtd_atual,
         resource_atual=resource_atual,
-        recursos_por_grupo=recursos_por_grupo,
+        grupos_tree=grupos_tree,
+        recursos_sem_grupo=recursos_sem_grupo,
         telefone_atual=telefone_atual,
     )
 
@@ -1896,11 +1916,8 @@ def admin_criar_grupo():
     )
     parent_groups = (
         db.session.query(ReservaGroup)
-        .filter(
-            ReservaGroup.deleted_at.is_(None),
-            ReservaGroup.parent_id.is_(None),
-        )
-        .order_by(ReservaGroup.name)
+        .filter(ReservaGroup.deleted_at.is_(None))
+        .order_by(ReservaGroup.sort_order, ReservaGroup.name)
         .all()
     )
 
@@ -2008,10 +2025,9 @@ def admin_editar_grupo(group_id: int):
         db.session.query(ReservaGroup)
         .filter(
             ReservaGroup.deleted_at.is_(None),
-            ReservaGroup.parent_id.is_(None),
             ReservaGroup.id != group_id,
         )
-        .order_by(ReservaGroup.name)
+        .order_by(ReservaGroup.sort_order, ReservaGroup.name)
         .all()
     )
 

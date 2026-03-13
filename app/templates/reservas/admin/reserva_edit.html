@@ -197,7 +197,7 @@
           </div>
 
           {# Seletor de recurso físico (accordion) — apenas se houver recursos cadastrados #}
-          {% if recursos_por_grupo %}
+          {% if grupos_tree or recursos_sem_grupo %}
           <details class="mt-2 resource-item-details" data-item-id="{{ item.id }}">
             <summary class="flex items-center gap-1.5 text-xs font-semibold text-teal-600
                             cursor-pointer list-none hover:text-teal-700 select-none">

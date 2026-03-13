@@ -64,7 +64,7 @@
           {% for pg in parent_groups %}
           <option value="{{ pg.id }}"
                   {% if group and group.parent_id == pg.id %}selected{% endif %}>
-            {{ pg.name }}
+            {{ pg.display_path }}
           </option>
           {% endfor %}
         </select>
