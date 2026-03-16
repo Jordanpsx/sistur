@@ -188,6 +188,12 @@
       'reservas.admin_listar_grupos', 'reservas.admin_criar_grupo',
       'reservas.admin_editar_grupo',  'reservas.admin_deletar_grupo'
   ] %}
+  {% set _is_status_config = ep in [
+      'reservas.admin_status_config',
+      'reservas.admin_status_config_novo',
+      'reservas.admin_status_config_editar',
+      'reservas.admin_status_config_deletar'
+  ] %}
 
   <aside id="r-sidebar"
          class="fixed inset-y-0 left-0 z-40 w-64 bg-slate-900 flex flex-col
@@ -270,6 +276,12 @@
                   flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium mt-0.5">
           <span class="text-base w-5 text-center leading-none">🗂️</span>
           Grupos de Itens
+        </a>
+        <a href="{{ url_for('reservas.admin_status_config') }}"
+           class="r-nav-item {{ 'r-nav-active' if _is_status_config else '' }}
+                  flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium mt-0.5">
+          <span class="text-base w-5 text-center leading-none">🎨</span>
+          Status de Reservas
         </a>
       </div>
 

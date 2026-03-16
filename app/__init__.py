@@ -89,6 +89,17 @@ def create_app(config_name: str = "default") -> Flask:
         from app.models import ajuste_ponto  # noqa: F401  — sistur_ajuste_ponto_requests
         from app.models import reservas  # noqa: F401  — sistur_reserva_sources, categories, items, reservas, item_links
 
+    # Seed padrões de status de reserva se a tabela existir mas estiver vazia.
+    # Necessário porque o evento after_create do SQLAlchemy não dispara via Alembic.
+    with app.app_context():
+        try:
+            from app.models.reservas import ReservaStatusConfig, _STATUS_CONFIG_DEFAULTS
+            if db.session.query(ReservaStatusConfig).count() == 0:
+                db.session.bulk_insert_mappings(ReservaStatusConfig, _STATUS_CONFIG_DEFAULTS)
+                db.session.commit()
+        except Exception:
+            db.session.rollback()
+
     # Blueprints
     from app.blueprints.portal.routes import bp as portal_bp
     app.register_blueprint(portal_bp, url_prefix="/portal")
