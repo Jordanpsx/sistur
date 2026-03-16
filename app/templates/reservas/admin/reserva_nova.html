@@ -304,16 +304,12 @@
           '</div>' +
         '</div>';
 
-      // Resource accordion — only if item has a linked resource with a group_id
+      // Resource accordion — only if item has a group_id and that group has resources
       var resourceHtml = '';
-      if (item.resource_id && sourceResources.length > 0) {
-        // Find the group_id of this item's linked resource
-        var linkedResource = sourceResources.find(function (r) { return r.id === item.resource_id; });
-        var itemGroupId = linkedResource ? linkedResource.group_id : null;
-        // Filter to only resources in the same group
-        var groupResources = itemGroupId
-          ? sourceResources.filter(function (r) { return r.group_id === itemGroupId; })
-          : [];
+      if (item.group_id && sourceResources.length > 0) {
+        var groupResources = sourceResources.filter(function (r) {
+          return r.group_id === item.group_id;
+        });
         if (groupResources.length > 0) {
           var savedRes = SAVED_RESOURCES[item.id] || null;
           resourceHtml = buildResourceAccordion(item.id, groupResources, savedRes);
