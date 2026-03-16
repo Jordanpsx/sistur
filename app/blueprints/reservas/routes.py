@@ -943,11 +943,14 @@ def admin_editar_reserva_form(reserva_id: int):
     # Mapa item_id → (quantidade, resource_id) atuais (apenas links ativos)
     qtd_atual: dict[int, int] = {}
     resource_atual: dict[int, int] = {}
+    resource_atual_nome: dict[int, str] = {}
     for link in reserva.items:
         if link.deleted_at is None and link.item_id is not None:
             qtd_atual[link.item_id] = link.quantity
             if link.resource_id is not None:
                 resource_atual[link.item_id] = link.resource_id
+                if link.resource and not link.resource.deleted_at:
+                    resource_atual_nome[link.item_id] = link.resource.name
 
     # Recursos do source desta reserva em estrutura de árvore para o accordion N-níveis
     grupos_tree: list = []
@@ -995,6 +998,7 @@ def admin_editar_reserva_form(reserva_id: int):
         itens_disponiveis=itens_disponiveis,
         qtd_atual=qtd_atual,
         resource_atual=resource_atual,
+        resource_atual_nome=resource_atual_nome,
         grupos_tree=grupos_tree,
         recursos_sem_grupo=recursos_sem_grupo,
         telefone_atual=telefone_atual,

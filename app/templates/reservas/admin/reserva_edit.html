@@ -214,9 +214,9 @@
                 <path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7" />
               </svg>
               <span class="resource-summary-label">
-                {% set sel_id = resource_atual.get(item.id) %}
-                {% if sel_id %}
-                  Recurso selecionado — ID {{ sel_id }}
+                {% set sel_nome = resource_atual_nome.get(item.id) %}
+                {% if sel_nome %}
+                  Recurso selecionado — {{ sel_nome }}
                 {% else %}
                   Selecionar recurso físico (opcional)
                 {% endif %}

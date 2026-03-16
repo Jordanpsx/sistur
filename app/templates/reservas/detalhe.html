@@ -272,6 +272,9 @@
               </span>
               {% endif %}
               {{ link.item.name }}
+              {% if link.resource and not link.resource.deleted_at %}
+              <br><span style="color: #64748b; font-size: 0.75rem;">📌 {{ link.resource.name }}</span>
+              {% endif %}
               {% else %}
               (Item removido)
               {% endif %}
