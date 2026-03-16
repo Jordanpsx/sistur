@@ -114,6 +114,60 @@ def qr_scan():
     }), 201
 
 
+@bp.route("/reservas/recursos/disponibilidade", methods=["GET"])
+@require_internal_token
+def recursos_disponibilidade():
+    """Retorna disponibilidade de ativos físicos para um período.
+
+    Usado pelo formulário de reserva externo (WordPress) para exibir
+    o accordion de seleção de churrasqueiras e outros recursos físicos.
+
+    Query params (todos obrigatórios):
+        source_id (int): ID da fonte (venue).
+        check_in (str): Data de início (YYYY-MM-DD).
+        check_out (str): Data de término (YYYY-MM-DD).
+
+    Returns:
+        200 JSON: { source_id, check_in, check_out, recursos: [...] }
+        400 JSON: { erro: "..." } se parâmetros ausentes ou datas inválidas.
+    """
+    from datetime import date
+    from app.services.reserva_service import ReservaService
+
+    source_id = request.args.get("source_id", type=int)
+    check_in_str = request.args.get("check_in")
+    check_out_str = request.args.get("check_out")
+
+    if not source_id:
+        return jsonify({"erro": "Parâmetro 'source_id' é obrigatório."}), 400
+    if not check_in_str:
+        return jsonify({"erro": "Parâmetro 'check_in' é obrigatório."}), 400
+    if not check_out_str:
+        return jsonify({"erro": "Parâmetro 'check_out' é obrigatório."}), 400
+
+    try:
+        check_in = date.fromisoformat(check_in_str)
+        check_out = date.fromisoformat(check_out_str)
+    except ValueError:
+        return jsonify({"erro": "Formato de data inválido. Use YYYY-MM-DD."}), 400
+
+    try:
+        recursos = ReservaService.verificar_disponibilidade_recursos(
+            source_id=source_id,
+            check_in=check_in,
+            check_out=check_out,
+        )
+    except ValueError as exc:
+        return jsonify({"erro": str(exc)}), 400
+
+    return jsonify({
+        "source_id": source_id,
+        "check_in": check_in.isoformat(),
+        "check_out": check_out.isoformat(),
+        "recursos": recursos,
+    }), 200
+
+
 @bp.route("/reservas/ingest", methods=["POST"])
 @require_internal_token
 def ingest_reserva():
