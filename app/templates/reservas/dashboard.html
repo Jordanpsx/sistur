@@ -80,35 +80,28 @@
 </div>
 
 <!-- ── Status strip (only shown when non-zero) ── -->
-{% set paid_count   = status_dict.get('PAID', 0) %}
-{% set cancel_count = status_dict.get('CANCELED', 0) %}
-{% set done_count   = status_dict.get('COMPLETED', 0) %}
-{% if paid_count > 0 or cancel_count > 0 or done_count > 0 %}
+{% set _strip_statuses = ['PAID', 'COMPLETED', 'CANCELED'] %}
+{% set _strip_has_any = namespace(v=false) %}
+{% for _s in _strip_statuses %}
+  {% if status_dict.get(_s, 0) > 0 %}{% set _strip_has_any.v = true %}{% endif %}
+{% endfor %}
+{% if _strip_has_any.v %}
 <div class="flex flex-wrap gap-3 mb-7">
-  {% if paid_count > 0 %}
-  <div class="flex items-center gap-2 bg-white border border-slate-200
-              rounded-lg px-4 py-2.5 shadow-sm">
-    <span class="w-2.5 h-2.5 rounded-full bg-green-500 shrink-0"></span>
-    <span class="text-sm font-semibold text-slate-700">{{ paid_count }}</span>
-    <span class="text-sm text-slate-500">Pagas</span>
-  </div>
-  {% endif %}
-  {% if done_count > 0 %}
-  <div class="flex items-center gap-2 bg-white border border-slate-200
-              rounded-lg px-4 py-2.5 shadow-sm">
-    <span class="w-2.5 h-2.5 rounded-full bg-teal-500 shrink-0"></span>
-    <span class="text-sm font-semibold text-slate-700">{{ done_count }}</span>
-    <span class="text-sm text-slate-500">Concluídas</span>
-  </div>
-  {% endif %}
-  {% if cancel_count > 0 %}
-  <div class="flex items-center gap-2 bg-white border border-slate-200
-              rounded-lg px-4 py-2.5 shadow-sm">
-    <span class="w-2.5 h-2.5 rounded-full bg-red-400 shrink-0"></span>
-    <span class="text-sm font-semibold text-slate-700">{{ cancel_count }}</span>
-    <span class="text-sm text-slate-500">Canceladas</span>
-  </div>
-  {% endif %}
+  {% for _s in _strip_statuses %}
+    {% set _count = status_dict.get(_s, 0) %}
+    {% if _count > 0 %}
+      {% set _cfg = status_config_map.get(_s) %}
+      {% set _color = _cfg.color_hex if _cfg else '#6B7280' %}
+      {% set _label = _cfg.label if _cfg else _s %}
+      <div class="flex items-center gap-2 bg-white border border-slate-200
+                  rounded-lg px-4 py-2.5 shadow-sm">
+        <span class="w-2.5 h-2.5 rounded-full shrink-0"
+              style="background-color: {{ _color }};"></span>
+        <span class="text-sm font-semibold text-slate-700">{{ _count }}</span>
+        <span class="text-sm text-slate-500">{{ _label }}</span>
+      </div>
+    {% endif %}
+  {% endfor %}
 </div>
 {% endif %}
 

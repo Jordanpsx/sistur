@@ -162,23 +162,29 @@
 {% endmacro %}
 
 {# ── Macro for Asset Card ── #}
+{# status_config_map is accessed from the template render context #}
 {% macro render_resource_card(item) %}
+    {# Cores de cabeçalho baseadas no nível de ocupação (occ_level) #}
     {% if item.occ_level == 'high' %}
       {% set hdr_bg = 'bg-red-50' %}
       {% set hdr_dot = 'bg-red-500' %}
       {% set hdr_count_color = 'text-red-700' %}
-      {% set bar_color = 'bg-red-400' %}
+      {% set bar_hex = '#F87171' %}
     {% elif item.occ_level == 'medium' %}
       {% set hdr_bg = 'bg-amber-50' %}
       {% set hdr_dot = 'bg-amber-400' %}
       {% set hdr_count_color = 'text-amber-700' %}
-      {% set bar_color = 'bg-amber-400' %}
+      {% set bar_hex = '#FBBF24' %}
     {% else %}
       {% set hdr_bg = 'bg-green-50' %}
       {% set hdr_dot = 'bg-green-500' %}
       {% set hdr_count_color = 'text-green-700' %}
-      {% set bar_color = 'bg-green-400' %}
+      {% set bar_hex = '#4ADE80' %}
     {% endif %}
+
+    {# Cor do slot com caução — usa entrada DEPOSIT do status_config_map #}
+    {% set _dep_cfg = status_config_map.get('DEPOSIT') if status_config_map is defined else none %}
+    {% set _deposit_color = _dep_cfg.color_hex if _dep_cfg else '#7C3AED' %}
 
     <div class="resource-card bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden flex flex-col h-full hover:border-teal-300 transition-colors group/card"
          data-total="{{ item.total }}" data-occupied="{{ item.occupied }}" data-available="{{ item.available }}">
@@ -204,20 +210,27 @@
             <div class="grid grid-cols-5 gap-2">
                 {% for slot in item.slots %}
                     {% if not slot.is_occupied %}
-                        <div class="aspect-square rounded-md border-2 border-green-200 bg-green-50 flex items-center justify-center text-center select-none" title="Livre #{{ slot.slot_number }}">
+                        {# Slot livre — sempre verde #}
+                        <div class="aspect-square rounded-md border-2 border-green-200 bg-green-50 flex items-center justify-center text-center select-none"
+                             title="Livre #{{ slot.slot_number }}">
                             <span class="text-[9px] font-bold text-green-400">#{{ slot.slot_number }}</span>
                         </div>
-                    {% elif slot.has_deposit %}
-                        <a href="{{ url_for('reservas.detalhe', reserva_id=slot.reserva_id) }}" 
-                           class="aspect-square rounded-md border-2 border-purple-300 bg-purple-50 flex items-center justify-center hover:bg-purple-100 transition-colors" 
-                           title="{{ slot.customer_name }} (Caução) #{{ slot.slot_number }}">
-                            <span class="text-[9px] font-bold text-purple-400">#{{ slot.slot_number }}</span>
-                        </a>
                     {% else %}
+                        {# Slot ocupado — cor dinâmica por status; depósito tem precedência visual #}
+                        {% if slot.has_deposit %}
+                          {% set _slot_color = _deposit_color %}
+                          {% set _slot_title = slot.customer_name ~ ' (Caução) #' ~ slot.slot_number %}
+                        {% else %}
+                          {% set _sc = status_config_map.get(slot.status) if status_config_map is defined else none %}
+                          {% set _slot_color = _sc.color_hex if _sc else '#EF4444' %}
+                          {% set _slot_title = slot.customer_name ~ ' #' ~ slot.slot_number %}
+                        {% endif %}
                         <a href="{{ url_for('reservas.detalhe', reserva_id=slot.reserva_id) }}"
-                           class="aspect-square rounded-md border-2 border-red-300 bg-red-50 flex items-center justify-center hover:bg-red-100 transition-colors"
-                           title="{{ slot.customer_name }} #{{ slot.slot_number }}">
-                            <span class="text-[9px] font-bold text-red-400">#{{ slot.slot_number }}</span>
+                           class="aspect-square rounded-md border-2 flex items-center justify-center transition-colors"
+                           style="border-color: {{ _slot_color }}; background: {{ _slot_color }}1A;"
+                           title="{{ _slot_title }}">
+                            <span class="text-[9px] font-bold"
+                                  style="color: {{ _slot_color }};">#{{ slot.slot_number }}</span>
                         </a>
                     {% endif %}
                 {% endfor %}
@@ -228,7 +241,8 @@
         <div class="px-4 py-2 bg-slate-50 border-t border-slate-100 mt-auto">
             {% set pct = ((item.occupied / item.total) * 100) | round(0) | int if item.total else 0 %}
             <div class="w-full h-1.5 bg-slate-200 rounded-full overflow-hidden">
-                <div class="{{ bar_color }} h-full transition-all duration-500" style="width: {{ pct }}%;"></div>
+                <div class="h-full transition-all duration-500"
+                     style="width: {{ pct }}%; background: {{ bar_hex }};"></div>
             </div>
         </div>
     </div>
@@ -272,6 +286,12 @@
 </div>
 
 {# ── Global legend ── #}
+{% set _paid_cfg = status_config_map.get('PAID') if status_config_map is defined else none %}
+{% set _occ_color = _paid_cfg.color_hex if _paid_cfg else '#EF4444' %}
+{% set _occ_label = (_paid_cfg.label if _paid_cfg else 'Ocupado') %}
+{% set _dep_cfg2 = status_config_map.get('DEPOSIT') if status_config_map is defined else none %}
+{% set _dep_color = _dep_cfg2.color_hex if _dep_cfg2 else '#7C3AED' %}
+{% set _dep_label = (_dep_cfg2.label if _dep_cfg2 else 'Com Caução') %}
 <div class="flex flex-wrap items-center gap-4 mt-8 px-1 pb-6">
   <p class="text-xs font-semibold text-slate-400 uppercase tracking-wide">Legenda:</p>
   <div class="flex items-center gap-1.5">
@@ -279,12 +299,14 @@
     <span class="text-xs text-slate-500 font-medium">Livre</span>
   </div>
   <div class="flex items-center gap-1.5">
-    <span class="w-4 h-4 rounded border-2 border-red-300 bg-red-50 inline-block"></span>
-    <span class="text-xs text-slate-500 font-medium">Ocupado</span>
+    <span class="w-4 h-4 rounded border-2 inline-block"
+          style="border-color: {{ _occ_color }}; background: {{ _occ_color }}1A;"></span>
+    <span class="text-xs text-slate-500 font-medium">{{ _occ_label }}</span>
   </div>
   <div class="flex items-center gap-1.5">
-    <span class="w-4 h-4 rounded border-2 border-purple-300 bg-purple-50 inline-block"></span>
-    <span class="text-xs text-slate-500 font-medium">Ocupado + Caução</span>
+    <span class="w-4 h-4 rounded border-2 inline-block"
+          style="border-color: {{ _dep_color }}; background: {{ _dep_color }}1A;"></span>
+    <span class="text-xs text-slate-500 font-medium">{{ _occ_label }} + {{ _dep_label }}</span>
   </div>
 </div>
 

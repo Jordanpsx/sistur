@@ -686,6 +686,49 @@ Visualização operacional em tempo real da ocupação dos recursos físicos (Ma
 **Permission required:** `reservas` → `view`
 **Query params:** `date` (string YYYY-MM-DD, opcional) — Visualiza ocupação para uma data específica. Padrão: hoje.
 **Response:** `200 text/html` — `reservas/mapa_ativos.html`
+**Context:** Passes `status_config_map` (dict `internal_name → ReservaStatusConfig`) for dynamic slot colors. Blocking statuses determined at runtime via `ReservaStatusConfig.blocks_resource`.
+
+---
+
+### `GET /reservas/admin/config/status`
+
+Painel de administração para configuração dinâmica de status de reserva (rótulos, cores, regras de negócio).
+
+**Auth required:** Yes
+**Permission required:** `reservas` → `edit`
+**Response:** `200 text/html` — `reservas/admin/status_config.html`
+
+---
+
+### `POST /reservas/admin/config/status/<int:config_id>/editar`
+
+Salva alterações (label, color_hex, blocks_resource, show_on_dashboard) em uma entrada de `ReservaStatusConfig`.
+
+**Auth required:** Yes
+**Permission required:** `reservas` → `edit`
+**Form fields:** `label` (str), `color_hex` (str `#RRGGBB`), `blocks_resource` (checkbox `1`), `show_on_dashboard` (checkbox `1`)
+**Response:** `302 Redirect` → `GET /reservas/admin/config/status`
+
+---
+
+### `POST /reservas/admin/config/status/<int:config_id>/deletar`
+
+Remove uma entrada de `ReservaStatusConfig` não reservada pelo sistema (`is_system_reserved=False`).
+
+**Auth required:** Yes
+**Permission required:** `reservas` → `edit`
+**Response:** `302 Redirect` → `GET /reservas/admin/config/status`; `400` se `is_system_reserved=True`
+
+---
+
+### `POST /reservas/admin/config/status/novo`
+
+Cria nova entrada de `ReservaStatusConfig` personalizada (ex: `DEPOSIT` para indicadores visuais extras).
+
+**Auth required:** Yes
+**Permission required:** `reservas` → `edit`
+**Form fields:** `internal_name` (str), `label` (str), `color_hex` (str `#RRGGBB`), `blocks_resource` (checkbox), `show_on_dashboard` (checkbox)
+**Response:** `302 Redirect` → `GET /reservas/admin/config/status`
 
 ---
 
@@ -714,14 +757,14 @@ List all active booking venues (ReservaSource).
 
 ### `GET /reservas/<int:reserva_id>`
 
-Retrieve a single booking by ID.
+Exibe a página de detalhes de uma reserva (`detalhe.html`). Mostra dados da reserva, itens, preços e — quando aplicável — o recurso físico atribuído a cada item (ex: "📌 Churrasqueira A1").
 
 **Auth required:** Yes
 **Permission required:** `reservas` → `view`
 **Path params:** `reserva_id` (int)
-**Response:** `200 application/json` — booking detail with items and pricing
-**Errors:** `404 NAO_ENCONTRADO` if booking not found
-**Status:** 501 Not Implemented (placeholder)
+**Response:** `200 text/html` — renderiza `reservas/detalhe.html`
+**Errors:** `404` se reserva não encontrada ou soft-deleted
+**For full template context, see `docs/reservas/README.md` → `GET /reservas/<int:reserva_id>`.**
 
 ---
 

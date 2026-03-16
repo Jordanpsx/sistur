@@ -9,6 +9,10 @@ GET  /reservas/                      → index()          # dashboard do módulo
 GET  /reservas/sources               → listar_fontes()  # listagem de venues
 GET  /reservas/<int:reserva_id>      → detalhe()        # detalhe de uma reserva
 GET  /reservas/admin/reservas/<int:id>/historico → admin_historico_reserva() # histórico de versões
+GET  /reservas/admin/config/status               → admin_status_config()      # CRUD de ReservaStatusConfig
+POST /reservas/admin/config/status/<id>/editar   → admin_status_config_editar() # salva edição inline
+POST /reservas/admin/config/status/<id>/deletar  → admin_status_config_deletar() # remove entry não-reservada
+POST /reservas/admin/config/status/novo          → admin_status_config_novo()  # cria nova entry
 
 Rotas JSON API (Headless)
 -------------------------
@@ -40,6 +44,7 @@ from app.models.funcionario import Funcionario
 from app.models.reservas import (
     Reserva, ReservaSource, ReservaCategory, ReservaResource,
     ReservaItem, ReservaItemLink, ReservaGroup, BillingType, ReservaStatus,
+    ReservaStatusConfig,
 )
 from app.services.configuracao_service import ConfiguracaoService
 from app.services.reserva_pricing_service import ReservaPricingService
@@ -245,12 +250,17 @@ def index():
                 "revenue": day_revenue,
             })
 
+    # Carrega configuração dinâmica de status para labels e cores
+    status_configs = db.session.query(ReservaStatusConfig).all()
+    status_config_map = {s.internal_name: s for s in status_configs}
+
     return render_template(
         "reservas/dashboard.html",
         total_sources=total_sources,
         total_reservas=total_reservas,
         total_items=total_items,
         status_dict=status_dict,
+        status_config_map=status_config_map,
         # modo de visão
         view=view,
         # visão semanal
@@ -1182,6 +1192,157 @@ def admin_historico_reserva(reserva_id: int):
         reserva_ref=reserva_ref,
         versao_atual=versao_atual,
     )
+
+
+# ---------------------------------------------------------------------------
+# Admin — Status Config
+# ---------------------------------------------------------------------------
+
+
+@bp.route("/admin/config/status", methods=["GET"])
+@login_required
+@require_permission("reservas", "edit")
+def admin_status_config():
+    """Exibe o painel de configuração dinâmica de status de reserva.
+
+    Permite que operadores customizem rótulos, cores e regras de negócio
+    (blocks_resource, show_on_dashboard) para cada status. Entradas marcadas
+    como is_system_reserved não podem ser excluídas.
+
+    Returns:
+        Renderização de reservas/admin/status_config.html.
+    """
+    configs = (
+        db.session.query(ReservaStatusConfig)
+        .order_by(ReservaStatusConfig.id)
+        .all()
+    )
+    return render_template("reservas/admin/status_config.html", configs=configs)
+
+
+@bp.route("/admin/config/status/<int:config_id>/editar", methods=["POST"])
+@login_required
+@require_permission("reservas", "edit")
+def admin_status_config_editar(config_id: int):
+    """Salva alterações em uma entrada de configuração de status.
+
+    Atualiza label, color_hex, blocks_resource e show_on_dashboard.
+    O campo internal_name é protegido quando is_system_reserved=True.
+
+    Args:
+        config_id: ID da ReservaStatusConfig a atualizar.
+
+    Returns:
+        Redirect para admin_status_config com flash de sucesso ou erro.
+    """
+    from flask import flash
+
+    cfg = db.session.get(ReservaStatusConfig, config_id)
+    if cfg is None:
+        abort(404)
+
+    label = request.form.get("label", "").strip()
+    color_hex = request.form.get("color_hex", "").strip()
+    blocks_resource = request.form.get("blocks_resource") == "1"
+    show_on_dashboard = request.form.get("show_on_dashboard") == "1"
+
+    if not label:
+        flash("O rótulo não pode estar vazio.", "erro")
+        return redirect(url_for("reservas.admin_status_config"))
+
+    if not color_hex or len(color_hex) != 7 or not color_hex.startswith("#"):
+        flash("Cor inválida. Use o formato #RRGGBB.", "erro")
+        return redirect(url_for("reservas.admin_status_config"))
+
+    cfg.label = label
+    cfg.color_hex = color_hex
+    cfg.blocks_resource = blocks_resource
+    cfg.show_on_dashboard = show_on_dashboard
+    db.session.commit()
+
+    flash(f"Configuração '{cfg.internal_name}' atualizada com sucesso.", "sucesso")
+    return redirect(url_for("reservas.admin_status_config"))
+
+
+@bp.route("/admin/config/status/<int:config_id>/deletar", methods=["POST"])
+@login_required
+@require_permission("reservas", "edit")
+def admin_status_config_deletar(config_id: int):
+    """Remove uma entrada de configuração de status não reservada pelo sistema.
+
+    Entradas com is_system_reserved=True são protegidas e não podem ser removidas.
+
+    Args:
+        config_id: ID da ReservaStatusConfig a remover.
+
+    Returns:
+        Redirect para admin_status_config com flash de resultado.
+    """
+    from flask import flash
+
+    cfg = db.session.get(ReservaStatusConfig, config_id)
+    if cfg is None:
+        abort(404)
+
+    if cfg.is_system_reserved:
+        flash(f"'{cfg.internal_name}' é reservado pelo sistema e não pode ser excluído.", "erro")
+        return redirect(url_for("reservas.admin_status_config"))
+
+    db.session.delete(cfg)
+    db.session.commit()
+
+    flash(f"Configuração '{cfg.internal_name}' removida.", "sucesso")
+    return redirect(url_for("reservas.admin_status_config"))
+
+
+@bp.route("/admin/config/status/novo", methods=["POST"])
+@login_required
+@require_permission("reservas", "edit")
+def admin_status_config_novo():
+    """Cria uma nova entrada de configuração de status personalizada.
+
+    Permite adicionar status visuais extras (ex: 'DEPOSIT') para uso em
+    indicadores do Mapa de Ativos sem necessidade de alterar o código.
+
+    Returns:
+        Redirect para admin_status_config com flash de resultado.
+    """
+    from flask import flash
+
+    internal_name = request.form.get("internal_name", "").strip().upper()
+    label = request.form.get("label", "").strip()
+    color_hex = request.form.get("color_hex", "#6B7280").strip()
+    blocks_resource = request.form.get("blocks_resource") == "1"
+    show_on_dashboard = request.form.get("show_on_dashboard") == "1"
+
+    if not internal_name or not label:
+        flash("Nome interno e rótulo são obrigatórios.", "erro")
+        return redirect(url_for("reservas.admin_status_config"))
+
+    if not color_hex or len(color_hex) != 7 or not color_hex.startswith("#"):
+        flash("Cor inválida. Use o formato #RRGGBB.", "erro")
+        return redirect(url_for("reservas.admin_status_config"))
+
+    existing = db.session.query(ReservaStatusConfig).filter_by(
+        internal_name=internal_name
+    ).first()
+    if existing:
+        flash(f"Já existe uma configuração com o nome '{internal_name}'.", "erro")
+        return redirect(url_for("reservas.admin_status_config"))
+
+    novo = ReservaStatusConfig(
+        internal_name=internal_name,
+        label=label,
+        color_hex=color_hex,
+        blocks_resource=blocks_resource,
+        show_on_dashboard=show_on_dashboard,
+        is_system_reserved=False,
+    )
+    db.session.add(novo)
+    db.session.commit()
+
+    flash(f"Configuração '{internal_name}' criada com sucesso.", "sucesso")
+    return redirect(url_for("reservas.admin_status_config"))
 
 
 def _render_edit_form_error(reserva: "Reserva", error: str):
@@ -2644,6 +2805,22 @@ def mapa_ativos():
         .all()
     )
 
+    # ── Carrega configuração dinâmica de status ────────────────────────────
+    status_configs = db.session.query(ReservaStatusConfig).all()
+    status_config_map = {s.internal_name: s for s in status_configs}
+
+    # Statuses que bloqueiam recurso (para filtrar links visíveis no mapa)
+    blocking_status_names = {
+        name for name, cfg in status_config_map.items()
+        if cfg.blocks_resource and name != "DEPOSIT"
+    }
+    if not blocking_status_names:
+        blocking_status_names = {"PENDING", "PAID"}
+    blocking_statuses = [
+        ReservaStatus(n) for n in blocking_status_names
+        if n in ReservaStatus._value2member_map_
+    ]
+
     # ── Single query: all active links for all resources on selected_date ──
     if resources:
         resource_ids = [r.id for r in resources]
@@ -2655,7 +2832,7 @@ def mapa_ativos():
                 ReservaItemLink.resource_id.in_(resource_ids),
                 ReservaItemLink.deleted_at.is_(None),
                 Reserva.deleted_at.is_(None),
-                Reserva.status.in_([ReservaStatus.PENDING, ReservaStatus.PAID]),
+                Reserva.status.in_(blocking_statuses),
                 Reserva.check_in_date <= selected_date,
                 Reserva.check_out_date >= selected_date,
             )
@@ -2675,6 +2852,7 @@ def mapa_ativos():
                     "customer_name": reserva.customer_name or "Sem nome",
                     "has_deposit": bool(item.requires_deposit) if item else False,
                     "reserva_id": reserva.id,
+                    "status": reserva.status.value,
                 }
             )
 
@@ -2778,6 +2956,7 @@ def mapa_ativos():
         total_slots=total_slots_all,
         total_occupied=total_occupied_all,
         total_available=total_slots_all - total_occupied_all,
+        status_config_map=status_config_map,
     )
 
 

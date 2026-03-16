@@ -596,6 +596,106 @@ class ReservaConfig(db.Model):
 
 
 # ---------------------------------------------------------------------------
+# ReservaStatusConfig — Dynamic Status Configuration
+# ---------------------------------------------------------------------------
+
+
+_STATUS_CONFIG_DEFAULTS = [
+    {
+        "internal_name": "PENDING",
+        "label": "Pendente",
+        "color_hex": "#F59E0B",
+        "blocks_resource": True,
+        "show_on_dashboard": True,
+        "is_system_reserved": True,
+    },
+    {
+        "internal_name": "PAID",
+        "label": "Pago",
+        "color_hex": "#10B981",
+        "blocks_resource": True,
+        "show_on_dashboard": True,
+        "is_system_reserved": True,
+    },
+    {
+        "internal_name": "COMPLETED",
+        "label": "Finalizada",
+        "color_hex": "#0D9488",
+        "blocks_resource": False,
+        "show_on_dashboard": True,
+        "is_system_reserved": True,
+    },
+    {
+        "internal_name": "CANCELED",
+        "label": "Cancelada",
+        "color_hex": "#EF4444",
+        "blocks_resource": False,
+        "show_on_dashboard": True,
+        "is_system_reserved": True,
+    },
+    {
+        "internal_name": "DEPOSIT",
+        "label": "Com Caução",
+        "color_hex": "#7C3AED",
+        "blocks_resource": False,
+        "show_on_dashboard": False,
+        "is_system_reserved": False,
+    },
+]
+
+
+class ReservaStatusConfig(db.Model):
+    """Configuração dinâmica de status de reserva.
+
+    Permite customizar rótulos, cores e regras de negócio dos status de reserva
+    sem alterar código-fonte. Substitui checagens hardcoded de ReservaStatus
+    por flags consultadas em tempo de execução.
+
+    A tabela é pré-populada com valores padrão (seed) via event listener
+    after_create para garantir consistência em instalações novas e testes.
+
+    Attributes:
+        internal_name: Slug único mapeado ao enum ReservaStatus (ex: 'PENDING').
+            O valor especial 'DEPOSIT' controla a cor visual de slots com caução
+            no Mapa de Ativos.
+        label: Rótulo em pt-BR exibido na interface (ex: 'Pendente').
+        color_hex: Cor hexadecimal para badges e indicadores visuais (ex: '#F59E0B').
+        blocks_resource: Se True, reservas neste status ocupam estoque físico
+            e são contadas na verificação de disponibilidade.
+        show_on_dashboard: Se True, este status aparece nos cards do dashboard.
+        is_system_reserved: Se True, impede exclusão ou renomeação via painel admin.
+    """
+
+    __tablename__ = "sistur_reserva_status_config"
+
+    id = db.Column(db.Integer, primary_key=True)
+    internal_name = db.Column(db.String(50), unique=True, nullable=False)
+    label = db.Column(db.String(100), nullable=False)
+    color_hex = db.Column(db.String(7), nullable=False, default="#6B7280")
+    blocks_resource = db.Column(db.Boolean, nullable=False, default=False)
+    show_on_dashboard = db.Column(db.Boolean, nullable=False, default=True)
+    is_system_reserved = db.Column(db.Boolean, nullable=False, default=False)
+
+    def __repr__(self) -> str:
+        return (
+            f"<ReservaStatusConfig id={self.id} internal_name={self.internal_name!r} "
+            f"blocks_resource={self.blocks_resource}>"
+        )
+
+
+@event.listens_for(ReservaStatusConfig.__table__, "after_create")
+def _seed_status_config(target, connection, **kw):
+    """Popula a tabela com valores padrão ao ser criada pela primeira vez.
+
+    Args:
+        target: SQLAlchemy Table object (ReservaStatusConfig.__table__).
+        connection: Database connection usada pelo DDL.
+        **kw: Argumentos adicionais passados pelo evento (não utilizados).
+    """
+    connection.execute(target.insert(), _STATUS_CONFIG_DEFAULTS)
+
+
+# ---------------------------------------------------------------------------
 # SQLAlchemy Event Listener — Dynamic RBAC
 # ---------------------------------------------------------------------------
 

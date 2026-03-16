@@ -488,7 +488,7 @@ List all active venues (ReservaSource).
 
 #### `GET /reservas/<int:reserva_id>`
 
-Retrieve a single booking by ID.
+Exibe a página de detalhes de uma reserva (`detalhe.html`).
 
 **Auth required:** Yes → redirects to `/portal/login`
 **Permission required:** `reservas` → `view`
@@ -498,43 +498,26 @@ Retrieve a single booking by ID.
 |---|---|---|
 | `reserva_id` | int | Primary key of the booking |
 
-**Response:** `200 application/json`
+**Response:** `200 text/html` — renderiza `reservas/detalhe.html`
 
-```json
-{
-  "reserva": {
-    "id": 1,
-    "group_id": "550e8400-e29b-41d4-a716-446655440000",
-    "version": 1,
-    "source": {"id": 1, "name": "Cachoeira"},
-    "category": {"id": 1, "name": "Day Use"},
-    "customer_name": "João Silva",
-    "customer_document": "12345678901",
-    "origin": "WEB",
-    "status": "PENDING",
-    "check_in_date": "2026-03-15",
-    "check_out_date": "2026-03-17",
-    "expires_at": "2026-03-15T09:15:00Z",
-    "items": [
-      {
-        "item": {"id": 1, "name": "Cama individual"},
-        "quantity": 2,
-        "locked_price": "150.00"
-      }
-    ],
-    "criado_em": "2026-02-24T18:30:00Z",
-    "atualizado_em": "2026-02-24T18:30:00Z"
-  }
-}
-```
+**Template context:**
+
+| Variable | Type | Description |
+|---|---|---|
+| `reserva` | `Reserva` | Objeto da reserva com todos os relacionamentos carregados |
+
+**Items table — o que é exibido por linha (`ReservaItemLink`):**
+- Badge de grupo (`link.item.group.display_path`) — caminho hierárquico (ex: "Churrasqueiras > Área A")
+- Nome do item (`link.item.name`) — ex: "Churrasqueira pequena (A)"
+- Nome do recurso físico atribuído (`link.resource.name`) — exibido abaixo do item quando `link.resource_id` não é nulo (ex: "📌 Churrasqueira A1")
 
 **Error responses:**
 
-| Scenario | Status | Body |
+| Scenario | Status | Response |
 |---|---|---|
-| Reservation not found | 404 | `{"erro": "NAO_ENCONTRADO"}` |
+| Reservation not found or soft-deleted | 404 | Renderiza `reservas/erro.html` |
 | Unauthenticated | 401 | Redirect to `/portal/login` |
-| Missing permission | 403 | `{"erro": "NAO_AUTORIZADO"}` |
+| Missing permission | 403 | HTTP 403 |
 
 **Audit:** No (read-only)
 
@@ -1177,10 +1160,26 @@ When creating/editing a `ReservaResource`, the admin form includes:
 
 ### Admin: Booking Edits (`reserva_edit.html`)
 
-When admins edit a reservation, they can now select physical resources for each tariff line item.
+When admins edit a reservation, they can select or change the physical resource assigned to each tariff line item.
+
+**Template context (route: `GET /reservas/admin/reservas/<reserva_id>/editar`):**
+
+| Variable | Type | Description |
+|---|---|---|
+| `reserva` | `Reserva` | Objeto da reserva sendo editada |
+| `itens_disponiveis` | `list[ReservaItem]` | Itens da categoria da reserva |
+| `qtd_atual` | `dict[int, int]` | `item_id → quantity` dos links ativos |
+| `resource_atual` | `dict[int, int]` | `item_id → resource_id` dos links ativos |
+| `resource_atual_nome` | `dict[int, str]` | `item_id → resource.name` dos links ativos (para exibição no label do accordion) |
+| `grupos_tree` | `list` | Árvore hierárquica de grupos de recursos do source da reserva |
+| `recursos_sem_grupo` | `list[ReservaResource]` | Recursos sem grupo associado |
+| `telefone_atual` | `str` | Telefone extraído de `reserva.metadata_info` |
 
 **Resource Selection UI:**
 - Each item (tariff) has a collapsible `<details>` accordion
+- Accordion summary label shows:
+  - **"Recurso selecionado — {nome}"** when a resource is already assigned (uses `resource_atual_nome`)
+  - **"Selecionar recurso físico (opcional)"** when no resource is assigned
 - Accordion groups resources by their `ReservaGroup` hierarchy
 - Each resource displays:
   - Thumbnail image (if available)
@@ -1189,6 +1188,11 @@ When admins edit a reservation, they can now select physical resources for each 
   - **Real-time availability badge** (green = available, red = unavailable, "..." = loading)
   - Capacity info (if stock_quantity is not null)
 - Radio buttons allow one resource per item (or "Sem recurso físico" / None)
+
+**Changing a churrasqueira (or any physical resource):**
+- Operator selects a different radio button inside the accordion
+- On submit, the new `resource_{{ item.id }}` form field is sent
+- `ReservaService.atualizar()` creates a new version with the updated `resource_id` on the affected `ReservaItemLink`
 
 **AJAX Availability Loading:**
 - When dates change, JavaScript calls `/api/recursos/disponibilidade`
@@ -1204,19 +1208,58 @@ When admins edit a reservation, they can now select physical resources for each 
 
 ### Admin: Mapa de Ativos (`mapa_ativos.html`)
 
-The Asset Map provides a real-time operational view of physical resource occupancy. 
+The Asset Map provides a real-time operational view of physical resource occupancy.
 
 **Key Features:**
 - **Hierarchical Accordion View**: Resources are grouped using a nested `<details>` structure based on their `ReservaGroup` assignments (e.g., *Zona Norte › Churrasqueiras Pequenas*) or labeled as "Independent" if ungrouped.
 - **Recursive Rendering**: Implementation uses Jinja2 macros (`render_group_map`) to handle arbitrary levels of nesting.
 - **Dynamic Summary Metrics**: JavaScript-powered badges (Total, Available, Occupied) that automatically recalculate based on **visible items**. If a group is collapsed, its assets are excluded from the top-level summary, allowing operators to focus on specific zones.
-- **Asset Cards**: Compact grid-based cards showing the status of each individual slot, with visual color-coding:
-  - **Green**: Free
-  - **Red**: Occupied
-  - **Purple**: Occupied with Security Deposit (Caução)
+- **Asset Cards**: Compact grid-based cards with dynamic slot colors driven by `ReservaStatusConfig`:
+  - **Green**: Free (always static green — no status involved)
+  - **Status color** (e.g., green for PAID, amber for PENDING): Occupied slot — color comes from `status_config_map[slot.status].color_hex`
+  - **DEPOSIT color** (default purple `#7C3AED`): Deposit (Caução) slots take visual precedence — color comes from `status_config_map['DEPOSIT'].color_hex`
+- **Dynamic Blocking Statuses**: The links query filters using statuses with `ReservaStatusConfig.blocks_resource=True`, not hardcoded values.
+- **Template context:** `status_config_map: dict[str, ReservaStatusConfig]` — passed by `mapa_ativos()` route.
 
-**URL**: `/reservas/mapa-ativos`
+**URL**: `/reservas/radar/ativos`
 **Permission**: `reservas` → `view`
+
+---
+
+### Admin: Status Config (`status_config.html`)
+
+Settings page for dynamic status configuration. Allows operators to update labels, colors, and business rules without code changes.
+
+**URL**: `GET /reservas/admin/config/status`
+**Permission**: `reservas` → `edit`
+
+**Model: `ReservaStatusConfig`** — table `sistur_reserva_status_config`
+
+| Column | Type | Description |
+|---|---|---|
+| `internal_name` | String(50), unique | Slug matching `ReservaStatus` enum OR special key (e.g., `DEPOSIT`) |
+| `label` | String(100) | Portuguese label displayed in UI |
+| `color_hex` | String(7) | Hex color `#RRGGBB` for badges and slot indicators |
+| `blocks_resource` | Boolean | If `True`, reservas with this status count as occupying stock |
+| `show_on_dashboard` | Boolean | If `True`, status appears in dashboard summary cards |
+| `is_system_reserved` | Boolean | If `True`, entry cannot be deleted via admin panel |
+
+**Default seed data** (auto-inserted on table creation):
+
+| internal_name | label | color_hex | blocks_resource | show_on_dashboard | is_system_reserved |
+|---|---|---|---|---|---|
+| `PENDING` | Pendente | `#F59E0B` | ✅ | ✅ | ✅ |
+| `PAID` | Pago | `#10B981` | ✅ | ✅ | ✅ |
+| `COMPLETED` | Finalizada | `#0D9488` | ❌ | ✅ | ✅ |
+| `CANCELED` | Cancelada | `#EF4444` | ❌ | ✅ | ✅ |
+| `DEPOSIT` | Com Caução | `#7C3AED` | ❌ | ❌ | ❌ |
+
+**Special `DEPOSIT` entry**: Not a `ReservaStatus` value — used exclusively for the Mapa de Ativos slot color when `slot.has_deposit=True`. Can be deleted or recolored by operators.
+
+**Admin actions (POST routes):**
+- `POST /reservas/admin/config/status/<id>/editar` — update label/color/flags
+- `POST /reservas/admin/config/status/<id>/deletar` — delete (blocked for `is_system_reserved=True`)
+- `POST /reservas/admin/config/status/novo` — create new custom entry
 
 ---
 

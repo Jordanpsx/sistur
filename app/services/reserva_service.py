@@ -31,6 +31,7 @@ from app.models.reservas import (
     ReservaResource,
     ReservaSource,
     ReservaStatus,
+    ReservaStatusConfig,
 )
 from app.services.base import BaseService
 from app.services.reserva_pricing_service import ReservaPricingService
@@ -1196,17 +1197,41 @@ class ReservaService(BaseService):
         effective_checkout = func.coalesce(Reserva.check_out_date, Reserva.check_in_date)
         req_out_effective = check_out or check_in
 
+        # Consulta configuração dinâmica de blocking statuses
+        blocking_rows = (
+            db.session.query(ReservaStatusConfig.internal_name)
+            .filter(ReservaStatusConfig.blocks_resource.is_(True))
+            .all()
+        )
+        blocking_names = {row.internal_name for row in blocking_rows}
+
+        # Fallback para comportamento padrão se tabela estiver vazia
+        if not blocking_names:
+            blocking_names = {"PENDING", "PAID"}
+
+        # Constrói condições por status — PENDING exige expires_at no futuro
+        status_conditions = []
+        for name in blocking_names:
+            try:
+                status_val = ReservaStatus(name)
+            except ValueError:
+                continue
+            if status_val == ReservaStatus.PENDING:
+                status_conditions.append(
+                    and_(
+                        Reserva.status == ReservaStatus.PENDING,
+                        Reserva.expires_at > datetime.now(timezone.utc),
+                    )
+                )
+            else:
+                status_conditions.append(Reserva.status == status_val)
+
+        if not status_conditions:
+            return
+
         overlap_filter = [
             Reserva.deleted_at.is_(None),
-            Reserva.status != ReservaStatus.ARCHIVED_VERSION,
-            Reserva.status != ReservaStatus.CANCELED,
-            or_(
-                and_(
-                    Reserva.status == ReservaStatus.PENDING,
-                    Reserva.expires_at > datetime.now(timezone.utc),
-                ),
-                Reserva.status == ReservaStatus.PAID,
-            ),
+            or_(*status_conditions),
             Reserva.check_in_date <= req_out_effective,
             effective_checkout >= check_in,
         ]
