@@ -100,6 +100,25 @@ def process_payment():
     return jsonify({"success": False, **response_body}), 422
 
 
+@bp.route("/config", methods=["GET"])
+def payment_config():
+    """Retorna configurações públicas de pagamento para o frontend WordPress.
+
+    Endpoint público (sem autenticação) — expõe apenas a Public Key do Mercado Pago,
+    necessária para inicializar o MP Bricks no frontend. O Access Token nunca é exposto.
+
+    Returns:
+        200: { "enabled": bool, "public_key": str }
+    """
+    from app.services.configuracao_service import CHAVE_MP_PUBLIC_KEY, ConfiguracaoService
+
+    public_key = ConfiguracaoService.get(CHAVE_MP_PUBLIC_KEY) or ""
+    return jsonify({
+        "enabled": bool(public_key),
+        "public_key": public_key,
+    }), 200
+
+
 @bp.route("/webhook", methods=["POST"])
 def webhook():
     """Recebe notificações de webhook do Mercado Pago.
