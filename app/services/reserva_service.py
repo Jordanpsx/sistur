@@ -238,6 +238,25 @@ class ReservaService(BaseService):
                     )
                     resource_consumed_in_payload[resource_id] = extra + quantity
 
+            # Smart assignment: atribui automaticamente um recurso disponível
+            # quando o item pertence a um grupo e nenhum recurso foi especificado.
+            # Ocorre quando o cliente escolhe "qualquer churrasqueira" no wizard.
+            if resource_id is None and item.group_id is not None:
+                auto_resource = cls._auto_selecionar_recurso(
+                    source_id=source.id,
+                    group_id=item.group_id,
+                    check_in=check_in_date,
+                    check_out=check_out_date,
+                    quantidade=quantity,
+                    excluir_ids=seen_resource_ids,
+                    resource_consumed_in_payload=resource_consumed_in_payload,
+                )
+                if auto_resource is not None:
+                    resource_id = auto_resource.id
+                    seen_resource_ids.add(resource_id)
+                    extra = resource_consumed_in_payload.get(resource_id, 0)
+                    resource_consumed_in_payload[resource_id] = extra + quantity
+
             price_override_decimal = Decimal(str(price_override))
             frontend_total_price += price_override_decimal
 
@@ -1078,6 +1097,65 @@ class ReservaService(BaseService):
         # Ordenar por group_path (None por último), depois name
         result.sort(key=lambda r: (r["group_path"] or "\xff", r["name"]))
         return result
+
+    @classmethod
+    def _auto_selecionar_recurso(
+        cls,
+        source_id: int,
+        group_id: int,
+        check_in: date,
+        check_out: date | None,
+        quantidade: int,
+        excluir_ids: set[int],
+        resource_consumed_in_payload: dict[int, int],
+    ) -> "ReservaResource | None":
+        """Seleciona automaticamente o primeiro recurso disponível do grupo para o período.
+
+        Usado no 'smart assignment': quando o cliente não escolhe um recurso físico
+        específico, o servidor seleciona o primeiro ativo disponível do mesmo grupo
+        do item, ordenado por nome.
+
+        Args:
+            source_id: ID da fonte (venue) para filtrar recursos.
+            group_id: ID do grupo a buscar recursos (deve coincidir com item.group_id).
+            check_in: Data de início da reserva.
+            check_out: Data de término (None = mesmo dia).
+            quantidade: Quantidade solicitada para o recurso.
+            excluir_ids: IDs de recursos já selecionados neste payload (evita duplicata).
+            resource_consumed_in_payload: Consumo acumulado por recurso neste request.
+
+        Returns:
+            Primeiro ReservaResource disponível, ou None se nenhum estiver disponível.
+        """
+        candidatos = (
+            db.session.query(ReservaResource)
+            .filter(
+                ReservaResource.source_id == source_id,
+                ReservaResource.group_id == group_id,
+                ReservaResource.deleted_at.is_(None),
+            )
+            .order_by(ReservaResource.name)
+            .all()
+        )
+
+        for resource in candidatos:
+            if resource.id in excluir_ids:
+                continue
+
+            if resource.stock_quantity is None:
+                # Estoque infinito — disponível sem verificação
+                return resource
+
+            extra = resource_consumed_in_payload.get(resource.id, 0)
+            try:
+                cls._verificar_estoque(
+                    resource, check_in, check_out, quantidade, extra_consumed=extra
+                )
+                return resource
+            except ValueError:
+                continue
+
+        return None
 
     @classmethod
     def _verificar_estoque(
