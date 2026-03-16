@@ -13,7 +13,7 @@
 <a href="{{ url_for('reservas.index') }}"
    class="inline-flex items-center px-3.5 py-2 text-sm font-semibold text-slate-600
           bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors">
-  ← Voltar ao Dashboard
+  &#8592; Voltar ao Dashboard
 </a>
 {% endblock %}
 
@@ -25,7 +25,7 @@
   {% if error %}
   <div class="flex items-start gap-3 px-4 py-3 bg-red-50 border border-red-200
               rounded-lg mb-5 text-sm">
-    <span class="text-red-500 text-base shrink-0 mt-0.5">⚠️</span>
+    <span class="text-red-500 text-base shrink-0 mt-0.5">&#9888;&#65039;</span>
     <span class="text-red-800 font-medium">{{ error }}</span>
   </div>
   {% endif %}
@@ -36,7 +36,7 @@
 
     {# ── Local e Categoria ── #}
     <div class="bg-white rounded-xl border border-slate-200 shadow-sm p-6 mb-5">
-      <h2 class="text-sm font-bold text-slate-700 mb-4">📍 Local & Categoria</h2>
+      <h2 class="text-sm font-bold text-slate-700 mb-4">&#128205; Local &amp; Categoria</h2>
 
       <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
         <div>
@@ -63,9 +63,9 @@
 
     {# ── Dados do Cliente ── #}
     <div class="bg-white rounded-xl border border-slate-200 shadow-sm p-6 mb-5">
-      <h2 class="text-sm font-bold text-slate-700 mb-4">👤 Dados do Cliente</h2>
+      <h2 class="text-sm font-bold text-slate-700 mb-4">&#128100; Dados do Cliente</h2>
 
-      <div class="mb-5">
+      <div class="mb-4">
         <label class="r-label r-label-req" for="customer_name">Nome Completo</label>
         <input type="text"
                id="customer_name"
@@ -75,7 +75,7 @@
                required />
       </div>
 
-      <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-4">
         <div>
           <label class="r-label" for="customer_document">
             CPF / CNPJ <span class="text-slate-400 font-normal">(opcional)</span>
@@ -99,11 +99,23 @@
                  placeholder="(00) 00000-0000" />
         </div>
       </div>
+
+      <div>
+        <label class="r-label" for="email">
+          E-mail <span class="text-slate-400 font-normal">(opcional)</span>
+        </label>
+        <input type="email"
+               id="email"
+               name="email"
+               class="r-input"
+               value="{{ form_values.get('email', '') }}"
+               placeholder="cliente@email.com" />
+      </div>
     </div>
 
     {# ── Datas ── #}
     <div class="bg-white rounded-xl border border-slate-200 shadow-sm p-6 mb-5">
-      <h2 class="text-sm font-bold text-slate-700 mb-4">📅 Datas</h2>
+      <h2 class="text-sm font-bold text-slate-700 mb-4">&#128197; Datas</h2>
 
       <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
         <div>
@@ -132,9 +144,9 @@
     {# ── Itens / Tarifas ── #}
     <div id="itens-section"
          class="bg-white rounded-xl border border-slate-200 shadow-sm p-6 mb-5 hidden">
-      <h2 class="text-sm font-bold text-slate-700 mb-1">🛒 Itens da Reserva</h2>
+      <h2 class="text-sm font-bold text-slate-700 mb-1">&#128704; Itens da Reserva</h2>
       <p class="text-xs text-slate-500 mb-4">
-        Defina a quantidade de cada item. O preço será calculado pelo servidor.
+        Defina a quantidade de cada item. Recurso físico é opcional — pode ser atribuído depois via Editar.
       </p>
 
       <div id="itens-lista" class="divide-y divide-slate-100"></div>
@@ -163,7 +175,7 @@
               class="inline-flex items-center gap-2 px-5 py-2.5
                      bg-teal-600 hover:bg-teal-700 disabled:bg-slate-300 disabled:cursor-not-allowed
                      text-white text-sm font-semibold rounded-lg transition-colors">
-        🎫 Criar Reserva
+        &#127915; Criar Reserva
       </button>
       <a href="{{ url_for('reservas.index') }}"
          class="inline-flex items-center px-4 py-2.5 text-sm font-semibold text-slate-600
@@ -182,27 +194,28 @@
 (function () {
   "use strict";
 
-  // ── Catálogo embutido (JSON do servidor) ──────────────────────────────────
-  var CATALOGO = {{ catalogo_json | safe }};
+  // ── Dados embutidos (JSON do servidor) ───────────────────────────────────
+  var CATALOGO         = {{ catalogo_json | safe }};
+  var RECURSOS_SOURCE  = {{ recursos_json | safe }};   // {"source_id": [{id, name, group_id}]}
+  var GRUPOS           = {{ grupos_json | safe }};     // [{id, name, parent_id}]
 
-  // Mapa source_id → {name, categories: [{id, name, items: [...]}]}
-  var sourceMap = {};
-  CATALOGO.forEach(function (src) {
-    sourceMap[src.id] = src;
-  });
+  var grupoMap = {};
+  GRUPOS.forEach(function (g) { grupoMap[g.id] = g; });
 
-  // Valores preservados em caso de erro de validação
+  // Valores preservados em caso de erro de validação (POST)
   var SAVED_SOURCE   = {{ form_values.get('source_id', '')|tojson }};
   var SAVED_CATEGORY = {{ form_values.get('category_id', '')|tojson }};
   var SAVED_ITEMS    = {};
+  var SAVED_RESOURCES = {};
   {% for key, val in request.form.items() %}
-  {% if key.startswith('items_') %}
-  SAVED_ITEMS[{{ key[6:]|int }}] = {{ val|int }};
+  {% if key.startswith('items_') %}SAVED_ITEMS[{{ key[6:]|int }}] = {{ val|int }};
+  {% endif %}
+  {% if key.startswith('resource_') %}SAVED_RESOURCES[{{ key[9:]|int }}] = {{ val|int }};
   {% endif %}
   {% endfor %}
 
-  var selSource   = document.getElementById('source_id');
-  var selCategory = document.getElementById('category_id');
+  var selSource    = document.getElementById('source_id');
+  var selCategory  = document.getElementById('category_id');
   var itensSection = document.getElementById('itens-section');
   var itensLista   = document.getElementById('itens-lista');
   var itensVazio   = document.getElementById('itens-vazio');
@@ -210,12 +223,20 @@
   var pricePreview = document.getElementById('price-preview');
   var priceTotalEl = document.getElementById('price-preview-total');
 
-  // ── Cascade: source → categories ──────────────────────────────────────────
+  var currentSourceId = null;
+  var loadTimer = null;
+  var availabilityMap = {};
+
+  // ── Cascade: source → categories ─────────────────────────────────────────
   function populateCategories(sourceId, selectedCategoryId) {
     selCategory.innerHTML = '<option value="">— Selecione —</option>';
-    if (!sourceId || !sourceMap[sourceId]) return;
+    currentSourceId = sourceId ? parseInt(sourceId, 10) : null;
 
-    var src = sourceMap[sourceId];
+    if (!sourceId) return;
+
+    var src = CATALOGO.find(function (s) { return String(s.id) === String(sourceId); });
+    if (!src) return;
+
     src.categories.forEach(function (cat) {
       var opt = document.createElement('option');
       opt.value = cat.id;
@@ -229,47 +250,47 @@
     }
   }
 
-  // ── Items section ──────────────────────────────────────────────────────────
+  // ── Items section ─────────────────────────────────────────────────────────
   function populateItems(sourceId, categoryId) {
     itensLista.innerHTML = '';
+    availabilityMap = {};
     itensSection.classList.remove('hidden');
     pricePreview.classList.add('hidden');
+    itensVazio.classList.add('hidden');
 
-    if (!sourceId || !sourceMap[sourceId]) return;
-
-    var src = sourceMap[sourceId];
+    var src = CATALOGO.find(function (s) { return String(s.id) === String(sourceId); });
+    if (!src) return;
     var cat = src.categories.find(function (c) { return String(c.id) === String(categoryId); });
-    if (!cat) return;
-
-    var items = (cat.items || []).filter(function (it) { return true; });
-
-    if (items.length === 0) {
+    if (!cat || !cat.items || cat.items.length === 0) {
       itensVazio.classList.remove('hidden');
       updateSubmitState();
       return;
     }
-    itensVazio.classList.add('hidden');
 
-    items.forEach(function (item) {
+    var sourceResources = RECURSOS_SOURCE[String(sourceId)] || [];
+
+    cat.items.forEach(function (item) {
       var savedQty = SAVED_ITEMS[item.id] || 0;
       var billingLabel = item.billing_type === 'PER_DAY' ? '/ dia'
                        : item.billing_type === 'PER_HOUR' ? '/ hora' : 'fixo';
 
       var row = document.createElement('div');
       row.className = 'py-3';
-      row.innerHTML =
+
+      // Item stepper
+      var stepperHtml =
         '<div class="flex items-center gap-4">' +
           '<div class="flex-1 min-w-0">' +
             '<div class="text-sm font-semibold text-slate-800">' + escHtml(item.name) + '</div>' +
             '<div class="text-xs text-slate-500 mt-0.5">' +
-              'R$ ' + item.price.toFixed(2).replace('.', ',') + ' ' + billingLabel +
+              'R\u00a0' + item.price.toFixed(2).replace('.', ',') + '\u00a0' + billingLabel +
             '</div>' +
           '</div>' +
           '<div class="flex items-center gap-2 shrink-0">' +
             '<button type="button" data-action="dec" data-target="qty_' + item.id + '" ' +
                     'class="qty-btn w-8 h-8 rounded-lg border border-slate-200 bg-slate-50 ' +
                            'hover:bg-slate-100 text-slate-600 font-bold text-lg ' +
-                           'flex items-center justify-center transition-colors">−</button>' +
+                           'flex items-center justify-center transition-colors">&#8722;</button>' +
             '<input type="number" id="qty_' + item.id + '" name="items_' + item.id + '" ' +
                    'value="' + savedQty + '" min="0" max="999" ' +
                    'class="w-16 text-center text-sm font-semibold border border-slate-200 ' +
@@ -283,35 +304,149 @@
           '</div>' +
         '</div>';
 
+      // Resource accordion (if source has resources)
+      var resourceHtml = '';
+      if (sourceResources.length > 0) {
+        var savedRes = SAVED_RESOURCES[item.id] || null;
+        resourceHtml = buildResourceAccordion(item.id, sourceResources, savedRes);
+      }
+
+      row.innerHTML = stepperHtml + resourceHtml;
       itensLista.appendChild(row);
     });
 
-    // Bind events on new elements
+    // Bind qty events
     itensLista.querySelectorAll('.qty-btn').forEach(function (btn) {
       btn.addEventListener('click', function () {
         var input = document.getElementById(btn.dataset.target);
         if (!input) return;
         var val = parseInt(input.value, 10) || 0;
-        val = btn.dataset.action === 'inc'
-          ? Math.min(val + 1, 999)
-          : Math.max(val - 1, 0);
+        val = btn.dataset.action === 'inc' ? Math.min(val + 1, 999) : Math.max(val - 1, 0);
         input.value = val;
         updatePricePreview();
         updateSubmitState();
       });
     });
     itensLista.querySelectorAll('.qty-input').forEach(function (inp) {
-      inp.addEventListener('input', function () {
-        updatePricePreview();
-        updateSubmitState();
+      inp.addEventListener('input', function () { updatePricePreview(); updateSubmitState(); });
+    });
+
+    // Bind resource radio events
+    itensLista.querySelectorAll('.resource-option input[type="radio"]').forEach(function (radio) {
+      radio.addEventListener('change', function () {
+        var accordion = radio.closest('.resource-accordion-wrap');
+        if (!accordion) return;
+        accordion.querySelectorAll('.resource-option').forEach(function (opt) {
+          opt.classList.remove('border-teal-300', 'bg-teal-50');
+          opt.classList.add('border-transparent');
+        });
+        var lbl = radio.closest('.resource-option');
+        if (lbl) { lbl.classList.remove('border-transparent'); lbl.classList.add('border-teal-300', 'bg-teal-50'); }
+        updateResourceSummaryLabel(accordion, radio);
+      });
+    });
+
+    // Bind accordion chevron
+    itensLista.querySelectorAll('details').forEach(function (el) {
+      el.addEventListener('toggle', function () {
+        var chevron = el.querySelector('.details-chevron');
+        if (chevron) chevron.style.transform = el.open ? 'rotate(90deg)' : '';
       });
     });
 
     updatePricePreview();
     updateSubmitState();
+    loadResourceAvailability();
   }
 
-  // ── Price preview ──────────────────────────────────────────────────────────
+  // ── Build resource accordion HTML ─────────────────────────────────────────
+  function buildResourceAccordion(itemId, resources, savedResId) {
+    // Group resources by group_id
+    var byGroup = {};
+    var noGroup = [];
+    resources.forEach(function (r) {
+      if (r.group_id) {
+        (byGroup[r.group_id] = byGroup[r.group_id] || []).push(r);
+      } else {
+        noGroup.push(r);
+      }
+    });
+
+    var savedRes = savedResId ? parseInt(savedResId, 10) : null;
+    var savedName = null;
+    if (savedRes) {
+      var found = resources.find(function (r) { return r.id === savedRes; });
+      if (found) savedName = found.name;
+    }
+
+    var summaryLabel = savedName ? 'Recurso selecionado — ' + escHtml(savedName) : 'Selecionar recurso físico (opcional)';
+
+    var optionsHtml = '';
+
+    // Render no-group resources first
+    noGroup.forEach(function (r) {
+      optionsHtml += renderResourceOption(r, itemId, savedRes);
+    });
+
+    // Render grouped resources
+    Object.keys(byGroup).forEach(function (gid) {
+      var grp = grupoMap[parseInt(gid, 10)];
+      var grpName = grp ? grp.name : 'Grupo ' + gid;
+      optionsHtml +=
+        '<div class="mt-2 mb-1 text-[10px] font-bold text-slate-400 uppercase tracking-wider px-1">' +
+        escHtml(grpName) + '</div>';
+      byGroup[gid].forEach(function (r) {
+        optionsHtml += renderResourceOption(r, itemId, savedRes);
+      });
+    });
+
+    return (
+      '<details class="mt-2 resource-item-details" data-item-id="' + itemId + '">' +
+        '<summary class="flex items-center gap-1.5 text-xs font-semibold text-teal-600 ' +
+                         'cursor-pointer list-none hover:text-teal-700 select-none">' +
+          '<svg class="w-3.5 h-3.5 shrink-0 transition-transform details-chevron" ' +
+               'fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24">' +
+            '<path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7" />' +
+          '</svg>' +
+          '<span class="resource-summary-label">' + summaryLabel + '</span>' +
+        '</summary>' +
+        '<div class="mt-2 space-y-1 pl-1 resource-accordion-wrap" data-item-id="' + itemId + '">' +
+          optionsHtml +
+        '</div>' +
+      '</details>'
+    );
+  }
+
+  function renderResourceOption(r, itemId, savedResId) {
+    var isSelected = savedResId && r.id === savedResId;
+    var borderClass = isSelected ? 'border-teal-300 bg-teal-50' : 'border-transparent hover:border-slate-200 hover:bg-slate-50';
+    return (
+      '<label class="flex items-center gap-3 px-3 py-2.5 rounded-lg cursor-pointer ' +
+              'border transition-colors resource-option ' + borderClass + '" ' +
+              'data-resource-id="' + r.id + '">' +
+        '<input type="radio" name="resource_' + itemId + '" value="' + r.id + '" ' +
+               'class="accent-teal-600 shrink-0" ' + (isSelected ? 'checked' : '') + ' />' +
+        '<div class="flex-1 min-w-0">' +
+          '<div class="flex items-center gap-2 flex-wrap">' +
+            '<span class="text-sm font-semibold text-slate-800">' + escHtml(r.name) + '</span>' +
+            '<span class="availability-badge text-xs font-medium px-1.5 py-0.5 rounded-full ' +
+                         'bg-slate-100 text-slate-400" data-resource-id="' + r.id + '">...</span>' +
+          '</div>' +
+        '</div>' +
+      '</label>'
+    );
+  }
+
+  function updateResourceSummaryLabel(accordion, radio) {
+    var details = accordion.closest('details.resource-item-details');
+    if (!details) return;
+    var lbl = details.querySelector('.resource-summary-label');
+    if (!lbl) return;
+    var namEl = radio.closest('.resource-option')?.querySelector('.text-sm.font-semibold');
+    lbl.textContent = namEl ? 'Recurso selecionado — ' + namEl.textContent.trim() : 'Recurso selecionado';
+  }
+
+  // ── Price preview ─────────────────────────────────────────────────────────
   function getDays() {
     var ci = document.getElementById('check_in_date').value;
     var co = document.getElementById('check_out_date').value;
@@ -329,8 +464,7 @@
       if (qty <= 0) return;
       hasItems = true;
       var price = parseFloat(inp.dataset.price) || 0;
-      var billing = inp.dataset.billing;
-      total += price * qty * (billing === 'PER_DAY' ? days : 1);
+      total += price * qty * (inp.dataset.billing === 'PER_DAY' ? days : 1);
     });
     if (hasItems) {
       pricePreview.classList.remove('hidden');
@@ -342,7 +476,7 @@
     }
   }
 
-  // ── Submit button state ────────────────────────────────────────────────────
+  // ── Submit button state ───────────────────────────────────────────────────
   function updateSubmitState() {
     var hasQty = false;
     itensLista.querySelectorAll('.qty-input').forEach(function (inp) {
@@ -351,31 +485,85 @@
     btnSubmit.disabled = !hasQty;
   }
 
-  // ── Event listeners ────────────────────────────────────────────────────────
+  // ── AJAX: disponibilidade de recursos ─────────────────────────────────────
+  function loadResourceAvailability() {
+    if (!currentSourceId) return;
+    var ciVal = document.getElementById('check_in_date').value;
+    var coVal = document.getElementById('check_out_date').value;
+    if (!ciVal) return;
+
+    clearTimeout(loadTimer);
+    loadTimer = setTimeout(function () {
+      var params = new URLSearchParams({
+        source_id: currentSourceId,
+        check_in: ciVal,
+        check_out: coVal || ciVal,
+      });
+
+      document.querySelectorAll('.availability-badge').forEach(function (badge) {
+        badge.textContent = '...';
+        badge.className = 'availability-badge text-xs font-medium px-1.5 py-0.5 rounded-full bg-slate-100 text-slate-400';
+      });
+
+      fetch('/reservas/api/recursos/disponibilidade?' + params.toString(), {
+        headers: { 'Accept': 'application/json' }
+      })
+      .then(function (resp) { return resp.ok ? resp.json() : null; })
+      .then(function (data) {
+        if (!data || !data.recursos) return;
+        availabilityMap = {};
+        data.recursos.forEach(function (r) { availabilityMap[r.resource_id] = r; });
+        updateAvailabilityBadges();
+      })
+      .catch(function () {
+        document.querySelectorAll('.availability-badge').forEach(function (b) { b.textContent = '?'; });
+      });
+    }, 300);
+  }
+
+  function updateAvailabilityBadges() {
+    document.querySelectorAll('.availability-badge').forEach(function (badge) {
+      var rid = parseInt(badge.dataset.resourceId, 10);
+      var info = availabilityMap[rid];
+      if (!info) return;
+      if (info.is_available) {
+        badge.textContent = info.stock_quantity !== null ? 'Disponivel (' + info.available + ')' : 'Disponivel';
+        badge.className = 'availability-badge text-xs font-medium px-1.5 py-0.5 rounded-full bg-green-100 text-green-700';
+      } else {
+        badge.textContent = 'Indisponivel';
+        badge.className = 'availability-badge text-xs font-medium px-1.5 py-0.5 rounded-full bg-red-100 text-red-600';
+      }
+    });
+  }
+
+  // ── Event listeners ───────────────────────────────────────────────────────
   selSource.addEventListener('change', function () {
     populateCategories(this.value, '');
     itensSection.classList.add('hidden');
     itensLista.innerHTML = '';
+    pricePreview.classList.add('hidden');
     updateSubmitState();
   });
 
   selCategory.addEventListener('change', function () {
-    populateItems(selSource.value, this.value);
+    if (this.value) populateItems(selSource.value, this.value);
   });
 
-  document.getElementById('check_in_date').addEventListener('change', updatePricePreview);
-  document.getElementById('check_out_date').addEventListener('change', updatePricePreview);
+  document.getElementById('check_in_date').addEventListener('change', function () {
+    updatePricePreview(); loadResourceAvailability();
+  });
+  document.getElementById('check_out_date').addEventListener('change', function () {
+    updatePricePreview(); loadResourceAvailability();
+  });
 
-  // ── Helper ──────────────────────────────────────────────────────────────────
+  // ── Helper ────────────────────────────────────────────────────────────────
   function escHtml(str) {
     return String(str)
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;');
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
   }
 
-  // ── Init: restore state after POST error ────────────────────────────────────
+  // ── Init: restore state after POST error ──────────────────────────────────
   if (SAVED_SOURCE) {
     populateCategories(SAVED_SOURCE, SAVED_CATEGORY);
   }

@@ -1159,6 +1159,36 @@ def admin_editar_reserva_submit(reserva_id: int):
     return redirect(url_for("reservas.detalhe", reserva_id=nova.id))
 
 
+def _load_recursos_json() -> tuple[dict, list]:
+    """Carrega todos os recursos físicos e grupos para embutir no formulário de nova reserva.
+
+    Returns:
+        Tupla (recursos_por_source, grupos_json) onde:
+        - recursos_por_source: dict[str(source_id), list[dict]] com id, name, group_id
+        - grupos_json: list[dict] com id, name, parent_id para todos os grupos ativos
+    """
+    all_recursos = db.session.query(ReservaResource).filter(
+        ReservaResource.deleted_at.is_(None)
+    ).order_by(ReservaResource.name).all()
+
+    recursos_por_source: dict[str, list] = {}
+    for r in all_recursos:
+        sid = str(r.source_id)
+        recursos_por_source.setdefault(sid, []).append({
+            "id": r.id,
+            "name": r.name,
+            "group_id": r.group_id,
+        })
+
+    all_grupos = db.session.query(ReservaGroup).filter(
+        ReservaGroup.deleted_at.is_(None)
+    ).order_by(ReservaGroup.sort_order, ReservaGroup.name).all()
+
+    grupos_json = [{"id": g.id, "name": g.name, "parent_id": g.parent_id} for g in all_grupos]
+
+    return recursos_por_source, grupos_json
+
+
 # ---------------------------------------------------------------------------
 # Admin HTML Routes — Nova Reserva (Balcão)
 # ---------------------------------------------------------------------------
@@ -1178,10 +1208,13 @@ def admin_nova_reserva_form():
         Renderização de reservas/admin/reserva_nova.html.
     """
     catalogo = ReservaService.catalogo()
+    recursos_por_source, grupos_json = _load_recursos_json()
     return render_template(
         "reservas/admin/reserva_nova.html",
         catalogo=catalogo,
         catalogo_json=json.dumps(catalogo, ensure_ascii=False),
+        recursos_json=json.dumps(recursos_por_source, ensure_ascii=False),
+        grupos_json=json.dumps(grupos_json, ensure_ascii=False),
         error=None,
         form_values={},
     )
@@ -1220,6 +1253,7 @@ def admin_nova_reserva_submit():
     customer_name = request.form.get("customer_name", "").strip()
     customer_document = request.form.get("customer_document", "").strip() or None
     telefone = request.form.get("telefone", "").strip()
+    email = request.form.get("email", "").strip()
     check_in_str = request.form.get("check_in_date", "").strip()
     check_out_str = request.form.get("check_out_date", "").strip()
 
@@ -1230,16 +1264,20 @@ def admin_nova_reserva_submit():
         "customer_name": customer_name,
         "customer_document": customer_document or "",
         "telefone": telefone,
+        "email": email,
         "check_in_date": check_in_str,
         "check_out_date": check_out_str,
     }
 
     def _erro(msg: str):
         cat = ReservaService.catalogo()
+        recursos_por_source, grupos_json = _load_recursos_json()
         return render_template(
             "reservas/admin/reserva_nova.html",
             catalogo=cat,
             catalogo_json=json.dumps(cat, ensure_ascii=False),
+            recursos_json=json.dumps(recursos_por_source, ensure_ascii=False),
+            grupos_json=json.dumps(grupos_json, ensure_ascii=False),
             error=msg,
             form_values=form_values,
         ), 400
@@ -1283,7 +1321,7 @@ def admin_nova_reserva_submit():
     if check_out and check_out < check_in:
         return _erro("Data de check-out não pode ser anterior ao check-in.")
 
-    # Coletar itens com quantidade > 0
+    # Coletar itens com quantidade > 0 (+ recurso físico opcional)
     itens_form: list[dict] = []
     for key, value in request.form.items():
         if key.startswith("items_"):
@@ -1293,7 +1331,14 @@ def admin_nova_reserva_submit():
             except (ValueError, TypeError):
                 continue
             if quantity > 0:
-                itens_form.append({"item_id": item_id, "quantity": quantity})
+                resource_id_raw = request.form.get(f"resource_{item_id}", "").strip()
+                resource_id = None
+                if resource_id_raw:
+                    try:
+                        resource_id = int(resource_id_raw)
+                    except (ValueError, TypeError):
+                        resource_id = None
+                itens_form.append({"item_id": item_id, "quantity": quantity, "resource_id": resource_id})
 
     if not itens_form:
         return _erro("Selecione ao menos um item com quantidade maior que zero.")
@@ -1315,6 +1360,7 @@ def admin_nova_reserva_submit():
         {
             "item_id": it["item_id"],
             "quantity": it["quantity"],
+            "resource_id": it.get("resource_id"),
             "price_override": breakdown_map.get(it["item_id"], 0),
         }
         for it in itens_form
@@ -1323,6 +1369,8 @@ def admin_nova_reserva_submit():
     metadata: dict = {}
     if telefone:
         metadata["telefone"] = telefone
+    if email:
+        metadata["email"] = email
     metadata["origem_balcao"] = True
 
     try:
