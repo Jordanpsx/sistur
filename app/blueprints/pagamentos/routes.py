@@ -100,6 +100,42 @@ def process_payment():
     return jsonify({"success": False, **response_body}), 422
 
 
+@bp.route("/status/<string:payment_id>", methods=["GET"])
+def payment_status(payment_id: str):
+    """Retorna o status atual de um pagamento Mercado Pago consultando a Reserva no banco.
+
+    Usado pelo WordPress para polling de status PIX sem precisar chamar a API do MP
+    diretamente. A fonte de verdade é o status da Reserva no Sistur, atualizado via webhook.
+
+    Path params:
+        payment_id: ID do pagamento no Mercado Pago.
+
+    Returns:
+        200: { "payment_id": str, "status": "approved|pending|rejected" }
+        404: Se nenhuma Reserva com esse payment_id for encontrada.
+    """
+    from app.extensions import db
+    from app.models.reservas import Reserva, ReservaStatus
+
+    reserva = (
+        db.session.query(Reserva)
+        .filter(Reserva.payment_id == payment_id, Reserva.deleted_at.is_(None))
+        .first()
+    )
+
+    if not reserva:
+        # Reserva ainda não recebeu o webhook — retorna 404 para o WP continuar o polling
+        return jsonify({"erro": f"Pagamento {payment_id} não encontrado."}), 404
+
+    status_map = {
+        ReservaStatus.PAID: "approved",
+        ReservaStatus.CANCELED: "rejected",
+    }
+    mp_status = status_map.get(reserva.status, "pending")
+
+    return jsonify({"payment_id": payment_id, "status": mp_status}), 200
+
+
 @bp.route("/config", methods=["GET"])
 def payment_config():
     """Retorna configurações públicas de pagamento para o frontend WordPress.
