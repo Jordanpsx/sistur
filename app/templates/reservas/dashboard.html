@@ -389,11 +389,12 @@
         {% if day.reservas %}
           {% for entry in day.reservas %}
           {% set r = entry.reserva %}
+          {% set sv = r.status.value %}
+          {% set scfg = status_config_map.get(sv) %}
+          {% set card_color = scfg.color_hex if scfg else '#f59e0b' %}
           <a href="{{ url_for('reservas.detalhe', reserva_id=r.id) }}"
-             class="block rounded-lg px-2 py-1.5 text-left transition-colors
-                    {% if r.status.value == 'PAID' %}bg-green-100 hover:bg-green-200 border border-green-200
-                    {% elif r.status.value == 'COMPLETED' %}bg-teal-100 hover:bg-teal-200 border border-teal-200
-                    {% else %}bg-amber-50 hover:bg-amber-100 border border-amber-200{% endif %}">
+             class="block rounded-lg px-2 py-1.5 text-left transition-opacity hover:opacity-80"
+             style="background-color: {{ card_color }}22; border: 1px solid {{ card_color }}55;">
             <div class="text-[11px] font-semibold text-slate-800 truncate leading-tight">
               {{ r.customer_name | truncate(20, true, '…') }}
             </div>
@@ -409,10 +410,8 @@
             </div>
             {% endif %}
             {% if entry.category_name != '—' %}
-            <div class="text-[9px] font-bold uppercase tracking-wide mt-0.5
-                        {% if r.status.value == 'PAID' %}text-green-700
-                        {% elif r.status.value == 'COMPLETED' %}text-teal-700
-                        {% else %}text-amber-700{% endif %}">
+            <div class="text-[9px] font-bold uppercase tracking-wide mt-0.5"
+                 style="color: {{ card_color }};">
               {{ entry.category_name | truncate(16, true, '…') }}
             </div>
             {% endif %}
