@@ -564,6 +564,7 @@ class Reserva(db.Model):
     discount_amount = db.Column(db.Numeric(10, 2), nullable=True)
     service_fee_amount = db.Column(db.Numeric(10, 2), nullable=True)
     total_amount = db.Column(db.Numeric(10, 2), nullable=True)
+    payment_id = db.Column(db.String(50), nullable=True, index=True)  # MP payment ID para estornos e rastreio
     deleted_at = db.Column(db.DateTime, nullable=True, default=None)
     criado_em = db.Column(
         db.DateTime,

@@ -142,6 +142,9 @@ def create_app(config_name: str = "default") -> Flask:
     from app.blueprints.reservas.routes import bp as reservas_bp
     app.register_blueprint(reservas_bp, url_prefix="/reservas")
 
+    from app.blueprints.pagamentos import bp as pagamentos_bp
+    app.register_blueprint(pagamentos_bp, url_prefix="/api/v1/payments")
+
     # CLI commands
     from app.cli import register_commands
     register_commands(app)
