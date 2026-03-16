@@ -32,6 +32,7 @@ from app.models.reservas import (
     ReservaSource,
     ReservaStatus,
     ReservaStatusConfig,
+    ReservaTemplate,
 )
 from app.services.base import BaseService
 from app.services.reserva_pricing_service import ReservaPricingService
@@ -46,6 +47,7 @@ class ReservaService(BaseService):
         "version",
         "source_id",
         "category_id",
+        "template_id",
         "customer_name",
         "customer_document",
         "origin",
@@ -71,6 +73,7 @@ class ReservaService(BaseService):
         check_out_date: date | None,
         items_payload: list[dict],
         metadata_info: dict | None = None,
+        template_id: int | None = None,
         *,
         ator_id: int | None = None,
     ) -> Reserva:
@@ -101,6 +104,11 @@ class ReservaService(BaseService):
             check_out_date: Data de check-out (opcional)
             items_payload: Lista de dicts com "item_id", "quantity", "price_override" (total esperado do frontend)
             metadata_info: Dicionário de metadados genéricos adicionais (opcional)
+            template_id: ID do ReservaTemplate que gerou esta reserva (opcional).
+                Quando fornecido, o `expires_at` é calculado como
+                `criado_em + timedelta(hours=template.timeout_hours)`.
+                Se o template não tiver timeout_hours configurado, expires_at = None.
+                Quando None, aplica soft-lock padrão de 15 minutos (comportamento legado).
             ator_id: ID do usuário fazendo a ação (para auditoria)
 
         Returns:
@@ -290,15 +298,38 @@ class ReservaService(BaseService):
                 f"Diferença: {float(price_difference):.2f}."
             )
 
-        # 9. Create Reserva with pricing snapshots
+        # 9. Resolver template e calcular expires_at
+        now = datetime.now(timezone.utc)
+        template: ReservaTemplate | None = None
+
+        if template_id is not None:
+            template = db.session.get(ReservaTemplate, template_id)
+            if not template or template.deleted_at is not None:
+                raise ValueError(
+                    f"Template com ID {template_id} não encontrado ou removido."
+                )
+            if not template.is_active:
+                raise ValueError(
+                    f"Template '{template.name}' está desativado e não aceita novas reservas."
+                )
+            # timeout_hours = None → reserva não expira automaticamente
+            expires_at = (
+                now + timedelta(hours=template.timeout_hours)
+                if template.timeout_hours is not None
+                else None
+            )
+        else:
+            # Comportamento legado: soft-lock de 15 minutos sem template
+            expires_at = now + timedelta(minutes=15)
+
         group_id = str(uuid.uuid4())
-        expires_at = datetime.now(timezone.utc) + timedelta(minutes=15)
 
         reserva = Reserva(
             group_id=group_id,
             version=1,
             source_id=source.id,
             category_id=category.id,
+            template_id=template_id,
             customer_name=customer_name,
             customer_document=customer_document,
             origin=origin_enum,

@@ -404,6 +404,118 @@ class ReservaItem(db.Model):
         )
 
 
+# ---------------------------------------------------------------------------
+# ReservaTemplate — Dynamic Form Builder Templates
+# ---------------------------------------------------------------------------
+
+# Tabelas de associação M2M (Table objects sem model próprio).
+# Definidas antes de ReservaTemplate para que os relacionamentos possam
+# referenciar as tabelas via string 'sistur_template_*'.
+
+template_groups = db.Table(
+    "sistur_template_groups",
+    db.Column(
+        "template_id",
+        db.Integer,
+        db.ForeignKey("sistur_reserva_templates.id", ondelete="CASCADE"),
+        primary_key=True,
+    ),
+    db.Column(
+        "group_id",
+        db.Integer,
+        db.ForeignKey("sistur_reserva_groups.id", ondelete="CASCADE"),
+        primary_key=True,
+    ),
+)
+
+template_items = db.Table(
+    "sistur_template_items",
+    db.Column(
+        "template_id",
+        db.Integer,
+        db.ForeignKey("sistur_reserva_templates.id", ondelete="CASCADE"),
+        primary_key=True,
+    ),
+    db.Column(
+        "item_id",
+        db.Integer,
+        db.ForeignKey("sistur_reserva_items.id", ondelete="CASCADE"),
+        primary_key=True,
+    ),
+)
+
+
+class ReservaTemplate(db.Model):
+    """Template de reserva — definição reutilizável do formulário dinâmico.
+
+    O template controla quais grupos de recursos (ex: 'Churrasqueiras') e
+    quais itens/tarifas (ex: 'Inteira', 'Meia') ficam disponíveis quando o
+    operador abre o Construtor de Reservas para aquele tipo de booking.
+
+    `timeout_hours` determina por quanto tempo uma reserva PENDING gerada
+    por este template permanece ativa antes de expirar automaticamente.
+    NULL = sem expiração automática (reserva fica PENDING indefinidamente).
+
+    Quando nenhum template é fornecido na criação da reserva, o serviço
+    aplica um soft-lock padrão de 15 minutos (comportamento legado).
+
+    Attributes:
+        slug: Identificador único usado em URLs e código (ex: 'day-use').
+        name: Nome legível exibido no seletor de templates (ex: 'Day Use').
+        description: Texto explicativo exibido ao operador no formulário.
+        timeout_hours: Horas até expiração automática de PENDING.
+            NULL = sem timeout (reserva não expira automaticamente).
+        is_active: Se False, o template não aparece no seletor para novos
+            bookings, mas reservas existentes com este template não são afetadas.
+        groups: Grupos de recursos disponíveis sob este template (M2M via
+            sistur_template_groups). Define quais ativos físicos o operador
+            pode selecionar no wizard de reserva.
+        items: Itens/tarifas vendáveis sob este template (M2M via
+            sistur_template_items). Define o catálogo de preços disponível.
+        deleted_at: Soft-delete — ativo = deleted_at IS NULL.
+    """
+
+    __tablename__ = "sistur_reserva_templates"
+
+    id = db.Column(db.Integer, primary_key=True)
+    slug = db.Column(db.String(100), unique=True, nullable=False, index=True)
+    name = db.Column(db.String(150), nullable=False)
+    description = db.Column(db.Text, nullable=True)
+    timeout_hours = db.Column(db.Integer, nullable=True)
+    is_active = db.Column(db.Boolean, nullable=False, default=True)
+    deleted_at = db.Column(db.DateTime, nullable=True, default=None)
+    criado_em = db.Column(
+        db.DateTime,
+        default=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
+    atualizado_em = db.Column(
+        db.DateTime,
+        default=lambda: datetime.now(timezone.utc),
+        onupdate=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
+
+    # M2M: quais grupos de recursos este template expõe ao operador
+    groups = db.relationship(
+        "ReservaGroup",
+        secondary="sistur_template_groups",
+        lazy="select",
+    )
+    # M2M: quais itens/tarifas este template expõe ao operador
+    items = db.relationship(
+        "ReservaItem",
+        secondary="sistur_template_items",
+        lazy="select",
+    )
+
+    def __repr__(self) -> str:
+        return (
+            f"<ReservaTemplate id={self.id} slug={self.slug!r} "
+            f"timeout_hours={self.timeout_hours} active={self.is_active}>"
+        )
+
+
 class Reserva(db.Model):
     """
     Reserva — pedido de booking em uma fonte específica.
@@ -430,6 +542,12 @@ class Reserva(db.Model):
     category_id = db.Column(
         db.Integer,
         db.ForeignKey("sistur_reserva_categories.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    template_id = db.Column(
+        db.Integer,
+        db.ForeignKey("sistur_reserva_templates.id", ondelete="SET NULL"),
         nullable=True,
         index=True,
     )
@@ -466,6 +584,7 @@ class Reserva(db.Model):
     # Relationships
     source = db.relationship("ReservaSource", lazy="select")
     category = db.relationship("ReservaCategory", lazy="select")
+    template = db.relationship("ReservaTemplate", lazy="select")
     items = db.relationship(
         "ReservaItemLink",
         back_populates="reserva",
