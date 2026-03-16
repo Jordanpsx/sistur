@@ -8,6 +8,8 @@ Rotas HTML (Dashboard)
 GET  /reservas/                      → index()          # dashboard do módulo (suporta ?view=lista)
 GET  /reservas/sources               → listar_fontes()  # listagem de venues
 GET  /reservas/<int:reserva_id>      → detalhe()        # detalhe de uma reserva
+GET  /reservas/nova                             → admin_nova_reserva_form()  # formulário nova reserva (balcão)
+POST /reservas/nova                             → admin_nova_reserva_submit() # processa nova reserva
 GET  /reservas/admin/reservas/<int:id>/historico → admin_historico_reserva() # histórico de versões
 GET  /reservas/admin/config/status               → admin_status_config()      # CRUD de ReservaStatusConfig
 POST /reservas/admin/config/status/<id>/editar   → admin_status_config_editar() # salva edição inline
@@ -32,10 +34,11 @@ correspondente (@require_permission).
 
 from __future__ import annotations
 
+import json
 from datetime import date, timedelta
 from decimal import Decimal
 
-from flask import Blueprint, abort, jsonify, redirect, render_template, request, session, url_for
+from flask import Blueprint, abort, flash, jsonify, redirect, render_template, request, session, url_for
 
 from app.blueprints.portal.routes import login_required
 from app.core.permissions import require_permission
@@ -1040,7 +1043,7 @@ def admin_editar_reserva_submit(reserva_id: int):
         Redirect para detalhe da reserva atualizada em caso de sucesso.
         Renderiza o formulário com erro (HTTP 400) em caso de falha.
     """
-    from flask import flash
+
 
     reserva = db.session.get(Reserva, reserva_id)
 
@@ -1156,6 +1159,192 @@ def admin_editar_reserva_submit(reserva_id: int):
     return redirect(url_for("reservas.detalhe", reserva_id=nova.id))
 
 
+# ---------------------------------------------------------------------------
+# Admin HTML Routes — Nova Reserva (Balcão)
+# ---------------------------------------------------------------------------
+
+
+@bp.route("/nova", methods=["GET"])
+@login_required
+@require_permission("reservas", "create")
+def admin_nova_reserva_form():
+    """Exibe o formulário de criação de nova reserva para atendimento no balcão.
+
+    Carrega o catálogo completo (fontes → categorias → itens) e o embute como
+    JSON no template para que o JavaScript preencha dinamicamente os selects
+    de categoria e a lista de itens conforme a seleção do operador.
+
+    Returns:
+        Renderização de reservas/admin/reserva_nova.html.
+    """
+    catalogo = ReservaService.catalogo()
+    return render_template(
+        "reservas/admin/reserva_nova.html",
+        catalogo=catalogo,
+        catalogo_json=json.dumps(catalogo, ensure_ascii=False),
+        error=None,
+        form_values={},
+    )
+
+
+@bp.route("/nova", methods=["POST"])
+@login_required
+@require_permission("reservas", "create")
+def admin_nova_reserva_submit():
+    """Processa o formulário de criação de nova reserva no balcão.
+
+    Fluxo:
+    1. Valida campos obrigatórios (source, category, cliente, datas, itens)
+    2. Calcula preços server-side via ReservaPricingService
+    3. Injeta price_override calculado para satisfazer validação anti-fraude
+    4. Chama ReservaService.criar() com origin=BALCAO
+    5. Redireciona para detalhe da nova reserva em caso de sucesso
+
+    Form fields:
+        source_id: int — ID da ReservaSource selecionada
+        category_id: int — ID da ReservaCategory selecionada
+        customer_name: str — nome do cliente
+        customer_document: str — CPF/CNPJ (opcional)
+        telefone: str — telefone (salvo em metadata_info)
+        check_in_date: str — data ISO YYYY-MM-DD
+        check_out_date: str — data ISO YYYY-MM-DD (opcional)
+        items_<item_id>: int — quantidade para cada item (0 = ignorar)
+
+    Returns:
+        Redirect para detalhe da reserva criada em caso de sucesso.
+        Renderiza o formulário com erro (HTTP 400) em caso de falha.
+    """
+    # Coletar campos básicos
+    source_id_raw = request.form.get("source_id", "").strip()
+    category_id_raw = request.form.get("category_id", "").strip()
+    customer_name = request.form.get("customer_name", "").strip()
+    customer_document = request.form.get("customer_document", "").strip() or None
+    telefone = request.form.get("telefone", "").strip()
+    check_in_str = request.form.get("check_in_date", "").strip()
+    check_out_str = request.form.get("check_out_date", "").strip()
+
+    # Preservar valores do formulário para re-exibição em caso de erro
+    form_values = {
+        "source_id": source_id_raw,
+        "category_id": category_id_raw,
+        "customer_name": customer_name,
+        "customer_document": customer_document or "",
+        "telefone": telefone,
+        "check_in_date": check_in_str,
+        "check_out_date": check_out_str,
+    }
+
+    def _erro(msg: str):
+        cat = ReservaService.catalogo()
+        return render_template(
+            "reservas/admin/reserva_nova.html",
+            catalogo=cat,
+            catalogo_json=json.dumps(cat, ensure_ascii=False),
+            error=msg,
+            form_values=form_values,
+        ), 400
+
+    # Validar source e category
+    if not source_id_raw or not category_id_raw:
+        return _erro("Selecione um local e uma categoria.")
+
+    try:
+        source_id = int(source_id_raw)
+        category_id = int(category_id_raw)
+    except (ValueError, TypeError):
+        return _erro("Local ou categoria inválidos.")
+
+    source = db.session.get(ReservaSource, source_id)
+    category = db.session.get(ReservaCategory, category_id)
+
+    if not source or source.deleted_at is not None:
+        return _erro("Local não encontrado.")
+    if not category or category.deleted_at is not None or category.source_id != source_id:
+        return _erro("Categoria não encontrada.")
+
+    # Validar cliente
+    if not customer_name:
+        return _erro("Nome do cliente é obrigatório.")
+
+    # Parsear datas
+    try:
+        check_in = date.fromisoformat(check_in_str) if check_in_str else None
+    except ValueError:
+        return _erro("Formato de data de check-in inválido. Use YYYY-MM-DD.")
+
+    if not check_in:
+        return _erro("Data de check-in é obrigatória.")
+
+    try:
+        check_out = date.fromisoformat(check_out_str) if check_out_str else None
+    except ValueError:
+        return _erro("Formato de data de check-out inválido. Use YYYY-MM-DD.")
+
+    if check_out and check_out < check_in:
+        return _erro("Data de check-out não pode ser anterior ao check-in.")
+
+    # Coletar itens com quantidade > 0
+    itens_form: list[dict] = []
+    for key, value in request.form.items():
+        if key.startswith("items_"):
+            try:
+                item_id = int(key[len("items_"):])
+                quantity = int(value)
+            except (ValueError, TypeError):
+                continue
+            if quantity > 0:
+                itens_form.append({"item_id": item_id, "quantity": quantity})
+
+    if not itens_form:
+        return _erro("Selecione ao menos um item com quantidade maior que zero.")
+
+    # Calcular preços server-side
+    try:
+        pricing = ReservaPricingService.calculate(
+            source_id=source_id,
+            check_in_date=check_in,
+            check_out_date=check_out or check_in,
+            items=itens_form,
+        )
+    except ValueError as exc:
+        return _erro(f"Erro no cálculo de preço: {exc}")
+
+    # Injetar price_override calculado (satisfaz validação anti-fraude)
+    breakdown_map = {entry["item_id"]: entry["item_total"] for entry in pricing["items_breakdown"]}
+    items_payload = [
+        {
+            "item_id": it["item_id"],
+            "quantity": it["quantity"],
+            "price_override": breakdown_map.get(it["item_id"], 0),
+        }
+        for it in itens_form
+    ]
+
+    metadata: dict = {}
+    if telefone:
+        metadata["telefone"] = telefone
+    metadata["origem_balcao"] = True
+
+    try:
+        nova = ReservaService.criar(
+            source_name=source.name,
+            category_name=category.name,
+            customer_name=customer_name,
+            customer_document=customer_document,
+            origin="BALCAO",
+            check_in_date=check_in,
+            check_out_date=check_out,
+            items_payload=items_payload,
+            metadata_info=metadata,
+            ator_id=_get_ator_id(),
+        )
+    except ValueError as exc:
+        return _erro(str(exc))
+
+    flash(f"Reserva #{nova.id} criada com sucesso!", "sucesso")
+    return redirect(url_for("reservas.detalhe", reserva_id=nova.id))
+
+
 @bp.route("/admin/reservas/<int:reserva_id>/historico", methods=["GET"])
 @login_required
 @require_permission("reservas", "view")
@@ -1235,7 +1424,7 @@ def admin_status_config_editar(config_id: int):
     Returns:
         Redirect para admin_status_config com flash de sucesso ou erro.
     """
-    from flask import flash
+
 
     cfg = db.session.get(ReservaStatusConfig, config_id)
     if cfg is None:
@@ -1278,7 +1467,7 @@ def admin_status_config_deletar(config_id: int):
     Returns:
         Redirect para admin_status_config com flash de resultado.
     """
-    from flask import flash
+
 
     cfg = db.session.get(ReservaStatusConfig, config_id)
     if cfg is None:
@@ -1307,7 +1496,7 @@ def admin_status_config_novo():
     Returns:
         Redirect para admin_status_config com flash de resultado.
     """
-    from flask import flash
+
 
     internal_name = request.form.get("internal_name", "").strip().upper()
     label = request.form.get("label", "").strip()
@@ -1447,7 +1636,7 @@ def admin_criar_source():
         db.session.add(source)
         db.session.commit()
 
-        from flask import flash
+    
         flash(f"Fonte '{name}' criada com sucesso.", "success")
         return __import__('flask').redirect(__import__('flask').url_for("reservas.admin_listar_sources"))
 
@@ -1499,7 +1688,7 @@ def admin_editar_source(source_id):
         source.name = name
         db.session.commit()
 
-        from flask import flash
+    
         flash(f"Fonte '{name}' atualizada com sucesso.", "success")
         return __import__('flask').redirect(__import__('flask').url_for("reservas.admin_listar_sources"))
 
@@ -1524,7 +1713,7 @@ def admin_deletar_source(source_id):
     source.deleted_at = datetime.now(timezone.utc)
     db.session.commit()
 
-    from flask import flash
+
     flash(f"Fonte '{source.name}' deletada com sucesso.", "success")
     return __import__('flask').redirect(__import__('flask').url_for("reservas.admin_listar_sources"))
 
@@ -1625,7 +1814,7 @@ def admin_criar_categoria():
         db.session.add(category)
         db.session.commit()
 
-        from flask import flash
+    
         flash(f"Categoria '{name}' criada com sucesso.", "success")
         return __import__('flask').redirect(
             __import__('flask').url_for("reservas.admin_listar_categorias", source_id=source_id)
@@ -1713,7 +1902,7 @@ def admin_editar_categoria(category_id):
         category.name = name
         db.session.commit()
 
-        from flask import flash
+    
         flash(f"Categoria '{name}' atualizada com sucesso.", "success")
         return __import__('flask').redirect(
             __import__('flask').url_for("reservas.admin_listar_categorias", source_id=source_id)
@@ -1746,7 +1935,7 @@ def admin_deletar_categoria(category_id):
     category.deleted_at = datetime.now(timezone.utc)
     db.session.commit()
 
-    from flask import flash
+
     flash(f"Categoria '{category.name}' deletada com sucesso.", "success")
     return __import__('flask').redirect(
         __import__('flask').url_for("reservas.admin_listar_categorias", source_id=source_id)
@@ -1916,7 +2105,7 @@ def admin_criar_recurso():
         db.session.add(resource)
         db.session.commit()
 
-        from flask import flash
+    
         flash(f"Recurso '{name}' criado com sucesso.", "success")
         return __import__('flask').redirect(__import__('flask').url_for("reservas.admin_listar_recursos"))
 
@@ -2038,7 +2227,7 @@ def admin_editar_recurso(resource_id):
         resource.stock_quantity = stock_quantity
         db.session.commit()
 
-        from flask import flash
+    
         flash(f"Recurso '{name}' atualizado com sucesso.", "success")
         return __import__('flask').redirect(__import__('flask').url_for("reservas.admin_listar_recursos"))
 
@@ -2063,7 +2252,7 @@ def admin_deletar_recurso(resource_id):
     resource.deleted_at = datetime.now(timezone.utc)
     db.session.commit()
 
-    from flask import flash
+
     flash(f"Recurso '{resource.name}' deletado com sucesso.", "success")
     return __import__('flask').redirect(__import__('flask').url_for("reservas.admin_listar_recursos"))
 
@@ -2195,7 +2384,7 @@ def admin_criar_grupo():
     db.session.add(group)
     db.session.commit()
 
-    from flask import flash
+
     flash(f"Grupo '{name}' criado com sucesso.", "success")
     return redirect(url_for("reservas.admin_listar_grupos"))
 
@@ -2307,7 +2496,7 @@ def admin_editar_grupo(group_id: int):
     group.sort_order = sort_order
     db.session.commit()
 
-    from flask import flash
+
     flash(f"Grupo '{name}' atualizado com sucesso.", "success")
     return redirect(url_for("reservas.admin_listar_grupos"))
 
@@ -2344,7 +2533,7 @@ def admin_deletar_grupo(group_id: int):
     group.deleted_at = datetime.now(timezone.utc)
     db.session.commit()
 
-    from flask import flash
+
     flash(f"Grupo '{group.name}' deletado com sucesso.", "success")
     return redirect(url_for("reservas.admin_listar_grupos"))
 
@@ -2553,7 +2742,7 @@ def admin_criar_item():
     db.session.add(item)
     db.session.commit()
 
-    from flask import flash
+
     flash(f"Item '{name}' criado com sucesso.", "success")
     return redirect(url_for("reservas.admin_listar_itens"))
 
@@ -2727,7 +2916,7 @@ def admin_editar_item(item_id):
     item.requires_deposit = requires_deposit
     db.session.commit()
 
-    from flask import flash
+
     flash(f"Item '{name}' atualizado com sucesso.", "success")
     return redirect(url_for("reservas.admin_listar_itens"))
 
@@ -2753,7 +2942,7 @@ def admin_deletar_item(item_id):
     item.deleted_at = datetime.now(timezone.utc)
     db.session.commit()
 
-    from flask import flash
+
     flash(f"Item '{item.name}' deletado com sucesso.", "success")
     return redirect(url_for("reservas.admin_listar_itens"))
 

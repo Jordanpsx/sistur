@@ -194,6 +194,7 @@
       'reservas.admin_status_config_editar',
       'reservas.admin_status_config_deletar'
   ] %}
+  {% set _is_nova_reserva = ep in ['reservas.admin_nova_reserva_form', 'reservas.admin_nova_reserva_submit'] %}
 
   <aside id="r-sidebar"
          class="fixed inset-y-0 left-0 z-40 w-64 bg-slate-900 flex flex-col
@@ -222,8 +223,9 @@
         <p class="px-3 mb-1.5 text-[10px] font-bold text-slate-500 uppercase tracking-[0.1em]">
           🎯 PDV / Operacional
         </p>
-        <a href="#"
-           class="r-nav-item flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium">
+        <a href="{{ url_for('reservas.admin_nova_reserva_form') }}"
+           class="r-nav-item {{ 'r-nav-active' if _is_nova_reserva else '' }}
+                  flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium">
           <span class="text-base w-5 text-center leading-none">🎫</span>
           Nova Reserva (Balcão)
         </a>

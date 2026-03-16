@@ -158,30 +158,62 @@ Simply adding service methods, routes, or read-only queries does NOT require a m
 | Modify model relationship | ✅ YES | Adding `ForeignKey` or changing `back_populates` |
 | Change model column constraint | ✅ YES | Adding `unique=True` or `nullable=False` |
 
-**When you MUST run migrations:**
+### ⚠️ CRITICAL: Flask runs on VPS inside Docker — NOT locally
 
-1. **Local development:**
-   ```bash
-   flask db migrate -m "Descriptive message"
-   flask db upgrade
-   ```
+**`flask db migrate` cannot be run on the developer's local machine.**
+The Flask app only runs inside a Docker container on the VPS.
+Any documentation in this project that says "run `flask db migrate` locally" is **outdated and wrong**.
 
-2. **On VPS after `git push origin develop` deployment:**
-   ```bash
-   docker exec -it sistur-flask-app flask db upgrade
-   ```
-   (The CI/CD pipeline auto-runs this command on deploy; only run manually if needed for urgent fixes)
+**When you MUST run migrations — correct VPS-Docker workflow:**
 
-3. **Generate migration file (local only):**
-   ```bash
-   flask db migrate -m "Add last_login to Funcionario"
-   ```
-   Then **commit and push** the generated migration file in `migrations/versions/`.
+```bash
+# Step 1 — Push your model code changes to the VPS
+git add app/models/
+git commit -m "feat: add new model fields"
+git push origin develop
+# Wait for GitHub Actions to deploy (docker compose up -d --build)
+
+# Step 2 — Generate the migration INSIDE the running container
+docker exec -it sistur-flask-app flask db migrate -m "Add last_login to Funcionario"
+
+# Step 3 — Copy the generated file from the container to your local machine
+#   (find the exact filename first)
+docker exec -it sistur-flask-app ls migrations/versions/ | tail -3
+docker cp sistur-flask-app:/app/migrations/versions/XXXXX_add_last_login.py \
+    ./migrations/versions/
+
+# Step 4 — Commit and push the migration file to Git
+git add migrations/versions/
+git commit -m "feat: alembic migration — add last_login to Funcionario"
+git push origin develop
+
+# Step 5 — Apply the migration on VPS
+docker exec -it sistur-flask-app flask db upgrade
+
+# Step 6 — Verify
+docker exec -it sistur-flask-app flask db current
+```
+
+> **Why you must commit before relying on the migration:**
+> Every deploy rebuilds the container from Git. If the migration file was generated inside Docker
+> but never committed to Git, the next deploy removes it from the container while the database's
+> `alembic_version` table still references its ID — creating a **ghost revision** that makes
+> every future `flask db upgrade` fail with "Revision not found".
+
+**Ghost revision cleanup (if it happens):**
+```bash
+# 1. Remove the phantom ID from the database
+docker exec -it sistur-mysql mysql -u sistur_user -p sistur_prod \
+    -e "DELETE FROM alembic_version WHERE version_num = 'GHOST_ID_HERE';"
+# 2. Stamp the DB to the last known-good committed migration
+docker exec -it sistur-flask-app flask db stamp HEAD
+# 3. Verify the chain
+docker exec -it sistur-flask-app flask db current
+```
 
 **Important notes:**
 - Never edit migration files manually — they are version-controlled source of truth
-- Always commit the auto-generated migration file to git before pushing to VPS
-- If you forget to migrate locally, the VPS deployment will still work, but the app will crash when accessing the new model fields
+- Always commit the migration `.py` file to Git **before** running `flask db upgrade` on VPS
 - The `flask db upgrade` command on VPS is **idempotent** — it only applies pending migrations
 
 ### Critical Migration File Integrity Rules
@@ -221,7 +253,7 @@ docker exec -it sistur-flask-app flask db history      # Shows full chain
 
 If `flask db history` shows a gap (e.g., references a phantom revision), the chain is broken — database will fail to upgrade.
 
-#### 3. Always Use `flask db migrate` in Container
+#### 3. Always Use `flask db migrate` Inside the Docker Container
 
 **Never manually create migration files.** The Alembic auto-generation ensures:
 - Correct revision ID generation
@@ -229,16 +261,20 @@ If `flask db history` shows a gap (e.g., references a phantom revision), the cha
 - Valid upgrade() and downgrade() functions
 
 ```bash
-# CORRECT (in repository root, Flask app running):
-flask db migrate -m "Your descriptive message"
+# CORRECT — run inside the VPS Docker container:
+docker exec -it sistur-flask-app flask db migrate -m "Your descriptive message"
+# Then docker cp the file out, commit it, and push before running flask db upgrade.
 
 # WRONG — never do this:
-# 1. Manually creating {revision_id}_{message}.py
-# 2. Guessing a revision_id
-# 3. Copying and editing an existing migration
+# 1. Running `flask db migrate` locally (Flask is not installed locally)
+# 2. Manually creating {revision_id}_{message}.py
+# 3. Guessing a revision_id
+# 4. Copying and editing an existing migration
 ```
 
-**Exception:** If local MySQL database is unavailable, temporarily use existing migration files as templates (following Alembic patterns exactly), but always communicate this to the team and verify the migration runs correctly on VPS staging before merging.
+**There is no valid "local" exception.** The Flask app runs on the VPS inside Docker.
+If you need to generate a migration, follow the VPS-Docker workflow above.
+Never manually create migration files — Alembic auto-generation is mandatory (Rule #9).
 
 #### 4. Current Production Head
 
@@ -249,7 +285,7 @@ After each migration deployment, record the current production revision:
 docker exec -it sistur-flask-app flask db current
 ```
 
-**Current production head:** `c8d9e0f1a2b3` (add_price_to_reserva_items)
+**Current production head:** `d9e0f1a2b3c4` (add_pricing_snapshots_to_reservas)
 
 **Update this value in CLAUDE.md after every deploy** so the team knows the baseline for next migrations.
 
