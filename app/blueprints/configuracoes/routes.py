@@ -44,6 +44,8 @@ from app.services.configuracao_service import (
     CHAVE_EMPRESA_RAZAO_SOCIAL,
     CHAVE_EMPRESA_CNPJ,
     CHAVE_EMPRESA_ENDERECO,
+    CHAVE_MP_ACCESS_TOKEN,
+    CHAVE_MP_PUBLIC_KEY,
     ConfiguracaoService,
 )
 from app.models.calendario import TipoEvento
@@ -202,6 +204,8 @@ def index():
         empresa_razao_social=todas.get(CHAVE_EMPRESA_RAZAO_SOCIAL) or "",
         empresa_cnpj=todas.get(CHAVE_EMPRESA_CNPJ) or "",
         empresa_endereco=todas.get(CHAVE_EMPRESA_ENDERECO) or "",
+        mp_access_token=todas.get(CHAVE_MP_ACCESS_TOKEN) or "",
+        mp_public_key=todas.get(CHAVE_MP_PUBLIC_KEY) or "",
         geofence_locations=geofence_locations,
         eventos_calendario=eventos_calendario,
     )
@@ -309,6 +313,40 @@ def salvar_dados_empresa():
     )
     flash("Dados da empresa salvos com sucesso.", "sucesso")
     return redirect(url_for("configuracoes.index"))
+
+
+# ---------------------------------------------------------------------------
+# Mercado Pago — credenciais de integração
+# ---------------------------------------------------------------------------
+
+@bp.route("/mercadopago", methods=["POST"])
+@_login_required
+@_super_admin_required
+def salvar_mercadopago():
+    """Salva as credenciais do Mercado Pago no banco de configurações.
+
+    O Access Token é armazenado no banco de dados e lido pelo MercadoPagoService
+    em tempo de execução para processar pagamentos. A Public Key é retornada
+    ao frontend para inicializar o MP Bricks.
+
+    Form fields:
+        mp_access_token (str): Access Token do MP (APP_USR-... ou TEST-...).
+                               Vazio = remove a configuração (usa env var de fallback).
+        mp_public_key (str):   Public Key do MP (APP_USR-... ou TEST-...).
+                               Vazio = remove a configuração.
+
+    Returns:
+        Redirect para o painel de configurações com mensagem de sucesso.
+    """
+    ator_id = _get_ator_id()
+    access_token = (request.form.get("mp_access_token") or "").strip() or None
+    public_key = (request.form.get("mp_public_key") or "").strip() or None
+
+    ConfiguracaoService.set(CHAVE_MP_ACCESS_TOKEN, access_token, ator_id=ator_id)
+    ConfiguracaoService.set(CHAVE_MP_PUBLIC_KEY, public_key, ator_id=ator_id)
+
+    flash("Credenciais do Mercado Pago salvas com sucesso.", "sucesso")
+    return redirect(url_for("configuracoes.index") + "#tab-mercadopago")
 
 
 # ---------------------------------------------------------------------------

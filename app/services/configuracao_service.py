@@ -35,6 +35,8 @@ CHAVE_BRANDING_EMPRESA_LOGO = "branding.empresa_logo"
 CHAVE_EMPRESA_RAZAO_SOCIAL  = "empresa.razao_social"
 CHAVE_EMPRESA_CNPJ          = "empresa.cnpj"
 CHAVE_EMPRESA_ENDERECO      = "empresa.endereco"
+CHAVE_MP_ACCESS_TOKEN       = "mercadopago.access_token"
+CHAVE_MP_PUBLIC_KEY         = "mercadopago.public_key"
 
 # Metadados descritivos por chave — usados para popular a UI de configurações
 _METADADOS: dict[str, dict] = {
@@ -81,6 +83,16 @@ _METADADOS: dict[str, dict] = {
     CHAVE_EMPRESA_ENDERECO: {
         "tipo": SettingType.string,
         "descricao": "Endereço completo da empresa para exibição no cabeçalho da Folha de Ponto.",
+        "padrao": None,
+    },
+    CHAVE_MP_ACCESS_TOKEN: {
+        "tipo": SettingType.string,
+        "descricao": "Access Token do Mercado Pago (começa com APP_USR- ou TEST-). Usado para processar pagamentos no servidor.",
+        "padrao": None,
+    },
+    CHAVE_MP_PUBLIC_KEY: {
+        "tipo": SettingType.string,
+        "descricao": "Public Key do Mercado Pago (começa com APP_USR- ou TEST-). Usada pelo frontend para inicializar o MP Bricks.",
         "padrao": None,
     },
 }

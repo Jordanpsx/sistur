@@ -33,19 +33,37 @@ class MercadoPagoService:
     def _sdk(cls):
         """Retorna instância autenticada do SDK do Mercado Pago.
 
+        Prioridade de leitura do Access Token:
+          1. Configuração do banco de dados (chave 'mercadopago.access_token' em sistur_system_settings).
+          2. Variável de ambiente MP_ACCESS_TOKEN (fallback para containers sem acesso ao DB).
+
         Returns:
-            Instância de mercadopago.SDK configurada com MP_ACCESS_TOKEN.
+            Instância de mercadopago.SDK configurada com o Access Token.
 
         Raises:
-            RuntimeError: Se a variável de ambiente MP_ACCESS_TOKEN não estiver definida.
+            RuntimeError: Se o Access Token não estiver definido em nenhuma das fontes.
         """
         import mercadopago  # importação lazy — não força dependência em testes sem MP
 
-        access_token = os.environ.get("MP_ACCESS_TOKEN")
+        # Tenta o banco de dados primeiro (configurável via /admin/configuracoes/)
+        access_token: str | None = None
+        try:
+            from app.services.configuracao_service import (
+                CHAVE_MP_ACCESS_TOKEN,
+                ConfiguracaoService,
+            )
+            access_token = ConfiguracaoService.get(CHAVE_MP_ACCESS_TOKEN)
+        except Exception:
+            pass  # DB pode não estar disponível em contextos de teste
+
+        # Fallback para variável de ambiente
+        if not access_token:
+            access_token = os.environ.get("MP_ACCESS_TOKEN")
+
         if not access_token:
             raise RuntimeError(
-                "MP_ACCESS_TOKEN não está configurado. "
-                "Defina a variável de ambiente no container do Sistur."
+                "Mercado Pago Access Token não configurado. "
+                "Acesse /admin/configuracoes/ → aba Mercado Pago para configurar."
             )
         return mercadopago.SDK(access_token)
 

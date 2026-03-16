@@ -583,6 +583,9 @@
         <button class="tab-btn" role="tab" data-tab="calendario" aria-selected="false">
           Calendário Global
         </button>
+        <button class="tab-btn" role="tab" data-tab="mercadopago" aria-selected="false">
+          Mercado Pago
+        </button>
       </div>
     </div>
   </div>
@@ -991,6 +994,71 @@
             </div>
             <button type="submit" class="btn-primary" style="margin-top:1.25rem;">Adicionar Evento</button>
           </form>
+        </div>
+      </div>
+    </div>
+
+    <!-- ═══════ TAB: Mercado Pago ══════════════════════════════════════════ -->
+    <div id="tab-mercadopago" class="tab-panel" role="tabpanel">
+      <div class="section-card">
+        <p class="section-title" style="margin:0 0 0.25rem;">Mercado Pago — Credenciais de Integração</p>
+        <p class="section-desc" style="margin:0 0 1.5rem;">
+          Configure as credenciais do Mercado Pago para processamento de pagamentos.
+          O <strong>Access Token</strong> é usado exclusivamente no servidor (nunca exposto ao frontend).
+          A <strong>Public Key</strong> é enviada ao WordPress para inicializar o MP Bricks no checkout.
+        </p>
+
+        {% if mp_access_token %}
+        <div style="display:flex; align-items:center; gap:0.6rem; padding:0.75rem 1rem; background:#d1fae5; border-radius:8px; margin-bottom:1.5rem; font-size:0.875rem; color:#065f46;">
+          <svg width="16" height="16" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5"><path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"/></svg>
+          <span>Credenciais configuradas. O Access Token está armazenado com segurança.</span>
+        </div>
+        {% else %}
+        <div style="display:flex; align-items:center; gap:0.6rem; padding:0.75rem 1rem; background:#fef3c7; border-radius:8px; margin-bottom:1.5rem; font-size:0.875rem; color:#92400e;">
+          <svg width="16" height="16" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5"><path stroke-linecap="round" stroke-linejoin="round" d="M12 9v2m0 4h.01M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z"/></svg>
+          <span>Nenhum Access Token configurado. Pagamentos estão desabilitados até a configuração ser salva.</span>
+        </div>
+        {% endif %}
+
+        <form method="POST" action="{{ url_for('configuracoes.salvar_mercadopago') }}">
+          <div class="form-group">
+            <label class="form-label" for="mp_access_token">Access Token (servidor)</label>
+            <input class="form-input" type="password" id="mp_access_token" name="mp_access_token"
+              value="{{ mp_access_token }}"
+              placeholder="APP_USR-... ou TEST-..."
+              autocomplete="off" />
+            <p style="font-size:0.8rem; color:#64748b; margin:0.4rem 0 0;">
+              Inicia com <code>APP_USR-</code> (produção) ou <code>TEST-</code> (sandbox).
+              Deixe vazio para remover e usar a variável de ambiente <code>MP_ACCESS_TOKEN</code>.
+            </p>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label" for="mp_public_key">Public Key (frontend / WordPress)</label>
+            <input class="form-input" type="text" id="mp_public_key" name="mp_public_key"
+              value="{{ mp_public_key }}"
+              placeholder="APP_USR-... ou TEST-..."
+              autocomplete="off" />
+            <p style="font-size:0.8rem; color:#64748b; margin:0.4rem 0 0;">
+              Chave pública retornada ao WordPress para inicializar o MP Bricks no checkout.
+            </p>
+          </div>
+
+          <button type="submit" class="btn-primary">Salvar Credenciais</button>
+        </form>
+
+        <div style="margin-top:2rem; padding:1rem; background:#f8fafc; border-radius:8px; border:1px solid #e2e8f0;">
+          <p style="font-size:0.875rem; font-weight:600; color:#334155; margin:0 0 0.5rem;">Onde encontrar as credenciais</p>
+          <p style="font-size:0.82rem; color:#64748b; margin:0 0 0.4rem;">
+            1. Acesse o painel do Mercado Pago → <strong>Seu negócio → Configurações → Credenciais</strong>.
+          </p>
+          <p style="font-size:0.82rem; color:#64748b; margin:0 0 0.4rem;">
+            2. Use as credenciais de <strong>Produção</strong> no ambiente ao vivo e <strong>Teste</strong> em homologação.
+          </p>
+          <p style="font-size:0.82rem; color:#64748b; margin:0;">
+            3. Configure o webhook do MP para apontar para:
+            <code style="background:#e2e8f0; padding:0.1rem 0.4rem; border-radius:4px;">https://seu-dominio.com/api/v1/payments/webhook</code>
+          </p>
         </div>
       </div>
     </div>
