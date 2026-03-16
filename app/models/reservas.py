@@ -637,7 +637,7 @@ _STATUS_CONFIG_DEFAULTS = [
         "internal_name": "DEPOSIT",
         "label": "Com Caução",
         "color_hex": "#7C3AED",
-        "blocks_resource": False,
+        "blocks_resource": True,
         "show_on_dashboard": False,
         "is_system_reserved": False,
     },

@@ -97,6 +97,14 @@ def create_app(config_name: str = "default") -> Flask:
             if db.session.query(ReservaStatusConfig).count() == 0:
                 db.session.bulk_insert_mappings(ReservaStatusConfig, _STATUS_CONFIG_DEFAULTS)
                 db.session.commit()
+            else:
+                # Corrige flags de negócio que mudaram após o seed inicial.
+                deposit = db.session.query(ReservaStatusConfig).filter_by(
+                    internal_name="DEPOSIT"
+                ).first()
+                if deposit and not deposit.blocks_resource:
+                    deposit.blocks_resource = True
+                    db.session.commit()
         except Exception:
             db.session.rollback()
 
