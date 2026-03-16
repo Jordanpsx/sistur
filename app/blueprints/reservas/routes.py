@@ -626,6 +626,44 @@ def api_editar(reserva_id: int):
     }), 200
 
 
+@bp.route("/api/<int:reserva_id>/status", methods=["PATCH"])
+@login_required
+@require_permission("reservas", "edit")
+def api_atualizar_status(reserva_id: int):
+    """Atualiza apenas o status de uma reserva criando nova versão (JSON API).
+
+    Request body (JSON):
+        status: str — novo status (PENDING, PAID, COMPLETED, CANCELED)
+
+    Returns:
+        200 JSON com a nova versão da reserva
+        400 Se status inválido
+        404 Se reserva não encontrada
+    """
+    data = request.get_json(silent=True) or {}
+    novo_status = data.get("status", "").strip()
+
+    if not novo_status:
+        return jsonify({"erro": "Status é obrigatório"}), 400
+
+    try:
+        nova = ReservaService.atualizar(
+            reserva_id,
+            items_payload=[],
+            status=novo_status,
+            ator_id=_get_ator_id(),
+        )
+    except ValueError as exc:
+        msg = str(exc)
+        status_code = 404 if "não encontrada" in msg else 400
+        return jsonify({"erro": msg}), status_code
+
+    return jsonify({
+        "reserva": _serializar_reserva(nova, include_items=False),
+        "mensagem": f"Status atualizado para {novo_status}",
+    }), 200
+
+
 @bp.route("/api/<int:reserva_id>/cancelar", methods=["POST"])
 @login_required
 @require_permission("reservas", "edit")
@@ -1004,6 +1042,7 @@ def admin_editar_reserva_submit(reserva_id: int):
     telefone = request.form.get("telefone", "").strip()
     check_in_str = request.form.get("check_in_date", "").strip()
     check_out_str = request.form.get("check_out_date", "").strip()
+    novo_status = request.form.get("status", "").strip() or None
 
     if not customer_name:
         return _render_edit_form_error(reserva, "Nome do cliente é obrigatório.")
@@ -1093,6 +1132,7 @@ def admin_editar_reserva_submit(reserva_id: int):
             customer_document=customer_document,
             check_in_date=check_in,
             check_out_date=check_out,
+            status=novo_status,
             ator_id=_get_ator_id(),
         )
     except ValueError as exc:

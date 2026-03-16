@@ -229,13 +229,17 @@
           </td>
           <td class="px-5 py-3">
             {% set sv = r.status.value %}
-            <span class="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold
-                         {{ 'bg-green-100 text-green-700' if sv == 'PAID' else
-                            'bg-teal-100 text-teal-700' if sv == 'COMPLETED' else
-                            'bg-red-100 text-red-600' if sv == 'CANCELED' else
-                            'bg-amber-100 text-amber-700' }}">
+            <button type="button"
+                    class="status-badge inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold
+                           cursor-pointer transition-opacity hover:opacity-75
+                           {{ 'bg-green-100 text-green-700' if sv == 'PAID' else
+                              'bg-teal-100 text-teal-700' if sv == 'COMPLETED' else
+                              'bg-red-100 text-red-600' if sv == 'CANCELED' else
+                              'bg-amber-100 text-amber-700' }}"
+                    data-reserva-id="{{ r.id }}"
+                    data-current-status="{{ sv }}">
               {{ sv }}
-            </span>
+            </button>
           </td>
           <td class="px-5 py-3 text-right font-semibold text-slate-700">
             {% if r.total_amount %}
@@ -269,13 +273,17 @@
       </div>
       <div class="ml-3 text-right shrink-0">
         {% set sv = r.status.value %}
-        <span class="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold
-                     {{ 'bg-green-100 text-green-700' if sv == 'PAID' else
-                        'bg-teal-100 text-teal-700' if sv == 'COMPLETED' else
-                        'bg-red-100 text-red-600' if sv == 'CANCELED' else
-                        'bg-amber-100 text-amber-700' }}">
+        <button type="button"
+                class="status-badge inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold
+                       cursor-pointer transition-opacity hover:opacity-75
+                       {{ 'bg-green-100 text-green-700' if sv == 'PAID' else
+                          'bg-teal-100 text-teal-700' if sv == 'COMPLETED' else
+                          'bg-red-100 text-red-600' if sv == 'CANCELED' else
+                          'bg-amber-100 text-amber-700' }}"
+                data-reserva-id="{{ r.id }}"
+                data-current-status="{{ sv }}">
           {{ sv }}
-        </span>
+        </button>
         {% if r.total_amount %}
         <div class="text-xs font-semibold text-slate-700 mt-1">
           R$ {{ "%.2f"|format(r.total_amount|float) }}
@@ -433,6 +441,45 @@
 </div>
 {% endif %}
 
+  <!-- Status change modal -->
+  <div id="status-modal"
+       class="hidden fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
+    <div class="bg-white rounded-xl shadow-lg p-6 max-w-sm w-full mx-4">
+      <h3 class="text-lg font-bold text-slate-800 mb-4">Alterar Status da Reserva</h3>
+      <div class="space-y-2 mb-6">
+        <button type="button"
+                class="status-option w-full text-left px-4 py-2.5 rounded-lg border border-slate-200
+                       hover:bg-amber-50 transition-colors text-sm font-medium text-slate-700"
+                data-status="PENDING">
+          ⏳ PENDING — Aguardando pagamento
+        </button>
+        <button type="button"
+                class="status-option w-full text-left px-4 py-2.5 rounded-lg border border-slate-200
+                       hover:bg-green-50 transition-colors text-sm font-medium text-slate-700"
+                data-status="PAID">
+          ✅ PAID — Pagamento confirmado
+        </button>
+        <button type="button"
+                class="status-option w-full text-left px-4 py-2.5 rounded-lg border border-slate-200
+                       hover:bg-teal-50 transition-colors text-sm font-medium text-slate-700"
+                data-status="COMPLETED">
+          ✓ COMPLETED — Reserva finalizada
+        </button>
+        <button type="button"
+                class="status-option w-full text-left px-4 py-2.5 rounded-lg border border-slate-200
+                       hover:bg-red-50 transition-colors text-sm font-medium text-slate-700"
+                data-status="CANCELED">
+          ❌ CANCELED — Cancelada
+        </button>
+      </div>
+      <button type="button" id="close-modal-btn"
+              class="w-full px-4 py-2 bg-slate-100 hover:bg-slate-200 rounded-lg
+                     font-medium text-slate-700 transition-colors">
+        Fechar
+      </button>
+    </div>
+  </div>
+
 {% endblock %}
 
 {# ─── Date badge JS ─── #}
@@ -448,6 +495,85 @@
     });
     badge.classList.remove('hidden');
     badge.classList.add('flex');
+  })();
+
+  // Status change modal handling
+  (function () {
+    const modal = document.getElementById('status-modal');
+    const closeBtn = document.getElementById('close-modal-btn');
+    const statusBadges = document.querySelectorAll('.status-badge');
+    const statusOptions = document.querySelectorAll('.status-option');
+
+    let currentReservaId = null;
+
+    // Open modal when clicking status badge
+    statusBadges.forEach(badge => {
+      badge.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        currentReservaId = badge.getAttribute('data-reserva-id');
+        modal.classList.remove('hidden');
+      });
+    });
+
+    // Close modal
+    const closeModal = () => {
+      modal.classList.add('hidden');
+      currentReservaId = null;
+    };
+
+    closeBtn.addEventListener('click', closeModal);
+    modal.addEventListener('click', (e) => {
+      if (e.target === modal) closeModal();
+    });
+
+    // Handle status option selection
+    statusOptions.forEach(option => {
+      option.addEventListener('click', (e) => {
+        e.preventDefault();
+        const newStatus = option.getAttribute('data-status');
+
+        if (!currentReservaId) {
+          alert('Erro: ID da reserva não encontrado');
+          return;
+        }
+
+        // Show loading state
+        option.disabled = true;
+        const originalText = option.textContent;
+        option.textContent = '⏳ Atualizando...';
+
+        // Send AJAX request
+        fetch(`/reservas/api/${currentReservaId}/status`, {
+          method: 'PATCH',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Requested-With': 'XMLHttpRequest'
+          },
+          body: JSON.stringify({ status: newStatus })
+        })
+        .then(response => {
+          if (!response.ok) {
+            return response.json().then(data => {
+              throw new Error(data.erro || 'Erro ao atualizar status');
+            });
+          }
+          return response.json();
+        })
+        .then(data => {
+          // Success - reload page or update badge
+          closeModal();
+          alert(`Status atualizado para ${newStatus}`);
+          location.reload();
+        })
+        .catch(error => {
+          console.error('Erro:', error);
+          alert(`Erro: ${error.message}`);
+          option.disabled = false;
+          option.textContent = originalText;
+        });
+      });
+    });
   })();
 </script>
 {% endblock %}

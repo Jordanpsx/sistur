@@ -466,6 +466,7 @@ class ReservaService(BaseService):
         customer_document: str | None = None,
         check_in_date: date | None = None,
         check_out_date: date | None = None,
+        status: str | None = None,
         ator_id: int | None = None,
     ) -> Reserva:
         """Atualiza uma reserva criando nova versão imutável (group_id + version+1).
@@ -485,6 +486,7 @@ class ReservaService(BaseService):
             customer_document: Novo CPF/CNPJ do cliente (opcional).
             check_in_date: Nova data de check-in (opcional).
             check_out_date: Nova data de check-out (opcional).
+            status: Novo status (PENDING, PAID, COMPLETED, CANCELED) — opcional. Se omitido, herda anterior.
             ator_id: ID do usuário executando a ação (para auditoria).
 
         Returns:
@@ -557,21 +559,29 @@ class ReservaService(BaseService):
             service_fee_amount=Decimal(str(pricing["service_fee"])) if pricing else reserva_anterior.service_fee_amount,
             total_amount=novo_total,
         )
-        # Herdar status anterior; rebaixar PAID→PENDING se total aumentou
-        status_anterior = snapshot_anterior.get("status")
-        try:
-            status_herdado = ReservaStatus[status_anterior] if status_anterior else ReservaStatus.PENDING
-        except KeyError:
-            status_herdado = ReservaStatus.PENDING
-
-        if (
-            status_herdado == ReservaStatus.PAID
-            and pricing
-            and novo_total > total_anterior + Decimal("0.01")
-        ):
-            nova.status = ReservaStatus.PENDING
+        # Determinar status: usar override manual ou herdar anterior
+        if status:
+            # Status fornecido explicitamente (override manual)
+            try:
+                nova.status = ReservaStatus[status.upper()]
+            except KeyError:
+                raise ValueError(f"Status inválido: {status}")
         else:
-            nova.status = status_herdado
+            # Herdar status anterior; rebaixar PAID→PENDING se total aumentou
+            status_anterior = snapshot_anterior.get("status")
+            try:
+                status_herdado = ReservaStatus[status_anterior] if status_anterior else ReservaStatus.PENDING
+            except KeyError:
+                status_herdado = ReservaStatus.PENDING
+
+            if (
+                status_herdado == ReservaStatus.PAID
+                and pricing
+                and novo_total > total_anterior + Decimal("0.01")
+            ):
+                nova.status = ReservaStatus.PENDING
+            else:
+                nova.status = status_herdado
 
         db.session.add(nova)
         db.session.flush()
