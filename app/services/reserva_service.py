@@ -898,6 +898,7 @@ class ReservaService(BaseService):
                         "price": float(item.price),
                         "billing_type": item.billing_type.value,
                         "requires_deposit": item.requires_deposit,
+                        "resource_id": item.resource_id,
                     })
                 categories_out.append({
                     "id": category.id,
