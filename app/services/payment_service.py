@@ -153,6 +153,19 @@ class MercadoPagoService:
                 response.get("status"),
             )
 
+        # Persiste dados do QR Code PIX para exibição permanente na interface admin
+        if is_pix:
+            point = response.get("point_of_interaction", {})
+            td = point.get("transaction_data", {})
+            qr = td.get("qr_code", "")
+            if qr:
+                reserva.pix_data = {
+                    "qr_code": qr,
+                    "qr_code_base64": td.get("qr_code_base64", ""),
+                    "ticket_url": td.get("ticket_url", ""),
+                    "generated_at": datetime.now(timezone.utc).isoformat(),
+                }
+
         if response.get("status") == "approved":
             reserva.status = ReservaStatus.PAID
             reserva.payment_data = {

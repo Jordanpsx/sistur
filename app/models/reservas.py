@@ -566,6 +566,7 @@ class Reserva(db.Model):
     total_amount = db.Column(db.Numeric(10, 2), nullable=True)
     payment_id = db.Column(db.String(50), nullable=True, index=True)  # MP payment ID para estornos e rastreio
     payment_data = db.Column(db.JSON, nullable=True)  # Registro imutável do pagamento: transaction_id, amount_paid, payment_type, approval_date
+    pix_data = db.Column(db.JSON, nullable=True)  # Dados do QR Code PIX: qr_code, qr_code_base64, ticket_url, generated_at (sobrescrito a cada geração)
     deleted_at = db.Column(db.DateTime, nullable=True, default=None)
     criado_em = db.Column(
         db.DateTime,
