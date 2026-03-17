@@ -248,6 +248,44 @@
       {% endif %}
     </div>
 
+    {# ── Informações de Pagamento (somente leitura) ── #}
+    {% if reserva.payment_data %}
+    <div class="bg-white rounded-xl border border-emerald-200 shadow-sm p-6 mb-5">
+      <h2 class="text-sm font-bold text-slate-700 mb-1">💳 Informações de Pagamento</h2>
+      <p class="text-xs text-slate-400 mb-4">
+        Registro imutável gerado no momento da confirmação. Estes dados não podem ser editados.
+      </p>
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        <div>
+          <p class="text-xs font-semibold text-slate-500 mb-1">ID da Transação</p>
+          <p class="text-sm font-mono bg-slate-50 border border-slate-200 rounded-lg px-3 py-2
+                     text-slate-700 select-all break-all">
+            {{ reserva.payment_data.transaction_id or '—' }}
+          </p>
+        </div>
+        <div>
+          <p class="text-xs font-semibold text-slate-500 mb-1">Valor Pago</p>
+          <p class="text-sm font-semibold bg-slate-50 border border-slate-200 rounded-lg px-3 py-2
+                     text-emerald-700">
+            R$ {{ "%.2f"|format(reserva.payment_data.amount_paid|float) }}
+          </p>
+        </div>
+        <div>
+          <p class="text-xs font-semibold text-slate-500 mb-1">Método de Pagamento</p>
+          <p class="text-sm bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 text-slate-700 uppercase">
+            {{ reserva.payment_data.payment_type or '—' }}
+          </p>
+        </div>
+        <div>
+          <p class="text-xs font-semibold text-slate-500 mb-1">Data de Aprovação</p>
+          <p class="text-sm bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 text-slate-700">
+            {{ reserva.payment_data.approval_date[:19].replace('T', ' ') if reserva.payment_data.approval_date else '—' }}
+          </p>
+        </div>
+      </div>
+    </div>
+    {% endif %}
+
     {# ── Ações ── #}
     <div class="flex items-center gap-3">
       <button type="submit"
@@ -263,6 +301,56 @@
     </div>
 
   </form>
+
+  {# ── Geração Manual de PIX (fora do form principal, só para PENDING sem pagamento) ── #}
+  {% if reserva.status.value == 'PENDING' and not reserva.payment_id %}
+  <div class="mt-5 bg-white rounded-xl border border-blue-200 shadow-sm p-6" id="pix-manual-section">
+    <h2 class="text-sm font-bold text-slate-700 mb-1">⚡ Gerar PIX Manual</h2>
+    <p class="text-xs text-slate-400 mb-4">
+      Gera um QR Code Mercado Pago para esta reserva. Use quando o cliente está no balcão
+      e prefere pagar via PIX sem passar pelo fluxo online.
+    </p>
+
+    <div class="mb-4">
+      <label class="r-label" for="pix-payer-email">
+        E-mail do Pagador <span class="text-slate-400 font-normal">(opcional)</span>
+      </label>
+      <input type="email"
+             id="pix-payer-email"
+             class="r-input"
+             placeholder="cliente@email.com" />
+    </div>
+
+    <button id="btn-gerar-pix"
+            class="inline-flex items-center gap-2 px-5 py-2.5 bg-blue-600 hover:bg-blue-700
+                   text-white text-sm font-semibold rounded-lg transition-colors">
+      Gerar QR Code PIX
+    </button>
+
+    <div id="pix-resultado" class="mt-5 hidden">
+      <div class="flex flex-col sm:flex-row gap-5 items-start">
+        <div class="shrink-0">
+          <img id="pix-qr-img" src="" alt="QR Code PIX"
+               class="w-40 h-40 border border-slate-200 rounded-lg" />
+        </div>
+        <div class="flex-1 min-w-0">
+          <p class="text-xs font-semibold text-slate-500 mb-1">Código Copia e Cola</p>
+          <textarea id="pix-qr-code" readonly rows="4"
+                    class="r-input font-mono text-xs resize-none select-all"></textarea>
+          <button id="btn-copiar-pix" type="button"
+                  class="mt-2 text-xs text-blue-600 hover:underline font-semibold">
+            Copiar código
+          </button>
+          <p id="pix-payment-id" class="text-xs text-slate-400 mt-2"></p>
+        </div>
+      </div>
+    </div>
+
+    <div id="pix-erro" class="mt-3 hidden px-4 py-3 bg-red-50 border border-red-200 rounded-lg
+                              text-sm text-red-700"></div>
+  </div>
+  {% endif %}
+
 </div>
 
 {% endblock %}
@@ -466,4 +554,72 @@
   loadResourceAvailability();
 })();
 </script>
+
+{% if reserva.status.value == 'PENDING' and not reserva.payment_id %}
+<script>
+(function () {
+  "use strict";
+
+  const btnGerar = document.getElementById('btn-gerar-pix');
+  const resultadoEl = document.getElementById('pix-resultado');
+  const erroEl = document.getElementById('pix-erro');
+  const qrImgEl = document.getElementById('pix-qr-img');
+  const qrCodeEl = document.getElementById('pix-qr-code');
+  const paymentIdEl = document.getElementById('pix-payment-id');
+  const btnCopiar = document.getElementById('btn-copiar-pix');
+
+  if (!btnGerar) return;
+
+  btnGerar.addEventListener('click', function () {
+    const email = document.getElementById('pix-payer-email')?.value.trim() || '';
+    btnGerar.disabled = true;
+    btnGerar.textContent = 'Aguarde…';
+    erroEl.classList.add('hidden');
+    resultadoEl.classList.add('hidden');
+
+    const body = {};
+    if (email) body.payer_email = email;
+
+    fetch('{{ url_for("reservas.admin_gerar_pix_manual", reserva_id=reserva.id) }}', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    })
+    .then(function (resp) { return resp.json().then(function (d) { return { ok: resp.ok, data: d }; }); })
+    .then(function (result) {
+      if (!result.ok || !result.data.success) {
+        erroEl.textContent = result.data.erro || 'Erro desconhecido ao gerar PIX.';
+        erroEl.classList.remove('hidden');
+      } else {
+        const d = result.data;
+        qrImgEl.src = 'data:image/png;base64,' + d.qr_code_base64;
+        qrCodeEl.value = d.qr_code;
+        paymentIdEl.textContent = 'ID do pagamento: ' + d.payment_id;
+        resultadoEl.classList.remove('hidden');
+      }
+    })
+    .catch(function () {
+      erroEl.textContent = 'Erro de rede ao gerar PIX.';
+      erroEl.classList.remove('hidden');
+    })
+    .finally(function () {
+      btnGerar.disabled = false;
+      btnGerar.textContent = 'Gerar QR Code PIX';
+    });
+  });
+
+  if (btnCopiar) {
+    btnCopiar.addEventListener('click', function () {
+      if (qrCodeEl.value) {
+        navigator.clipboard.writeText(qrCodeEl.value).then(function () {
+          btnCopiar.textContent = 'Copiado!';
+          setTimeout(function () { btnCopiar.textContent = 'Copiar código'; }, 2000);
+        });
+      }
+    });
+  }
+})();
+</script>
+{% endif %}
+
 {% endblock %}

@@ -155,6 +155,12 @@ class MercadoPagoService:
 
         if response.get("status") == "approved":
             reserva.status = ReservaStatus.PAID
+            reserva.payment_data = {
+                "transaction_id": payment_id,
+                "amount_paid": float(reserva.total_amount or amount),
+                "payment_type": "pix" if is_pix else payment_method_id,
+                "approval_date": datetime.now(timezone.utc).isoformat(),
+            }
             logger.info("Reserva %d marcada como PAID (pagamento aprovado).", reserva_id)
 
         db.session.commit()
@@ -217,7 +223,22 @@ class MercadoPagoService:
             return {"msg": f"Reserva com payment_id={payment_id} não encontrada."}
 
         if mp_status == "approved" and reserva.status != ReservaStatus.PAID:
+            approval_date = (
+                mp_payment.get("date_approved") or datetime.now(timezone.utc).isoformat()
+            )
+            amount_paid = float(mp_payment.get("transaction_amount") or reserva.total_amount or 0)
+            payment_type = (
+                mp_payment.get("payment_type_id")
+                or mp_payment.get("payment_method_id")
+                or "pix"
+            )
             reserva.status = ReservaStatus.PAID
+            reserva.payment_data = {
+                "transaction_id": payment_id,
+                "amount_paid": amount_paid,
+                "payment_type": payment_type,
+                "approval_date": approval_date,
+            }
             db.session.commit()
             logger.info(
                 "Webhook: Reserva %d marcada como PAID via payment_id=%s.",

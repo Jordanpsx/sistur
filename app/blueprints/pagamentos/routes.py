@@ -100,6 +100,97 @@ def process_payment():
     return jsonify({"success": False, **response_body}), 422
 
 
+@bp.route("/generate-manual-pix", methods=["POST"])
+@require_internal_token
+def generate_manual_pix():
+    """Gera um pagamento PIX manualmente para uma reserva existente.
+
+    Destinado ao uso por operadores no balcão via painel admin do Sistur.
+    Autentica com o mesmo Bearer token dos endpoints internos (QR_SERVICE_TOKEN).
+
+    JSON body:
+        reserva_id (int): ID da Reserva no Sistur.
+        payer_email (str, opcional): E-mail do pagador. Padrão: "<id>@sistur.local".
+
+    Returns:
+        200: { success, payment_id, qr_code, qr_code_base64, ticket_url, status }
+        400: Dados inválidos ou Reserva não encontrada.
+        422: MP não retornou QR Code (ex.: reserva sem total calculado).
+        500: Erro interno ou MP_ACCESS_TOKEN não configurado.
+    """
+    from app.extensions import db
+    from app.models.reservas import Reserva
+    from app.services.payment_service import MercadoPagoService
+
+    data = request.get_json(silent=True)
+    if not data:
+        return jsonify({"erro": "Corpo da requisição inválido ou ausente."}), 400
+
+    reserva_id = data.get("reserva_id")
+    if not reserva_id:
+        return jsonify({"erro": "Campo 'reserva_id' é obrigatório."}), 400
+
+    reserva = db.session.get(Reserva, int(reserva_id))
+    if not reserva or reserva.deleted_at is not None:
+        return jsonify({"erro": f"Reserva {reserva_id} não encontrada."}), 404
+
+    if not reserva.total_amount or float(reserva.total_amount) <= 0:
+        return jsonify({"erro": "Reserva não possui valor total calculado. Edite e salve a reserva primeiro."}), 400
+
+    # Monta dados do pagador a partir do corpo ou da reserva
+    payer_email = data.get("payer_email") or f"{reserva.id}@sistur.local"
+    nome_parts = (reserva.customer_name or "Cliente").split(" ", 1)
+    payer: dict = {
+        "email": payer_email,
+        "first_name": nome_parts[0],
+        "last_name": nome_parts[1] if len(nome_parts) > 1 else "",
+    }
+    cpf = reserva.customer_document
+    if cpf:
+        payer["identification"] = {
+            "type": "CPF",
+            "number": cpf.replace(".", "").replace("-", "").replace("/", ""),
+        }
+
+    payment_dados: dict = {
+        "payment_method_id": "pix",
+        "transaction_amount": float(reserva.total_amount),
+        "payer": payer,
+    }
+
+    try:
+        mp_response = MercadoPagoService.processar_pagamento(int(reserva_id), payment_dados)
+    except ValueError as exc:
+        return jsonify({"erro": str(exc)}), 400
+    except RuntimeError as exc:
+        logger.error("Erro de configuração ao gerar PIX manual: %s", exc)
+        return jsonify({"erro": str(exc)}), 500
+    except Exception as exc:
+        logger.exception("Erro inesperado ao gerar PIX manual para reserva_id=%s", reserva_id)
+        return jsonify({"erro": "Erro interno ao gerar PIX.", "detalhe": str(exc)}), 500
+
+    point_of_interaction = mp_response.get("point_of_interaction", {})
+    transaction_data = point_of_interaction.get("transaction_data", {})
+    qr_code = transaction_data.get("qr_code", "")
+    qr_code_base64 = transaction_data.get("qr_code_base64", "")
+
+    if not qr_code:
+        return jsonify({
+            "erro": "Mercado Pago não retornou QR Code.",
+            "mp_status": mp_response.get("status"),
+            "mp_detail": mp_response.get("status_detail"),
+        }), 422
+
+    return jsonify({
+        "success": True,
+        "payment_id": str(mp_response.get("id", "")),
+        "qr_code": qr_code,
+        "qr_code_base64": qr_code_base64,
+        "ticket_url": transaction_data.get("ticket_url", ""),
+        "status": mp_response.get("status"),
+    }), 200
+
+
 @bp.route("/status/<string:payment_id>", methods=["GET"])
 def payment_status(payment_id: str):
     """Retorna o status atual de um pagamento Mercado Pago consultando a Reserva no banco.

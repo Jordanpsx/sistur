@@ -1432,6 +1432,95 @@ def admin_historico_reserva(reserva_id: int):
 
 
 # ---------------------------------------------------------------------------
+# Admin — Geração Manual de PIX
+# ---------------------------------------------------------------------------
+
+
+@bp.route("/admin/reservas/<int:reserva_id>/gerar-pix", methods=["POST"])
+@login_required
+@require_permission("reservas", "edit")
+def admin_gerar_pix_manual(reserva_id: int):
+    """Gera um PIX Mercado Pago manualmente para uma reserva via painel admin.
+
+    Autenticado por sessão de operador. Chama MercadoPagoService diretamente,
+    sem exigir o bearer token do WordPress. Retorna JSON para consumo via fetch().
+
+    JSON body (opcional):
+        payer_email (str): E-mail do pagador. Padrão: "<id>@sistur.local".
+
+    Returns:
+        200: { success, payment_id, qr_code, qr_code_base64, ticket_url }
+        400: Reserva inválida ou sem total calculado.
+        422: MP não retornou QR Code.
+        500: Erro interno.
+    """
+    import logging as _logging
+    from app.services.payment_service import MercadoPagoService
+
+    _log = _logging.getLogger(__name__)
+
+    reserva = db.session.get(Reserva, reserva_id)
+    if not reserva or reserva.deleted_at is not None:
+        return jsonify({"erro": f"Reserva {reserva_id} não encontrada."}), 404
+
+    if not reserva.total_amount or float(reserva.total_amount) <= 0:
+        return jsonify({"erro": "Reserva sem valor total calculado. Edite e salve antes de gerar PIX."}), 400
+
+    body = request.get_json(silent=True) or {}
+    payer_email = body.get("payer_email") or f"{reserva.id}@sistur.local"
+    nome_parts = (reserva.customer_name or "Cliente").split(" ", 1)
+    payer: dict = {
+        "email": payer_email,
+        "first_name": nome_parts[0],
+        "last_name": nome_parts[1] if len(nome_parts) > 1 else "",
+    }
+    cpf = reserva.customer_document
+    if cpf:
+        payer["identification"] = {
+            "type": "CPF",
+            "number": cpf.replace(".", "").replace("-", "").replace("/", ""),
+        }
+
+    payment_dados: dict = {
+        "payment_method_id": "pix",
+        "transaction_amount": float(reserva.total_amount),
+        "payer": payer,
+    }
+
+    try:
+        mp_response = MercadoPagoService.processar_pagamento(reserva_id, payment_dados)
+    except ValueError as exc:
+        return jsonify({"erro": str(exc)}), 400
+    except RuntimeError as exc:
+        _log.error("Erro de configuração ao gerar PIX admin reserva=%s: %s", reserva_id, exc)
+        return jsonify({"erro": str(exc)}), 500
+    except Exception as exc:
+        _log.exception("Erro inesperado ao gerar PIX admin reserva=%s", reserva_id)
+        return jsonify({"erro": "Erro interno ao gerar PIX.", "detalhe": str(exc)}), 500
+
+    point_of_interaction = mp_response.get("point_of_interaction", {})
+    transaction_data = point_of_interaction.get("transaction_data", {})
+    qr_code = transaction_data.get("qr_code", "")
+    qr_code_base64 = transaction_data.get("qr_code_base64", "")
+
+    if not qr_code:
+        return jsonify({
+            "erro": "Mercado Pago não retornou QR Code.",
+            "mp_status": mp_response.get("status"),
+            "mp_detail": mp_response.get("status_detail"),
+        }), 422
+
+    return jsonify({
+        "success": True,
+        "payment_id": str(mp_response.get("id", "")),
+        "qr_code": qr_code,
+        "qr_code_base64": qr_code_base64,
+        "ticket_url": transaction_data.get("ticket_url", ""),
+        "status": mp_response.get("status"),
+    }), 200
+
+
+# ---------------------------------------------------------------------------
 # Admin — Status Config
 # ---------------------------------------------------------------------------
 

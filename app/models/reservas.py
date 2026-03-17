@@ -565,6 +565,7 @@ class Reserva(db.Model):
     service_fee_amount = db.Column(db.Numeric(10, 2), nullable=True)
     total_amount = db.Column(db.Numeric(10, 2), nullable=True)
     payment_id = db.Column(db.String(50), nullable=True, index=True)  # MP payment ID para estornos e rastreio
+    payment_data = db.Column(db.JSON, nullable=True)  # Registro imutável do pagamento: transaction_id, amount_paid, payment_type, approval_date
     deleted_at = db.Column(db.DateTime, nullable=True, default=None)
     criado_em = db.Column(
         db.DateTime,
