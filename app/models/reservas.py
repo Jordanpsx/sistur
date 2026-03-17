@@ -324,12 +324,57 @@ class ReservaResource(db.Model):
     source = db.relationship("ReservaSource", back_populates="resources")
     group = db.relationship("ReservaGroup", foreign_keys=[group_id], lazy="select")
     links = db.relationship("ReservaItemLink", back_populates="resource", lazy="select")
+    images = db.relationship(
+        "ResourceImage",
+        back_populates="resource",
+        order_by="ResourceImage.sort_order",
+        lazy="select",
+        primaryjoin="and_(ResourceImage.resource_id == ReservaResource.id, ResourceImage.deleted_at.is_(None))",
+    )
 
     def __repr__(self) -> str:
         return (
             f"<ReservaResource id={self.id} source_id={self.source_id} "
             f"name={self.name!r} stock={self.stock_quantity} group_id={self.group_id}>"
         )
+
+
+class ResourceImage(db.Model):
+    """Imagem da galeria de um ReservaResource.
+
+    Permite múltiplas fotos por recurso físico (churrasqueira, sala, etc.),
+    ordenadas por sort_order para exibição em carousel no frontend.
+
+    sort_order: menor = exibida primeiro. Padrão 0.
+    deleted_at: soft-delete — imagens ativas têm deleted_at IS NULL.
+    """
+
+    __tablename__ = "sistur_resource_images"
+
+    id = db.Column(db.Integer, primary_key=True)
+    resource_id = db.Column(
+        db.Integer,
+        db.ForeignKey("sistur_reserva_resources.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    image_url = db.Column(db.String(512), nullable=False)
+    sort_order = db.Column(db.Integer, nullable=False, default=0)
+    deleted_at = db.Column(db.DateTime, nullable=True, default=None)
+    criado_em = db.Column(
+        db.DateTime,
+        default=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
+
+    resource = db.relationship(
+        "ReservaResource",
+        back_populates="images",
+        foreign_keys=[resource_id],
+    )
+
+    def __repr__(self) -> str:
+        return f"<ResourceImage id={self.id} resource_id={self.resource_id} order={self.sort_order}>"
 
 
 class ReservaItem(db.Model):

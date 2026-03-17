@@ -47,7 +47,7 @@ from app.models.funcionario import Funcionario
 from app.models.reservas import (
     Reserva, ReservaSource, ReservaCategory, ReservaResource,
     ReservaItem, ReservaItemLink, ReservaGroup, BillingType, ReservaStatus,
-    ReservaStatusConfig,
+    ReservaStatusConfig, ResourceImage,
 )
 from app.services.configuracao_service import ConfiguracaoService
 from app.services.reserva_pricing_service import ReservaPricingService
@@ -2302,9 +2302,27 @@ def admin_criar_recurso():
             stock_quantity=stock_quantity,
         )
         db.session.add(resource)
+        db.session.flush()  # gera resource.id antes de criar imagens
+
+        # Galeria: persistir lista de URLs enviadas pelo formulário
+        image_urls_raw = request.form.getlist("image_urls[]")
+        sort_orders_raw = request.form.getlist("sort_orders[]")
+        for idx, url in enumerate(image_urls_raw):
+            url = url.strip()
+            if not url:
+                continue
+            try:
+                order = int(sort_orders_raw[idx]) if idx < len(sort_orders_raw) else idx
+            except (ValueError, TypeError):
+                order = idx
+            db.session.add(ResourceImage(
+                resource_id=resource.id,
+                image_url=url,
+                sort_order=order,
+            ))
+
         db.session.commit()
 
-    
         flash(f"Recurso '{name}' criado com sucesso.", "success")
         return __import__('flask').redirect(__import__('flask').url_for("reservas.admin_listar_recursos"))
 
@@ -2424,9 +2442,34 @@ def admin_editar_recurso(resource_id):
         resource.description = description
         resource.image_url = image_url
         resource.stock_quantity = stock_quantity
+
+        # Galeria: soft-delete das imagens existentes e recriar com os dados do form.
+        # Simples e sem ambiguidade de ordenação.
+        from datetime import datetime, timezone as _tz
+        now = datetime.now(_tz.utc)
+        for img in db.session.query(ResourceImage).filter_by(
+            resource_id=resource.id, deleted_at=None
+        ).all():
+            img.deleted_at = now
+
+        image_urls_raw = request.form.getlist("image_urls[]")
+        sort_orders_raw = request.form.getlist("sort_orders[]")
+        for idx, url in enumerate(image_urls_raw):
+            url = url.strip()
+            if not url:
+                continue
+            try:
+                order = int(sort_orders_raw[idx]) if idx < len(sort_orders_raw) else idx
+            except (ValueError, TypeError):
+                order = idx
+            db.session.add(ResourceImage(
+                resource_id=resource.id,
+                image_url=url,
+                sort_order=order,
+            ))
+
         db.session.commit()
 
-    
         flash(f"Recurso '{name}' atualizado com sucesso.", "success")
         return __import__('flask').redirect(__import__('flask').url_for("reservas.admin_listar_recursos"))
 

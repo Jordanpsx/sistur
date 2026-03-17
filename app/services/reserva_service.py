@@ -1143,11 +1143,21 @@ class ReservaService(BaseService):
                 group_name = resource.group.name
                 group_path = resource.group.display_path
 
+            # Galeria de imagens: lista ordenada por sort_order.
+            # image_url do recurso serve como fallback se a galeria estiver vazia.
+            gallery = [
+                {"url": img.image_url, "sort_order": img.sort_order}
+                for img in resource.images
+                # images relationship já filtra deleted_at via primaryjoin
+            ]
+            primary_image = gallery[0]["url"] if gallery else resource.image_url
+
             result.append({
                 "resource_id": resource.id,
                 "name": resource.name,
                 "description": resource.description,
-                "image_url": resource.image_url,
+                "image_url": primary_image,   # backward compat — primeira imagem ou legado
+                "images": gallery,             # galeria completa para carousel
                 "stock_quantity": stock,
                 "consumed": consumed,
                 "available": available,
@@ -1156,8 +1166,6 @@ class ReservaService(BaseService):
                 "group_name": group_name,
                 "group_path": group_path,
                 # Items vinculados ao mesmo grupo — inclui tarifas por tipo de dia.
-                # Permite que o frontend exiba o preço correto por categoria (camping/dayuse)
-                # sem depender de slug-matching frágil no lado do cliente.
                 "items": items_by_group.get(group_id, []),
             })
 
