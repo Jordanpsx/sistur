@@ -185,11 +185,28 @@
   <main style="max-width: 1100px; margin: 0 auto; padding: 2rem 1.5rem;">
 
     <!-- Status -->
-    <div class="card" style="margin-bottom: 1.5rem;">
-      <div class="info-label">Status da Reserva</div>
-      <span class="status-badge status-{{ reserva.status.value|lower }}">
-        {{ reserva.status.value }}
-      </span>
+    <div class="card" style="margin-bottom: 1.5rem; display: flex; align-items: center;
+                              justify-content: space-between; flex-wrap: wrap; gap: 1rem;">
+      <div>
+        <div class="info-label">Status da Reserva</div>
+        <span class="status-badge status-{{ reserva.status.value|lower }}" id="status-badge">
+          {{ reserva.status.value }}
+        </span>
+      </div>
+      {% if reserva.status.value == 'PENDING' and reserva.payment_id %}
+      <div style="display: flex; flex-direction: column; align-items: flex-end; gap: 0.4rem;">
+        <button id="btn-verificar" type="button" onclick="verificarPagamento()"
+                style="display: inline-flex; align-items: center; gap: 0.375rem;
+                       padding: 0.5rem 1rem; background: #f0fdf4; border: 1px solid #86efac;
+                       border-radius: 8px; font-size: 0.875rem; font-weight: 600;
+                       color: #15803d; cursor: pointer;">
+          🔄 Verificar Pagamento
+        </button>
+        <span style="font-size: 0.7rem; color: #94a3b8;">
+          Sincroniza com Mercado Pago manualmente
+        </span>
+      </div>
+      {% endif %}
     </div>
 
     <!-- Dados do Cliente -->
@@ -512,6 +529,38 @@
     .finally(function () {
       btn.disabled = false;
       btn.textContent = 'Gerar QR Code PIX';
+    });
+  };
+
+  window.verificarPagamento = function () {
+    var btn = document.getElementById('btn-verificar');
+    if (!btn) return;
+    btn.disabled = true;
+    btn.textContent = 'Verificando…';
+
+    fetch('{{ url_for("reservas.admin_verificar_pagamento", reserva_id=reserva.id) }}', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+    })
+    .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, data: d }; }); })
+    .then(function (res) {
+      var d = res.data;
+      if (d.status === 'approved') {
+        // Pagamento confirmado — recarrega para atualizar toda a UI
+        window.location.reload();
+      } else {
+        btn.disabled = false;
+        btn.textContent = '🔄 Verificar Pagamento';
+        var msg = d.mp_status
+          ? 'MP status: ' + d.mp_status + ' — ' + (d.msg || 'Aguardando pagamento.')
+          : (d.erro || 'Não foi possível verificar. Tente novamente.');
+        alert(msg);
+      }
+    })
+    .catch(function () {
+      btn.disabled = false;
+      btn.textContent = '🔄 Verificar Pagamento';
+      alert('Erro de rede ao verificar pagamento.');
     });
   };
 

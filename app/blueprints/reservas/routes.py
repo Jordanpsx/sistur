@@ -1521,6 +1521,68 @@ def admin_gerar_pix_manual(reserva_id: int):
 
 
 # ---------------------------------------------------------------------------
+# Admin — Verificação Manual de Pagamento
+# ---------------------------------------------------------------------------
+
+
+@bp.route("/admin/reservas/<int:reserva_id>/verificar-pagamento", methods=["POST"])
+@login_required
+@require_permission("reservas", "edit")
+def admin_verificar_pagamento(reserva_id: int):
+    """Sincroniza manualmente o status de pagamento de uma reserva com o Mercado Pago.
+
+    Útil quando o webhook do MP não foi entregue (URL não configurada, timeout, etc.).
+    Chama a API do MP com o payment_id da reserva e aplica a mesma lógica do webhook.
+
+    Returns:
+        200: { status, mp_status, msg } — status é 'approved', 'pending' ou 'rejected'
+        400: Reserva sem payment_id (PIX não foi gerado).
+        404: Reserva não encontrada.
+        500: Erro ao chamar a API do MP.
+    """
+    import logging as _logging
+    from app.services.payment_service import MercadoPagoService
+
+    _log = _logging.getLogger(__name__)
+
+    reserva = db.session.get(Reserva, reserva_id)
+    if not reserva or reserva.deleted_at is not None:
+        return jsonify({"erro": "Reserva não encontrada."}), 404
+
+    if not reserva.payment_id:
+        return jsonify({"erro": "Esta reserva não possui pagamento gerado."}), 400
+
+    try:
+        # Reutiliza a lógica do webhook passando o payment_id diretamente
+        resultado = MercadoPagoService.processar_webhook({
+            "type": "payment",
+            "data": {"id": reserva.payment_id},
+        })
+
+        # Relê o status atualizado do banco
+        db.session.refresh(reserva)
+        from app.models.reservas import ReservaStatus
+        mp_status_map = {
+            ReservaStatus.PAID: "approved",
+            ReservaStatus.CANCELED: "rejected",
+        }
+        status = mp_status_map.get(reserva.status, "pending")
+
+        return jsonify({
+            "status": status,
+            "mp_status": status,
+            "msg": resultado.get("msg", ""),
+        }), 200
+
+    except RuntimeError as exc:
+        _log.error("Erro de configuração ao verificar pagamento reserva=%s: %s", reserva_id, exc)
+        return jsonify({"erro": str(exc)}), 500
+    except Exception as exc:
+        _log.exception("Erro inesperado ao verificar pagamento reserva=%s", reserva_id)
+        return jsonify({"erro": "Erro interno.", "detalhe": str(exc)}), 500
+
+
+# ---------------------------------------------------------------------------
 # Admin — Status Config
 # ---------------------------------------------------------------------------
 
