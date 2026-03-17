@@ -1094,6 +1094,36 @@ class ReservaService(BaseService):
             .all()
         )
 
+        # Pré-carregar itens por group_id em uma única query — evita N+1.
+        # Retorna todos os items cujo group_id coincide com algum recurso desta fonte.
+        group_ids = {r.group_id for r in resources if r.group_id is not None}
+        items_by_group: dict[int, list] = {}
+        if group_ids:
+            group_item_rows = (
+                db.session.query(ReservaItem, ReservaCategory)
+                .join(ReservaCategory, ReservaItem.category_id == ReservaCategory.id)
+                .filter(
+                    ReservaItem.group_id.in_(group_ids),
+                    ReservaItem.deleted_at.is_(None),
+                    ReservaCategory.source_id == source_id,
+                    ReservaCategory.deleted_at.is_(None),
+                )
+                .all()
+            )
+            for item, category in group_item_rows:
+                gid = item.group_id
+                if gid not in items_by_group:
+                    items_by_group[gid] = []
+                items_by_group[gid].append({
+                    "item_id": item.id,
+                    "internal_slug": item.internal_slug,
+                    "category_name": category.name,
+                    "price": float(item.price),
+                    "price_weekday": float(item.price_weekday) if item.price_weekday is not None else None,
+                    "price_weekend": float(item.price_weekend) if item.price_weekend is not None else None,
+                    "price_holiday": float(item.price_holiday) if item.price_holiday is not None else None,
+                })
+
         result = []
         for resource in resources:
             stock = resource.stock_quantity
@@ -1125,6 +1155,10 @@ class ReservaService(BaseService):
                 "group_id": group_id,
                 "group_name": group_name,
                 "group_path": group_path,
+                # Items vinculados ao mesmo grupo — inclui tarifas por tipo de dia.
+                # Permite que o frontend exiba o preço correto por categoria (camping/dayuse)
+                # sem depender de slug-matching frágil no lado do cliente.
+                "items": items_by_group.get(group_id, []),
             })
 
         # Ordenar por group_path (None por último), depois name
