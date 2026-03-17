@@ -92,7 +92,11 @@ class ReservaPricingService:
 
             # Calculate item total
             if item.billing_type == BillingType.FIXED:
-                item_price = Decimal(str(item.price))
+                # Aplica tarifa por tipo de dia (feriado > fim de semana > dia útil)
+                # usando check_in_date como referência. Fallback para item.price se NULL.
+                item_price = ReservaPricingService._price_for_day(
+                    check_in_date, item, holiday_set
+                )
                 item_total = item_price * Decimal(quantity)
                 items_breakdown.append({
                     "item_id": item_id,
