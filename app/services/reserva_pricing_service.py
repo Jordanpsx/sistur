@@ -17,6 +17,8 @@ from typing import Any
 
 from app.extensions import db
 from app.models.reservas import ReservaItem, ReservaConfig, BillingType
+from app.models.calendario import GlobalEvent, TipoEvento
+from sqlalchemy import extract, or_
 
 
 class ReservaPricingService:
@@ -56,6 +58,9 @@ class ReservaPricingService:
         if check_in_date > check_out_date:
             raise ValueError("check_in_date não pode ser posterior a check_out_date.")
 
+        # Pré-carrega feriados do range uma única vez para evitar N queries ao DB.
+        holiday_set = ReservaPricingService._load_holidays(check_in_date, check_out_date)
+
         # Step 1: Calcular base (items × preço)
         items_breakdown = []
         subtotal = Decimal("0.00")
@@ -86,29 +91,77 @@ class ReservaPricingService:
                 )
 
             # Calculate item total
-            item_price = Decimal(str(item.price))
-            num_days = max((check_out_date - check_in_date).days, 1)
-
             if item.billing_type == BillingType.FIXED:
+                item_price = Decimal(str(item.price))
                 item_total = item_price * Decimal(quantity)
+                items_breakdown.append({
+                    "item_id": item_id,
+                    "item_name": item.name,
+                    "quantity": quantity,
+                    "unit_price": float(item_price),
+                    "billing_type": item.billing_type.value,
+                    "num_days": None,
+                    "item_total": float(item_total),
+                })
+
             elif item.billing_type == BillingType.PER_DAY:
-                item_total = item_price * Decimal(quantity) * Decimal(num_days)
+                # Itera cada diária individualmente aplicando a tarifa correta:
+                #   1. Feriado   → price_holiday  (prioridade máxima)
+                #   2. Fim de semana (Sáb=5, Dom=6) → price_weekend
+                #   3. Dia de semana (Seg–Sex) → price_weekday
+                # Cada campo tem fallback para `price` quando NULL.
+                # Checkout day não é cobrado (modelo "per night").
+                daily_breakdown: dict[str, int] = {
+                    "holiday_days": 0,
+                    "weekend_days": 0,
+                    "weekday_days": 0,
+                }
+                item_total = Decimal("0.00")
+                current_day = check_in_date
+                while current_day < check_out_date:
+                    day_price = ReservaPricingService._price_for_day(
+                        current_day, item, holiday_set
+                    )
+                    item_total += day_price * Decimal(quantity)
+
+                    # Track for breakdown
+                    if current_day in holiday_set:
+                        daily_breakdown["holiday_days"] += 1
+                    elif current_day.weekday() in (5, 6):
+                        daily_breakdown["weekend_days"] += 1
+                    else:
+                        daily_breakdown["weekday_days"] += 1
+
+                    current_day += timedelta(days=1)
+
+                num_days = (check_out_date - check_in_date).days
+                items_breakdown.append({
+                    "item_id": item_id,
+                    "item_name": item.name,
+                    "quantity": quantity,
+                    "unit_price": None,  # varies per day — see daily_breakdown
+                    "billing_type": item.billing_type.value,
+                    "num_days": num_days,
+                    "daily_breakdown": daily_breakdown,
+                    "item_total": float(item_total),
+                })
+
             elif item.billing_type == BillingType.PER_HOUR:
-                # PER_HOUR: calculate hours between check_in and check_out
+                item_price = Decimal(str(item.price))
                 num_hours = (check_out_date - check_in_date).total_seconds() / 3600
                 item_total = item_price * Decimal(quantity) * Decimal(str(num_hours))
+                items_breakdown.append({
+                    "item_id": item_id,
+                    "item_name": item.name,
+                    "quantity": quantity,
+                    "unit_price": float(item_price),
+                    "billing_type": item.billing_type.value,
+                    "num_days": None,
+                    "item_total": float(item_total),
+                })
+
             else:
                 raise ValueError(f"Unknown billing_type: {item.billing_type}")
-
-            items_breakdown.append({
-                "item_id": item_id,
-                "item_name": item.name,
-                "quantity": quantity,
-                "unit_price": float(item_price),
-                "billing_type": item.billing_type.value,
-                "num_days": num_days if item.billing_type == BillingType.PER_DAY else None,
-                "item_total": float(item_total),
-            })
 
             subtotal += item_total
 
@@ -194,6 +247,88 @@ class ReservaPricingService:
             return global_config.config_value
 
         return default
+
+    @staticmethod
+    def _load_holidays(check_in: date, check_out: date) -> set[date]:
+        """Retorna conjunto de datas de feriado no intervalo [check_in, check_out).
+
+        Consulta a tabela GlobalEvent uma única vez para todo o range, evitando
+        N queries ao banco (uma por dia). Respeita feriados recorrentes anuais.
+
+        Obedece ao mandato do CLAUDE.md: toda consulta de feriados deve usar
+        CalendarService/GlobalEvent — nunca tabelas próprias de feriado por módulo.
+
+        Args:
+            check_in:  Primeira diária cobrada (inclusive).
+            check_out: Último dia do booking (exclusive — checkout não é cobrado).
+
+        Returns:
+            Set de `date` que são feriados dentro do intervalo.
+        """
+        _HOLIDAY_TYPES = (TipoEvento.NATIONAL_HOLIDAY, TipoEvento.LOCAL_HOLIDAY)
+
+        rows = (
+            db.session.query(GlobalEvent.data_evento, GlobalEvent.recorrente_anual)
+            .filter(
+                GlobalEvent.tipo.in_(_HOLIDAY_TYPES),
+                or_(
+                    # Feriados com data exata dentro do range
+                    db.and_(
+                        GlobalEvent.data_evento >= check_in,
+                        GlobalEvent.data_evento < check_out,
+                    ),
+                    # Feriados recorrentes — verifica por mês+dia no loop abaixo
+                    GlobalEvent.recorrente_anual.is_(True),
+                ),
+            )
+            .all()
+        )
+
+        holiday_set: set[date] = set()
+        current = check_in
+        while current < check_out:
+            for row_date, recorrente in rows:
+                if recorrente:
+                    if row_date.month == current.month and row_date.day == current.day:
+                        holiday_set.add(current)
+                        break
+                else:
+                    if row_date == current:
+                        holiday_set.add(current)
+                        break
+            current += timedelta(days=1)
+
+        return holiday_set
+
+    @staticmethod
+    def _price_for_day(day: date, item: ReservaItem, holiday_set: set[date]) -> Decimal:
+        """Retorna o preço de diária correto para um dia específico.
+
+        Ordem de prioridade:
+            1. Feriado   → item.price_holiday  (máxima prioridade)
+            2. Fim de semana (Sáb=5, Dom=6) → item.price_weekend
+            3. Dia de semana (Seg–Sex, weekday 0–4) → item.price_weekday
+        Cada nível faz fallback para item.price quando o campo for NULL.
+        Sexta-feira (weekday=4) é dia útil — NÃO é fim de semana.
+
+        Args:
+            day:         Data da diária.
+            item:        ReservaItem com os campos de preço opcionais.
+            holiday_set: Conjunto de datas de feriado pré-carregado.
+
+        Returns:
+            Decimal com o preço da diária.
+        """
+        base = Decimal(str(item.price))
+
+        if day in holiday_set:
+            return Decimal(str(item.price_holiday)) if item.price_holiday is not None else base
+
+        if day.weekday() in (5, 6):  # 5=Sábado, 6=Domingo
+            return Decimal(str(item.price_weekend)) if item.price_weekend is not None else base
+
+        # Dias úteis: weekday 0 (Seg) a 4 (Sex)
+        return Decimal(str(item.price_weekday)) if item.price_weekday is not None else base
 
     @staticmethod
     def _calculate_early_bird(check_in_date: date, pricing_rules: dict) -> dict | None:

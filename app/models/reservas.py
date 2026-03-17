@@ -343,8 +343,19 @@ class ReservaItem(db.Model):
     Exemplo: 'Day Use Inteira' (R$ 150/pessoa, FIXED) pode ser reservada em
     qualquer churrasqueira — A1, A2, B1 — sem criar 3 itens de catálogo.
 
-    price: Preço unitário (Numeric 10,2). Combinado com billing_type para calcular total.
-    billing_type: Como cobrar (FIXED=preço fixo; PER_DAY=multiplicar por dias; PER_HOUR=por hora).
+    Campos de preço:
+        price:         Preço-base obrigatório. Usado como fallback quando o campo
+                       específico de dia (abaixo) for NULL, e como preço único para
+                       itens FIXED e PER_HOUR.
+        price_weekday: Preço por dia em dias de semana (Seg–Sex). Só afeta PER_DAY.
+                       Se NULL, usa `price`.
+        price_weekend: Preço por dia nos fins de semana (Sáb e Dom). Só afeta PER_DAY.
+                       Se NULL, usa `price`.
+        price_holiday: Preço por dia em feriados (cadastrados em GlobalEvent via
+                       CalendarService). Tem prioridade sobre price_weekend. Se NULL,
+                       cai para price_weekend ou price_weekday conforme o dia.
+
+    billing_type: Como cobrar (FIXED=preço fixo; PER_DAY=diária; PER_HOUR=por hora).
     requires_deposit: Se requer depósito/caução para reservação.
     group_id: Grupo de visualização admin (opcional). Exibe como '[Grupo] - Nome' no painel.
     deleted_at: soft-delete timestamp — ativo = deleted_at IS NULL.
@@ -368,6 +379,9 @@ class ReservaItem(db.Model):
     name = db.Column(db.String(150), nullable=False)
     internal_slug = db.Column(db.String(100), unique=True, nullable=True, index=True)
     price = db.Column(db.Numeric(10, 2), nullable=False)
+    price_weekday = db.Column(db.Numeric(10, 2), nullable=True)   # Mon–Fri override
+    price_weekend = db.Column(db.Numeric(10, 2), nullable=True)   # Sat–Sun override
+    price_holiday = db.Column(db.Numeric(10, 2), nullable=True)   # Holiday override (highest priority)
     billing_type = db.Column(db.Enum(BillingType), nullable=False)
     requires_deposit = db.Column(db.Boolean, default=False, nullable=False)
     deleted_at = db.Column(db.DateTime, nullable=True, default=None)
