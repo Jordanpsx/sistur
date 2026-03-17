@@ -2815,6 +2815,9 @@ def admin_criar_item():
     billing_type = request.form.get("billing_type", "").strip()
     requires_deposit = request.form.get("requires_deposit") == "on"
     internal_slug = request.form.get("internal_slug", "").strip() or None
+    price_weekday_input = request.form.get("price_weekday", "").strip() or None
+    price_weekend_input = request.form.get("price_weekend", "").strip() or None
+    price_holiday_input = request.form.get("price_holiday", "").strip() or None
 
     # Validate required fields
     if not name:
@@ -2890,6 +2893,20 @@ def admin_criar_item():
             error=f"Preço inválido: {str(e)}"
         ), 400
 
+    # Parse optional price tiers
+    try:
+        price_weekday = float(price_weekday_input) if price_weekday_input is not None else None
+        price_weekend = float(price_weekend_input) if price_weekend_input is not None else None
+        price_holiday = float(price_holiday_input) if price_holiday_input is not None else None
+    except ValueError:
+        return render_template(
+            "reservas/admin/item_form.html",
+            item=None,
+            categories=categories,
+            groups=groups,
+            error="Tarifa de dia inválida — use somente números."
+        ), 400
+
     # Validate billing_type
     valid_billing_types = [bt.value for bt in BillingType]
     if billing_type not in valid_billing_types:
@@ -2935,6 +2952,9 @@ def admin_criar_item():
         name=name,
         internal_slug=internal_slug,
         price=price,
+        price_weekday=price_weekday,
+        price_weekend=price_weekend,
+        price_holiday=price_holiday,
         billing_type=billing_type,
         requires_deposit=requires_deposit
     )
@@ -2991,6 +3011,9 @@ def admin_editar_item(item_id):
     billing_type = request.form.get("billing_type", "").strip()
     requires_deposit = request.form.get("requires_deposit") == "on"
     internal_slug = request.form.get("internal_slug", "").strip() or None
+    price_weekday_input = request.form.get("price_weekday", "").strip() or None
+    price_weekend_input = request.form.get("price_weekend", "").strip() or None
+    price_holiday_input = request.form.get("price_holiday", "").strip() or None
 
     # Validate required fields
     if not name:
@@ -3066,6 +3089,20 @@ def admin_editar_item(item_id):
             error=f"Preço inválido: {str(e)}"
         ), 400
 
+    # Parse optional price tiers
+    try:
+        price_weekday = float(price_weekday_input) if price_weekday_input is not None else None
+        price_weekend = float(price_weekend_input) if price_weekend_input is not None else None
+        price_holiday = float(price_holiday_input) if price_holiday_input is not None else None
+    except ValueError:
+        return render_template(
+            "reservas/admin/item_form.html",
+            item=item,
+            categories=categories,
+            groups=groups,
+            error="Tarifa de dia inválida — use somente números."
+        ), 400
+
     # Validate billing_type
     valid_billing_types = [bt.value for bt in BillingType]
     if billing_type not in valid_billing_types:
@@ -3111,6 +3148,9 @@ def admin_editar_item(item_id):
     item.name = name
     item.internal_slug = internal_slug
     item.price = price
+    item.price_weekday = price_weekday
+    item.price_weekend = price_weekend
+    item.price_holiday = price_holiday
     item.billing_type = billing_type
     item.requires_deposit = requires_deposit
     db.session.commit()
