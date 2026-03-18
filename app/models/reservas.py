@@ -157,10 +157,30 @@ class ReservaGroup(db.Model):
 
 
 class BillingType(str, enum.Enum):
-    """Tipos de cobrança para itens da reserva."""
+    """Tipos de cobrança para itens da reserva.
+
+    Valores:
+        FIXED:                  Preço fixo — sem multiplicador de dias ou horas.
+                                Tiered pricing (feriado/fim-de-semana/dia-útil) aplicado
+                                com base na data de check-in.
+        PER_DAY:                Diária — preço × quantidade × número de dias.
+                                Cada diária é tarifada individualmente (tiered pricing).
+        PER_HOUR:               Por hora — preço × quantidade × horas totais (precisão
+                                de datetime quando disponível; dias inteiros como fallback).
+        DAILY_PRORATED_HOURLY:  Diária com pró-rata horário — modalidade híbrida para
+                                camping e estadas com hora de entrada/saída variáveis.
+                                - 1ª diária: cobrada integralmente (mínimo garantido).
+                                - Horas adicionais: (tarifa_diária / 24) por hora excedente.
+                                - Fórmula: se horas > 24:
+                                    total = tarifa + ((horas - 24) × (tarifa / 24))
+                                - tarifa = _price_for_day(check_in) → respeita tiered pricing.
+                                - Requer datetime com hora para precisão; cai para diária
+                                  inteira quando apenas date é fornecido.
+    """
     FIXED = "FIXED"
     PER_DAY = "PER_DAY"
     PER_HOUR = "PER_HOUR"
+    DAILY_PRORATED_HOURLY = "DAILY_PRORATED_HOURLY"
 
 
 class ReservaOrigin(str, enum.Enum):
@@ -400,7 +420,8 @@ class ReservaItem(db.Model):
                        CalendarService). Tem prioridade sobre price_weekend. Se NULL,
                        cai para price_weekend ou price_weekday conforme o dia.
 
-    billing_type: Como cobrar (FIXED=preço fixo; PER_DAY=diária; PER_HOUR=por hora).
+    billing_type: Como cobrar (FIXED=preço fixo; PER_DAY=diária; PER_HOUR=por hora;
+                  DAILY_PRORATED_HOURLY=diária + pró-rata horário para estadas variáveis).
     requires_deposit: Se requer depósito/caução para reservação.
     group_id: Grupo de visualização admin (opcional). Exibe como '[Grupo] - Nome' no painel.
     deleted_at: soft-delete timestamp — ativo = deleted_at IS NULL.

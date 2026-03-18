@@ -4,21 +4,28 @@
 Serviço de Precificação para Reservas — cálculos de carrinho sem persistência.
 
 Responsabilidade única: calcular totais de reservas com base em:
-  1. Base: preço × quantidade × dias (se aplicável)
+  1. Base: preço × quantidade × dias/horas (conforme billing_type)
   2. Descontos dinâmicos: early bird, promoções, etc. (via ReservaConfig)
   3. Taxas: taxa de serviço, taxa de processamento (via ReservaConfig)
 
 Resultado: breakdown detalhado sem salvar nada no banco (read-only).
+
+Billing types suportados:
+  FIXED                 — preço fixo por quantidade (sem multiplicador temporal)
+  PER_DAY               — diária × dias; cada dia tarifado individualmente (tiered)
+  PER_HOUR              — por hora × horas totais
+  DAILY_PRORATED_HOURLY — 1ª diária inteira + pró-rata horário para horas excedentes
+                          (modalidade camping / estadas com horário variável)
 """
 
-from datetime import date, timedelta
-from decimal import Decimal
-from typing import Any
+from datetime import date, datetime, time, timedelta
+from decimal import Decimal, ROUND_HALF_UP
+from typing import Any, Union
 
 from app.extensions import db
 from app.models.reservas import ReservaItem, ReservaConfig, BillingType
 from app.models.calendario import GlobalEvent, TipoEvento
-from sqlalchemy import extract, or_
+from sqlalchemy import or_
 
 
 class ReservaPricingService:
@@ -27,17 +34,22 @@ class ReservaPricingService:
     @staticmethod
     def calculate(
         source_id: int,
-        check_in_date: date,
-        check_out_date: date,
+        check_in_date: Union[date, datetime],
+        check_out_date: Union[date, datetime],
         items: list[dict[str, Any]],
     ) -> dict[str, Any]:
         """Calcula total da reserva com descontos e taxas.
 
+        Aceita tanto `date` quanto `datetime` para check_in_date / check_out_date.
+        Quando `datetime` é fornecido, a precisão de hora é usada pelo billing type
+        DAILY_PRORATED_HOURLY. Os demais tipos (FIXED, PER_DAY, PER_HOUR) continuam
+        operando normalmente com a parte de data extraída do datetime.
+
         Args:
-            source_id: ID da ReservaSource (venue).
-            check_in_date: Data de entrada.
-            check_out_date: Data de saída.
-            items: Lista de dicts com {'item_id': int, 'quantity': int}.
+            source_id:      ID da ReservaSource (venue).
+            check_in_date:  Data (ou datetime) de entrada.
+            check_out_date: Data (ou datetime) de saída.
+            items:          Lista de dicts com {'item_id': int, 'quantity': int}.
 
         Returns:
             Dict com:
@@ -46,23 +58,50 @@ class ReservaPricingService:
                 - discount_amount: desconto aplicado (early bird, etc.)
                 - discount_details: dict explicando descontos
                 - service_fee: taxa de serviço calculada
+                - service_fee_details: dict com percent e amount
                 - total: subtotal - desconto + taxa
 
         Raises:
-            ValueError: Se item_id não existir, datas inválidas, etc.
+            ValueError: Se item_id não existir, datas inválidas, billing_type desconhecido.
         """
-        # Validação
+        # ------------------------------------------------------------------ #
+        # 0. Normalização de entrada — datetime interno unificado             #
+        # ------------------------------------------------------------------ #
+        # Converte date → datetime(date, 00:00:00) para cálculos de hora.
+        # Datetime passado diretamente é usado com precisão total.
+        _ci: datetime = (
+            check_in_date
+            if isinstance(check_in_date, datetime)
+            else datetime.combine(check_in_date, time.min)
+        )
+        _co: datetime = (
+            check_out_date
+            if isinstance(check_out_date, datetime)
+            else datetime.combine(check_out_date, time.min)
+        )
+
+        # Versões date puras para iteração de diárias e carregamento de feriados
+        ci_date: date = _ci.date()
+        co_date: date = _co.date()
+
+        # ------------------------------------------------------------------ #
+        # 1. Validações básicas                                               #
+        # ------------------------------------------------------------------ #
         if not items:
             raise ValueError("Items list cannot be empty")
 
-        if check_in_date > check_out_date:
+        if _ci > _co:
             raise ValueError("check_in_date não pode ser posterior a check_out_date.")
 
-        # Pré-carrega feriados do range uma única vez para evitar N queries ao DB.
-        holiday_set = ReservaPricingService._load_holidays(check_in_date, check_out_date)
+        # ------------------------------------------------------------------ #
+        # 2. Pré-carrega feriados do range (uma única query)                  #
+        # ------------------------------------------------------------------ #
+        holiday_set = ReservaPricingService._load_holidays(ci_date, co_date)
 
-        # Step 1: Calcular base (items × preço)
-        items_breakdown = []
+        # ------------------------------------------------------------------ #
+        # 3. Calcular base de cada item                                       #
+        # ------------------------------------------------------------------ #
+        items_breakdown: list[dict[str, Any]] = []
         subtotal = Decimal("0.00")
 
         for item_spec in items:
@@ -75,7 +114,6 @@ class ReservaPricingService:
             if quantity <= 0:
                 raise ValueError(f"Quantity must be > 0 for item {item_id}")
 
-            # Fetch item
             item = db.session.query(ReservaItem).filter_by(
                 id=item_id, deleted_at=None
             ).first()
@@ -83,19 +121,18 @@ class ReservaPricingService:
             if not item:
                 raise ValueError(f"ReservaItem {item_id} not found or deleted")
 
-            # Check source_id matches
             if item.category.source_id != source_id:
                 raise ValueError(
                     f"Item {item_id} belongs to different source "
                     f"(expected {source_id}, got {item.category.source_id})"
                 )
 
-            # Calculate item total
+            # -------------------------------------------------------------- #
+            # FIXED — preço fixo; tiered pricing por data de check-in         #
+            # -------------------------------------------------------------- #
             if item.billing_type == BillingType.FIXED:
-                # Aplica tarifa por tipo de dia (feriado > fim de semana > dia útil)
-                # usando check_in_date como referência. Fallback para item.price se NULL.
                 item_price = ReservaPricingService._price_for_day(
-                    check_in_date, item, holiday_set
+                    ci_date, item, holiday_set
                 )
                 item_total = item_price * Decimal(quantity)
                 items_breakdown.append({
@@ -108,27 +145,23 @@ class ReservaPricingService:
                     "item_total": float(item_total),
                 })
 
+            # -------------------------------------------------------------- #
+            # PER_DAY — diária; cada dia tarifado individualmente (tiered)    #
+            # -------------------------------------------------------------- #
             elif item.billing_type == BillingType.PER_DAY:
-                # Itera cada diária individualmente aplicando a tarifa correta:
-                #   1. Feriado   → price_holiday  (prioridade máxima)
-                #   2. Fim de semana (Sáb=5, Dom=6) → price_weekend
-                #   3. Dia de semana (Seg–Sex) → price_weekday
-                # Cada campo tem fallback para `price` quando NULL.
-                # Checkout day não é cobrado (modelo "per night").
                 daily_breakdown: dict[str, int] = {
                     "holiday_days": 0,
                     "weekend_days": 0,
                     "weekday_days": 0,
                 }
                 item_total = Decimal("0.00")
-                current_day = check_in_date
-                while current_day < check_out_date:
+                current_day = ci_date
+                while current_day < co_date:
                     day_price = ReservaPricingService._price_for_day(
                         current_day, item, holiday_set
                     )
                     item_total += day_price * Decimal(quantity)
 
-                    # Track for breakdown
                     if current_day in holiday_set:
                         daily_breakdown["holiday_days"] += 1
                     elif current_day.weekday() in (5, 6):
@@ -138,21 +171,24 @@ class ReservaPricingService:
 
                     current_day += timedelta(days=1)
 
-                num_days = (check_out_date - check_in_date).days
+                num_days = (co_date - ci_date).days
                 items_breakdown.append({
                     "item_id": item_id,
                     "item_name": item.name,
                     "quantity": quantity,
-                    "unit_price": None,  # varies per day — see daily_breakdown
+                    "unit_price": None,  # varia por dia — ver daily_breakdown
                     "billing_type": item.billing_type.value,
                     "num_days": num_days,
                     "daily_breakdown": daily_breakdown,
                     "item_total": float(item_total),
                 })
 
+            # -------------------------------------------------------------- #
+            # PER_HOUR — por hora; usa precisão de datetime quando disponível  #
+            # -------------------------------------------------------------- #
             elif item.billing_type == BillingType.PER_HOUR:
                 item_price = Decimal(str(item.price))
-                num_hours = (check_out_date - check_in_date).total_seconds() / 3600
+                num_hours = (_co - _ci).total_seconds() / 3600
                 item_total = item_price * Decimal(quantity) * Decimal(str(num_hours))
                 items_breakdown.append({
                     "item_id": item_id,
@@ -161,6 +197,56 @@ class ReservaPricingService:
                     "unit_price": float(item_price),
                     "billing_type": item.billing_type.value,
                     "num_days": None,
+                    "total_hours": round(num_hours, 4),
+                    "item_total": float(item_total),
+                })
+
+            # -------------------------------------------------------------- #
+            # DAILY_PRORATED_HOURLY — diária + pró-rata horário               #
+            #                                                                  #
+            # Lógica:                                                          #
+            #   - Cobranças mínimas: 1 diária completa (primeiras 24h).        #
+            #   - Horas excedentes: (tarifa / 24) por hora adicional.          #
+            #   - Fórmula: se horas > 24 →                                    #
+            #       total = tarifa + ((horas - 24) × (tarifa / 24))           #
+            #   - A tarifa diária usa tiered pricing do dia de check-in        #
+            #     (feriado > fim-de-semana > dia-útil).                        #
+            #   - Requer datetime com hora para precisão sub-diária;           #
+            #     com date puro, total_hours = dias × 24 (diárias inteiras).   #
+            # ---------------------------------------------------------------- #
+            elif item.billing_type == BillingType.DAILY_PRORATED_HOURLY:
+                # Tarifa aplicável ao dia de check-in (tiered pricing)
+                daily_rate = ReservaPricingService._price_for_day(
+                    ci_date, item, holiday_set
+                )
+
+                # Duração total em horas (precisão de datetime)
+                total_seconds = (_co - _ci).total_seconds()
+                total_hours = total_seconds / 3600
+
+                # Cálculo do total com pró-rata horário
+                if total_hours <= 24:
+                    # Dentro da primeira diária — cobra tarifa cheia × quantidade
+                    unit_total = daily_rate
+                else:
+                    # Horas excedentes após a primeira diária completa
+                    hourly_rate = daily_rate / Decimal("24")
+                    extra_hours = Decimal(str(total_hours - 24))
+                    unit_total = daily_rate + (extra_hours * hourly_rate)
+
+                # Arredonda para 2 casas decimais (moeda) e aplica quantidade
+                unit_total = unit_total.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+                item_total = unit_total * Decimal(quantity)
+
+                items_breakdown.append({
+                    "item_id": item_id,
+                    "item_name": item.name,
+                    "quantity": quantity,
+                    "unit_price": float(daily_rate),
+                    "billing_type": item.billing_type.value,
+                    "num_days": None,
+                    "total_hours": round(total_hours, 4),
+                    "unit_total": float(unit_total),
                     "item_total": float(item_total),
                 })
 
@@ -169,25 +255,24 @@ class ReservaPricingService:
 
             subtotal += item_total
 
-        # Step 2: Aplicar descontos dinâmicos
+        # ------------------------------------------------------------------ #
+        # 4. Descontos dinâmicos                                              #
+        # ------------------------------------------------------------------ #
         discount_amount = Decimal("0.00")
-        discount_details = {}
+        discount_details: dict[str, Any] = {}
 
-        # Buscar regras de precificação
         pricing_rules = ReservaPricingService._get_config_value(
             source_id, "pricing_rules", {}
         )
 
-        # Early Bird Discount
         if pricing_rules.get("early_bird_enabled"):
             early_bird_discount = ReservaPricingService._calculate_early_bird(
-                check_in_date, pricing_rules
+                ci_date, pricing_rules
             )
             if early_bird_discount:
                 discount_amount += early_bird_discount["amount"]
                 discount_details["early_bird"] = early_bird_discount
 
-        # Flat promotional discount (if any)
         if pricing_rules.get("flat_discount_percent"):
             flat_discount = subtotal * Decimal(
                 str(pricing_rules["flat_discount_percent"]) or "0"
@@ -199,10 +284,11 @@ class ReservaPricingService:
                     "amount": float(flat_discount),
                 }
 
-        # Cap discount at subtotal (cannot be negative)
         discount_amount = min(discount_amount, subtotal)
 
-        # Step 3: Taxas
+        # ------------------------------------------------------------------ #
+        # 5. Taxas de serviço                                                 #
+        # ------------------------------------------------------------------ #
         subtotal_after_discount = subtotal - discount_amount
         service_fee = Decimal("0.00")
         service_fee_details = None
@@ -219,7 +305,9 @@ class ReservaPricingService:
                 "amount": float(service_fee),
             }
 
-        # Step 4: Total final
+        # ------------------------------------------------------------------ #
+        # 6. Total final                                                       #
+        # ------------------------------------------------------------------ #
         total = subtotal_after_discount + service_fee
 
         return {
@@ -234,7 +322,16 @@ class ReservaPricingService:
 
     @staticmethod
     def _get_config_value(source_id: int, config_key: str, default: Any = None) -> Any:
-        """Busca valor de config (com fallback para None/default)."""
+        """Busca valor de config com fallback para configuração global (source_id=NULL).
+
+        Args:
+            source_id:  ID da fonte. Prioridade sobre config global.
+            config_key: Chave de configuração a buscar.
+            default:    Valor padrão quando a chave não existir em nenhuma camada.
+
+        Returns:
+            Valor da configuração ou `default` quando não encontrado.
+        """
         config = db.session.query(ReservaConfig).filter_by(
             source_id=source_id, config_key=config_key
         ).first()
@@ -242,7 +339,6 @@ class ReservaPricingService:
         if config:
             return config.config_value
 
-        # Try global config (source_id=NULL)
         global_config = db.session.query(ReservaConfig).filter_by(
             source_id=None, config_key=config_key
         ).first()
@@ -276,12 +372,10 @@ class ReservaPricingService:
             .filter(
                 GlobalEvent.tipo.in_(_HOLIDAY_TYPES),
                 or_(
-                    # Feriados com data exata dentro do range
                     db.and_(
                         GlobalEvent.data_evento >= check_in,
                         GlobalEvent.data_evento < check_out,
                     ),
-                    # Feriados recorrentes — verifica por mês+dia no loop abaixo
                     GlobalEvent.recorrente_anual.is_(True),
                 ),
             )
@@ -306,22 +400,25 @@ class ReservaPricingService:
 
     @staticmethod
     def _price_for_day(day: date, item: ReservaItem, holiday_set: set[date]) -> Decimal:
-        """Retorna o preço de diária correto para um dia específico.
+        """Retorna o preço correto para um dia específico respeitando tiered pricing.
 
         Ordem de prioridade:
-            1. Feriado   → item.price_holiday  (máxima prioridade)
+            1. Feriado   → item.price_holiday  (prioridade máxima)
             2. Fim de semana (Sáb=5, Dom=6) → item.price_weekend
             3. Dia de semana (Seg–Sex, weekday 0–4) → item.price_weekday
         Cada nível faz fallback para item.price quando o campo for NULL.
         Sexta-feira (weekday=4) é dia útil — NÃO é fim de semana.
 
+        Usado por FIXED (check-in como referência), PER_DAY (cada diária),
+        e DAILY_PRORATED_HOURLY (check-in como referência da tarifa base).
+
         Args:
-            day:         Data da diária.
+            day:         Data de referência para o lookup de tarifa.
             item:        ReservaItem com os campos de preço opcionais.
             holiday_set: Conjunto de datas de feriado pré-carregado.
 
         Returns:
-            Decimal com o preço da diária.
+            Decimal com o preço aplicável para o dia.
         """
         base = Decimal(str(item.price))
 
@@ -336,7 +433,7 @@ class ReservaPricingService:
 
     @staticmethod
     def _calculate_early_bird(check_in_date: date, pricing_rules: dict) -> dict | None:
-        """Calcula desconto early bird se aplicável.
+        """Calcula desconto early bird se o booking for feito com antecedência suficiente.
 
         Estrutura esperada em pricing_rules:
         {
@@ -344,6 +441,14 @@ class ReservaPricingService:
             "early_bird_days": 30,
             "early_bird_discount_percent": 10
         }
+
+        Args:
+            check_in_date: Data de check-in da reserva.
+            pricing_rules: Dict de regras de precificação da ReservaConfig.
+
+        Returns:
+            Dict com detalhes do desconto (name, percent, days_in_advance,
+            required_days, amount) ou None se o desconto não se aplicar.
         """
         if not pricing_rules.get("early_bird_enabled"):
             return None
@@ -354,11 +459,9 @@ class ReservaPricingService:
         if early_bird_days <= 0 or early_bird_discount_percent <= 0:
             return None
 
-        # Dias até check-in
         today = date.today()
         days_until_checkin = (check_in_date - today).days
 
-        # Se booking é antecedência suficiente, aplica desconto
         if days_until_checkin >= early_bird_days:
             return {
                 "name": "Early Bird",
