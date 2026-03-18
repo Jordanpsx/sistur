@@ -1,23 +1,37 @@
-name: Deploy Sistur Python (Develop)
+name: Deploy Sistur (Multi-Environment)
 
 on:
   push:
     branches:
-      - develop  # Agora o deploy automático só acontece no push para a develop
+      - main
+      - develop
 
 jobs:
   deploy:
     runs-on: ubuntu-latest
     steps:
-      - name: Executar comandos na VPS via SSH
+      - name: Deploy via SSH
         uses: appleboy/ssh-action@master
         with:
           host: ${{ secrets.SSH_HOST }}
           username: ${{ secrets.SSH_USER }}
           key: ${{ secrets.SSH_PRIVATE_KEY }}
           script: |
-            cd ~/apps/sistur-python
-            git checkout develop
-            git pull origin develop
-            # Usando 'docker compose' sem hífen (V2)
+            # Determina a pasta e a branch com base no push
+            if [ "${{ github.ref_name }}" = "main" ]; then
+              TARGET_DIR="~/apps/sistur-python"
+              BRANCH="main"
+            else
+              TARGET_DIR="~/apps/sistur-teste"
+              BRANCH="develop"
+            fi
+
+            echo "🚀 Iniciando deploy na branch $BRANCH para o diretório $TARGET_DIR"
+            
+            cd $TARGET_DIR
+            git fetch origin
+            git checkout $BRANCH
+            git pull origin $BRANCH
+            
+            # Reconstrói apenas o necessário para economizar recursos da VPS
             docker compose up -d --build
