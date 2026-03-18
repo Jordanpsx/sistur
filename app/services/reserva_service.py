@@ -349,6 +349,7 @@ class ReservaService(BaseService):
             discount_amount=Decimal(str(pricing_result["discount_amount"])),
             service_fee_amount=Decimal(str(pricing_result["service_fee"])),
             total_amount=server_total,
+            criado_por_id=ator_id,
         )
         db.session.add(reserva)
         db.session.flush()  # get PK
@@ -396,8 +397,10 @@ class ReservaService(BaseService):
         q: str | None = None,
         page: int = 1,
         per_page: int = 20,
+        sort_by: str = "criado_em",
+        sort_dir: str = "desc",
     ) -> tuple[list[Reserva], int]:
-        """Lista reservas ativas com filtros e paginação.
+        """Lista reservas ativas com filtros, ordenação e paginação.
 
         Args:
             source_id: Filtro por ID da fonte (opcional)
@@ -406,6 +409,8 @@ class ReservaService(BaseService):
             q: Busca livre por nome, CPF ou telefone do cliente
             page: Número da página (começa em 1)
             per_page: Quantidade de itens por página
+            sort_by: Campo de ordenação (check_in_date, customer_name, status, total_amount, criado_em, visualizada_em)
+            sort_dir: Direção (asc | desc)
 
         Returns:
             Tupla (lista de Reserva, total de registros)
@@ -450,14 +455,67 @@ class ReservaService(BaseService):
         total = query.count()
 
         # Apply ordering and pagination
+        _sort_map = {
+            "check_in_date": Reserva.check_in_date,
+            "customer_name": Reserva.customer_name,
+            "status": Reserva.status,
+            "total_amount": Reserva.total_amount,
+            "criado_em": Reserva.criado_em,
+            "visualizada_em": Reserva.visualizada_em,
+        }
+        sort_col = _sort_map.get(sort_by, Reserva.criado_em)
+        order_expr = sort_col.asc() if sort_dir == "asc" else sort_col.desc()
+
         reservas = (
-            query.order_by(Reserva.criado_em.desc())
+            query.order_by(order_expr)
             .limit(per_page)
             .offset((page - 1) * per_page)
             .all()
         )
 
         return reservas, total
+
+    @classmethod
+    def marcar_visualizada(cls, reserva_id: int) -> None:
+        """Registra a primeira abertura de uma reserva pelo operador.
+
+        Só atualiza se visualizada_em ainda for NULL (idempotente).
+
+        Args:
+            reserva_id: ID da reserva a marcar como visualizada.
+        """
+        from datetime import timezone
+        reserva = db.session.get(Reserva, reserva_id)
+        if reserva and reserva.visualizada_em is None:
+            reserva.visualizada_em = datetime.now(timezone.utc)
+            db.session.commit()
+
+    @classmethod
+    def salvar_notas(cls, reserva_id: int, notas: str, ator_id: int | None = None) -> None:
+        """Salva ou atualiza as anotações do operador em uma reserva.
+
+        Não cria nova versão — atualiza a coluna diretamente.
+
+        Args:
+            reserva_id: ID da reserva.
+            notas: Texto das anotações (pode ser vazio para apagar).
+            ator_id: ID do operador (para auditoria).
+
+        Raises:
+            ValueError: Se reserva não encontrada.
+        """
+        reserva = db.session.get(Reserva, reserva_id)
+        if not reserva or reserva.deleted_at is not None:
+            raise ValueError("Reserva não encontrada.")
+        reserva.notas_operador = notas.strip() or None
+        AuditService.log_update(
+            "reservas",
+            entity_id=reserva_id,
+            previous_state={"notas_operador": None},
+            new_state={"notas_operador": reserva.notas_operador},
+            actor_id=ator_id,
+        )
+        db.session.commit()
 
     @classmethod
     def detalhe(cls, reserva_id: int) -> Reserva:
@@ -615,6 +673,8 @@ class ReservaService(BaseService):
             discount_amount=Decimal(str(pricing["discount_amount"])) if pricing else reserva_anterior.discount_amount,
             service_fee_amount=Decimal(str(pricing["service_fee"])) if pricing else reserva_anterior.service_fee_amount,
             total_amount=novo_total,
+            criado_por_id=ator_id,
+            notas_operador=reserva_anterior.notas_operador,  # preserva notas entre versões
         )
         # Determinar status: usar override manual ou herdar anterior
         if status:

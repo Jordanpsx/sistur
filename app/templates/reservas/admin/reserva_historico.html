@@ -123,7 +123,15 @@
             </div>
 
             <div class="text-xs text-slate-500 text-right shrink-0">
-              <div>Criado em: <strong>{{ v.criado_em.strftime('%d/%m/%Y %H:%M') }}</strong></div>
+              <div>
+                {% if v.version == 1 %}Criado{% else %}Editado{% endif %} em:
+                <strong>{{ v.criado_em.strftime('%d/%m/%Y %H:%M') }}</strong>
+              </div>
+              {% if v.criado_por %}
+              <div class="mt-0.5 font-medium text-slate-600">
+                por {{ v.criado_por.nome_completo }}
+              </div>
+              {% endif %}
               <div class="mt-0.5">ID: <code class="font-mono text-[10px]">#{{ v.id }}</code></div>
             </div>
           </div>

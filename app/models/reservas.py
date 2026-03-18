@@ -647,6 +647,17 @@ class Reserva(db.Model):
     payment_id = db.Column(db.String(50), nullable=True, index=True)  # MP payment ID para estornos e rastreio
     payment_data = db.Column(db.JSON, nullable=True)  # Registro imutável do pagamento: transaction_id, amount_paid, payment_type, approval_date
     pix_data = db.Column(db.JSON, nullable=True)  # Dados do QR Code PIX: qr_code, qr_code_base64, ticket_url, generated_at (sobrescrito a cada geração)
+    # Operador: quem criou/editou esta versão específica (FK para Funcionario)
+    criado_por_id = db.Column(
+        db.Integer,
+        db.ForeignKey("sistur_funcionarios.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    # Visibilidade: primeira vez que esta versão foi aberta por um operador
+    visualizada_em = db.Column(db.DateTime, nullable=True, default=None)
+    # Anotações internas do operador (copiadas entre versões)
+    notas_operador = db.Column(db.Text, nullable=True)
     deleted_at = db.Column(db.DateTime, nullable=True, default=None)
     criado_em = db.Column(
         db.DateTime,
@@ -668,6 +679,7 @@ class Reserva(db.Model):
     source = db.relationship("ReservaSource", lazy="select")
     category = db.relationship("ReservaCategory", lazy="select")
     template = db.relationship("ReservaTemplate", lazy="select")
+    criado_por = db.relationship("Funcionario", foreign_keys=[criado_por_id], lazy="select")
     items = db.relationship(
         "ReservaItemLink",
         back_populates="reserva",

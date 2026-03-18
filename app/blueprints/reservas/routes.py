@@ -197,6 +197,10 @@ def index():
         q_lista = request.args.get("q", "").strip()
         status_lista = request.args.get("status", "").strip()
         categoria_id_lista = request.args.get("categoria_id", None, type=int)
+        sort_by_lista = request.args.get("sort", "criado_em").strip()
+        sort_dir_lista = request.args.get("dir", "desc").strip()
+        if sort_dir_lista not in ("asc", "desc"):
+            sort_dir_lista = "desc"
 
         try:
             reservas_lista, lista_total = ReservaService.listar(
@@ -204,6 +208,8 @@ def index():
                 status=status_lista or None,
                 categoria_id=categoria_id_lista,
                 per_page=50,
+                sort_by=sort_by_lista,
+                sort_dir=sort_dir_lista,
             )
         except ValueError:
             reservas_lista, lista_total = [], 0
@@ -299,6 +305,8 @@ def index():
         q_lista=q_lista,
         status_lista=status_lista,
         categoria_id_lista=categoria_id_lista,
+        sort_by_lista=sort_by_lista,
+        sort_dir_lista=sort_dir_lista,
     )
 
 
@@ -344,10 +352,34 @@ def detalhe(reserva_id: int):
             titulo="Erro 404"
         ), 404
 
+    # Registra primeira visualização (idempotente — só muda se ainda NULL)
+    ReservaService.marcar_visualizada(reserva_id)
+
     return render_template(
         "reservas/detalhe.html",
         reserva=reserva,
     )
+
+
+@bp.route("/<int:reserva_id>/notas", methods=["POST"])
+@login_required
+@require_permission("reservas", "edit")
+def salvar_notas(reserva_id: int):
+    """Salva anotações do operador em uma reserva (AJAX, sem criar nova versão).
+
+    Form fields:
+        notas: str — texto das anotações (vazio para apagar)
+
+    Returns:
+        200 JSON {"ok": true} em caso de sucesso.
+        400 JSON {"erro": "..."} em caso de falha.
+    """
+    notas = request.form.get("notas", "").strip()
+    try:
+        ReservaService.salvar_notas(reserva_id, notas, ator_id=_get_ator_id())
+    except ValueError as exc:
+        return jsonify({"erro": str(exc)}), 400
+    return jsonify({"ok": True})
 
 
 # ---------------------------------------------------------------------------

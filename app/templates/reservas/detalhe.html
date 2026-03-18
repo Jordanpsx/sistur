@@ -442,6 +442,25 @@
     </div>
     {% endif %}
 
+    <!-- Anotações do Operador -->
+    <div class="card" style="margin-bottom: 1.5rem;">
+      <h2 class="section-title">📓 Anotações do Operador</h2>
+      <textarea id="notas-textarea" rows="4"
+                style="width: 100%; padding: 0.625rem 0.75rem; border: 1px solid #e2e8f0;
+                       border-radius: 8px; font-size: 0.875rem; color: #334155;
+                       resize: vertical; font-family: inherit; line-height: 1.5;"
+                placeholder="Adicione anotações internas sobre esta reserva…">{{ reserva.notas_operador or '' }}</textarea>
+      <div style="display: flex; align-items: center; gap: 0.75rem; margin-top: 0.5rem;">
+        <button id="btn-salvar-notas" type="button" onclick="salvarNotas()"
+                style="padding: 0.4rem 1rem; background: #0f766e; color: #fff;
+                       border: none; border-radius: 8px; font-size: 0.8125rem;
+                       font-weight: 600; cursor: pointer;">
+          Salvar anotação
+        </button>
+        <span id="notas-feedback" style="font-size: 0.8rem; color: #64748b; display:none;"></span>
+      </div>
+    </div>
+
     <!-- Informações Técnicas -->
     <div class="card">
       <h2 class="section-title">📋 Informações Técnicas</h2>
@@ -460,7 +479,12 @@
         </div>
         <div class="info-group">
           <div class="info-label">Origem</div>
-          <div class="info-value">{{ reserva.origin.value }}</div>
+          <div class="info-value">
+            {{ reserva.origin.value }}
+            {% if reserva.origin.value == 'BALCAO' and reserva.criado_por %}
+            <span style="color: #64748b; font-weight: 400;">({{ reserva.criado_por.nome_completo }})</span>
+            {% endif %}
+          </div>
         </div>
         <div class="info-group">
           <div class="info-label">Criado em</div>
@@ -474,6 +498,43 @@
     </div>
 
   </main>
+
+<script>
+function salvarNotas() {
+  var notas = document.getElementById('notas-textarea').value;
+  var fb = document.getElementById('notas-feedback');
+  var btn = document.getElementById('btn-salvar-notas');
+  btn.disabled = true;
+  btn.textContent = 'Salvando…';
+  var fd = new FormData();
+  fd.append('notas', notas);
+  fetch('{{ url_for("reservas.salvar_notas", reserva_id=reserva.id) }}', {
+    method: 'POST', body: fd,
+    headers: {'X-Requested-With': 'XMLHttpRequest'}
+  })
+  .then(function(r){ return r.json(); })
+  .then(function(data){
+    fb.style.display = 'inline';
+    if (data.ok) {
+      fb.textContent = '✓ Salvo';
+      fb.style.color = '#15803d';
+    } else {
+      fb.textContent = data.erro || 'Erro ao salvar.';
+      fb.style.color = '#b91c1c';
+    }
+    setTimeout(function(){ fb.style.display = 'none'; }, 3000);
+  })
+  .catch(function(){
+    fb.style.display = 'inline';
+    fb.textContent = 'Erro de conexão.';
+    fb.style.color = '#b91c1c';
+  })
+  .finally(function(){
+    btn.disabled = false;
+    btn.textContent = 'Salvar anotação';
+  });
+}
+</script>
 
 {% if reserva.status.value == 'PENDING' %}
 <script>
