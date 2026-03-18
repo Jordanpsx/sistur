@@ -1024,6 +1024,7 @@ def admin_editar_reserva_form(reserva_id: int):
     grupos_com_itens: list = []
     itens_sem_grupo: list = []
     recursos_sem_grupo: list = []
+    open_group_ids: set = set()
 
     if reserva.source_id:
         items_by_group_id: dict = {}
@@ -1068,6 +1069,22 @@ def admin_editar_reserva_form(reserva_id: int):
 
         grupos_com_itens = [n for n in root_nodes if _has_items(n)]
 
+        # Grupos que devem estar expandidos: aqueles que contêm itens com qty > 0 (recursivo)
+        def _collect_open_ids(node: dict) -> set:
+            ids: set = set()
+            if any(qtd_atual.get(item.id, 0) > 0 for item in node["itens"]):
+                ids.add(node["group"].id)
+            for child in node["children"]:
+                child_ids = _collect_open_ids(child)
+                if child_ids:
+                    ids.add(node["group"].id)  # pai abre se filho tem itens ativos
+                    ids.update(child_ids)
+            return ids
+
+        open_group_ids: set = set()
+        for n in grupos_com_itens:
+            open_group_ids.update(_collect_open_ids(n))
+
     # Telefone do metadata_info
     telefone_atual = ""
     if reserva.metadata_info:
@@ -1083,6 +1100,7 @@ def admin_editar_reserva_form(reserva_id: int):
         grupos_com_itens=grupos_com_itens,
         itens_sem_grupo=itens_sem_grupo,
         recursos_sem_grupo=recursos_sem_grupo,
+        open_group_ids=open_group_ids,
         telefone_atual=telefone_atual,
     )
 

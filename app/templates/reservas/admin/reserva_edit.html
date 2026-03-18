@@ -257,7 +257,8 @@
 
       {# ── Macro recursivo: accordion de grupo com seus itens ─────────────── #}
       {% macro render_group_accordion(node, depth=0) %}
-      <details class="rounded-lg border border-slate-200 overflow-hidden" open>
+      <details class="rounded-lg border border-slate-200 overflow-hidden"
+               {% if node.group.id in open_group_ids %}open{% endif %}>
         <summary class="flex items-center gap-2 px-4 py-2.5 cursor-pointer select-none
                         bg-slate-50 hover:bg-slate-100 transition-colors list-none"
                  {% if depth > 0 %}style="padding-left: {{ 16 + depth * 16 }}px;"{% endif %}>
