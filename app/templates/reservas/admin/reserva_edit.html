@@ -266,7 +266,7 @@
             <path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7" />
           </svg>
           <span class="text-sm font-semibold text-slate-700">{{ node.group.name }}</span>
-          {% set cnt = node.items | length %}
+          {% set cnt = node.itens | length %}
           <span class="ml-auto text-xs text-slate-400 font-normal">
             {{ cnt }} item{% if cnt != 1 %}s{% endif %}
           </span>
@@ -275,7 +275,7 @@
           {% for child in node.children %}
             <div class="py-2">{{ render_group_accordion(child, depth + 1) }}</div>
           {% endfor %}
-          {% for item in node.items %}
+          {% for item in node.itens %}
             {{ render_item_row(item, node.resources_list) }}
           {% endfor %}
         </div>

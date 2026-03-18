@@ -1050,7 +1050,7 @@ def admin_editar_reserva_form(reserva_id: int):
         group_nodes = {
             g.id: {
                 "group": g,
-                "items": items_by_group_id.get(g.id, []),
+                "itens": items_by_group_id.get(g.id, []),
                 "resources_list": recursos_by_group_id.get(g.id, []),
                 "children": [],
             }
@@ -1064,7 +1064,7 @@ def admin_editar_reserva_form(reserva_id: int):
                 root_nodes.append(group_nodes[g.id])
 
         def _has_items(node: dict) -> bool:
-            return bool(node["items"]) or any(_has_items(c) for c in node["children"])
+            return bool(node["itens"]) or any(_has_items(c) for c in node["children"])
 
         grupos_com_itens = [n for n in root_nodes if _has_items(n)]
 
