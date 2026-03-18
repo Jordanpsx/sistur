@@ -168,6 +168,10 @@
                   {% if item and item.billing_type.value == 'PER_HOUR' %}selected{% endif %}>
             Por Hora — preço × nº de horas
           </option>
+          <option value="DAILY_PRORATED_HOURLY"
+                  {% if item and item.billing_type.value == 'DAILY_PRORATED_HOURLY' %}selected{% endif %}>
+            Diária + Pró-rata — 1ª diária completa; horas extras a (preço ÷ 24)
+          </option>
         </select>
         <p class="r-hint">Define como o total é calculado no checkout.</p>
       </div>
@@ -232,7 +236,7 @@
 
   function updateTiersVisibility() {
     var bt = billingSelect.value;
-    if (bt === 'PER_DAY' || bt === 'FIXED') {
+    if (bt === 'PER_DAY' || bt === 'FIXED' || bt === 'DAILY_PRORATED_HOURLY') {
       tiersSection.classList.remove('hidden');
     } else {
       tiersSection.classList.add('hidden');

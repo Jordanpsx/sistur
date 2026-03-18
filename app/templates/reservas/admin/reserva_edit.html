@@ -172,6 +172,7 @@
                 R$ {{ "%.2f"|format(item.price|float) }}
                 {% if item.billing_type.value == 'PER_DAY' %}/ dia
                 {% elif item.billing_type.value == 'PER_HOUR' %}/ hora
+                {% elif item.billing_type.value == 'DAILY_PRORATED_HOURLY' %}/ diária+h
                 {% else %}fixo{% endif %}
               </div>
             </div>
@@ -411,7 +412,7 @@
       const qty = parseInt(input.value, 10) || 0;
       if (qty <= 0) return;
       let itemTotal = item.price * qty;
-      if (item.billing_type === 'PER_DAY') itemTotal *= days;
+      if (item.billing_type === 'PER_DAY' || item.billing_type === 'DAILY_PRORATED_HOURLY') itemTotal *= days;
       total += itemTotal;
     });
 

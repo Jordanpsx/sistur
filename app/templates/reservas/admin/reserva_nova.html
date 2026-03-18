@@ -272,7 +272,9 @@
     cat.items.forEach(function (item) {
       var savedQty = SAVED_ITEMS[item.id] || 0;
       var billingLabel = item.billing_type === 'PER_DAY' ? '/ dia'
-                       : item.billing_type === 'PER_HOUR' ? '/ hora' : 'fixo';
+                       : item.billing_type === 'PER_HOUR' ? '/ hora'
+                       : item.billing_type === 'DAILY_PRORATED_HOURLY' ? '/ diária+h'
+                       : 'fixo';
 
       var row = document.createElement('div');
       row.className = 'py-3';
@@ -447,7 +449,9 @@
       if (qty <= 0) return;
       hasItems = true;
       var price = parseFloat(inp.dataset.price) || 0;
-      total += price * qty * (inp.dataset.billing === 'PER_DAY' ? days : 1);
+      var billing = inp.dataset.billing;
+      var mult = (billing === 'PER_DAY' || billing === 'DAILY_PRORATED_HOURLY') ? days : 1;
+      total += price * qty * mult;
     });
     if (hasItems) {
       pricePreview.classList.remove('hidden');

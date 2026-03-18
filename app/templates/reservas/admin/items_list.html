@@ -91,6 +91,8 @@
                             <span class="r-badge r-badge-fixed">Fixo</span>
                             {% elif item.billing_type.value == 'PER_DAY' %}
                             <span class="r-badge r-badge-day">Por Dia</span>
+                            {% elif item.billing_type.value == 'DAILY_PRORATED_HOURLY' %}
+                            <span class="r-badge r-badge-day">Diária+H</span>
                             {% else %}
                             <span class="r-badge r-badge-hour">Por Hora</span>
                             {% endif %}
@@ -150,6 +152,8 @@
                           <span class="r-badge r-badge-fixed">Fixo</span>
                           {% elif item.billing_type.value == 'PER_DAY' %}
                           <span class="r-badge r-badge-day">Por Dia</span>
+                          {% elif item.billing_type.value == 'DAILY_PRORATED_HOURLY' %}
+                          <span class="r-badge r-badge-day">Diária+H</span>
                           {% else %}
                           <span class="r-badge r-badge-hour">Por Hora</span>
                           {% endif %}
