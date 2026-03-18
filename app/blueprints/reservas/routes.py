@@ -1,0 +1,3612 @@
+# Copyright (c) 2026 Jordan Barbosa Machado — All Rights Reserved
+
+"""
+Reservas Blueprint — Sistema de reservas genérico (bookings).
+
+Rotas HTML (Dashboard)
+---------------------
+GET  /reservas/                      → index()          # dashboard do módulo (suporta ?view=lista)
+GET  /reservas/sources               → listar_fontes()  # listagem de venues
+GET  /reservas/<int:reserva_id>      → detalhe()        # detalhe de uma reserva
+GET  /reservas/nova                             → admin_nova_reserva_form()  # formulário nova reserva (balcão)
+POST /reservas/nova                             → admin_nova_reserva_submit() # processa nova reserva
+GET  /reservas/admin/reservas/<int:id>/historico → admin_historico_reserva() # histórico de versões
+GET  /reservas/admin/config/status               → admin_status_config()      # CRUD de ReservaStatusConfig
+POST /reservas/admin/config/status/<id>/editar   → admin_status_config_editar() # salva edição inline
+POST /reservas/admin/config/status/<id>/deletar  → admin_status_config_deletar() # remove entry não-reservada
+POST /reservas/admin/config/status/novo          → admin_status_config_novo()  # cria nova entry
+
+Rotas JSON API (Headless)
+-------------------------
+GET   /reservas/api/                        → api_listar()          # lista com filtros
+GET   /reservas/api/sources                 → api_listar_fontes()   # lista de venues
+GET   /reservas/api/<int:id>                → api_detalhe(id)       # detalhe de reserva
+GET   /reservas/api/disponibilidade         → api_disponibilidade() # disponibilidade de itens
+GET   /reservas/api/recursos/disponibilidade → api_disponibilidade_recursos() # disponibilidade de ativos físicos (accordion)
+POST  /reservas/api/                        → api_criar()           # cria nova reserva
+PATCH /reservas/api/<int:id>                → api_editar(id)        # atualiza (nova versão)
+POST  /reservas/api/<int:id>/cancelar       → api_cancelar(id)      # cancela reserva
+POST  /reservas/api/<int:id>/deletar        → api_deletar(id)       # soft delete
+
+Todas as rotas exigem sessão ativa (@login_required) e a permissão
+correspondente (@require_permission).
+"""
+
+from __future__ import annotations
+
+import json
+from datetime import date, datetime, timedelta
+from decimal import Decimal
+
+from flask import Blueprint, abort, flash, jsonify, redirect, render_template, request, session, url_for
+
+from app.blueprints.portal.routes import login_required
+from app.core.permissions import require_permission
+from app.extensions import db
+from app.models.funcionario import Funcionario
+from app.models.reservas import (
+    Reserva, ReservaSource, ReservaCategory, ReservaResource,
+    ReservaItem, ReservaItemLink, ReservaGroup, BillingType, ReservaStatus,
+    ReservaStatusConfig, ResourceImage,
+)
+from app.services.configuracao_service import ConfiguracaoService
+from app.services.reserva_pricing_service import ReservaPricingService
+from app.services.reserva_service import ReservaService
+
+bp = Blueprint("reservas", __name__)
+
+
+# ---------------------------------------------------------------------------
+# Master switch — module enabled check
+# ---------------------------------------------------------------------------
+
+
+@bp.before_request
+def verificar_modulo_ativo():
+    """Retorna 403 se o módulo Reservas estiver desabilitado nas configurações globais.
+
+    Super admins sempre têm acesso para evitar lockout.
+    """
+    if not ConfiguracaoService.is_module_enabled("reservas"):
+        fid = session.get("funcionario_id")
+        if fid:
+            f = db.session.get(Funcionario, fid)
+            if f and f.role and f.role.is_super_admin:
+                return
+        abort(403)
+
+
+# ---------------------------------------------------------------------------
+# Helpers
+# ---------------------------------------------------------------------------
+
+
+def _get_ator_id() -> int:
+    """Retorna o ID do funcionário logado a partir da sessão Flask."""
+    return session["funcionario_id"]
+
+
+def _parse_dt(s: str) -> datetime:
+    """Converte string YYYY-MM-DD ou YYYY-MM-DDTHH:MM em datetime.
+
+    Args:
+        s: String de data/datetime no formato ISO.
+
+    Returns:
+        Objeto datetime correspondente (meia-noite se apenas data).
+
+    Raises:
+        ValueError: Se o formato for inválido.
+    """
+    if 'T' in s:
+        return datetime.fromisoformat(s)
+    d = date.fromisoformat(s)
+    return datetime(d.year, d.month, d.day)
+
+
+def _serializar_reserva(r: Reserva, *, include_items: bool = False) -> dict:
+    """Converte uma Reserva em dict JSON-serializável."""
+    d = {
+        "id": r.id,
+        "group_id": r.group_id,
+        "version": r.version,
+        "source_id": r.source_id,
+        "category_id": r.category_id,
+        "customer_name": r.customer_name,
+        "customer_document": r.customer_document,
+        "origin": r.origin.value if r.origin else None,
+        "status": r.status.value if r.status else None,
+        "check_in_date": r.check_in_date.isoformat() if r.check_in_date else None,
+        "check_out_date": r.check_out_date.isoformat() if r.check_out_date else None,
+        "expires_at": r.expires_at.isoformat() if r.expires_at else None,
+        "criado_em": r.criado_em.isoformat() if r.criado_em else None,
+    }
+    if include_items:
+        d["items"] = [
+            {
+                "id": link.id,
+                "item_id": link.item_id,
+                "item_name": link.item.name if link.item else None,
+                "quantity": link.quantity,
+                "locked_price": str(link.locked_price),
+            }
+            for link in r.items
+            if link.deleted_at is None
+        ]
+    return d
+
+
+# ---------------------------------------------------------------------------
+# Routes
+# ---------------------------------------------------------------------------
+
+
+@bp.route("/", methods=["GET"])
+@login_required
+@require_permission("reservas", "view")
+def index():
+    """Exibe o dashboard principal do módulo Reservas.
+
+    Suporta dois modos de visualização via parâmetro `view`:
+    - 'semanal' (padrão): grade 7 dias com navegação por semanas
+    - 'lista': tabela paginada com busca universal e filtros por status/categoria
+
+    Query params:
+        week_offset (int): Deslocamento em semanas (somente view=semanal, padrão 0).
+        view (str): Modo de visualização — 'semanal' (padrão) ou 'lista'.
+        q (str): Busca livre por nome, CPF ou telefone (somente view=lista).
+        status (str): Filtro por status — PENDING|PAID|CANCELED|COMPLETED (lista).
+        categoria_id (int): Filtro por categoria (somente view=lista).
+
+    Returns:
+        Renderização de reservas/dashboard.html.
+    """
+    from sqlalchemy import func
+
+    view = request.args.get("view", "semanal")
+
+    # ── Métricas globais ──────────────────────────────────────────────────────
+    total_sources = db.session.query(ReservaSource).filter(
+        ReservaSource.deleted_at.is_(None)
+    ).count()
+
+    status_counts = db.session.query(
+        Reserva.status,
+        func.count(Reserva.id).label("count")
+    ).filter(
+        Reserva.deleted_at.is_(None),
+        Reserva.status != ReservaStatus.ARCHIVED_VERSION
+    ).group_by(Reserva.status).all()
+
+    status_dict = {status.value: count for status, count in status_counts}
+    total_reservas = sum(status_dict.values())
+
+    total_items = db.session.query(ReservaItem).filter(
+        ReservaItem.deleted_at.is_(None)
+    ).count()
+
+    # ── Visão de Lista ────────────────────────────────────────────────────────
+    reservas_lista = []
+    lista_total = 0
+    categorias = []
+    q_lista = ""
+    status_lista = ""
+    categoria_id_lista = None
+    sort_by_lista = "criado_em"
+    sort_dir_lista = "desc"
+
+    if view == "lista":
+        q_lista = request.args.get("q", "").strip()
+        status_lista = request.args.get("status", "").strip()
+        categoria_id_lista = request.args.get("categoria_id", None, type=int)
+        sort_by_lista = request.args.get("sort", "criado_em").strip()
+        sort_dir_lista = request.args.get("dir", "desc").strip()
+        if sort_dir_lista not in ("asc", "desc"):
+            sort_dir_lista = "desc"
+
+        try:
+            reservas_lista, lista_total = ReservaService.listar(
+                q=q_lista or None,
+                status=status_lista or None,
+                categoria_id=categoria_id_lista,
+                per_page=50,
+                sort_by=sort_by_lista,
+                sort_dir=sort_dir_lista,
+            )
+        except ValueError:
+            reservas_lista, lista_total = [], 0
+
+        categorias = db.session.query(ReservaCategory).filter(
+            ReservaCategory.deleted_at.is_(None)
+        ).order_by(ReservaCategory.name).all()
+
+    # ── Visão Semanal ─────────────────────────────────────────────────────────
+    week_offset = request.args.get("week_offset", 0, type=int)
+    today = date.today()
+    monday = today - timedelta(days=today.weekday()) + timedelta(weeks=week_offset)
+    sunday = monday + timedelta(days=6)
+
+    weekly_reservas = []
+    days_data = []
+    week_total_count = 0
+    week_total_revenue = Decimal("0")
+
+    # Carrega configuracao dinamica de status para labels e cores
+    status_configs = db.session.query(ReservaStatusConfig).all()
+    status_config_map = {s.internal_name: s for s in status_configs}
+
+    # Statuses que devem aparecer na visao semanal (conforme show_on_dashboard do admin)
+    _enum_by_name = {s.name: s for s in ReservaStatus}
+    semanal_statuses = [
+        _enum_by_name[cfg.internal_name]
+        for cfg in status_configs
+        if cfg.show_on_dashboard and cfg.internal_name in _enum_by_name
+    ] or [ReservaStatus.PAID, ReservaStatus.COMPLETED]  # fallback de seguranca
+
+    if view == "semanal":
+        weekly_reservas = db.session.query(Reserva).filter(
+            Reserva.deleted_at.is_(None),
+            Reserva.status.in_(semanal_statuses),
+            Reserva.check_in_date >= monday,
+            Reserva.check_in_date <= sunday,
+        ).order_by(Reserva.check_in_date, Reserva.criado_em).all()
+
+        # Pré-carrega category name para evitar N+1 nos mini-cards
+        _cat_cache: dict[int, str] = {}
+        for r in weekly_reservas:
+            if r.category_id and r.category_id not in _cat_cache:
+                cat = db.session.get(ReservaCategory, r.category_id)
+                _cat_cache[r.category_id] = cat.name if cat else "—"
+
+        # Agrega por dia da semana (0=Seg … 6=Dom)
+        for i in range(7):
+            day_date = monday + timedelta(days=i)
+            day_reservas = [r for r in weekly_reservas if r.check_in_date.date() == day_date]
+            day_revenue = Decimal("0")
+            enriched = []
+            for r in day_reservas:
+                # Soma locked_price × quantity dos items ativos da reserva
+                total = sum(
+                    Decimal(str(link.locked_price or 0)) * (link.quantity or 1)
+                    for link in r.items
+                    if link.deleted_at is None
+                )
+                day_revenue += total
+                enriched.append({
+                    "reserva": r,
+                    "total": total,
+                    "category_name": _cat_cache.get(r.category_id, "—") if r.category_id else "—",
+                })
+            week_total_count += len(day_reservas)
+            week_total_revenue += day_revenue
+            days_data.append({
+                "date": day_date,
+                "is_today": day_date == today,
+                "reservas": enriched,
+                "count": len(day_reservas),
+                "revenue": day_revenue,
+            })
+    return render_template(
+        "reservas/dashboard.html",
+        total_sources=total_sources,
+        total_reservas=total_reservas,
+        total_items=total_items,
+        status_dict=status_dict,
+        status_config_map=status_config_map,
+        # modo de visão
+        view=view,
+        # visão semanal
+        days_data=days_data,
+        monday=monday,
+        sunday=sunday,
+        week_offset=week_offset,
+        week_total_count=week_total_count,
+        week_total_revenue=week_total_revenue,
+        today=today,
+        # visão de lista
+        reservas_lista=reservas_lista,
+        lista_total=lista_total,
+        categorias=categorias,
+        q_lista=q_lista,
+        status_lista=status_lista,
+        categoria_id_lista=categoria_id_lista,
+        sort_by_lista=sort_by_lista,
+        sort_dir_lista=sort_dir_lista,
+    )
+
+
+@bp.route("/sources", methods=["GET"])
+@login_required
+@require_permission("reservas", "view")
+def listar_fontes():
+    """Lista todas as fontes de reserva (venues/locais).
+
+    Mostra nome, número de categorias e data de criação de cada fonte ativa.
+
+    Returns:
+        Renderização de reservas/sources.html.
+    """
+    sources = db.session.query(ReservaSource).filter(
+        ReservaSource.deleted_at.is_(None)
+    ).order_by(ReservaSource.name).all()
+
+    return render_template(
+        "reservas/sources.html",
+        sources=sources,
+    )
+
+
+@bp.route("/<int:reserva_id>", methods=["GET"])
+@login_required
+@require_permission("reservas", "view")
+def detalhe(reserva_id: int):
+    """Retorna detalhes de uma reserva específica.
+
+    Args:
+        reserva_id: ID da reserva a consultar.
+
+    Returns:
+        Renderização de reservas/detalhe.html ou erro 404.
+    """
+    reserva = db.session.get(Reserva, reserva_id)
+
+    if not reserva or reserva.deleted_at is not None:
+        return render_template(
+            "reservas/erro.html",
+            mensagem="Reserva não encontrada.",
+            titulo="Erro 404"
+        ), 404
+
+    # Registra primeira visualização (idempotente — só muda se ainda NULL)
+    ReservaService.marcar_visualizada(reserva_id)
+
+    return render_template(
+        "reservas/detalhe.html",
+        reserva=reserva,
+    )
+
+
+@bp.route("/<int:reserva_id>/notas", methods=["POST"])
+@login_required
+@require_permission("reservas", "edit")
+def salvar_notas(reserva_id: int):
+    """Salva anotações do operador em uma reserva (AJAX, sem criar nova versão).
+
+    Form fields:
+        notas: str — texto das anotações (vazio para apagar)
+
+    Returns:
+        200 JSON {"ok": true} em caso de sucesso.
+        400 JSON {"erro": "..."} em caso de falha.
+    """
+    notas = request.form.get("notas", "").strip()
+    try:
+        ReservaService.salvar_notas(reserva_id, notas, ator_id=_get_ator_id())
+    except ValueError as exc:
+        return jsonify({"erro": str(exc)}), 400
+    return jsonify({"ok": True})
+
+
+# ---------------------------------------------------------------------------
+# JSON API Routes (Headless)
+# ---------------------------------------------------------------------------
+
+
+@bp.route("/api/", methods=["GET"])
+@login_required
+@require_permission("reservas", "view")
+def api_listar():
+    """Lista reservas ativas com filtros e paginação (JSON API).
+
+    Query params:
+        source_id: int — filtra por ID da fonte
+        categoria_id: int — filtra por ID de categoria
+        status: str — filtra por status (PENDING, PAID, CANCELED, COMPLETED)
+        q: str — busca universal (nome, CPF ou telefone do cliente)
+        page: int — número da página (padrão 1)
+        per_page: int — itens por página (padrão 20)
+
+    Returns:
+        200 JSON com lista de reservas, total e info de paginação
+        400 Se status inválido
+    """
+    source_id = request.args.get("source_id", type=int)
+    categoria_id = request.args.get("categoria_id", type=int)
+    status = request.args.get("status") or None
+    q = (request.args.get("q") or "").strip() or None
+    page = request.args.get("page", 1, type=int)
+    per_page = request.args.get("per_page", 20, type=int)
+
+    try:
+        reservas, total = ReservaService.listar(
+            source_id=source_id,
+            categoria_id=categoria_id,
+            status=status,
+            q=q,
+            page=page,
+            per_page=per_page,
+        )
+    except ValueError as exc:
+        return jsonify({"erro": str(exc)}), 400
+
+    return jsonify({
+        "total": total,
+        "page": page,
+        "per_page": per_page,
+        "reservas": [_serializar_reserva(r) for r in reservas],
+    }), 200
+
+
+@bp.route("/api/sources", methods=["GET"])
+@login_required
+@require_permission("reservas", "view")
+def api_listar_fontes():
+    """Lista fontes (venues) ativas com categorias aninhadas (JSON API).
+
+    Returns:
+        200 JSON com lista de fontes
+    """
+    sources = ReservaService.listar_fontes()
+
+    return jsonify({
+        "sources": [
+            {
+                "id": s.id,
+                "name": s.name,
+                "is_active": s.is_active,
+                "criado_em": s.criado_em.isoformat() if s.criado_em else None,
+                "categories": [
+                    {
+                        "id": c.id,
+                        "name": c.name,
+                        "criado_em": c.criado_em.isoformat() if c.criado_em else None,
+                    }
+                    for c in s.categories
+                    if c.deleted_at is None
+                ],
+            }
+            for s in sources
+        ]
+    }), 200
+
+
+@bp.route("/api/disponibilidade", methods=["GET"])
+@login_required
+@require_permission("reservas", "view")
+def api_disponibilidade():
+    """Calcula disponibilidade de itens em uma categoria para um período (JSON API).
+
+    Query params (todos obrigatórios):
+        category_id: int — ID da categoria
+        check_in: str — data de início (YYYY-MM-DD)
+        check_out: str — data de término (YYYY-MM-DD)
+
+    Returns:
+        200 JSON com lista de itens e disponibilidade
+        400 Se parâmetros obrigatórios ausentes ou datas inválidas
+    """
+    category_id = request.args.get("category_id", type=int)
+    check_in_str = request.args.get("check_in")
+    check_out_str = request.args.get("check_out")
+
+    # Validate required params
+    if not category_id:
+        return jsonify({"erro": "Parâmetro 'category_id' é obrigatório."}), 400
+    if not check_in_str:
+        return jsonify({"erro": "Parâmetro 'check_in' é obrigatório."}), 400
+    if not check_out_str:
+        return jsonify({"erro": "Parâmetro 'check_out' é obrigatório."}), 400
+
+    # Parse dates
+    try:
+        check_in = date.fromisoformat(check_in_str)
+        check_out = date.fromisoformat(check_out_str)
+    except ValueError:
+        return jsonify({"erro": "Formato de data inválido. Use YYYY-MM-DD."}), 400
+
+    try:
+        items = ReservaService.verificar_disponibilidade(
+            category_id=category_id,
+            check_in=check_in,
+            check_out=check_out,
+        )
+    except ValueError as exc:
+        return jsonify({"erro": str(exc)}), 400
+
+    return jsonify({
+        "category_id": category_id,
+        "check_in": check_in.isoformat(),
+        "check_out": check_out.isoformat(),
+        "items": items,
+    }), 200
+
+
+@bp.route("/api/recursos/disponibilidade", methods=["GET"])
+@login_required
+@require_permission("reservas", "view")
+def api_disponibilidade_recursos():
+    """Retorna disponibilidade de ativos físicos (ReservaResource) para um período (JSON API).
+
+    Usado pelo accordion de seleção de recurso no formulário de reserva do atendente.
+    Retorna cada ativo com status disponível/indisponível, agrupado por ReservaGroup.
+
+    Query params (todos obrigatórios):
+        source_id: int — ID da fonte (venue)
+        check_in: str — data de início (YYYY-MM-DD)
+        check_out: str — data de término (YYYY-MM-DD)
+
+    Returns:
+        200 JSON com lista de recursos e disponibilidade
+        400 Se parâmetros ausentes ou datas inválidas
+    """
+    source_id = request.args.get("source_id", type=int)
+    check_in_str = request.args.get("check_in")
+    check_out_str = request.args.get("check_out")
+
+    if not source_id:
+        return jsonify({"erro": "Parâmetro 'source_id' é obrigatório."}), 400
+    if not check_in_str:
+        return jsonify({"erro": "Parâmetro 'check_in' é obrigatório."}), 400
+    if not check_out_str:
+        return jsonify({"erro": "Parâmetro 'check_out' é obrigatório."}), 400
+
+    try:
+        check_in = date.fromisoformat(check_in_str)
+        check_out = date.fromisoformat(check_out_str)
+    except ValueError:
+        return jsonify({"erro": "Formato de data inválido. Use YYYY-MM-DD."}), 400
+
+    try:
+        recursos = ReservaService.verificar_disponibilidade_recursos(
+            source_id=source_id,
+            check_in=check_in,
+            check_out=check_out,
+        )
+    except ValueError as exc:
+        return jsonify({"erro": str(exc)}), 400
+
+    return jsonify({
+        "source_id": source_id,
+        "check_in": check_in.isoformat(),
+        "check_out": check_out.isoformat(),
+        "recursos": recursos,
+    }), 200
+
+
+@bp.route("/api/<int:reserva_id>", methods=["GET"])
+@login_required
+@require_permission("reservas", "view")
+def api_detalhe(reserva_id: int):
+    """Retorna detalhes completos de uma reserva (JSON API).
+
+    Args:
+        reserva_id: ID da reserva a consultar
+
+    Returns:
+        200 JSON com detalhes da reserva e itens
+        404 Se reserva não encontrada
+    """
+    try:
+        reserva = ReservaService.detalhe(reserva_id)
+    except ValueError:
+        return jsonify({"erro": "Reserva não encontrada."}), 404
+
+    return jsonify({
+        "reserva": _serializar_reserva(reserva, include_items=True),
+    }), 200
+
+
+@bp.route("/api/", methods=["POST"])
+@login_required
+@require_permission("reservas", "create")
+def api_criar():
+    """Cria uma nova reserva (JSON API).
+
+    Request body (JSON):
+        source_name: str — nome da fonte (cria se não existir)
+        category_name: str — nome da categoria
+        customer_name: str — nome do cliente
+        customer_document: str — CPF ou CNPJ (opcional)
+        origin: str — "WEB" ou "BALCAO"
+        check_in_date: str — data de check-in (YYYY-MM-DD)
+        check_out_date: str — data de check-out (YYYY-MM-DD, opcional)
+        items: list — [{"item_id": int, "quantity": int, "price_override": str}]
+
+    Returns:
+        201 JSON com reserva criada e expires_at setado para 15min
+        400 Se validação falhar
+    """
+    data = request.get_json(silent=True) or {}
+
+    # Validate required fields
+    required = ["source_name", "category_name", "customer_name", "origin",
+                "check_in_date", "items"]
+    for field in required:
+        if not data.get(field):
+            return jsonify({"erro": f"Campo obrigatório ausente: '{field}'."}), 400
+
+    # Parse dates (aceita YYYY-MM-DD e YYYY-MM-DDTHH:MM)
+    try:
+        check_in = _parse_dt(data["check_in_date"])
+        check_out = (
+            _parse_dt(data["check_out_date"])
+            if data.get("check_out_date")
+            else None
+        )
+    except ValueError:
+        return jsonify({"erro": "Formato de data inválido. Use YYYY-MM-DD ou YYYY-MM-DDTHH:MM."}), 400
+
+    # Create reservation
+    try:
+        reserva = ReservaService.criar(
+            source_name=data["source_name"],
+            category_name=data["category_name"],
+            customer_name=data["customer_name"],
+            customer_document=data.get("customer_document"),
+            origin=data["origin"],
+            check_in_date=check_in,
+            check_out_date=check_out,
+            items_payload=data["items"],
+            ator_id=_get_ator_id(),
+        )
+    except ValueError as exc:
+        return jsonify({"erro": str(exc)}), 400
+
+    return jsonify({
+        "reserva": _serializar_reserva(reserva, include_items=True),
+    }), 201
+
+
+@bp.route("/api/<int:reserva_id>", methods=["PATCH"])
+@login_required
+@require_permission("reservas", "edit")
+def api_editar(reserva_id: int):
+    """Atualiza uma reserva criando nova versão imutável (JSON API).
+
+    Implementa o padrão de versionamento: a versão anterior é arquivada com
+    status=ARCHIVED_VERSION e uma nova linha é inserida com version+1.
+
+    Request body (JSON):
+        items: list — [{"item_id": int, "quantity": int, "price_override": str}]
+        metadata_info: dict — metadados adicionais (opcional)
+
+    Returns:
+        200 JSON com a nova versão da reserva
+        400 Se validação ou divergência de preço
+        404 Se reserva não encontrada
+    """
+    data = request.get_json(silent=True) or {}
+
+    try:
+        nova = ReservaService.atualizar(
+            reserva_id,
+            items_payload=data.get("items", []),
+            metadata_info=data.get("metadata_info"),
+            ator_id=_get_ator_id(),
+        )
+    except ValueError as exc:
+        msg = str(exc)
+        status_code = 404 if "não encontrada" in msg else 400
+        return jsonify({"erro": msg}), status_code
+
+    return jsonify({
+        "reserva": _serializar_reserva(nova, include_items=True),
+    }), 200
+
+
+@bp.route("/api/<int:reserva_id>/status", methods=["PATCH"])
+@login_required
+@require_permission("reservas", "edit")
+def api_atualizar_status(reserva_id: int):
+    """Atualiza apenas o status de uma reserva criando nova versão (JSON API).
+
+    Request body (JSON):
+        status: str — novo status (PENDING, PAID, COMPLETED, CANCELED)
+
+    Returns:
+        200 JSON com a nova versão da reserva
+        400 Se status inválido
+        404 Se reserva não encontrada
+    """
+    data = request.get_json(silent=True) or {}
+    novo_status = data.get("status", "").strip()
+
+    if not novo_status:
+        return jsonify({"erro": "Status é obrigatório"}), 400
+
+    try:
+        nova = ReservaService.atualizar(
+            reserva_id,
+            items_payload=[],
+            status=novo_status,
+            ator_id=_get_ator_id(),
+        )
+    except ValueError as exc:
+        msg = str(exc)
+        status_code = 404 if "não encontrada" in msg else 400
+        return jsonify({"erro": msg}), status_code
+
+    return jsonify({
+        "reserva": _serializar_reserva(nova, include_items=False),
+        "mensagem": f"Status atualizado para {novo_status}",
+    }), 200
+
+
+@bp.route("/api/<int:reserva_id>/cancelar", methods=["POST"])
+@login_required
+@require_permission("reservas", "edit")
+def api_cancelar(reserva_id: int):
+    """Cancela uma reserva criando nova versão com status=CANCELED (JSON API).
+
+    Request body (JSON, opcional):
+        motivo: str — motivo do cancelamento (armazenado em metadata_info)
+
+    Returns:
+        200 JSON com a versão cancelada
+        400 Se reserva já cancelada ou inválida
+        404 Se reserva não encontrada
+    """
+    data = request.get_json(silent=True) or {}
+
+    try:
+        cancelada = ReservaService.cancelar(
+            reserva_id,
+            motivo=data.get("motivo"),
+            ator_id=_get_ator_id(),
+        )
+    except ValueError as exc:
+        msg = str(exc)
+        status_code = 404 if "não encontrada" in msg else 400
+        return jsonify({"erro": msg}), status_code
+
+    return jsonify({
+        "reserva": _serializar_reserva(cancelada, include_items=False),
+    }), 200
+
+
+@bp.route("/api/<int:reserva_id>/deletar", methods=["POST"])
+@login_required
+@require_permission("reservas", "delete")
+def api_deletar(reserva_id: int):
+    """Soft-deleta uma reserva (JSON API). Nunca remove a linha do banco.
+
+    Define deleted_at em todas as versões do mesmo group_id e registra
+    AuditLog com snapshot da versão ativa.
+
+    Returns:
+        200 JSON com mensagem de confirmação
+        404 Se reserva não encontrada ou já deletada
+    """
+    try:
+        ReservaService.deletar(reserva_id, ator_id=_get_ator_id())
+    except ValueError as exc:
+        return jsonify({"erro": str(exc)}), 404
+
+    return jsonify({"mensagem": "Reserva removida com sucesso."}), 200
+
+
+# ---------------------------------------------------------------------------
+# Public API Routes (No Auth Required)
+# ---------------------------------------------------------------------------
+
+
+@bp.route("/api/public/simular", methods=["POST"])
+def simular_preco():
+    """Simula cálculo de preço de reserva (public, sem autenticação).
+
+    Endpoint público para frontends calcularem totais em tempo real durante
+    construção do carrinho. Não salva nada no banco — apenas calcula.
+
+    Request body (JSON):
+        source_id: int — ID da fonte (venue)
+        check_in_date: str — data de check-in (YYYY-MM-DD)
+        check_out_date: str — data de check-out (YYYY-MM-DD)
+        items: list — [{"item_id": int, "quantity": int}]
+
+    Returns:
+        200 JSON com breakdown detalhado de preços:
+            {
+                "items_breakdown": [
+                    {"item_id": 1, "item_name": "Inteira", "quantity": 2,
+                     "unit_price": 100.0, "billing_type": "FIXED", "item_total": 200.0},
+                    ...
+                ],
+                "subtotal": 500.0,
+                "discount_amount": 50.0,
+                "discount_details": {
+                    "early_bird": {"name": "Early Bird", "percent": 10, ...}
+                },
+                "service_fee": 40.5,
+                "service_fee_details": {"percent": 8.1, "amount": 40.5},
+                "total": 490.5
+            }
+        400 Se validação falhar (missing fields, invalid dates, etc.)
+    """
+    data = request.get_json(silent=True) or {}
+
+    # Validar campos obrigatórios
+    required_fields = ["source_id", "check_in_date", "check_out_date", "items"]
+    for field in required_fields:
+        if field not in data:
+            return jsonify({
+                "erro": f"Campo obrigatório ausente: '{field}'."
+            }), 400
+
+    # Parse source_id
+    try:
+        source_id = int(data["source_id"])
+    except (ValueError, TypeError):
+        return jsonify({
+            "erro": "source_id deve ser um número inteiro."
+        }), 400
+
+    # Parse dates (aceita YYYY-MM-DD e YYYY-MM-DDTHH:MM)
+    try:
+        check_in_date = _parse_dt(data["check_in_date"])
+        check_out_date = _parse_dt(data["check_out_date"])
+    except ValueError:
+        return jsonify({
+            "erro": "Formato de data inválido. Use YYYY-MM-DD ou YYYY-MM-DDTHH:MM."
+        }), 400
+
+    # Validar items
+    if not isinstance(data["items"], list):
+        return jsonify({
+            "erro": "items deve ser uma lista."
+        }), 400
+
+    if not data["items"]:
+        return jsonify({
+            "erro": "items não pode estar vazio."
+        }), 400
+
+    # Validar cada item
+    for item in data["items"]:
+        if not isinstance(item, dict):
+            return jsonify({
+                "erro": "Cada item deve ser um objeto JSON."
+            }), 400
+
+        if "item_id" not in item:
+            return jsonify({
+                "erro": "Cada item deve conter 'item_id'."
+            }), 400
+
+        try:
+            int(item["item_id"])
+        except (ValueError, TypeError):
+            return jsonify({
+                "erro": f"item_id deve ser um número inteiro."
+            }), 400
+
+        # quantity é opcional, padrão 1
+        quantity = item.get("quantity", 1)
+        try:
+            int(quantity)
+        except (ValueError, TypeError):
+            return jsonify({
+                "erro": f"quantity deve ser um número inteiro."
+            }), 400
+
+    # Calcular preço
+    try:
+        result = ReservaPricingService.calculate(
+            source_id=source_id,
+            check_in_date=check_in_date,
+            check_out_date=check_out_date,
+            items=data["items"],
+        )
+    except ValueError as exc:
+        return jsonify({
+            "erro": str(exc)
+        }), 400
+    except Exception as exc:
+        # Log unexpected errors
+        import sys
+        print(f"Error in simular_preco: {exc}", file=sys.stderr)
+        return jsonify({
+            "erro": "Erro ao calcular preço. Tente novamente mais tarde."
+        }), 500
+
+    return jsonify(result), 200
+
+
+@bp.route("/api/public/catalogo", methods=["GET"])
+def api_catalogo_publico():
+    """Retorna catálogo público de fontes, categorias e itens disponíveis (sem autenticação).
+
+    Endpoint público para exibição a clientes sem necessidade de login.
+    Itens com estoque esgotado (resource.stock_quantity = 0) são excluídos
+    automaticamente. Quantidades de estoque nunca são expostas na resposta.
+
+    Query params:
+        source_id (int, opcional): Filtra por fonte específica pelo ID.
+                                   Se omitido, retorna todas as fontes ativas.
+                                   Se não-inteiro, retorna 400.
+                                   Se não encontrado ou inativo, retorna sources: [].
+
+    Returns:
+        200 JSON:
+            {
+                "sources": [
+                    {
+                        "id": 1,
+                        "name": "Cachoeira",
+                        "categories": [
+                            {
+                                "id": 1,
+                                "name": "Day Use",
+                                "items": [
+                                    {
+                                        "id": 1,
+                                        "name": "Inteira",
+                                        "price": 100.0,
+                                        "billing_type": "FIXED",
+                                        "requires_deposit": false
+                                    }
+                                ]
+                            }
+                        ]
+                    }
+                ]
+            }
+        400 Se source_id não for um inteiro válido.
+        500 Em caso de erro inesperado.
+    """
+    source_id_raw = request.args.get("source_id")
+    source_id: int | None = None
+
+    if source_id_raw is not None:
+        try:
+            source_id = int(source_id_raw)
+        except (ValueError, TypeError):
+            return jsonify({"erro": "source_id deve ser um número inteiro."}), 400
+
+    try:
+        sources = ReservaService.catalogo(source_id=source_id)
+    except Exception as exc:
+        import sys
+        print(f"Error in api_catalogo_publico: {exc}", file=sys.stderr)
+        return jsonify({"erro": "Erro ao carregar catálogo. Tente novamente mais tarde."}), 500
+
+    return jsonify({"sources": sources}), 200
+
+
+# ---------------------------------------------------------------------------
+# Admin HTML Routes — Reservation Edit
+# ---------------------------------------------------------------------------
+
+
+@bp.route("/admin/reservas/<int:reserva_id>/editar", methods=["GET"])
+@login_required
+@require_permission("reservas", "edit")
+def admin_editar_reserva_form(reserva_id: int):
+    """Exibe o formulário de edição de uma reserva existente.
+
+    Carrega a reserva ativa, todos os itens disponíveis na categoria e
+    os itens atualmente vinculados para pré-preencher o formulário.
+
+    Args:
+        reserva_id: ID da reserva a editar.
+
+    Returns:
+        Renderização de reservas/admin/reserva_edit.html ou abort 404.
+    """
+    reserva = db.session.get(Reserva, reserva_id)
+
+    if not reserva or reserva.deleted_at is not None:
+        abort(404)
+
+    if reserva.status == ReservaStatus.ARCHIVED_VERSION:
+        abort(404)
+
+    # Itens disponíveis para a categoria desta reserva (lista plana, usada no JS)
+    itens_disponiveis = []
+    if reserva.category_id:
+        itens_disponiveis = db.session.query(ReservaItem).filter(
+            ReservaItem.category_id == reserva.category_id,
+            ReservaItem.deleted_at.is_(None),
+        ).order_by(ReservaItem.name).all()
+
+    # Mapa item_id → (quantidade, resource_id) atuais (apenas links ativos)
+    qtd_atual: dict[int, int] = {}
+    resource_atual: dict[int, int] = {}
+    resource_atual_nome: dict[int, str] = {}
+    for link in reserva.items:
+        if link.deleted_at is None and link.item_id is not None:
+            qtd_atual[link.item_id] = link.quantity
+            if link.resource_id is not None:
+                resource_atual[link.item_id] = link.resource_id
+                if link.resource and not link.resource.deleted_at:
+                    resource_atual_nome[link.item_id] = link.resource.name
+
+    # ── Árvore unificada: grupos → itens + recursos (filtrado por grupo) ──
+    # Cada nó: {group, items, resources_list, children}
+    # Itens e recursos partilham group_id — cada item vê apenas recursos
+    # do seu próprio grupo, eliminando o ruído de ativo de outras categorias.
+    grupos_com_itens: list = []
+    itens_sem_grupo: list = []
+    recursos_sem_grupo: list = []
+    open_group_ids: set = set()
+
+    if reserva.source_id:
+        items_by_group_id: dict = {}
+        for item in itens_disponiveis:
+            items_by_group_id.setdefault(item.group_id, []).append(item)
+        itens_sem_grupo = items_by_group_id.pop(None, [])
+
+        recursos = db.session.query(ReservaResource).filter(
+            ReservaResource.source_id == reserva.source_id,
+            ReservaResource.deleted_at.is_(None),
+        ).order_by(ReservaResource.name).all()
+
+        recursos_by_group_id: dict = {}
+        for r in recursos:
+            if r.group_id:
+                recursos_by_group_id.setdefault(r.group_id, []).append(r)
+            else:
+                recursos_sem_grupo.append(r)
+
+        all_groups = db.session.query(ReservaGroup).filter(
+            ReservaGroup.deleted_at.is_(None)
+        ).order_by(ReservaGroup.sort_order, ReservaGroup.name).all()
+
+        group_nodes = {
+            g.id: {
+                "group": g,
+                "itens": items_by_group_id.get(g.id, []),
+                "resources_list": recursos_by_group_id.get(g.id, []),
+                "children": [],
+            }
+            for g in all_groups
+        }
+        root_nodes: list = []
+        for g in all_groups:
+            if g.parent_id and g.parent_id in group_nodes:
+                group_nodes[g.parent_id]["children"].append(group_nodes[g.id])
+            else:
+                root_nodes.append(group_nodes[g.id])
+
+        def _has_items(node: dict) -> bool:
+            return bool(node["itens"]) or any(_has_items(c) for c in node["children"])
+
+        grupos_com_itens = [n for n in root_nodes if _has_items(n)]
+
+        # Grupos que devem estar expandidos: aqueles que contêm itens com qty > 0 (recursivo)
+        def _collect_open_ids(node: dict) -> set:
+            ids: set = set()
+            if any(qtd_atual.get(item.id, 0) > 0 for item in node["itens"]):
+                ids.add(node["group"].id)
+            for child in node["children"]:
+                child_ids = _collect_open_ids(child)
+                if child_ids:
+                    ids.add(node["group"].id)  # pai abre se filho tem itens ativos
+                    ids.update(child_ids)
+            return ids
+
+        open_group_ids: set = set()
+        for n in grupos_com_itens:
+            open_group_ids.update(_collect_open_ids(n))
+
+    # Telefone do metadata_info
+    telefone_atual = ""
+    if reserva.metadata_info:
+        telefone_atual = reserva.metadata_info.get("telefone", "")
+
+    return render_template(
+        "reservas/admin/reserva_edit.html",
+        reserva=reserva,
+        itens_disponiveis=itens_disponiveis,
+        qtd_atual=qtd_atual,
+        resource_atual=resource_atual,
+        resource_atual_nome=resource_atual_nome,
+        grupos_com_itens=grupos_com_itens,
+        itens_sem_grupo=itens_sem_grupo,
+        recursos_sem_grupo=recursos_sem_grupo,
+        open_group_ids=open_group_ids,
+        telefone_atual=telefone_atual,
+    )
+
+
+@bp.route("/admin/reservas/<int:reserva_id>/editar", methods=["POST"])
+@login_required
+@require_permission("reservas", "edit")
+def admin_editar_reserva_submit(reserva_id: int):
+    """Processa o formulário de edição de reserva e cria nova versão imutável.
+
+    Fluxo:
+    1. Valida dados do formulário (cliente, datas, itens)
+    2. Calcula preços server-side via ReservaPricingService
+    3. Passa preços calculados como price_override para ReservaService.atualizar()
+       (garante que a validação anti-fraude passe com divergência zero)
+    4. Redireciona para detalhe da nova versão em caso de sucesso
+
+    Form fields:
+        customer_name: str — nome do cliente
+        customer_document: str — CPF/CNPJ (opcional)
+        telefone: str — telefone do cliente (salvo em metadata_info)
+        check_in_date: str — data ISO YYYY-MM-DD
+        check_out_date: str — data ISO YYYY-MM-DD (opcional)
+        items_<item_id>: int — quantidade para cada item (0 = remover)
+
+    Returns:
+        Redirect para detalhe da reserva atualizada em caso de sucesso.
+        Renderiza o formulário com erro (HTTP 400) em caso de falha.
+    """
+
+
+    reserva = db.session.get(Reserva, reserva_id)
+
+    if not reserva or reserva.deleted_at is not None:
+        abort(404)
+
+    if reserva.status == ReservaStatus.ARCHIVED_VERSION:
+        abort(404)
+
+    # 1. Coletar dados do formulário
+    customer_name = request.form.get("customer_name", "").strip()
+    customer_document = request.form.get("customer_document", "").strip() or None
+    telefone = request.form.get("telefone", "").strip()
+    check_in_str = request.form.get("check_in_date", "").strip()
+    check_out_str = request.form.get("check_out_date", "").strip()
+    novo_status = request.form.get("status", "").strip() or None
+
+    if not customer_name:
+        return _render_edit_form_error(reserva, "Nome do cliente é obrigatório.")
+
+    # 2. Parsear datas
+    try:
+        check_in = _parse_dt(check_in_str) if check_in_str else reserva.check_in_date
+        check_out = _parse_dt(check_out_str) if check_out_str else reserva.check_out_date
+    except ValueError:
+        return _render_edit_form_error(reserva, "Formato de data inválido. Use YYYY-MM-DD ou YYYY-MM-DDTHH:MM.")
+
+    if check_out and check_out < check_in:
+        return _render_edit_form_error(reserva, "Data de check-out não pode ser anterior ao check-in.")
+
+    # 3. Coletar itens com quantidade > 0 do formulário (campo: items_<item_id>)
+    #    e recurso físico por item (campo: resource_<item_id>, opcional)
+    itens_form: list[dict] = []
+    for key, value in request.form.items():
+        if key.startswith("items_"):
+            try:
+                item_id = int(key[len("items_"):])
+                quantity = int(value)
+            except (ValueError, TypeError):
+                continue
+            if quantity > 0:
+                # Verificar se foi selecionado um recurso físico para este item
+                resource_id_raw = request.form.get(f"resource_{item_id}", "").strip()
+                resource_id = None
+                if resource_id_raw:
+                    try:
+                        resource_id = int(resource_id_raw)
+                    except (ValueError, TypeError):
+                        resource_id = None
+                itens_form.append({
+                    "item_id": item_id,
+                    "quantity": quantity,
+                    "resource_id": resource_id,
+                })
+
+    if not itens_form:
+        return _render_edit_form_error(reserva, "A reserva deve conter ao menos um item com quantidade > 0.")
+
+    # 4. Calcular preços server-side (nunca confiar no cliente)
+    source_id = reserva.source_id
+    if not source_id:
+        first_item = db.session.get(ReservaItem, itens_form[0]["item_id"])
+        source_id = first_item.category.source_id if first_item else None
+
+    if not source_id:
+        return _render_edit_form_error(reserva, "Não foi possível determinar a fonte (venue) desta reserva.")
+
+    try:
+        pricing = ReservaPricingService.calculate(
+            source_id=source_id,
+            check_in_date=check_in,
+            check_out_date=check_out or check_in,
+            items=itens_form,
+        )
+    except ValueError as exc:
+        return _render_edit_form_error(reserva, f"Erro no cálculo de preço: {exc}")
+
+    # 5. Injetar price_override = item_total calculado (satisfaz validação anti-fraude)
+    breakdown_map = {entry["item_id"]: entry["item_total"] for entry in pricing["items_breakdown"]}
+    items_payload = [
+        {
+            "item_id": it["item_id"],
+            "quantity": it["quantity"],
+            "resource_id": it.get("resource_id"),
+            "price_override": breakdown_map.get(it["item_id"], 0),
+        }
+        for it in itens_form
+    ]
+
+    # 6. Construir novo metadata_info preservando campos existentes
+    meta_anterior = dict(reserva.metadata_info or {})
+    if telefone:
+        meta_anterior["telefone"] = telefone
+    meta_anterior["editado_por_admin"] = True
+
+    # 7. Delegar atualização ao service
+    try:
+        nova = ReservaService.atualizar(
+            reserva_id,
+            items_payload=items_payload,
+            metadata_info=meta_anterior,
+            customer_name=customer_name,
+            customer_document=customer_document,
+            check_in_date=check_in,
+            check_out_date=check_out,
+            status=novo_status,
+            ator_id=_get_ator_id(),
+        )
+    except ValueError as exc:
+        return _render_edit_form_error(reserva, str(exc))
+
+    flash(f"Reserva #{reserva_id} atualizada. Nova versão: #{nova.id} (v{nova.version}).", "success")
+    return redirect(url_for("reservas.detalhe", reserva_id=nova.id))
+
+
+def _load_recursos_json() -> tuple[dict, list]:
+    """Carrega todos os recursos físicos e grupos para embutir no formulário de nova reserva.
+
+    Returns:
+        Tupla (recursos_por_source, grupos_json) onde:
+        - recursos_por_source: dict[str(source_id), list[dict]] com id, name, group_id
+        - grupos_json: list[dict] com id, name, parent_id para todos os grupos ativos
+    """
+    all_recursos = db.session.query(ReservaResource).filter(
+        ReservaResource.deleted_at.is_(None)
+    ).order_by(ReservaResource.name).all()
+
+    recursos_por_source: dict[str, list] = {}
+    for r in all_recursos:
+        sid = str(r.source_id)
+        recursos_por_source.setdefault(sid, []).append({
+            "id": r.id,
+            "name": r.name,
+            "group_id": r.group_id,
+        })
+
+    all_grupos = db.session.query(ReservaGroup).filter(
+        ReservaGroup.deleted_at.is_(None)
+    ).order_by(ReservaGroup.sort_order, ReservaGroup.name).all()
+
+    grupos_json = [{"id": g.id, "name": g.name, "parent_id": g.parent_id} for g in all_grupos]
+
+    return recursos_por_source, grupos_json
+
+
+# ---------------------------------------------------------------------------
+# Admin HTML Routes — Nova Reserva (Balcão)
+# ---------------------------------------------------------------------------
+
+
+@bp.route("/nova", methods=["GET"])
+@login_required
+@require_permission("reservas", "create")
+def admin_nova_reserva_form():
+    """Exibe o formulário de criação de nova reserva para atendimento no balcão.
+
+    Carrega o catálogo completo (fontes → categorias → itens) e o embute como
+    JSON no template para que o JavaScript preencha dinamicamente os selects
+    de categoria e a lista de itens conforme a seleção do operador.
+
+    Returns:
+        Renderização de reservas/admin/reserva_nova.html.
+    """
+    catalogo = ReservaService.catalogo()
+    recursos_por_source, grupos_json = _load_recursos_json()
+    return render_template(
+        "reservas/admin/reserva_nova.html",
+        catalogo=catalogo,
+        catalogo_json=json.dumps(catalogo, ensure_ascii=False),
+        recursos_json=json.dumps(recursos_por_source, ensure_ascii=False),
+        grupos_json=json.dumps(grupos_json, ensure_ascii=False),
+        error=None,
+        form_values={},
+    )
+
+
+@bp.route("/nova", methods=["POST"])
+@login_required
+@require_permission("reservas", "create")
+def admin_nova_reserva_submit():
+    """Processa o formulário de criação de nova reserva no balcão.
+
+    Fluxo:
+    1. Valida campos obrigatórios (source, category, cliente, datas, itens)
+    2. Calcula preços server-side via ReservaPricingService
+    3. Injeta price_override calculado para satisfazer validação anti-fraude
+    4. Chama ReservaService.criar() com origin=BALCAO
+    5. Redireciona para detalhe da nova reserva em caso de sucesso
+
+    Form fields:
+        source_id: int — ID da ReservaSource selecionada
+        category_id: int — ID da ReservaCategory selecionada
+        customer_name: str — nome do cliente
+        customer_document: str — CPF/CNPJ (opcional)
+        telefone: str — telefone (salvo em metadata_info)
+        check_in_date: str — data ISO YYYY-MM-DD
+        check_out_date: str — data ISO YYYY-MM-DD (opcional)
+        items_<item_id>: int — quantidade para cada item (0 = ignorar)
+
+    Returns:
+        Redirect para detalhe da reserva criada em caso de sucesso.
+        Renderiza o formulário com erro (HTTP 400) em caso de falha.
+    """
+    # Coletar campos básicos
+    source_id_raw = request.form.get("source_id", "").strip()
+    category_id_raw = request.form.get("category_id", "").strip()
+    customer_name = request.form.get("customer_name", "").strip()
+    customer_document = request.form.get("customer_document", "").strip() or None
+    telefone = request.form.get("telefone", "").strip()
+    email = request.form.get("email", "").strip()
+    check_in_str = request.form.get("check_in_date", "").strip()
+    check_out_str = request.form.get("check_out_date", "").strip()
+
+    # Preservar valores do formulário para re-exibição em caso de erro
+    form_values = {
+        "source_id": source_id_raw,
+        "category_id": category_id_raw,
+        "customer_name": customer_name,
+        "customer_document": customer_document or "",
+        "telefone": telefone,
+        "email": email,
+        "check_in_date": check_in_str,
+        "check_out_date": check_out_str,
+    }
+
+    def _erro(msg: str):
+        cat = ReservaService.catalogo()
+        recursos_por_source, grupos_json = _load_recursos_json()
+        return render_template(
+            "reservas/admin/reserva_nova.html",
+            catalogo=cat,
+            catalogo_json=json.dumps(cat, ensure_ascii=False),
+            recursos_json=json.dumps(recursos_por_source, ensure_ascii=False),
+            grupos_json=json.dumps(grupos_json, ensure_ascii=False),
+            error=msg,
+            form_values=form_values,
+        ), 400
+
+    # Validar source e category
+    if not source_id_raw or not category_id_raw:
+        return _erro("Selecione um local e uma categoria.")
+
+    try:
+        source_id = int(source_id_raw)
+        category_id = int(category_id_raw)
+    except (ValueError, TypeError):
+        return _erro("Local ou categoria inválidos.")
+
+    source = db.session.get(ReservaSource, source_id)
+    category = db.session.get(ReservaCategory, category_id)
+
+    if not source or source.deleted_at is not None:
+        return _erro("Local não encontrado.")
+    if not category or category.deleted_at is not None or category.source_id != source_id:
+        return _erro("Categoria não encontrada.")
+
+    # Validar cliente
+    if not customer_name:
+        return _erro("Nome do cliente é obrigatório.")
+
+    # Parsear datas
+    try:
+        check_in = _parse_dt(check_in_str) if check_in_str else None
+    except ValueError:
+        return _erro("Formato de data de check-in inválido. Use YYYY-MM-DDTHH:MM.")
+
+    if not check_in:
+        return _erro("Data de check-in é obrigatória.")
+
+    try:
+        check_out = _parse_dt(check_out_str) if check_out_str else None
+    except ValueError:
+        return _erro("Formato de data de check-out inválido. Use YYYY-MM-DDTHH:MM.")
+
+    if check_out and check_out < check_in:
+        return _erro("Data de check-out não pode ser anterior ao check-in.")
+
+    # Coletar itens com quantidade > 0 (+ recurso físico opcional)
+    itens_form: list[dict] = []
+    for key, value in request.form.items():
+        if key.startswith("items_"):
+            try:
+                item_id = int(key[len("items_"):])
+                quantity = int(value)
+            except (ValueError, TypeError):
+                continue
+            if quantity > 0:
+                resource_id_raw = request.form.get(f"resource_{item_id}", "").strip()
+                resource_id = None
+                if resource_id_raw:
+                    try:
+                        resource_id = int(resource_id_raw)
+                    except (ValueError, TypeError):
+                        resource_id = None
+                itens_form.append({"item_id": item_id, "quantity": quantity, "resource_id": resource_id})
+
+    if not itens_form:
+        return _erro("Selecione ao menos um item com quantidade maior que zero.")
+
+    # Calcular preços server-side
+    try:
+        pricing = ReservaPricingService.calculate(
+            source_id=source_id,
+            check_in_date=check_in,
+            check_out_date=check_out or check_in,
+            items=itens_form,
+        )
+    except ValueError as exc:
+        return _erro(f"Erro no cálculo de preço: {exc}")
+
+    # Injetar price_override calculado (satisfaz validação anti-fraude)
+    breakdown_map = {entry["item_id"]: entry["item_total"] for entry in pricing["items_breakdown"]}
+    items_payload = [
+        {
+            "item_id": it["item_id"],
+            "quantity": it["quantity"],
+            "resource_id": it.get("resource_id"),
+            "price_override": breakdown_map.get(it["item_id"], 0),
+        }
+        for it in itens_form
+    ]
+
+    metadata: dict = {}
+    if telefone:
+        metadata["telefone"] = telefone
+    if email:
+        metadata["email"] = email
+    metadata["origem_balcao"] = True
+
+    try:
+        nova = ReservaService.criar(
+            source_name=source.name,
+            category_name=category.name,
+            customer_name=customer_name,
+            customer_document=customer_document,
+            origin="BALCAO",
+            check_in_date=check_in,
+            check_out_date=check_out,
+            items_payload=items_payload,
+            metadata_info=metadata,
+            ator_id=_get_ator_id(),
+        )
+    except ValueError as exc:
+        return _erro(str(exc))
+
+    flash(f"Reserva #{nova.id} criada com sucesso!", "sucesso")
+    return redirect(url_for("reservas.detalhe", reserva_id=nova.id))
+
+
+@bp.route("/admin/reservas/<int:reserva_id>/historico", methods=["GET"])
+@login_required
+@require_permission("reservas", "view")
+def admin_historico_reserva(reserva_id: int):
+    """Exibe o histórico completo de versões de uma reserva na interface admin.
+
+    Recupera todas as versões (arquivadas, ativas, canceladas) que compartilham
+    o mesmo group_id da reserva indicada. A visualização é somente-leitura —
+    versões históricas não são editáveis.
+
+    Args:
+        reserva_id: ID de qualquer versão da reserva (ativa ou arquivada).
+
+    Returns:
+        Renderização de reservas/admin/reserva_historico.html ou abort 404.
+    """
+    try:
+        versoes = ReservaService.historico_versoes(reserva_id)
+    except ValueError:
+        abort(404)
+
+    # Versão de referência = a que foi solicitada na URL (qualquer versão)
+    reserva_ref = db.session.get(Reserva, reserva_id)
+
+    # Versão atual = a que não é ARCHIVED_VERSION e não está deletada
+    versao_atual = next(
+        (v for v in reversed(versoes) if v.status != ReservaStatus.ARCHIVED_VERSION and v.deleted_at is None),
+        versoes[-1] if versoes else reserva_ref,
+    )
+
+    return render_template(
+        "reservas/admin/reserva_historico.html",
+        versoes=versoes,
+        reserva_ref=reserva_ref,
+        versao_atual=versao_atual,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Admin — Geração Manual de PIX
+# ---------------------------------------------------------------------------
+
+
+@bp.route("/admin/reservas/<int:reserva_id>/gerar-pix", methods=["POST"])
+@login_required
+@require_permission("reservas", "edit")
+def admin_gerar_pix_manual(reserva_id: int):
+    """Gera um PIX Mercado Pago manualmente para uma reserva via painel admin.
+
+    Autenticado por sessão de operador. Chama MercadoPagoService diretamente,
+    sem exigir o bearer token do WordPress. Retorna JSON para consumo via fetch().
+
+    JSON body (opcional):
+        payer_email (str): E-mail do pagador. Padrão: "<id>@sistur.local".
+
+    Returns:
+        200: { success, payment_id, qr_code, qr_code_base64, ticket_url }
+        400: Reserva inválida ou sem total calculado.
+        422: MP não retornou QR Code.
+        500: Erro interno.
+    """
+    import logging as _logging
+    from app.services.payment_service import MercadoPagoService
+
+    _log = _logging.getLogger(__name__)
+
+    reserva = db.session.get(Reserva, reserva_id)
+    if not reserva or reserva.deleted_at is not None:
+        return jsonify({"erro": f"Reserva {reserva_id} não encontrada."}), 404
+
+    if not reserva.total_amount or float(reserva.total_amount) <= 0:
+        return jsonify({"erro": "Reserva sem valor total calculado. Edite e salve antes de gerar PIX."}), 400
+
+    body = request.get_json(silent=True) or {}
+    payer_email = body.get("payer_email") or f"{reserva.id}@sistur.local"
+    nome_parts = (reserva.customer_name or "Cliente").split(" ", 1)
+    payer: dict = {
+        "email": payer_email,
+        "first_name": nome_parts[0],
+        "last_name": nome_parts[1] if len(nome_parts) > 1 else "",
+    }
+    cpf = reserva.customer_document
+    if cpf:
+        payer["identification"] = {
+            "type": "CPF",
+            "number": cpf.replace(".", "").replace("-", "").replace("/", ""),
+        }
+
+    payment_dados: dict = {
+        "payment_method_id": "pix",
+        "transaction_amount": float(reserva.total_amount),
+        "payer": payer,
+    }
+
+    try:
+        mp_response = MercadoPagoService.processar_pagamento(reserva_id, payment_dados)
+    except ValueError as exc:
+        return jsonify({"erro": str(exc)}), 400
+    except RuntimeError as exc:
+        _log.error("Erro de configuração ao gerar PIX admin reserva=%s: %s", reserva_id, exc)
+        return jsonify({"erro": str(exc)}), 500
+    except Exception as exc:
+        _log.exception("Erro inesperado ao gerar PIX admin reserva=%s", reserva_id)
+        return jsonify({"erro": "Erro interno ao gerar PIX.", "detalhe": str(exc)}), 500
+
+    point_of_interaction = mp_response.get("point_of_interaction", {})
+    transaction_data = point_of_interaction.get("transaction_data", {})
+    qr_code = transaction_data.get("qr_code", "")
+    qr_code_base64 = transaction_data.get("qr_code_base64", "")
+
+    if not qr_code:
+        return jsonify({
+            "erro": "Mercado Pago não retornou QR Code.",
+            "mp_status": mp_response.get("status"),
+            "mp_detail": mp_response.get("status_detail"),
+        }), 422
+
+    return jsonify({
+        "success": True,
+        "payment_id": str(mp_response.get("id", "")),
+        "qr_code": qr_code,
+        "qr_code_base64": qr_code_base64,
+        "ticket_url": transaction_data.get("ticket_url", ""),
+        "status": mp_response.get("status"),
+    }), 200
+
+
+# ---------------------------------------------------------------------------
+# Admin — Verificação Manual de Pagamento
+# ---------------------------------------------------------------------------
+
+
+@bp.route("/admin/reservas/<int:reserva_id>/verificar-pagamento", methods=["POST"])
+@login_required
+@require_permission("reservas", "edit")
+def admin_verificar_pagamento(reserva_id: int):
+    """Sincroniza manualmente o status de pagamento de uma reserva com o Mercado Pago.
+
+    Útil quando o webhook do MP não foi entregue (URL não configurada, timeout, etc.).
+    Chama a API do MP com o payment_id da reserva e aplica a mesma lógica do webhook.
+
+    Returns:
+        200: { status, mp_status, msg } — status é 'approved', 'pending' ou 'rejected'
+        400: Reserva sem payment_id (PIX não foi gerado).
+        404: Reserva não encontrada.
+        500: Erro ao chamar a API do MP.
+    """
+    import logging as _logging
+    from app.services.payment_service import MercadoPagoService
+
+    _log = _logging.getLogger(__name__)
+
+    reserva = db.session.get(Reserva, reserva_id)
+    if not reserva or reserva.deleted_at is not None:
+        return jsonify({"erro": "Reserva não encontrada."}), 404
+
+    if not reserva.payment_id:
+        return jsonify({"erro": "Esta reserva não possui pagamento gerado."}), 400
+
+    try:
+        # Reutiliza a lógica do webhook passando o payment_id diretamente
+        resultado = MercadoPagoService.processar_webhook({
+            "type": "payment",
+            "data": {"id": reserva.payment_id},
+        })
+
+        # Relê o status atualizado do banco
+        db.session.refresh(reserva)
+        from app.models.reservas import ReservaStatus
+        mp_status_map = {
+            ReservaStatus.PAID: "approved",
+            ReservaStatus.CANCELED: "rejected",
+        }
+        status = mp_status_map.get(reserva.status, "pending")
+
+        return jsonify({
+            "status": status,
+            "mp_status": status,
+            "msg": resultado.get("msg", ""),
+        }), 200
+
+    except RuntimeError as exc:
+        _log.error("Erro de configuração ao verificar pagamento reserva=%s: %s", reserva_id, exc)
+        return jsonify({"erro": str(exc)}), 500
+    except Exception as exc:
+        _log.exception("Erro inesperado ao verificar pagamento reserva=%s", reserva_id)
+        return jsonify({"erro": "Erro interno.", "detalhe": str(exc)}), 500
+
+
+# ---------------------------------------------------------------------------
+# Admin — Status Config
+# ---------------------------------------------------------------------------
+
+
+@bp.route("/admin/config/status", methods=["GET"])
+@login_required
+@require_permission("reservas", "edit")
+def admin_status_config():
+    """Exibe o painel de configuração dinâmica de status de reserva.
+
+    Permite que operadores customizem rótulos, cores e regras de negócio
+    (blocks_resource, show_on_dashboard) para cada status. Entradas marcadas
+    como is_system_reserved não podem ser excluídas.
+
+    Returns:
+        Renderização de reservas/admin/status_config.html.
+    """
+    configs = (
+        db.session.query(ReservaStatusConfig)
+        .order_by(ReservaStatusConfig.id)
+        .all()
+    )
+    return render_template("reservas/admin/status_config.html", configs=configs)
+
+
+@bp.route("/admin/config/status/<int:config_id>/editar", methods=["POST"])
+@login_required
+@require_permission("reservas", "edit")
+def admin_status_config_editar(config_id: int):
+    """Salva alterações em uma entrada de configuração de status.
+
+    Atualiza label, color_hex, blocks_resource e show_on_dashboard.
+    O campo internal_name é protegido quando is_system_reserved=True.
+
+    Args:
+        config_id: ID da ReservaStatusConfig a atualizar.
+
+    Returns:
+        Redirect para admin_status_config com flash de sucesso ou erro.
+    """
+
+
+    cfg = db.session.get(ReservaStatusConfig, config_id)
+    if cfg is None:
+        abort(404)
+
+    label = request.form.get("label", "").strip()
+    color_hex = request.form.get("color_hex", "").strip()
+    blocks_resource = request.form.get("blocks_resource") == "1"
+    show_on_dashboard = request.form.get("show_on_dashboard") == "1"
+
+    if not label:
+        flash("O rótulo não pode estar vazio.", "erro")
+        return redirect(url_for("reservas.admin_status_config"))
+
+    if not color_hex or len(color_hex) != 7 or not color_hex.startswith("#"):
+        flash("Cor inválida. Use o formato #RRGGBB.", "erro")
+        return redirect(url_for("reservas.admin_status_config"))
+
+    cfg.label = label
+    cfg.color_hex = color_hex
+    cfg.blocks_resource = blocks_resource
+    cfg.show_on_dashboard = show_on_dashboard
+    db.session.commit()
+
+    flash(f"Configuração '{cfg.internal_name}' atualizada com sucesso.", "sucesso")
+    return redirect(url_for("reservas.admin_status_config"))
+
+
+@bp.route("/admin/config/status/<int:config_id>/deletar", methods=["POST"])
+@login_required
+@require_permission("reservas", "edit")
+def admin_status_config_deletar(config_id: int):
+    """Remove uma entrada de configuração de status não reservada pelo sistema.
+
+    Entradas com is_system_reserved=True são protegidas e não podem ser removidas.
+
+    Args:
+        config_id: ID da ReservaStatusConfig a remover.
+
+    Returns:
+        Redirect para admin_status_config com flash de resultado.
+    """
+
+
+    cfg = db.session.get(ReservaStatusConfig, config_id)
+    if cfg is None:
+        abort(404)
+
+    if cfg.is_system_reserved:
+        flash(f"'{cfg.internal_name}' é reservado pelo sistema e não pode ser excluído.", "erro")
+        return redirect(url_for("reservas.admin_status_config"))
+
+    db.session.delete(cfg)
+    db.session.commit()
+
+    flash(f"Configuração '{cfg.internal_name}' removida.", "sucesso")
+    return redirect(url_for("reservas.admin_status_config"))
+
+
+@bp.route("/admin/config/status/novo", methods=["POST"])
+@login_required
+@require_permission("reservas", "edit")
+def admin_status_config_novo():
+    """Cria uma nova entrada de configuração de status personalizada.
+
+    Permite adicionar status visuais extras (ex: 'DEPOSIT') para uso em
+    indicadores do Mapa de Ativos sem necessidade de alterar o código.
+
+    Returns:
+        Redirect para admin_status_config com flash de resultado.
+    """
+
+
+    internal_name = request.form.get("internal_name", "").strip().upper()
+    label = request.form.get("label", "").strip()
+    color_hex = request.form.get("color_hex", "#6B7280").strip()
+    blocks_resource = request.form.get("blocks_resource") == "1"
+    show_on_dashboard = request.form.get("show_on_dashboard") == "1"
+
+    if not internal_name or not label:
+        flash("Nome interno e rótulo são obrigatórios.", "erro")
+        return redirect(url_for("reservas.admin_status_config"))
+
+    if not color_hex or len(color_hex) != 7 or not color_hex.startswith("#"):
+        flash("Cor inválida. Use o formato #RRGGBB.", "erro")
+        return redirect(url_for("reservas.admin_status_config"))
+
+    existing = db.session.query(ReservaStatusConfig).filter_by(
+        internal_name=internal_name
+    ).first()
+    if existing:
+        flash(f"Já existe uma configuração com o nome '{internal_name}'.", "erro")
+        return redirect(url_for("reservas.admin_status_config"))
+
+    novo = ReservaStatusConfig(
+        internal_name=internal_name,
+        label=label,
+        color_hex=color_hex,
+        blocks_resource=blocks_resource,
+        show_on_dashboard=show_on_dashboard,
+        is_system_reserved=False,
+    )
+    db.session.add(novo)
+    db.session.commit()
+
+    flash(f"Configuração '{internal_name}' criada com sucesso.", "sucesso")
+    return redirect(url_for("reservas.admin_status_config"))
+
+
+def _render_edit_form_error(reserva: "Reserva", error: str):
+    """Recarrega o formulário de edição com mensagem de erro preservando contexto.
+
+    Args:
+        reserva: Instância da reserva em edição.
+        error: Mensagem de erro a exibir no formulário.
+
+    Returns:
+        Renderização de reservas/admin/reserva_edit.html com status 400.
+    """
+    itens_disponiveis = []
+    if reserva.category_id:
+        itens_disponiveis = db.session.query(ReservaItem).filter(
+            ReservaItem.category_id == reserva.category_id,
+            ReservaItem.deleted_at.is_(None),
+        ).order_by(ReservaItem.name).all()
+
+    qtd_atual: dict[int, int] = {
+        link.item_id: link.quantity
+        for link in reserva.items
+        if link.deleted_at is None and link.item_id is not None
+    }
+
+    telefone_atual = ""
+    if reserva.metadata_info:
+        telefone_atual = reserva.metadata_info.get("telefone", "")
+
+    return render_template(
+        "reservas/admin/reserva_edit.html",
+        reserva=reserva,
+        itens_disponiveis=itens_disponiveis,
+        qtd_atual=qtd_atual,
+        telefone_atual=telefone_atual,
+        error=error,
+    ), 400
+
+
+# ---------------------------------------------------------------------------
+# Admin CRUD Routes (ReservaSource & ReservaCategory Management)
+# ---------------------------------------------------------------------------
+
+
+@bp.route("/admin/sources", methods=["GET"])
+@login_required
+@require_permission("reservas", "create")
+def admin_listar_sources():
+    """Lista todas as ReservaSource (venues) ativas para gerenciamento.
+
+    Returns:
+        Renderização de reservas/admin/sources_list.html.
+    """
+    sources = db.session.query(ReservaSource).filter(
+        ReservaSource.deleted_at.is_(None)
+    ).order_by(ReservaSource.name).all()
+
+    return render_template(
+        "reservas/admin/sources_list.html",
+        sources=sources,
+    )
+
+
+@bp.route("/admin/sources/novo", methods=["GET", "POST"])
+@login_required
+@require_permission("reservas", "create")
+def admin_criar_source():
+    """Cria uma nova ReservaSource (venue).
+
+    GET: Renderiza formulário em branco
+    POST: Processa submissão do formulário
+
+    Returns:
+        GET: Renderização de reservas/admin/source_form.html
+        POST: Redirect para admin_listar_sources() ou renderiza form com erros
+    """
+    if request.method == "POST":
+        name = request.form.get("name", "").strip()
+
+        if not name:
+            return render_template(
+                "reservas/admin/source_form.html",
+                source=None,
+                error="Nome da fonte é obrigatório."
+            ), 400
+
+        # Check if name already exists (active records)
+        existing = db.session.query(ReservaSource).filter(
+            ReservaSource.name == name,
+            ReservaSource.deleted_at.is_(None)
+        ).first()
+
+        if existing:
+            return render_template(
+                "reservas/admin/source_form.html",
+                source=None,
+                error=f"Fonte '{name}' já existe."
+            ), 400
+
+        # Create source
+        source = ReservaSource(name=name)
+        db.session.add(source)
+        db.session.commit()
+
+    
+        flash(f"Fonte '{name}' criada com sucesso.", "success")
+        return __import__('flask').redirect(__import__('flask').url_for("reservas.admin_listar_sources"))
+
+    return render_template("reservas/admin/source_form.html", source=None)
+
+
+@bp.route("/admin/sources/<int:source_id>/editar", methods=["GET", "POST"])
+@login_required
+@require_permission("reservas", "create")
+def admin_editar_source(source_id):
+    """Edita uma ReservaSource existente.
+
+    GET: Renderiza formulário preenchido
+    POST: Processa atualização
+
+    Returns:
+        GET: Renderização de reservas/admin/source_form.html
+        POST: Redirect ou formulário com erros
+    """
+    source = db.session.get(ReservaSource, source_id)
+
+    if not source or source.deleted_at is not None:
+        abort(404)
+
+    if request.method == "POST":
+        name = request.form.get("name", "").strip()
+
+        if not name:
+            return render_template(
+                "reservas/admin/source_form.html",
+                source=source,
+                error="Nome da fonte é obrigatório."
+            ), 400
+
+        # Check if name already exists (excluding current record)
+        existing = db.session.query(ReservaSource).filter(
+            ReservaSource.id != source_id,
+            ReservaSource.name == name,
+            ReservaSource.deleted_at.is_(None)
+        ).first()
+
+        if existing:
+            return render_template(
+                "reservas/admin/source_form.html",
+                source=source,
+                error=f"Fonte '{name}' já existe."
+            ), 400
+
+        source.name = name
+        db.session.commit()
+
+    
+        flash(f"Fonte '{name}' atualizada com sucesso.", "success")
+        return __import__('flask').redirect(__import__('flask').url_for("reservas.admin_listar_sources"))
+
+    return render_template("reservas/admin/source_form.html", source=source)
+
+
+@bp.route("/admin/sources/<int:source_id>/deletar", methods=["POST"])
+@login_required
+@require_permission("reservas", "create")
+def admin_deletar_source(source_id):
+    """Soft-delete de uma ReservaSource (marca com deleted_at).
+
+    Returns:
+        Redirect para admin_listar_sources()
+    """
+    source = db.session.get(ReservaSource, source_id)
+
+    if not source or source.deleted_at is not None:
+        abort(404)
+
+    from datetime import datetime, timezone
+    source.deleted_at = datetime.now(timezone.utc)
+    db.session.commit()
+
+
+    flash(f"Fonte '{source.name}' deletada com sucesso.", "success")
+    return __import__('flask').redirect(__import__('flask').url_for("reservas.admin_listar_sources"))
+
+
+@bp.route("/admin/sources/<int:source_id>/categorias", methods=["GET"])
+@login_required
+@require_permission("reservas", "create")
+def admin_listar_categorias(source_id):
+    """Lista todas as ReservaCategory para uma fonte específica.
+
+    Returns:
+        Renderização de reservas/admin/categories_list.html.
+    """
+    source = db.session.get(ReservaSource, source_id)
+
+    if not source or source.deleted_at is not None:
+        abort(404)
+
+    categories = db.session.query(ReservaCategory).filter(
+        ReservaCategory.source_id == source_id,
+        ReservaCategory.deleted_at.is_(None)
+    ).order_by(ReservaCategory.name).all()
+
+    return render_template(
+        "reservas/admin/categories_list.html",
+        source=source,
+        categories=categories,
+    )
+
+
+@bp.route("/admin/categorias/nova", methods=["GET", "POST"])
+@login_required
+@require_permission("reservas", "create")
+def admin_criar_categoria():
+    """Cria uma nova ReservaCategory.
+
+    GET: Renderiza formulário com dropdown de fonte
+    POST: Processa submissão
+
+    Returns:
+        GET: Renderização de reservas/admin/category_form.html
+        POST: Redirect ou formulário com erros
+    """
+    # Fetch all active sources for dropdown
+    sources = db.session.query(ReservaSource).filter(
+        ReservaSource.deleted_at.is_(None)
+    ).order_by(ReservaSource.name).all()
+
+    if request.method == "POST":
+        source_id = request.form.get("source_id", "")
+        name = request.form.get("name", "").strip()
+
+        try:
+            source_id = int(source_id)
+        except (ValueError, TypeError):
+            return render_template(
+                "reservas/admin/category_form.html",
+                category=None,
+                sources=sources,
+                error="Fonte é obrigatória."
+            ), 400
+
+        if not name:
+            return render_template(
+                "reservas/admin/category_form.html",
+                category=None,
+                sources=sources,
+                error="Nome da categoria é obrigatório."
+            ), 400
+
+        # Verify source exists
+        source = db.session.get(ReservaSource, source_id)
+        if not source or source.deleted_at is not None:
+            return render_template(
+                "reservas/admin/category_form.html",
+                category=None,
+                sources=sources,
+                error="Fonte inválida."
+            ), 400
+
+        # Check if category name already exists in this source
+        existing = db.session.query(ReservaCategory).filter(
+            ReservaCategory.source_id == source_id,
+            ReservaCategory.name == name,
+            ReservaCategory.deleted_at.is_(None)
+        ).first()
+
+        if existing:
+            return render_template(
+                "reservas/admin/category_form.html",
+                category=None,
+                sources=sources,
+                error=f"Categoria '{name}' já existe nesta fonte."
+            ), 400
+
+        # Create category
+        category = ReservaCategory(source_id=source_id, name=name)
+        db.session.add(category)
+        db.session.commit()
+
+    
+        flash(f"Categoria '{name}' criada com sucesso.", "success")
+        return __import__('flask').redirect(
+            __import__('flask').url_for("reservas.admin_listar_categorias", source_id=source_id)
+        )
+
+    return render_template(
+        "reservas/admin/category_form.html",
+        category=None,
+        sources=sources,
+    )
+
+
+@bp.route("/admin/categorias/<int:category_id>/editar", methods=["GET", "POST"])
+@login_required
+@require_permission("reservas", "create")
+def admin_editar_categoria(category_id):
+    """Edita uma ReservaCategory existente.
+
+    GET: Renderiza formulário preenchido
+    POST: Processa atualização
+
+    Returns:
+        GET: Renderização de reservas/admin/category_form.html
+        POST: Redirect ou formulário com erros
+    """
+    category = db.session.get(ReservaCategory, category_id)
+
+    if not category or category.deleted_at is not None:
+        abort(404)
+
+    # Fetch all active sources for dropdown
+    sources = db.session.query(ReservaSource).filter(
+        ReservaSource.deleted_at.is_(None)
+    ).order_by(ReservaSource.name).all()
+
+    if request.method == "POST":
+        source_id = request.form.get("source_id", "")
+        name = request.form.get("name", "").strip()
+
+        try:
+            source_id = int(source_id)
+        except (ValueError, TypeError):
+            return render_template(
+                "reservas/admin/category_form.html",
+                category=category,
+                sources=sources,
+                error="Fonte é obrigatória."
+            ), 400
+
+        if not name:
+            return render_template(
+                "reservas/admin/category_form.html",
+                category=category,
+                sources=sources,
+                error="Nome da categoria é obrigatório."
+            ), 400
+
+        # Verify source exists
+        source = db.session.get(ReservaSource, source_id)
+        if not source or source.deleted_at is not None:
+            return render_template(
+                "reservas/admin/category_form.html",
+                category=category,
+                sources=sources,
+                error="Fonte inválida."
+            ), 400
+
+        # Check if category name already exists in this source (excluding current record)
+        existing = db.session.query(ReservaCategory).filter(
+            ReservaCategory.id != category_id,
+            ReservaCategory.source_id == source_id,
+            ReservaCategory.name == name,
+            ReservaCategory.deleted_at.is_(None)
+        ).first()
+
+        if existing:
+            return render_template(
+                "reservas/admin/category_form.html",
+                category=category,
+                sources=sources,
+                error=f"Categoria '{name}' já existe nesta fonte."
+            ), 400
+
+        category.source_id = source_id
+        category.name = name
+        db.session.commit()
+
+    
+        flash(f"Categoria '{name}' atualizada com sucesso.", "success")
+        return __import__('flask').redirect(
+            __import__('flask').url_for("reservas.admin_listar_categorias", source_id=source_id)
+        )
+
+    return render_template(
+        "reservas/admin/category_form.html",
+        category=category,
+        sources=sources,
+    )
+
+
+@bp.route("/admin/categorias/<int:category_id>/deletar", methods=["POST"])
+@login_required
+@require_permission("reservas", "create")
+def admin_deletar_categoria(category_id):
+    """Soft-delete de uma ReservaCategory (marca com deleted_at).
+
+    Returns:
+        Redirect para admin_listar_categorias() com source_id da categoria
+    """
+    category = db.session.get(ReservaCategory, category_id)
+
+    if not category or category.deleted_at is not None:
+        abort(404)
+
+    source_id = category.source_id
+
+    from datetime import datetime, timezone
+    category.deleted_at = datetime.now(timezone.utc)
+    db.session.commit()
+
+
+    flash(f"Categoria '{category.name}' deletada com sucesso.", "success")
+    return __import__('flask').redirect(
+        __import__('flask').url_for("reservas.admin_listar_categorias", source_id=source_id)
+    )
+
+
+# ---------------------------------------------------------------------------
+# Admin: ReservaResource Management (Physical Inventory)
+# ---------------------------------------------------------------------------
+
+
+@bp.route("/admin/recursos", methods=["GET"])
+@login_required
+@require_permission("reservas", "create")
+def admin_listar_recursos():
+    """Lista todos os ReservaResource (capacidades/estoque físico) ativos.
+
+    Organiza os dados em uma estrutura de árvore baseada em ReservaGroup.
+    """
+    # 1. Fetch all active groups (ordered)
+    all_groups = db.session.query(ReservaGroup).filter(
+        ReservaGroup.deleted_at.is_(None)
+    ).order_by(ReservaGroup.sort_order, ReservaGroup.name).all()
+
+    # 2. Fetch all active resources
+    all_resources = db.session.query(ReservaResource).filter(
+        ReservaResource.deleted_at.is_(None)
+    ).order_by(ReservaResource.name).all()
+
+    # 3. Organize recursively
+    resources_by_group = {}
+    ungrouped_resources = []
+    for r in all_resources:
+        if r.group_id:
+            if r.group_id not in resources_by_group:
+                resources_by_group[r.group_id] = []
+            resources_by_group[r.group_id].append(r)
+        else:
+            ungrouped_resources.append(r)
+
+    # Build tree
+    group_map = {g.id: {"group": g, "children": [], "resources_list": resources_by_group.get(g.id, [])} for g in all_groups}
+    root_groups = []
+    for g in all_groups:
+        if g.parent_id and g.parent_id in group_map:
+            group_map[g.parent_id]["children"].append(group_map[g.id])
+        else:
+            root_groups.append(group_map[g.id])
+
+    return render_template(
+        "reservas/admin/resources_list.html",
+        root_groups=root_groups,
+        ungrouped_resources=ungrouped_resources,
+    )
+
+
+@bp.route("/admin/recursos/novo", methods=["GET", "POST"])
+@login_required
+@require_permission("reservas", "create")
+def admin_criar_recurso():
+    """Cria um novo ReservaResource (capacity/inventory pool).
+
+    GET: Renderiza formulário em branco
+    POST: Processa submissão do formulário
+
+    Returns:
+        GET: Renderização de reservas/admin/resource_form.html
+        POST: Redirect para admin_listar_recursos() ou renderiza form com erros
+    """
+    # Fetch all active sources and groups for dropdowns
+    sources = db.session.query(ReservaSource).filter(
+        ReservaSource.deleted_at.is_(None)
+    ).order_by(ReservaSource.name).all()
+
+    groups = db.session.query(ReservaGroup).filter(
+        ReservaGroup.deleted_at.is_(None)
+    ).order_by(ReservaGroup.name).all()
+
+    if request.method == "POST":
+        source_id = request.form.get("source_id", "")
+        name = request.form.get("name", "").strip()
+        description = request.form.get("description", "").strip() or None
+        image_url = request.form.get("image_url", "").strip() or None
+        stock_input = request.form.get("stock_quantity", "").strip()
+        is_unlimited = request.form.get("is_unlimited", "off") == "on"
+        group_id_raw = request.form.get("group_id", "").strip()
+
+        try:
+            source_id = int(source_id)
+        except (ValueError, TypeError):
+            return render_template(
+                "reservas/admin/resource_form.html",
+                resource=None, sources=sources, groups=groups,
+                error="Fonte é obrigatória."
+            ), 400
+
+        if not name:
+            return render_template(
+                "reservas/admin/resource_form.html",
+                resource=None, sources=sources, groups=groups,
+                error="Nome do recurso é obrigatório."
+            ), 400
+
+        # Verify source exists
+        source = db.session.get(ReservaSource, source_id)
+        if not source or source.deleted_at is not None:
+            return render_template(
+                "reservas/admin/resource_form.html",
+                resource=None, sources=sources, groups=groups,
+                error="Fonte inválida."
+            ), 400
+
+        # Check if resource name already exists in this source
+        existing = db.session.query(ReservaResource).filter(
+            ReservaResource.source_id == source_id,
+            ReservaResource.name == name,
+            ReservaResource.deleted_at.is_(None)
+        ).first()
+
+        if existing:
+            return render_template(
+                "reservas/admin/resource_form.html",
+                resource=None, sources=sources, groups=groups,
+                error=f"Recurso '{name}' já existe nesta fonte."
+            ), 400
+
+        # Resolver group_id opcional
+        group_id = None
+        if group_id_raw:
+            try:
+                group_id = int(group_id_raw)
+                grp = db.session.get(ReservaGroup, group_id)
+                if not grp or grp.deleted_at is not None:
+                    group_id = None
+            except (ValueError, TypeError):
+                group_id = None
+
+        # Handle stock quantity: unlimited (NULL) or integer
+        stock_quantity = None
+        if not is_unlimited:
+            if not stock_input:
+                return render_template(
+                    "reservas/admin/resource_form.html",
+                    resource=None, sources=sources, groups=groups,
+                    error="Informe a capacidade ou marque 'Sem limite'."
+                ), 400
+            try:
+                stock_quantity = int(stock_input)
+                if stock_quantity < 0:
+                    raise ValueError("Capacidade não pode ser negativa.")
+            except ValueError as e:
+                return render_template(
+                    "reservas/admin/resource_form.html",
+                    resource=None, sources=sources, groups=groups,
+                    error=f"Capacidade inválida: {str(e)}"
+                ), 400
+
+        # Create resource
+        resource = ReservaResource(
+            source_id=source_id,
+            group_id=group_id,
+            name=name,
+            description=description,
+            image_url=image_url,
+            stock_quantity=stock_quantity,
+        )
+        db.session.add(resource)
+        db.session.flush()  # gera resource.id antes de criar imagens
+
+        # Galeria: persistir lista de URLs enviadas pelo formulário
+        image_urls_raw = request.form.getlist("image_urls[]")
+        sort_orders_raw = request.form.getlist("sort_orders[]")
+        for idx, url in enumerate(image_urls_raw):
+            url = url.strip()
+            if not url:
+                continue
+            try:
+                order = int(sort_orders_raw[idx]) if idx < len(sort_orders_raw) else idx
+            except (ValueError, TypeError):
+                order = idx
+            db.session.add(ResourceImage(
+                resource_id=resource.id,
+                image_url=url,
+                sort_order=order,
+            ))
+
+        db.session.commit()
+
+        flash(f"Recurso '{name}' criado com sucesso.", "success")
+        return __import__('flask').redirect(__import__('flask').url_for("reservas.admin_listar_recursos"))
+
+    return render_template("reservas/admin/resource_form.html", resource=None, sources=sources, groups=groups)
+
+
+@bp.route("/admin/recursos/<int:resource_id>/editar", methods=["GET", "POST"])
+@login_required
+@require_permission("reservas", "create")
+def admin_editar_recurso(resource_id):
+    """Edita um ReservaResource existente.
+
+    GET: Renderiza formulário preenchido
+    POST: Processa atualização
+
+    Returns:
+        GET: Renderização de reservas/admin/resource_form.html
+        POST: Redirect ou formulário com erros
+    """
+    resource = db.session.get(ReservaResource, resource_id)
+
+    if not resource or resource.deleted_at is not None:
+        abort(404)
+
+    # Fetch all active sources and groups for dropdowns
+    sources = db.session.query(ReservaSource).filter(
+        ReservaSource.deleted_at.is_(None)
+    ).order_by(ReservaSource.name).all()
+
+    groups = db.session.query(ReservaGroup).filter(
+        ReservaGroup.deleted_at.is_(None)
+    ).order_by(ReservaGroup.name).all()
+
+    if request.method == "POST":
+        source_id = request.form.get("source_id", "")
+        name = request.form.get("name", "").strip()
+        description = request.form.get("description", "").strip() or None
+        image_url = request.form.get("image_url", "").strip() or None
+        stock_input = request.form.get("stock_quantity", "").strip()
+        is_unlimited = request.form.get("is_unlimited", "off") == "on"
+        group_id_raw = request.form.get("group_id", "").strip()
+
+        try:
+            source_id = int(source_id)
+        except (ValueError, TypeError):
+            return render_template(
+                "reservas/admin/resource_form.html",
+                resource=resource, sources=sources, groups=groups,
+                error="Fonte é obrigatória."
+            ), 400
+
+        if not name:
+            return render_template(
+                "reservas/admin/resource_form.html",
+                resource=resource, sources=sources, groups=groups,
+                error="Nome do recurso é obrigatório."
+            ), 400
+
+        # Verify source exists
+        source = db.session.get(ReservaSource, source_id)
+        if not source or source.deleted_at is not None:
+            return render_template(
+                "reservas/admin/resource_form.html",
+                resource=resource, sources=sources, groups=groups,
+                error="Fonte inválida."
+            ), 400
+
+        # Check if resource name already exists in this source (excluding current)
+        existing = db.session.query(ReservaResource).filter(
+            ReservaResource.id != resource_id,
+            ReservaResource.source_id == source_id,
+            ReservaResource.name == name,
+            ReservaResource.deleted_at.is_(None)
+        ).first()
+
+        if existing:
+            return render_template(
+                "reservas/admin/resource_form.html",
+                resource=resource, sources=sources, groups=groups,
+                error=f"Recurso '{name}' já existe nesta fonte."
+            ), 400
+
+        # Resolver group_id opcional
+        group_id = None
+        if group_id_raw:
+            try:
+                group_id = int(group_id_raw)
+                grp = db.session.get(ReservaGroup, group_id)
+                if not grp or grp.deleted_at is not None:
+                    group_id = None
+            except (ValueError, TypeError):
+                group_id = None
+
+        # Handle stock quantity
+        stock_quantity = None
+        if not is_unlimited:
+            if not stock_input:
+                return render_template(
+                    "reservas/admin/resource_form.html",
+                    resource=resource, sources=sources, groups=groups,
+                    error="Informe a capacidade ou marque 'Sem limite'."
+                ), 400
+            try:
+                stock_quantity = int(stock_input)
+                if stock_quantity < 0:
+                    raise ValueError("Capacidade não pode ser negativa.")
+            except ValueError as e:
+                return render_template(
+                    "reservas/admin/resource_form.html",
+                    resource=resource, sources=sources, groups=groups,
+                    error=f"Capacidade inválida: {str(e)}"
+                ), 400
+
+        resource.source_id = source_id
+        resource.group_id = group_id
+        resource.name = name
+        resource.description = description
+        resource.image_url = image_url
+        resource.stock_quantity = stock_quantity
+
+        # Galeria: soft-delete das imagens existentes e recriar com os dados do form.
+        # Simples e sem ambiguidade de ordenação.
+        from datetime import datetime, timezone as _tz
+        now = datetime.now(_tz.utc)
+        for img in db.session.query(ResourceImage).filter_by(
+            resource_id=resource.id, deleted_at=None
+        ).all():
+            img.deleted_at = now
+
+        image_urls_raw = request.form.getlist("image_urls[]")
+        sort_orders_raw = request.form.getlist("sort_orders[]")
+        for idx, url in enumerate(image_urls_raw):
+            url = url.strip()
+            if not url:
+                continue
+            try:
+                order = int(sort_orders_raw[idx]) if idx < len(sort_orders_raw) else idx
+            except (ValueError, TypeError):
+                order = idx
+            db.session.add(ResourceImage(
+                resource_id=resource.id,
+                image_url=url,
+                sort_order=order,
+            ))
+
+        db.session.commit()
+
+        flash(f"Recurso '{name}' atualizado com sucesso.", "success")
+        return __import__('flask').redirect(__import__('flask').url_for("reservas.admin_listar_recursos"))
+
+    return render_template("reservas/admin/resource_form.html", resource=resource, sources=sources, groups=groups)
+
+
+@bp.route("/admin/recursos/<int:resource_id>/deletar", methods=["POST"])
+@login_required
+@require_permission("reservas", "create")
+def admin_deletar_recurso(resource_id):
+    """Soft-delete de um ReservaResource (marca com deleted_at).
+
+    Returns:
+        Redirect para admin_listar_recursos()
+    """
+    resource = db.session.get(ReservaResource, resource_id)
+
+    if not resource or resource.deleted_at is not None:
+        abort(404)
+
+    from datetime import datetime, timezone
+    resource.deleted_at = datetime.now(timezone.utc)
+    db.session.commit()
+
+
+    flash(f"Recurso '{resource.name}' deletado com sucesso.", "success")
+    return __import__('flask').redirect(__import__('flask').url_for("reservas.admin_listar_recursos"))
+
+
+# ---------------------------------------------------------------------------
+# ReservaGroup Admin Routes (Hierarchical Grouping)
+# ---------------------------------------------------------------------------
+
+
+@bp.route("/admin/grupos", methods=["GET"])
+@login_required
+@require_permission("reservas", "create")
+def admin_listar_grupos():
+    """Lista todos os ReservaGroup ativos (deleted_at IS NULL).
+
+    Apresenta grupos ordenados por fonte, então por sort_order e nome.
+    Sub-grupos são identificados pelo parent_id não nulo.
+
+    Returns:
+        Renderização de reservas/admin/groups_list.html.
+    """
+    groups = (
+        db.session.query(ReservaGroup)
+        .filter(ReservaGroup.deleted_at.is_(None))
+        .order_by(ReservaGroup.sort_order, ReservaGroup.name)
+        .all()
+    )
+    return render_template("reservas/admin/groups_list.html", groups=groups)
+
+
+@bp.route("/admin/grupos/novo", methods=["GET", "POST"])
+@login_required
+@require_permission("reservas", "create")
+def admin_criar_grupo():
+    """GET: Exibe formulário vazio. POST: Cria novo ReservaGroup.
+
+    Form fields:
+        name (str): Nome do grupo (obrigatório).
+        source_id (int): ID da fonte para escopo (opcional — global se vazio).
+        parent_id (int): ID do grupo pai para criar sub-grupo (opcional).
+        description (str): Descrição explicativa (opcional).
+        sort_order (int): Ordem de exibição (opcional, padrão 0).
+
+    Returns:
+        GET: Renderização de reservas/admin/group_form.html com formulário vazio.
+        POST: Redirect para admin_listar_grupos() ou formulário com erro (400).
+    """
+    from datetime import datetime, timezone
+
+    sources = (
+        db.session.query(ReservaSource)
+        .filter(ReservaSource.deleted_at.is_(None))
+        .order_by(ReservaSource.name)
+        .all()
+    )
+    parent_groups = (
+        db.session.query(ReservaGroup)
+        .filter(ReservaGroup.deleted_at.is_(None))
+        .order_by(ReservaGroup.sort_order, ReservaGroup.name)
+        .all()
+    )
+
+    if request.method == "GET":
+        return render_template(
+            "reservas/admin/group_form.html",
+            group=None,
+            sources=sources,
+            parent_groups=parent_groups,
+        )
+
+    name = request.form.get("name", "").strip()
+    source_id_raw = request.form.get("source_id", "").strip()
+    parent_id_raw = request.form.get("parent_id", "").strip()
+    description = request.form.get("description", "").strip() or None
+    sort_order_raw = request.form.get("sort_order", "0").strip()
+
+    def _render_error(msg: str):
+        return render_template(
+            "reservas/admin/group_form.html",
+            group=None,
+            sources=sources,
+            parent_groups=parent_groups,
+            error=msg,
+        ), 400
+
+    if not name:
+        return _render_error("Nome do grupo é obrigatório.")
+
+    source_id = None
+    if source_id_raw:
+        try:
+            source_id = int(source_id_raw)
+        except (ValueError, TypeError):
+            return _render_error("Fonte inválida.")
+
+    parent_id = None
+    if parent_id_raw:
+        try:
+            parent_id = int(parent_id_raw)
+        except (ValueError, TypeError):
+            return _render_error("Grupo pai inválido.")
+
+    try:
+        sort_order = int(sort_order_raw) if sort_order_raw else 0
+    except (ValueError, TypeError):
+        sort_order = 0
+
+    # Verify uniqueness (source_id, name)
+    existing = (
+        db.session.query(ReservaGroup)
+        .filter(
+            ReservaGroup.source_id == source_id,
+            ReservaGroup.name == name,
+            ReservaGroup.deleted_at.is_(None),
+        )
+        .first()
+    )
+    if existing:
+        scope = "global" if source_id is None else "nesta fonte"
+        return _render_error(f"Grupo '{name}' já existe ({scope}).")
+
+    group = ReservaGroup(
+        source_id=source_id,
+        parent_id=parent_id,
+        name=name,
+        description=description,
+        sort_order=sort_order,
+    )
+    db.session.add(group)
+    db.session.commit()
+
+
+    flash(f"Grupo '{name}' criado com sucesso.", "success")
+    return redirect(url_for("reservas.admin_listar_grupos"))
+
+
+@bp.route("/admin/grupos/<int:group_id>/editar", methods=["GET", "POST"])
+@login_required
+@require_permission("reservas", "create")
+def admin_editar_grupo(group_id: int):
+    """GET: Exibe formulário preenchido. POST: Atualiza ReservaGroup.
+
+    Args:
+        group_id: ID do ReservaGroup a editar.
+
+    Returns:
+        GET: Renderização de reservas/admin/group_form.html com dados preenchidos.
+        POST: Redirect para admin_listar_grupos() ou formulário com erro (400).
+
+    Raises:
+        404: Se o grupo não for encontrado ou estiver deletado.
+    """
+    group = db.session.get(ReservaGroup, group_id)
+    if not group or group.deleted_at is not None:
+        abort(404)
+
+    sources = (
+        db.session.query(ReservaSource)
+        .filter(ReservaSource.deleted_at.is_(None))
+        .order_by(ReservaSource.name)
+        .all()
+    )
+    parent_groups = (
+        db.session.query(ReservaGroup)
+        .filter(
+            ReservaGroup.deleted_at.is_(None),
+            ReservaGroup.id != group_id,
+        )
+        .order_by(ReservaGroup.sort_order, ReservaGroup.name)
+        .all()
+    )
+
+    if request.method == "GET":
+        return render_template(
+            "reservas/admin/group_form.html",
+            group=group,
+            sources=sources,
+            parent_groups=parent_groups,
+        )
+
+    name = request.form.get("name", "").strip()
+    source_id_raw = request.form.get("source_id", "").strip()
+    parent_id_raw = request.form.get("parent_id", "").strip()
+    description = request.form.get("description", "").strip() or None
+    sort_order_raw = request.form.get("sort_order", "0").strip()
+
+    def _render_error(msg: str):
+        return render_template(
+            "reservas/admin/group_form.html",
+            group=group,
+            sources=sources,
+            parent_groups=parent_groups,
+            error=msg,
+        ), 400
+
+    if not name:
+        return _render_error("Nome do grupo é obrigatório.")
+
+    source_id = None
+    if source_id_raw:
+        try:
+            source_id = int(source_id_raw)
+        except (ValueError, TypeError):
+            return _render_error("Fonte inválida.")
+
+    parent_id = None
+    if parent_id_raw:
+        try:
+            parent_id = int(parent_id_raw)
+        except (ValueError, TypeError):
+            return _render_error("Grupo pai inválido.")
+
+    # Prevent self-reference
+    if parent_id == group_id:
+        return _render_error("Um grupo não pode ser seu próprio pai.")
+
+    try:
+        sort_order = int(sort_order_raw) if sort_order_raw else 0
+    except (ValueError, TypeError):
+        sort_order = 0
+
+    # Verify uniqueness excluding current
+    existing = (
+        db.session.query(ReservaGroup)
+        .filter(
+            ReservaGroup.id != group_id,
+            ReservaGroup.source_id == source_id,
+            ReservaGroup.name == name,
+            ReservaGroup.deleted_at.is_(None),
+        )
+        .first()
+    )
+    if existing:
+        scope = "global" if source_id is None else "nesta fonte"
+        return _render_error(f"Grupo '{name}' já existe ({scope}).")
+
+    group.source_id = source_id
+    group.parent_id = parent_id
+    group.name = name
+    group.description = description
+    group.sort_order = sort_order
+    db.session.commit()
+
+
+    flash(f"Grupo '{name}' atualizado com sucesso.", "success")
+    return redirect(url_for("reservas.admin_listar_grupos"))
+
+
+@bp.route("/admin/grupos/<int:group_id>/deletar", methods=["POST"])
+@login_required
+@require_permission("reservas", "create")
+def admin_deletar_grupo(group_id: int):
+    """Soft-delete de um ReservaGroup (marca deleted_at). Desvincula itens filhos.
+
+    Ao deletar um grupo, os itens vinculados a ele têm group_id resetado para NULL
+    automaticamente via ON DELETE SET NULL no banco de dados.
+
+    Args:
+        group_id: ID do ReservaGroup a deletar.
+
+    Returns:
+        Redirect para admin_listar_grupos().
+
+    Raises:
+        404: Se o grupo não for encontrado ou já estiver deletado.
+    """
+    from datetime import datetime, timezone
+
+    group = db.session.get(ReservaGroup, group_id)
+    if not group or group.deleted_at is not None:
+        abort(404)
+
+    # Soft-delete sub-groups as well
+    for child in group.children:
+        if child.deleted_at is None:
+            child.deleted_at = datetime.now(timezone.utc)
+
+    group.deleted_at = datetime.now(timezone.utc)
+    db.session.commit()
+
+
+    flash(f"Grupo '{group.name}' deletado com sucesso.", "success")
+    return redirect(url_for("reservas.admin_listar_grupos"))
+
+
+# ---------------------------------------------------------------------------
+# ReservaItem Admin Routes (Pricing/Tariffs)
+# ---------------------------------------------------------------------------
+
+
+@bp.route("/admin/itens", methods=["GET"])
+@login_required
+@require_permission("reservas", "create")
+def admin_listar_itens():
+    """Lista todos os ReservaItem ativos (deleted_at IS NULL) agrupados por ReservaGroup.
+    """
+    all_items = db.session.query(ReservaItem).filter(
+        ReservaItem.deleted_at.is_(None)
+    ).order_by(ReservaItem.name).all()
+
+    # Grouping by ReservaGroup
+    grouped_items = {} # group_id -> {"group": group_obj, "items_list": [...]}
+    ungrouped_items = []
+
+    for item in all_items:
+        if item.group_id:
+            if item.group_id not in grouped_items:
+                grouped_items[item.group_id] = {"group": item.group, "items_list": []}
+            grouped_items[item.group_id]["items_list"].append(item)
+        else:
+            ungrouped_items.append(item)
+
+    # Sort groups by sort_order/name
+    sorted_groups = sorted(
+        grouped_items.values(),
+        key=lambda x: (x["group"].sort_order, x["group"].name)
+    )
+
+    return render_template(
+        "reservas/admin/items_list.html",
+        sorted_groups=sorted_groups,
+        ungrouped_items=ungrouped_items
+    )
+
+
+@bp.route("/admin/itens/novo", methods=["GET", "POST"])
+@login_required
+@require_permission("reservas", "create")
+def admin_criar_item():
+    """GET: Exibe formulário vazio. POST: Cria novo ReservaItem.
+
+    Returns:
+        GET: Template com formulário vazio.
+        POST: Redirect para admin_listar_itens() ou renderiza formulário com erro.
+    """
+    # Query active categories and groups for dropdowns
+    categories = db.session.query(ReservaCategory).filter(
+        ReservaCategory.deleted_at.is_(None)
+    ).order_by(ReservaCategory.name).all()
+
+    groups = (
+        db.session.query(ReservaGroup)
+        .filter(ReservaGroup.deleted_at.is_(None))
+        .order_by(ReservaGroup.sort_order, ReservaGroup.name)
+        .all()
+    )
+
+    if request.method == "GET":
+        return render_template(
+            "reservas/admin/item_form.html",
+            item=None,
+            categories=categories,
+            groups=groups,
+        )
+
+    # POST: Create new item
+    name = request.form.get("name", "").strip()
+    category_id = request.form.get("category_id", "").strip()
+    group_id_raw = request.form.get("group_id", "").strip()
+    price_input = request.form.get("price", "").strip()
+    billing_type = request.form.get("billing_type", "").strip()
+    requires_deposit = request.form.get("requires_deposit") == "on"
+    internal_slug = request.form.get("internal_slug", "").strip() or None
+    price_weekday_input = request.form.get("price_weekday", "").strip() or None
+    price_weekend_input = request.form.get("price_weekend", "").strip() or None
+    price_holiday_input = request.form.get("price_holiday", "").strip() or None
+
+    # Validate required fields
+    if not name:
+        return render_template(
+            "reservas/admin/item_form.html",
+            item=None,
+            categories=categories,
+            groups=groups,
+            error="Nome do item é obrigatório."
+        ), 400
+
+    if not category_id:
+        return render_template(
+            "reservas/admin/item_form.html",
+            item=None,
+            categories=categories,
+            groups=groups,
+            error="Categoria é obrigatória."
+        ), 400
+
+    if not price_input:
+        return render_template(
+            "reservas/admin/item_form.html",
+            item=None,
+            categories=categories,
+            groups=groups,
+            error="Preço é obrigatório."
+        ), 400
+
+    if not billing_type:
+        return render_template(
+            "reservas/admin/item_form.html",
+            item=None,
+            categories=categories,
+            groups=groups,
+            error="Tipo de cobrança é obrigatório."
+        ), 400
+
+    # Parse and validate category_id
+    try:
+        category_id = int(category_id)
+    except ValueError:
+        return render_template(
+            "reservas/admin/item_form.html",
+            item=None,
+            categories=categories,
+            groups=groups,
+            error="Categoria inválida."
+        ), 400
+
+    # Verify category exists and is active
+    category = db.session.get(ReservaCategory, category_id)
+    if not category or category.deleted_at is not None:
+        return render_template(
+            "reservas/admin/item_form.html",
+            item=None,
+            categories=categories,
+            groups=groups,
+            error="Categoria inválida."
+        ), 400
+
+    # Parse and validate price
+    try:
+        price = float(price_input)
+        if price < 0:
+            raise ValueError("Preço não pode ser negativo.")
+    except ValueError as e:
+        return render_template(
+            "reservas/admin/item_form.html",
+            item=None,
+            categories=categories,
+            groups=groups,
+            error=f"Preço inválido: {str(e)}"
+        ), 400
+
+    # Parse optional price tiers
+    try:
+        price_weekday = float(price_weekday_input) if price_weekday_input is not None else None
+        price_weekend = float(price_weekend_input) if price_weekend_input is not None else None
+        price_holiday = float(price_holiday_input) if price_holiday_input is not None else None
+    except ValueError:
+        return render_template(
+            "reservas/admin/item_form.html",
+            item=None,
+            categories=categories,
+            groups=groups,
+            error="Tarifa de dia inválida — use somente números."
+        ), 400
+
+    # Validate billing_type
+    valid_billing_types = [bt.value for bt in BillingType]
+    if billing_type not in valid_billing_types:
+        return render_template(
+            "reservas/admin/item_form.html",
+            item=None,
+            categories=categories,
+            groups=groups,
+            error="Tipo de cobrança inválido."
+        ), 400
+
+    # Parse group_id (optional)
+    group_id = None
+    if group_id_raw:
+        try:
+            group_id = int(group_id_raw)
+            grp = db.session.get(ReservaGroup, group_id)
+            if not grp or grp.deleted_at is not None:
+                group_id = None
+        except (ValueError, TypeError):
+            group_id = None
+
+    # Check unique constraint (category_id, name)
+    existing = db.session.query(ReservaItem).filter(
+        ReservaItem.category_id == category_id,
+        ReservaItem.name == name,
+        ReservaItem.deleted_at.is_(None)
+    ).first()
+
+    if existing:
+        return render_template(
+            "reservas/admin/item_form.html",
+            item=None,
+            categories=categories,
+            groups=groups,
+            error=f"Item '{name}' já existe nesta categoria."
+        ), 400
+
+    # Create item
+    item = ReservaItem(
+        category_id=category_id,
+        group_id=group_id,
+        name=name,
+        internal_slug=internal_slug,
+        price=price,
+        price_weekday=price_weekday,
+        price_weekend=price_weekend,
+        price_holiday=price_holiday,
+        billing_type=billing_type,
+        requires_deposit=requires_deposit
+    )
+    db.session.add(item)
+    db.session.commit()
+
+
+    flash(f"Item '{name}' criado com sucesso.", "success")
+    return redirect(url_for("reservas.admin_listar_itens"))
+
+
+@bp.route("/admin/itens/<int:item_id>/editar", methods=["GET", "POST"])
+@login_required
+@require_permission("reservas", "create")
+def admin_editar_item(item_id):
+    """GET: Exibe formulário preenchido. POST: Atualiza ReservaItem.
+
+    Args:
+        item_id: ID do ReservaItem a editar.
+
+    Returns:
+        GET: Template com formulário preenchido.
+        POST: Redirect para admin_listar_itens() ou renderiza formulário com erro.
+    """
+    item = db.session.get(ReservaItem, item_id)
+    if not item or item.deleted_at is not None:
+        abort(404)
+
+    # Query active categories and groups for dropdowns
+    categories = db.session.query(ReservaCategory).filter(
+        ReservaCategory.deleted_at.is_(None)
+    ).order_by(ReservaCategory.name).all()
+
+    groups = (
+        db.session.query(ReservaGroup)
+        .filter(ReservaGroup.deleted_at.is_(None))
+        .order_by(ReservaGroup.sort_order, ReservaGroup.name)
+        .all()
+    )
+
+    if request.method == "GET":
+        return render_template(
+            "reservas/admin/item_form.html",
+            item=item,
+            categories=categories,
+            groups=groups,
+        )
+
+    # POST: Update item
+    name = request.form.get("name", "").strip()
+    category_id = request.form.get("category_id", "").strip()
+    group_id_raw = request.form.get("group_id", "").strip()
+    price_input = request.form.get("price", "").strip()
+    billing_type = request.form.get("billing_type", "").strip()
+    requires_deposit = request.form.get("requires_deposit") == "on"
+    internal_slug = request.form.get("internal_slug", "").strip() or None
+    price_weekday_input = request.form.get("price_weekday", "").strip() or None
+    price_weekend_input = request.form.get("price_weekend", "").strip() or None
+    price_holiday_input = request.form.get("price_holiday", "").strip() or None
+
+    # Validate required fields
+    if not name:
+        return render_template(
+            "reservas/admin/item_form.html",
+            item=item,
+            categories=categories,
+            groups=groups,
+            error="Nome do item é obrigatório."
+        ), 400
+
+    if not category_id:
+        return render_template(
+            "reservas/admin/item_form.html",
+            item=item,
+            categories=categories,
+            groups=groups,
+            error="Categoria é obrigatória."
+        ), 400
+
+    if not price_input:
+        return render_template(
+            "reservas/admin/item_form.html",
+            item=item,
+            categories=categories,
+            groups=groups,
+            error="Preço é obrigatório."
+        ), 400
+
+    if not billing_type:
+        return render_template(
+            "reservas/admin/item_form.html",
+            item=item,
+            categories=categories,
+            groups=groups,
+            error="Tipo de cobrança é obrigatório."
+        ), 400
+
+    # Parse and validate category_id
+    try:
+        category_id = int(category_id)
+    except ValueError:
+        return render_template(
+            "reservas/admin/item_form.html",
+            item=item,
+            categories=categories,
+            groups=groups,
+            error="Categoria inválida."
+        ), 400
+
+    # Verify category exists and is active
+    category = db.session.get(ReservaCategory, category_id)
+    if not category or category.deleted_at is not None:
+        return render_template(
+            "reservas/admin/item_form.html",
+            item=item,
+            categories=categories,
+            groups=groups,
+            error="Categoria inválida."
+        ), 400
+
+    # Parse and validate price
+    try:
+        price = float(price_input)
+        if price < 0:
+            raise ValueError("Preço não pode ser negativo.")
+    except ValueError as e:
+        return render_template(
+            "reservas/admin/item_form.html",
+            item=item,
+            categories=categories,
+            groups=groups,
+            error=f"Preço inválido: {str(e)}"
+        ), 400
+
+    # Parse optional price tiers
+    try:
+        price_weekday = float(price_weekday_input) if price_weekday_input is not None else None
+        price_weekend = float(price_weekend_input) if price_weekend_input is not None else None
+        price_holiday = float(price_holiday_input) if price_holiday_input is not None else None
+    except ValueError:
+        return render_template(
+            "reservas/admin/item_form.html",
+            item=item,
+            categories=categories,
+            groups=groups,
+            error="Tarifa de dia inválida — use somente números."
+        ), 400
+
+    # Validate billing_type
+    valid_billing_types = [bt.value for bt in BillingType]
+    if billing_type not in valid_billing_types:
+        return render_template(
+            "reservas/admin/item_form.html",
+            item=item,
+            categories=categories,
+            groups=groups,
+            error="Tipo de cobrança inválido."
+        ), 400
+
+    # Parse group_id (optional)
+    group_id = None
+    if group_id_raw:
+        try:
+            group_id = int(group_id_raw)
+            grp = db.session.get(ReservaGroup, group_id)
+            if not grp or grp.deleted_at is not None:
+                group_id = None
+        except (ValueError, TypeError):
+            group_id = None
+
+    # Check unique constraint (category_id, name) excluding current item
+    existing = db.session.query(ReservaItem).filter(
+        ReservaItem.id != item_id,
+        ReservaItem.category_id == category_id,
+        ReservaItem.name == name,
+        ReservaItem.deleted_at.is_(None)
+    ).first()
+
+    if existing:
+        return render_template(
+            "reservas/admin/item_form.html",
+            item=item,
+            categories=categories,
+            groups=groups,
+            error=f"Item '{name}' já existe nesta categoria."
+        ), 400
+
+    # Update item
+    item.category_id = category_id
+    item.group_id = group_id
+    item.name = name
+    item.internal_slug = internal_slug
+    item.price = price
+    item.price_weekday = price_weekday
+    item.price_weekend = price_weekend
+    item.price_holiday = price_holiday
+    item.billing_type = billing_type
+    item.requires_deposit = requires_deposit
+    db.session.commit()
+
+
+    flash(f"Item '{name}' atualizado com sucesso.", "success")
+    return redirect(url_for("reservas.admin_listar_itens"))
+
+
+@bp.route("/admin/itens/<int:item_id>/deletar", methods=["POST"])
+@login_required
+@require_permission("reservas", "create")
+def admin_deletar_item(item_id):
+    """Soft-delete de um ReservaItem (marca com deleted_at).
+
+    Args:
+        item_id: ID do ReservaItem a deletar.
+
+    Returns:
+        Redirect para admin_listar_itens()
+    """
+    item = db.session.get(ReservaItem, item_id)
+
+    if not item or item.deleted_at is not None:
+        abort(404)
+
+    from datetime import datetime, timezone
+    item.deleted_at = datetime.now(timezone.utc)
+    db.session.commit()
+
+
+    flash(f"Item '{item.name}' deletado com sucesso.", "success")
+    return redirect(url_for("reservas.admin_listar_itens"))
+
+
+# ---------------------------------------------------------------------------
+# Mapa de Ativos — Visual Slot-Based Occupancy Radar
+# ---------------------------------------------------------------------------
+
+
+@bp.route("/radar/ativos", methods=["GET"])
+@login_required
+@require_permission("reservas", "view")
+def mapa_ativos():
+    """Exibe o mapa visual de ocupação de recursos físicos para uma data.
+
+    Gera um grid de slots para cada recurso com estoque finito, colorindo
+    cada slot conforme o estado: livre (verde), ocupado sem caução (vermelho),
+    ocupado com caução (roxo).
+
+    Query params:
+        date (str): Data no formato YYYY-MM-DD. Default: hoje.
+
+    Returns:
+        Renderização de reservas/mapa_ativos.html com dados por recurso.
+    """
+    from datetime import date as _date, timedelta
+    from collections import defaultdict
+
+    # ── Resolve selected date ──────────────────────────────────────────────
+    date_str = request.args.get("date", "").strip()
+    try:
+        selected_date = _date.fromisoformat(date_str) if date_str else _date.today()
+    except ValueError:
+        selected_date = _date.today()
+
+    today = _date.today()
+    prev_date = selected_date - timedelta(days=1)
+    next_date = selected_date + timedelta(days=1)
+
+    # ── Query all finite resources (stock_quantity not null and > 0) ───────
+    resources = (
+        db.session.query(ReservaResource)
+        .filter(
+            ReservaResource.deleted_at.is_(None),
+            ReservaResource.stock_quantity.isnot(None),
+            ReservaResource.stock_quantity > 0,
+        )
+        .order_by(ReservaResource.source_id, ReservaResource.name)
+        .all()
+    )
+
+    # ── Carrega configuração dinâmica de status ────────────────────────────
+    status_configs = db.session.query(ReservaStatusConfig).all()
+    status_config_map = {s.internal_name: s for s in status_configs}
+
+    # Statuses que bloqueiam recurso (para filtrar links visíveis no mapa)
+    blocking_status_names = {
+        name for name, cfg in status_config_map.items()
+        if cfg.blocks_resource and name != "DEPOSIT"
+    }
+    if not blocking_status_names:
+        blocking_status_names = {"PENDING", "PAID"}
+    blocking_statuses = [
+        ReservaStatus(n) for n in blocking_status_names
+        if n in ReservaStatus._value2member_map_
+    ]
+
+    # ── Single query: all active links for all resources on selected_date ──
+    if resources:
+        resource_ids = [r.id for r in resources]
+        raw_links = (
+            db.session.query(ReservaItemLink, Reserva, ReservaItem)
+            .join(Reserva, ReservaItemLink.reserva_id == Reserva.id)
+            .outerjoin(ReservaItem, ReservaItemLink.item_id == ReservaItem.id)
+            .filter(
+                ReservaItemLink.resource_id.in_(resource_ids),
+                ReservaItemLink.deleted_at.is_(None),
+                Reserva.deleted_at.is_(None),
+                Reserva.status.in_(blocking_statuses),
+                Reserva.check_in_date <= selected_date,
+                Reserva.check_out_date >= selected_date,
+            )
+            .all()
+        )
+    else:
+        raw_links = []
+
+    # ── Group occupation entries by resource_id ────────────────────────────
+    # Each booking with quantity=N occupies N sequential slots.
+    occupations_by_resource = defaultdict(list)
+    for link, reserva, item in raw_links:
+        qty = max(link.quantity or 1, 1)
+        for _ in range(qty):
+            occupations_by_resource[link.resource_id].append(
+                {
+                    "customer_name": reserva.customer_name or "Sem nome",
+                    "has_deposit": bool(item.requires_deposit) if item else False,
+                    "reserva_id": reserva.id,
+                    "status": reserva.status.value,
+                }
+            )
+
+    # ── Map resources to groups ───────────────────────────────────────────
+    resources_by_group = defaultdict(list)
+    ungrouped_resources_data = []
+    total_slots_all = 0
+    total_occupied_all = 0
+
+    for resource in resources:
+        occs = occupations_by_resource.get(resource.id, [])
+        total = resource.stock_quantity
+        occupied_count = min(len(occs), total)
+
+        slots = []
+        for i in range(total):
+            if i < len(occs):
+                occ = occs[i]
+                slots.append(
+                    {
+                        "slot_number": i + 1,
+                        "is_occupied": True,
+                        "customer_name": occ["customer_name"],
+                        "has_deposit": occ["has_deposit"],
+                        "reserva_id": occ["reserva_id"],
+                    }
+                )
+            else:
+                slots.append(
+                    {
+                        "slot_number": i + 1,
+                        "is_occupied": False,
+                        "customer_name": None,
+                        "has_deposit": False,
+                        "reserva_id": None,
+                    }
+                )
+
+        ratio = occupied_count / total if total else 0
+        if ratio == 0:
+            occ_level = "empty"
+        elif ratio < 0.5:
+            occ_level = "low"
+        elif ratio < 0.85:
+            occ_level = "medium"
+        else:
+            occ_level = "high"
+
+        res_data = {
+            "resource": resource,
+            "source_name": resource.source.name if resource.source else "—",
+            "slots": slots,
+            "total": total,
+            "occupied": occupied_count,
+            "available": total - occupied_count,
+            "occ_level": occ_level,
+        }
+
+        if resource.group_id:
+            resources_by_group[resource.group_id].append(res_data)
+        else:
+            ungrouped_resources_data.append(res_data)
+
+        total_slots_all += total
+        total_occupied_all += occupied_count
+
+    # ── Build hierarchical group tree ─────────────────────────────────────
+    all_groups = db.session.query(ReservaGroup).filter(
+        ReservaGroup.deleted_at.is_(None)
+    ).order_by(ReservaGroup.sort_order, ReservaGroup.name).all()
+
+    group_map = {
+        g.id: {
+            "group": g,
+            "children": [],
+            "resources_list": resources_by_group.get(g.id, [])
+        } for g in all_groups
+    }
+
+    root_groups = []
+    for g in all_groups:
+        if g.parent_id and g.parent_id in group_map:
+            group_map[g.parent_id]["children"].append(group_map[g.id])
+        else:
+            root_groups.append(group_map[g.id])
+
+    # Filter out empty branches
+    def has_content(node):
+        return bool(node["resources_list"]) or any(has_content(child) for child in node["children"])
+
+    root_groups = [g for g in root_groups if has_content(g)]
+
+    return render_template(
+        "reservas/mapa_ativos.html",
+        root_groups=root_groups,
+        ungrouped_resources=ungrouped_resources_data,
+        selected_date=selected_date,
+        prev_date=prev_date,
+        next_date=next_date,
+        today=today,
+        total_slots=total_slots_all,
+        total_occupied=total_occupied_all,
+        total_available=total_slots_all - total_occupied_all,
+        status_config_map=status_config_map,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Internal Ingestion API Routes (Require Internal API Key or Admin Auth)
+# ---------------------------------------------------------------------------
+
+
+@bp.route("/api/internal/ingest", methods=["POST"])
+@require_permission("reservas", "create")
+def api_internal_ingest():
+    """Internal API para ingestão de reservas com validação server-side de preço.
+
+    Endpoint interno para sistemas que integram com SISTUR (POS, WordPress, etc.).
+    Implementa double-check de preço: calcula o total servidor-side e rejeita
+    se houver divergência > 0.01 com o valor enviado pelo frontend.
+
+    Request body (JSON):
+        source_name: str — nome da fonte (cria se não existir)
+        category_name: str — nome da categoria
+        customer_name: str — nome do cliente
+        customer_document: str — CPF ou CNPJ (opcional)
+        origin: str — "WEB" ou "BALCAO"
+        check_in_date: str — data de check-in (YYYY-MM-DD)
+        check_out_date: str — data de check-out (YYYY-MM-DD, opcional)
+        items: list — [{"item_id": int, "quantity": int, "price_override": str}]
+        metadata_info: dict — metadados customizados (opcional)
+
+    Returns:
+        201 JSON com reserva criada, pricing snapshots e expires_at
+        400 Se validação falhar ou divergência de preço detectada
+        422 Se request payload estiver malformado
+
+    Error examples:
+        - Divergência de preço: "Divergência de preço: O valor calculado pelo servidor (100.00) difere do valor enviado (105.00). Diferença: 5.00."
+        - Item não encontrado: "Item com ID 999 não encontrado."
+        - Estoque insuficiente: "Estoque insuficiente para o item 'Inteira'. Disponível: 5, solicitado: 10."
+    """
+    data = request.get_json(silent=True) or {}
+
+    # Validate required fields
+    required = ["source_name", "category_name", "customer_name", "origin",
+                "check_in_date", "items"]
+    for field in required:
+        if not data.get(field):
+            return jsonify({"erro": f"Campo obrigatório ausente: '{field}'."}), 400
+
+    # Parse dates
+    try:
+        check_in = date.fromisoformat(data["check_in_date"])
+        check_out = (
+            date.fromisoformat(data["check_out_date"])
+            if data.get("check_out_date")
+            else None
+        )
+    except ValueError:
+        return jsonify({"erro": "Formato de data inválido. Use YYYY-MM-DD."}), 400
+
+    # Create reservation with server-side pricing validation
+    try:
+        reserva = ReservaService.criar(
+            source_name=data["source_name"],
+            category_name=data["category_name"],
+            customer_name=data["customer_name"],
+            customer_document=data.get("customer_document"),
+            origin=data["origin"],
+            check_in_date=check_in,
+            check_out_date=check_out,
+            items_payload=data["items"],
+            metadata_info=data.get("metadata_info"),  # Sweep arbitrary fields
+            ator_id=_get_ator_id(),
+        )
+    except ValueError as exc:
+        # Return 400 with specific error message (includes price divergence)
+        return jsonify({"erro": str(exc)}), 400
+    except Exception as exc:
+        # Log unexpected errors
+        import sys
+        print(f"Error in api_internal_ingest: {exc}", file=sys.stderr)
+        return jsonify({
+            "erro": "Erro ao processar ingesta. Tente novamente mais tarde."
+        }), 500
+
+    return jsonify({
+        "reserva": _serializar_reserva(reserva, include_items=True),
+        "pricing": {
+            "subtotal": float(reserva.subtotal_amount),
+            "discount": float(reserva.discount_amount),
+            "service_fee": float(reserva.service_fee_amount),
+            "total": float(reserva.total_amount),
+        }
+    }), 201

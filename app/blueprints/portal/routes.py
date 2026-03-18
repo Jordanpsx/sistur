@@ -21,6 +21,7 @@ from app.core.audit import AuditService
 from app.core.permissions import has_permission
 from app.extensions import db
 from app.models.funcionario import Funcionario, validar_cpf
+from app.services.configuracao_service import ConfiguracaoService
 
 bp = Blueprint("portal", __name__)
 
@@ -134,9 +135,52 @@ def dashboard():
             "edit":      has_permission(fid, "funcionarios", "edit"),
             "desativar": has_permission(fid, "funcionarios", "desativar"),
         },
+        "ponto": {
+            "view":   has_permission(fid, "ponto", "view"),
+            "create": has_permission(fid, "ponto", "create"),
+        },
+        "estoque": {
+            "view":    has_permission(fid, "estoque", "view"),
+            "create":  has_permission(fid, "estoque", "create"),
+            "edit":    has_permission(fid, "estoque", "edit"),
+            "delete":  has_permission(fid, "estoque", "delete"),
+        },
+        "restaurante": {
+            "view": has_permission(fid, "restaurante", "view"),
+        },
+        "audit": {
+            "view":     has_permission(fid, "audit", "view"),
+            "view_all": has_permission(fid, "audit", "view_all"),
+        },
+        "avisos": {
+            "view":             has_permission(fid, "avisos", "view"),
+            "receber_alertas":  has_permission(fid, "avisos", "receber_alertas"),
+        },
+        "reservas": {
+            "view":   has_permission(fid, "reservas", "view"),
+            "create": has_permission(fid, "reservas", "create"),
+            "edit":   has_permission(fid, "reservas", "edit"),
+            "delete": has_permission(fid, "reservas", "delete"),
+        },
     }
 
-    return render_template("portal/dashboard.html", funcionario=funcionario, perms=perms)
+    modulos_ativos = {
+        "ponto":       ConfiguracaoService.is_module_enabled("ponto"),
+        "estoque":     ConfiguracaoService.is_module_enabled("estoque"),
+        "restaurante": ConfiguracaoService.is_module_enabled("restaurante"),
+        "financeiro":  ConfiguracaoService.is_module_enabled("financeiro"),
+        "reservas":    ConfiguracaoService.is_module_enabled("reservas"),
+    }
+
+    is_super_admin = bool(funcionario.role and funcionario.role.is_super_admin)
+
+    return render_template(
+        "portal/dashboard.html",
+        funcionario=funcionario,
+        perms=perms,
+        modulos_ativos=modulos_ativos,
+        is_super_admin=is_super_admin,
+    )
 
 
 # ---------------------------------------------------------------------------

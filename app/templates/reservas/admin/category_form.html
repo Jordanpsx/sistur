@@ -1,0 +1,80 @@
+{% extends 'reservas/reservas_base.html' %}
+
+{% block html_title %}{% if category %}Editar Categoria{% else %}Nova Categoria{% endif %}{% endblock %}
+
+{% block page_title %}
+  {% if category %}Editar Categoria{% else %}Nova Categoria{% endif %}
+{% endblock %}
+
+{% block page_actions %}
+<a href="{{ url_for('reservas.admin_listar_sources') }}"
+   class="inline-flex items-center gap-1.5 px-3.5 py-2 text-sm font-semibold text-slate-600
+          bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors">
+  ← Voltar
+</a>
+{% endblock %}
+
+{% block reservas_content %}
+
+<div class="max-w-lg">
+
+  {% if error %}
+  <div class="flex items-start gap-3 px-4 py-3 bg-red-50 border border-red-200
+              rounded-lg mb-5 text-sm">
+    <span class="text-red-500 text-base shrink-0 mt-0.5">⚠️</span>
+    <span class="text-red-800 font-medium">{{ error }}</span>
+  </div>
+  {% endif %}
+
+  <div class="bg-white rounded-xl border border-slate-200 shadow-sm p-6">
+    <form method="POST"
+          action="{% if category %}{{ url_for('reservas.admin_editar_categoria', category_id=category.id) }}{% else %}{{ url_for('reservas.admin_criar_categoria') }}{% endif %}">
+
+      <!-- Source dropdown -->
+      <div class="mb-5">
+        <label class="r-label r-label-req" for="source_id">Local / Venue</label>
+        <select id="source_id" name="source_id" class="r-select" required>
+          <option value="">Selecione um local...</option>
+          {% for source in sources %}
+          <option value="{{ source.id }}"
+                  {% if category and category.source_id == source.id %}selected
+                  {% elif not category and loop.first %}selected{% endif %}>
+            {{ source.name }}
+          </option>
+          {% endfor %}
+        </select>
+        <p class="r-hint">Local ao qual esta categoria pertence.</p>
+      </div>
+
+      <!-- Name -->
+      <div class="mb-5">
+        <label class="r-label r-label-req" for="name">Nome da Categoria</label>
+        <input type="text"
+               id="name"
+               name="name"
+               class="r-input"
+               value="{{ category.name if category else '' }}"
+               placeholder="Ex: Day Use, Camping, Passeios, Refeições..."
+               required />
+        <p class="r-hint">Nome que agrupa itens similares neste local.</p>
+      </div>
+
+      <div class="flex items-center gap-3 pt-2">
+        <button type="submit"
+                class="inline-flex items-center gap-1.5 px-4 py-2.5 bg-teal-600 hover:bg-teal-700
+                       text-white text-sm font-semibold rounded-lg transition-colors">
+          {% if category %}💾 Salvar Alterações{% else %}➕ Criar Categoria{% endif %}
+        </button>
+        <a href="{{ url_for('reservas.admin_listar_sources') }}"
+           class="inline-flex items-center px-4 py-2.5 text-sm font-semibold text-slate-600
+                  bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors">
+          Cancelar
+        </a>
+      </div>
+
+    </form>
+  </div>
+
+</div>
+
+{% endblock %}

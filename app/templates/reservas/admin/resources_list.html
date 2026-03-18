@@ -1,0 +1,193 @@
+{% extends 'reservas/reservas_base.html' %}
+
+{% block html_title %}Recursos Físicos{% endblock %}
+
+{% block page_title %}Recursos Físicos{% endblock %}
+
+{% block page_subtitle %}
+<p class="text-xs text-slate-400 mt-0.5 hidden sm:block">Capacidades e estoques de inventário</p>
+{% endblock %}
+
+{% block page_actions %}
+<a href="{{ url_for('reservas.admin_criar_recurso') }}"
+   class="inline-flex items-center gap-1.5 px-3.5 py-2 bg-teal-600 hover:bg-teal-700
+          text-white text-sm font-semibold rounded-lg transition-colors">
+  <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24">
+    <path stroke-linecap="round" stroke-linejoin="round" d="M12 4.5v15m7.5-7.5h-15" />
+  </svg>
+  Novo Recurso
+</a>
+{% endblock %}
+
+{% block reservas_content %}
+
+<!-- Custom Styles for Accordion Chevrons -->
+<style>
+  details .details-chevron { transition: transform 0.2s ease; }
+  details[open] > summary .details-chevron { transform: rotate(180deg); }
+  details summary::-webkit-details-marker { display: none; }
+</style>
+
+{% macro render_group(group_data, level=1) %}
+<details class="mb-3 group-level-{{ level }}" {% if level == 1 %}open{% endif %}>
+    <summary class="flex items-center gap-3 px-4 py-3.5 rounded-xl bg-white border border-slate-200 cursor-pointer
+                    hover:border-teal-200 hover:bg-teal-50/30 transition-all select-none list-none shadow-sm">
+        <span class="text-xl shrink-0">{% if level == 1 %}📁{% else %}📂{% endif %}</span>
+        <div class="flex-1 min-w-0">
+            <h3 class="font-bold text-slate-800 {% if level == 1 %}text-base{% else %}text-sm{% endif %} truncate">
+                {{ group_data.group.name }}
+            </h3>
+            {% if group_data.group.description %}
+            <p class="text-xs text-slate-400 font-normal truncate">{{ group_data.group.description }}</p>
+            {% endif %}
+        </div>
+        <div class="flex items-center gap-3 shrink-0">
+            <span class="text-[10px] font-bold bg-slate-100 text-slate-500 px-2.5 py-1 rounded-full uppercase tracking-wider border border-slate-200">
+                {{ group_data.resources_list|length + group_data.children|length }} itens
+            </span>
+            <svg class="w-5 h-5 text-slate-400 details-chevron" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7" />
+            </svg>
+        </div>
+    </summary>
+
+    <div class="mt-2 pl-4 md:pl-8 space-y-4 border-l-2 border-slate-100 ml-6">
+        {# Render Nested Groups #}
+        {% for child_data in group_data.children %}
+            {{ render_group(child_data, level + 1) }}
+        {% endfor %}
+
+        {# Render Resources in this Group #}
+        {% if group_data.resources_list %}
+        <div class="overflow-hidden bg-white rounded-xl border border-slate-200 shadow-sm">
+            <table class="r-table">
+                <thead>
+                    <tr>
+                        <th>Nome do Recurso</th>
+                        <th class="hidden sm:table-cell">Local</th>
+                        <th>Capacidade</th>
+                        <th style="width: 100px;">Ações</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for resource in group_data.resources_list %}
+                    <tr>
+                        <td>
+                            <div class="flex items-center gap-2">
+                                <span class="text-base shrink-0">📍</span>
+                                <span class="font-semibold text-slate-800">{{ resource.name }}</span>
+                            </div>
+                        </td>
+                        <td class="hidden sm:table-cell text-slate-500 text-sm">
+                            {{ resource.source.name if resource.source else '—' }}
+                        </td>
+                        <td>
+                            {% if resource.stock_quantity is none %}
+                            <span class="r-badge r-badge-unlim">∞ Ilimitado</span>
+                            {% else %}
+                            <span class="r-badge r-badge-limited">{{ resource.stock_quantity }} un.</span>
+                            {% endif %}
+                        </td>
+                        <td>
+                            <div class="flex items-center gap-1.5">
+                                <a href="{{ url_for('reservas.admin_editar_recurso', resource_id=resource.id) }}"
+                                   class="inline-flex items-center px-2 py-1.5 rounded-lg text-slate-600 bg-slate-100 hover:bg-slate-200 transition-colors"
+                                   title="Editar">✏️</a>
+                                <form method="POST"
+                                      action="{{ url_for('reservas.admin_deletar_recurso', resource_id=resource.id) }}"
+                                      class="inline"
+                                      onsubmit="return confirm('Deletar o recurso \'{{ resource.name }}\'?')">
+                                  <button type="submit"
+                                          class="inline-flex items-center px-2 py-1.5 rounded-lg text-red-600 bg-red-50 hover:bg-red-100 transition-colors"
+                                          title="Deletar">🗑️</button>
+                                </form>
+                            </div>
+                        </td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        {% endif %}
+    </div>
+</details>
+{% endmacro %}
+
+{% if not root_groups and not ungrouped_resources %}
+<div class="bg-white rounded-xl border border-slate-200 shadow-sm py-16 text-center">
+  <div class="text-5xl mb-4">📦</div>
+  <p class="text-slate-700 font-semibold">Nenhum recurso cadastrado</p>
+  <p class="text-slate-400 text-sm mt-1 mb-6">Crie capacidades físicas para controlar estoque de reservas.</p>
+  <a href="{{ url_for('reservas.admin_criar_recurso') }}"
+     class="inline-flex items-center gap-1.5 px-4 py-2.5 bg-teal-600 hover:bg-teal-700
+            text-white text-sm font-semibold rounded-lg transition-colors">
+    ➕ Criar Primeiro Recurso
+  </a>
+</div>
+
+{% else %}
+
+    {# 1. Render Root Groups and their hierarchies #}
+    {% for root_data in root_groups %}
+        {{ render_group(root_data) }}
+    {% endfor %}
+
+    {# 2. Render Ungrouped Resources #}
+    {% if ungrouped_resources %}
+    <div class="mt-8">
+        <h4 class="text-xs font-bold text-slate-400 uppercase tracking-widest px-4 mb-3">Recursos sem Grupo</h4>
+        <div class="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
+            <table class="r-table">
+                <thead>
+                    <tr>
+                        <th>Nome do Recurso</th>
+                        <th class="hidden sm:table-cell">Local</th>
+                        <th>Capacidade</th>
+                        <th style="width: 100px;">Ações</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for resource in ungrouped_resources %}
+                    <tr>
+                        <td>
+                            <div class="flex items-center gap-2">
+                                <span class="text-base shrink-0">📍</span>
+                                <span class="font-semibold text-slate-800">{{ resource.name }}</span>
+                            </div>
+                        </td>
+                        <td class="hidden sm:table-cell text-slate-500 text-sm">
+                            {{ resource.source.name if resource.source else '—' }}
+                        </td>
+                        <td>
+                            {% if resource.stock_quantity is none %}
+                            <span class="r-badge r-badge-unlim">∞ Ilimitado</span>
+                            {% else %}
+                            <span class="r-badge r-badge-limited">{{ resource.stock_quantity }} un.</span>
+                            {% endif %}
+                        </td>
+                        <td>
+                            <div class="flex items-center gap-1.5">
+                                <a href="{{ url_for('reservas.admin_editar_recurso', resource_id=resource.id) }}"
+                                   class="inline-flex items-center px-2 py-1.5 rounded-lg text-slate-600 bg-slate-100 hover:bg-slate-200 transition-colors"
+                                   title="Editar">✏️</a>
+                                <form method="POST"
+                                      action="{{ url_for('reservas.admin_deletar_recurso', resource_id=resource.id) }}"
+                                      class="inline"
+                                      onsubmit="return confirm('Deletar o recurso \'{{ resource.name }}\'?')">
+                                  <button type="submit"
+                                          class="inline-flex items-center px-2 py-1.5 rounded-lg text-red-600 bg-red-50 hover:bg-red-100 transition-colors"
+                                          title="Deletar">🗑️</button>
+                                </form>
+                            </div>
+                        </td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+    {% endif %}
+
+{% endif %}
+
+{% endblock %}

@@ -1,0 +1,649 @@
+<!DOCTYPE html>
+<!--
+  Copyright (c) 2026 Jordan Barbosa Machado — All Rights Reserved
+  Reservas — Detalhe de Reserva
+-->
+<html lang="pt-BR">
+
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Reserva #{{ reserva.id }}</title>
+
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap"
+    rel="stylesheet" />
+
+  <style>
+    body {
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      background: #f0fdfa;
+    }
+
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 50;
+      background: rgba(255, 255, 255, 0.85);
+      backdrop-filter: blur(16px);
+      border-bottom: 1px solid rgba(0, 0, 0, 0.06);
+    }
+
+    .topbar-inner {
+      max-width: 1100px;
+      margin: 0 auto;
+      padding: 0 1.5rem;
+      height: 60px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .btn-back {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.375rem;
+      padding: 0.5rem 0.875rem;
+      border-radius: 8px;
+      font-size: 0.875rem;
+      font-weight: 600;
+      color: #64748b;
+      background: transparent;
+      border: 1px solid #e2e8f0;
+      cursor: pointer;
+      text-decoration: none;
+      transition: all 0.15s ease;
+    }
+
+    .btn-back:hover {
+      background: #f1f5f9;
+      color: #334155;
+      border-color: #cbd5e1;
+    }
+
+    .card {
+      background: white;
+      border: 1px solid #e2e8f0;
+      border-radius: 12px;
+      padding: 1.5rem;
+      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
+    }
+
+    .info-group {
+      margin-bottom: 1.5rem;
+    }
+
+    .info-group:last-child {
+      margin-bottom: 0;
+    }
+
+    .info-label {
+      font-size: 0.875rem;
+      font-weight: 600;
+      color: #64748b;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      margin-bottom: 0.25rem;
+    }
+
+    .info-value {
+      font-size: 1.125rem;
+      font-weight: 500;
+      color: #1e293b;
+    }
+
+    .status-badge {
+      display: inline-block;
+      padding: 0.5rem 1rem;
+      border-radius: 20px;
+      font-size: 0.875rem;
+      font-weight: 600;
+    }
+
+    .status-pending {
+      background: #fef3c7;
+      color: #92400e;
+    }
+
+    .status-paid {
+      background: #d1fae5;
+      color: #065f46;
+    }
+
+    .status-completed {
+      background: #ccfbf1;
+      color: #0f766e;
+    }
+
+    .status-canceled {
+      background: #fee2e2;
+      color: #991b1b;
+    }
+
+    .section-title {
+      font-size: 1.125rem;
+      font-weight: 700;
+      color: #0f766e;
+      margin-bottom: 1rem;
+      padding-bottom: 0.75rem;
+      border-bottom: 2px solid #ccfbf1;
+    }
+
+    .grid-2 {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 1rem;
+    }
+
+    @media (max-width: 640px) {
+      .grid-2 {
+        grid-template-columns: 1fr;
+      }
+    }
+  </style>
+</head>
+
+<body>
+  <!-- Topbar -->
+  <div class="topbar">
+    <div class="topbar-inner">
+      <h1 style="font-size: 1.25rem; font-weight: 700; color: #0f766e; margin: 0;">
+        Reserva #{{ reserva.id }}
+      </h1>
+      <div style="display: flex; align-items: center; gap: 0.5rem;">
+        <a href="{{ url_for('reservas.admin_historico_reserva', reserva_id=reserva.id) }}"
+           style="display:inline-flex;align-items:center;gap:0.375rem;padding:0.5rem 0.875rem;
+                  border-radius:8px;font-size:0.875rem;font-weight:600;color:#64748b;
+                  background:transparent;border:1px solid #e2e8f0;cursor:pointer;
+                  text-decoration:none;transition:all 0.15s ease;"
+           onmouseover="this.style.background='#f1f5f9';this.style.borderColor='#cbd5e1';"
+           onmouseout="this.style.background='transparent';this.style.borderColor='#e2e8f0';">
+          🕐 Histórico
+        </a>
+        {% if reserva.status.value not in ('ARCHIVED_VERSION', 'CANCELED') and not reserva.deleted_at %}
+        <a href="{{ url_for('reservas.admin_editar_reserva_form', reserva_id=reserva.id) }}"
+           style="display:inline-flex;align-items:center;gap:0.375rem;padding:0.5rem 0.875rem;
+                  border-radius:8px;font-size:0.875rem;font-weight:600;color:#0f766e;
+                  background:transparent;border:1px solid #99f6e4;cursor:pointer;
+                  text-decoration:none;transition:all 0.15s ease;"
+           onmouseover="this.style.background='#f0fdfa';this.style.borderColor='#2dd4bf';"
+           onmouseout="this.style.background='transparent';this.style.borderColor='#99f6e4';">
+          ✏️ Editar
+        </a>
+        {% endif %}
+        <a href="{{ url_for('reservas.index') }}" class="btn-back">
+          ← Voltar
+        </a>
+      </div>
+    </div>
+  </div>
+
+  <!-- Content -->
+  <main style="max-width: 1100px; margin: 0 auto; padding: 2rem 1.5rem;">
+
+    <!-- Status -->
+    <div class="card" style="margin-bottom: 1.5rem; display: flex; align-items: center;
+                              justify-content: space-between; flex-wrap: wrap; gap: 1rem;">
+      <div>
+        <div class="info-label">Status da Reserva</div>
+        <span class="status-badge status-{{ reserva.status.value|lower }}" id="status-badge">
+          {{ reserva.status.value }}
+        </span>
+      </div>
+      {% if reserva.status.value == 'PENDING' and reserva.payment_id %}
+      <div style="display: flex; flex-direction: column; align-items: flex-end; gap: 0.4rem;">
+        <button id="btn-verificar" type="button" onclick="verificarPagamento()"
+                style="display: inline-flex; align-items: center; gap: 0.375rem;
+                       padding: 0.5rem 1rem; background: #f0fdf4; border: 1px solid #86efac;
+                       border-radius: 8px; font-size: 0.875rem; font-weight: 600;
+                       color: #15803d; cursor: pointer;">
+          🔄 Verificar Pagamento
+        </button>
+        <span style="font-size: 0.7rem; color: #94a3b8;">
+          Sincroniza com Mercado Pago manualmente
+        </span>
+      </div>
+      {% endif %}
+    </div>
+
+    <!-- Dados do Cliente -->
+    <div class="card" style="margin-bottom: 1.5rem;">
+      <h2 class="section-title">👤 Cliente</h2>
+      <div class="grid-2">
+        <div class="info-group">
+          <div class="info-label">Nome Completo</div>
+          <div class="info-value">{{ reserva.customer_name }}</div>
+        </div>
+        {% if reserva.customer_document %}
+        <div class="info-group">
+          <div class="info-label">CPF / CNPJ</div>
+          <div class="info-value">{{ reserva.customer_document }}</div>
+        </div>
+        {% endif %}
+      </div>
+    </div>
+
+    <!-- Detalhes da Reserva -->
+    <div class="card" style="margin-bottom: 1.5rem;">
+      <h2 class="section-title">📅 Datas e Local</h2>
+      <div class="grid-2">
+        <div class="info-group">
+          <div class="info-label">Local</div>
+          <div class="info-value">
+            {% if reserva.source %}
+            {{ reserva.source.name }}
+            {% else %}
+            —
+            {% endif %}
+          </div>
+        </div>
+        <div class="info-group">
+          <div class="info-label">Categoria</div>
+          <div class="info-value">
+            {% if reserva.category %}
+            {{ reserva.category.name }}
+            {% else %}
+            —
+            {% endif %}
+          </div>
+        </div>
+        <div class="info-group">
+          <div class="info-label">Check-in</div>
+          <div class="info-value">{{ reserva.check_in_date.strftime('%d/%m/%Y %H:%M') }}</div>
+        </div>
+        {% if reserva.check_out_date %}
+        <div class="info-group">
+          <div class="info-label">Check-out</div>
+          <div class="info-value">{{ reserva.check_out_date.strftime('%d/%m/%Y %H:%M') }}</div>
+        </div>
+        {% endif %}
+      </div>
+    </div>
+
+    <!-- Itens da Reserva -->
+    {% if reserva.items %}
+    <div class="card" style="margin-bottom: 1.5rem;">
+      <h2 class="section-title">🛏️ Itens</h2>
+      <table style="width: 100%; border-collapse: collapse;">
+        <thead>
+          <tr style="border-bottom: 2px solid #e2e8f0;">
+            <th style="padding: 0.75rem; text-align: left; font-weight: 600; color: #64748b;">Item</th>
+            <th style="padding: 0.75rem; text-align: center; font-weight: 600; color: #64748b;">Quantidade</th>
+            <th style="padding: 0.75rem; text-align: right; font-weight: 600; color: #64748b;">Preço</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for link in reserva.items %}
+          {% if not link.deleted_at %}
+          <tr style="border-bottom: 1px solid #e2e8f0;">
+            <td style="padding: 0.75rem;">
+              {% if link.item %}
+              {% if link.item.group and not link.item.group.deleted_at %}
+              <span style="color: #0f766e; font-size: 0.75rem; font-weight: 700;
+                           background: #ccfbf1; padding: 0.1rem 0.45rem;
+                           border-radius: 4px; margin-right: 0.35rem;">
+                {{ link.item.group.display_path }}
+              </span>
+              {% endif %}
+              {{ link.item.name }}
+              {% if link.resource and not link.resource.deleted_at %}
+              <br><span style="color: #64748b; font-size: 0.75rem;">📌 {{ link.resource.name }}</span>
+              {% endif %}
+              {% else %}
+              (Item removido)
+              {% endif %}
+            </td>
+            <td style="padding: 0.75rem; text-align: center;">{{ link.quantity }}</td>
+            <td style="padding: 0.75rem; text-align: right;">R$ {{ "%.2f"|format(link.locked_price|float) }}</td>
+          </tr>
+          {% endif %}
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% endif %}
+
+    <!-- Informações de Pagamento (audit imutável) -->
+    {% if reserva.payment_data %}
+    <div class="card" style="margin-bottom: 1.5rem; border-color: #6ee7b7;">
+      <h2 class="section-title">💳 Informações de Pagamento</h2>
+      <div class="grid-2">
+        <div class="info-group">
+          <div class="info-label">ID da Transação</div>
+          <div class="info-value" style="font-family: monospace; font-size: 0.875rem; word-break: break-all;">
+            {{ reserva.payment_data.transaction_id or '—' }}
+          </div>
+        </div>
+        <div class="info-group">
+          <div class="info-label">Valor Pago</div>
+          <div class="info-value" style="color: #059669;">
+            R$ {{ "%.2f"|format(reserva.payment_data.amount_paid|float) }}
+          </div>
+        </div>
+        <div class="info-group">
+          <div class="info-label">Método</div>
+          <div class="info-value" style="text-transform: uppercase;">
+            {{ reserva.payment_data.payment_type or '—' }}
+          </div>
+        </div>
+        <div class="info-group">
+          <div class="info-label">Data de Aprovação</div>
+          <div class="info-value" style="font-size: 0.9rem;">
+            {{ reserva.payment_data.approval_date[:19].replace('T', ' ') if reserva.payment_data.approval_date else '—' }}
+          </div>
+        </div>
+      </div>
+    </div>
+    {% endif %}
+
+    <!-- PIX — exibe QR Code salvo (PENDING) ou botão para gerar -->
+    {% if reserva.status.value == 'PENDING' %}
+    <div class="card" style="margin-bottom: 1.5rem; border-color: #93c5fd;" id="pix-card">
+      <h2 class="section-title" style="color: #1d4ed8; border-color: #bfdbfe;">⚡ Pagamento via PIX</h2>
+
+      {% if reserva.pix_data and reserva.pix_data.qr_code %}
+      <!-- QR Code salvo -->
+      <div style="display: flex; flex-direction: column; gap: 1.25rem;" id="pix-salvo">
+        <div style="display: flex; flex-wrap: wrap; gap: 1.5rem; align-items: flex-start;">
+          <img src="data:image/png;base64,{{ reserva.pix_data.qr_code_base64 }}"
+               alt="QR Code PIX"
+               style="width: 160px; height: 160px; border: 1px solid #e2e8f0; border-radius: 8px; flex-shrink: 0;" />
+          <div style="flex: 1; min-width: 0;">
+            <div class="info-label">Código Copia e Cola</div>
+            <textarea readonly rows="4"
+                      id="pix-saved-code"
+                      style="width: 100%; font-family: monospace; font-size: 0.75rem;
+                             border: 1px solid #e2e8f0; border-radius: 8px;
+                             padding: 0.5rem 0.75rem; resize: none; background: #f8fafc;
+                             color: #334155; margin-top: 0.25rem;">{{ reserva.pix_data.qr_code }}</textarea>
+            <div style="display: flex; gap: 0.75rem; margin-top: 0.5rem; align-items: center; flex-wrap: wrap;">
+              <button onclick="copiarPix()" type="button"
+                      style="font-size: 0.8rem; color: #1d4ed8; font-weight: 600;
+                             background: none; border: none; cursor: pointer; padding: 0;">
+                Copiar código
+              </button>
+              {% if reserva.pix_data.generated_at %}
+              <span style="font-size: 0.75rem; color: #94a3b8;">
+                Gerado em {{ reserva.pix_data.generated_at[:16].replace('T', ' ') }} UTC
+              </span>
+              {% endif %}
+            </div>
+          </div>
+        </div>
+        <!-- Botão para regenerar PIX expirado -->
+        <div style="border-top: 1px solid #e2e8f0; padding-top: 1rem;">
+          <p style="font-size: 0.8rem; color: #64748b; margin-bottom: 0.75rem;">
+            O PIX expira em 12 minutos após a geração. Se expirou, gere um novo abaixo.
+          </p>
+          <button id="btn-regenerar-pix" type="button" onclick="mostrarFormPix()"
+                  style="display: inline-flex; align-items: center; gap: 0.375rem;
+                         padding: 0.5rem 1rem; background: #eff6ff; border: 1px solid #bfdbfe;
+                         border-radius: 8px; font-size: 0.875rem; font-weight: 600;
+                         color: #1d4ed8; cursor: pointer;">
+            Regenerar PIX
+          </button>
+        </div>
+      </div>
+      {% endif %}
+
+      <!-- Formulário de geração (visível se não há QR ou após clicar regenerar) -->
+      <div id="pix-form-section" {% if reserva.pix_data and reserva.pix_data.qr_code %}style="display:none;"{% endif %}>
+        <div style="margin-bottom: 1rem;">
+          <label style="display: block; font-size: 0.875rem; font-weight: 600;
+                        color: #64748b; margin-bottom: 0.25rem;">
+            E-mail do Pagador <span style="font-weight: 400; color: #94a3b8;">(opcional)</span>
+          </label>
+          <input type="email" id="pix-email"
+                 placeholder="cliente@email.com"
+                 style="width: 100%; padding: 0.625rem 0.75rem; border: 1px solid #e2e8f0;
+                        border-radius: 8px; font-size: 0.875rem; box-sizing: border-box;" />
+        </div>
+        <button id="btn-gerar-pix" type="button" onclick="gerarPix()"
+                style="display: inline-flex; align-items: center; gap: 0.375rem;
+                       padding: 0.625rem 1.25rem; background: #1d4ed8;
+                       border: none; border-radius: 8px; font-size: 0.875rem;
+                       font-weight: 600; color: white; cursor: pointer;">
+          Gerar QR Code PIX
+        </button>
+      </div>
+
+      <!-- Resultado gerado via AJAX -->
+      <div id="pix-novo-resultado" style="display: none; margin-top: 1.25rem;">
+        <div style="display: flex; flex-wrap: wrap; gap: 1.5rem; align-items: flex-start;">
+          <img id="pix-novo-img" src="" alt="QR Code PIX"
+               style="width: 160px; height: 160px; border: 1px solid #e2e8f0;
+                      border-radius: 8px; flex-shrink: 0;" />
+          <div style="flex: 1; min-width: 0;">
+            <div class="info-label">Código Copia e Cola</div>
+            <textarea id="pix-novo-code" readonly rows="4"
+                      style="width: 100%; font-family: monospace; font-size: 0.75rem;
+                             border: 1px solid #e2e8f0; border-radius: 8px;
+                             padding: 0.5rem 0.75rem; resize: none; background: #f8fafc;
+                             color: #334155; margin-top: 0.25rem;"></textarea>
+            <button onclick="copiarPixNovo()" type="button"
+                    style="margin-top: 0.5rem; font-size: 0.8rem; color: #1d4ed8;
+                           font-weight: 600; background: none; border: none;
+                           cursor: pointer; padding: 0;" id="btn-copiar-novo">
+              Copiar código
+            </button>
+          </div>
+        </div>
+        <p style="font-size: 0.75rem; color: #94a3b8; margin-top: 0.75rem;">
+          Recarregue a página para ver o QR Code salvo permanentemente.
+        </p>
+      </div>
+
+      <div id="pix-erro-detalhe" style="display: none; margin-top: 0.75rem;
+           padding: 0.75rem 1rem; background: #fef2f2; border: 1px solid #fecaca;
+           border-radius: 8px; font-size: 0.875rem; color: #991b1b;"></div>
+    </div>
+    {% endif %}
+
+    <!-- Anotações do Operador -->
+    <div class="card" style="margin-bottom: 1.5rem;">
+      <h2 class="section-title">📓 Anotações do Operador</h2>
+      <textarea id="notas-textarea" rows="4"
+                style="width: 100%; padding: 0.625rem 0.75rem; border: 1px solid #e2e8f0;
+                       border-radius: 8px; font-size: 0.875rem; color: #334155;
+                       resize: vertical; font-family: inherit; line-height: 1.5;"
+                placeholder="Adicione anotações internas sobre esta reserva…">{{ reserva.notas_operador or '' }}</textarea>
+      <div style="display: flex; align-items: center; gap: 0.75rem; margin-top: 0.5rem;">
+        <button id="btn-salvar-notas" type="button" onclick="salvarNotas()"
+                style="padding: 0.4rem 1rem; background: #0f766e; color: #fff;
+                       border: none; border-radius: 8px; font-size: 0.8125rem;
+                       font-weight: 600; cursor: pointer;">
+          Salvar anotação
+        </button>
+        <span id="notas-feedback" style="font-size: 0.8rem; color: #64748b; display:none;"></span>
+      </div>
+    </div>
+
+    <!-- Informações Técnicas -->
+    <div class="card">
+      <h2 class="section-title">📋 Informações Técnicas</h2>
+      <div class="grid-2">
+        <div class="info-group">
+          <div class="info-label">ID da Reserva</div>
+          <div class="info-value" style="font-family: monospace; font-size: 0.875rem;">{{ reserva.id }}</div>
+        </div>
+        <div class="info-group">
+          <div class="info-label">Group ID (Versioning)</div>
+          <div class="info-value" style="font-family: monospace; font-size: 0.875rem;">{{ reserva.group_id }}</div>
+        </div>
+        <div class="info-group">
+          <div class="info-label">Versão</div>
+          <div class="info-value">{{ reserva.version }}</div>
+        </div>
+        <div class="info-group">
+          <div class="info-label">Origem</div>
+          <div class="info-value">
+            {{ reserva.origin.value }}
+            {% if reserva.origin.value == 'BALCAO' and reserva.criado_por %}
+            <span style="color: #64748b; font-weight: 400;">({{ reserva.criado_por.nome }})</span>
+            {% endif %}
+          </div>
+        </div>
+        <div class="info-group">
+          <div class="info-label">Criado em</div>
+          <div class="info-value" style="font-size: 0.875rem;">{{ reserva.criado_em.strftime('%d/%m/%Y %H:%M:%S') }}</div>
+        </div>
+        <div class="info-group">
+          <div class="info-label">Atualizado em</div>
+          <div class="info-value" style="font-size: 0.875rem;">{{ reserva.atualizado_em.strftime('%d/%m/%Y %H:%M:%S') }}</div>
+        </div>
+      </div>
+    </div>
+
+  </main>
+
+<script>
+function salvarNotas() {
+  var notas = document.getElementById('notas-textarea').value;
+  var fb = document.getElementById('notas-feedback');
+  var btn = document.getElementById('btn-salvar-notas');
+  btn.disabled = true;
+  btn.textContent = 'Salvando…';
+  var fd = new FormData();
+  fd.append('notas', notas);
+  fetch('{{ url_for("reservas.salvar_notas", reserva_id=reserva.id) }}', {
+    method: 'POST', body: fd,
+    headers: {'X-Requested-With': 'XMLHttpRequest'}
+  })
+  .then(function(r){ return r.json(); })
+  .then(function(data){
+    fb.style.display = 'inline';
+    if (data.ok) {
+      fb.textContent = '✓ Salvo';
+      fb.style.color = '#15803d';
+    } else {
+      fb.textContent = data.erro || 'Erro ao salvar.';
+      fb.style.color = '#b91c1c';
+    }
+    setTimeout(function(){ fb.style.display = 'none'; }, 3000);
+  })
+  .catch(function(){
+    fb.style.display = 'inline';
+    fb.textContent = 'Erro de conexão.';
+    fb.style.color = '#b91c1c';
+  })
+  .finally(function(){
+    btn.disabled = false;
+    btn.textContent = 'Salvar anotação';
+  });
+}
+</script>
+
+{% if reserva.status.value == 'PENDING' %}
+<script>
+(function () {
+  "use strict";
+
+  var PIX_URL = '{{ url_for("reservas.admin_gerar_pix_manual", reserva_id=reserva.id) }}';
+
+  window.mostrarFormPix = function () {
+    var s = document.getElementById('pix-salvo');
+    var f = document.getElementById('pix-form-section');
+    var btn = document.getElementById('btn-regenerar-pix');
+    if (s) s.style.display = 'none';
+    if (f) f.style.display = '';
+    if (btn) btn.style.display = 'none';
+  };
+
+  window.gerarPix = function () {
+    var btn = document.getElementById('btn-gerar-pix');
+    var erroEl = document.getElementById('pix-erro-detalhe');
+    var resultEl = document.getElementById('pix-novo-resultado');
+    var email = (document.getElementById('pix-email') || {}).value || '';
+
+    btn.disabled = true;
+    btn.textContent = 'Aguarde…';
+    erroEl.style.display = 'none';
+    resultEl.style.display = 'none';
+
+    var body = {};
+    if (email) body.payer_email = email;
+
+    fetch(PIX_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    })
+    .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, data: d }; }); })
+    .then(function (res) {
+      if (!res.ok || !res.data.success) {
+        erroEl.textContent = res.data.erro || 'Erro desconhecido ao gerar PIX.';
+        erroEl.style.display = '';
+      } else {
+        var d = res.data;
+        document.getElementById('pix-novo-img').src = 'data:image/png;base64,' + d.qr_code_base64;
+        document.getElementById('pix-novo-code').value = d.qr_code;
+        resultEl.style.display = '';
+      }
+    })
+    .catch(function () {
+      erroEl.textContent = 'Erro de rede ao gerar PIX.';
+      erroEl.style.display = '';
+    })
+    .finally(function () {
+      btn.disabled = false;
+      btn.textContent = 'Gerar QR Code PIX';
+    });
+  };
+
+  window.verificarPagamento = function () {
+    var btn = document.getElementById('btn-verificar');
+    if (!btn) return;
+    btn.disabled = true;
+    btn.textContent = 'Verificando…';
+
+    fetch('{{ url_for("reservas.admin_verificar_pagamento", reserva_id=reserva.id) }}', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+    })
+    .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, data: d }; }); })
+    .then(function (res) {
+      var d = res.data;
+      if (d.status === 'approved') {
+        // Pagamento confirmado — recarrega para atualizar toda a UI
+        window.location.reload();
+      } else {
+        btn.disabled = false;
+        btn.textContent = '🔄 Verificar Pagamento';
+        var msg = d.mp_status
+          ? 'MP status: ' + d.mp_status + ' — ' + (d.msg || 'Aguardando pagamento.')
+          : (d.erro || 'Não foi possível verificar. Tente novamente.');
+        alert(msg);
+      }
+    })
+    .catch(function () {
+      btn.disabled = false;
+      btn.textContent = '🔄 Verificar Pagamento';
+      alert('Erro de rede ao verificar pagamento.');
+    });
+  };
+
+  window.copiarPix = function () {
+    var el = document.getElementById('pix-saved-code');
+    if (el) navigator.clipboard.writeText(el.value);
+  };
+
+  window.copiarPixNovo = function () {
+    var el = document.getElementById('pix-novo-code');
+    var btn = document.getElementById('btn-copiar-novo');
+    if (el) {
+      navigator.clipboard.writeText(el.value).then(function () {
+        btn.textContent = 'Copiado!';
+        setTimeout(function () { btn.textContent = 'Copiar código'; }, 2000);
+      });
+    }
+  };
+})();
+</script>
+{% endif %}
+
+</body>
+
+</html>

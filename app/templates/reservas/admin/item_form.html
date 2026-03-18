@@ -1,0 +1,250 @@
+{% extends 'reservas/reservas_base.html' %}
+
+{% block html_title %}{% if item %}Editar Item{% else %}Novo Item{% endif %}{% endblock %}
+
+{% block page_title %}
+  {% if item %}Editar Item{% else %}Novo Item / Tarifa{% endif %}
+{% endblock %}
+
+{% block page_actions %}
+<a href="{{ url_for('reservas.admin_listar_itens') }}"
+   class="inline-flex items-center gap-1.5 px-3.5 py-2 text-sm font-semibold text-slate-600
+          bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors">
+  ← Voltar
+</a>
+{% endblock %}
+
+{% block reservas_content %}
+
+<div class="max-w-lg">
+
+  {% if error %}
+  <div class="flex items-start gap-3 px-4 py-3 bg-red-50 border border-red-200
+              rounded-lg mb-5 text-sm">
+    <span class="text-red-500 text-base shrink-0 mt-0.5">⚠️</span>
+    <span class="text-red-800 font-medium">{{ error }}</span>
+  </div>
+  {% endif %}
+
+  <div class="bg-white rounded-xl border border-slate-200 shadow-sm p-6">
+    <form method="POST"
+          action="{% if item %}{{ url_for('reservas.admin_editar_item', item_id=item.id) }}{% else %}{{ url_for('reservas.admin_criar_item') }}{% endif %}">
+
+      <!-- Category dropdown -->
+      <div class="mb-5">
+        <label class="r-label r-label-req" for="category_id">Categoria</label>
+        <select id="category_id" name="category_id" class="r-select" required>
+          <option value="">Selecione uma categoria...</option>
+          {% for category in categories %}
+          <option value="{{ category.id }}"
+                  {% if item and item.category_id == category.id %}selected
+                  {% elif not item and loop.first %}selected{% endif %}>
+            {{ category.name }}
+          </option>
+          {% endfor %}
+        </select>
+        <p class="r-hint">Categoria que agrupa este item no sistema de reservas.</p>
+      </div>
+
+      <!-- Name -->
+      <div class="mb-5">
+        <label class="r-label r-label-req" for="name">Nome do Item / Tarifa</label>
+        <input type="text"
+               id="name"
+               name="name"
+               class="r-input"
+               value="{{ item.name if item else '' }}"
+               placeholder="Ex: Day Use Inteira, Day Use Meia, Camping Tent..."
+               required />
+        <p class="r-hint">Nome comercial exibido para o cliente.</p>
+      </div>
+
+      <!-- Internal Slug -->
+      <div class="mb-5">
+        <label class="r-label" for="internal_slug">
+          Slug Interno <span class="text-slate-400 font-normal">(opcional)</span>
+        </label>
+        <input type="text"
+               id="internal_slug"
+               name="internal_slug"
+               class="r-input"
+               value="{{ item.internal_slug if item and item.internal_slug else '' }}"
+               placeholder="Ex: dayuse_inteira"
+               pattern="[a-z0-9_]+"
+               title="Apenas letras minúsculas, números e underscores" />
+        <p class="r-hint">Identificador único para integração com o site (ex: dayuse_inteira). Letras minúsculas e sem espaços.</p>
+      </div>
+
+      <!-- Price -->
+      <div class="mb-5">
+        <label class="r-label r-label-req" for="price">Preço (R$)</label>
+        <div class="flex items-center gap-3">
+          <span class="text-sm font-bold text-slate-500">R$</span>
+          <input type="number"
+                 id="price"
+                 name="price"
+                 class="r-input flex-1"
+                 value="{{ "%.2f"|format(item.price|float) if item else '' }}"
+                 placeholder="0.00"
+                 step="0.01"
+                 min="0"
+                 required />
+        </div>
+        <p class="r-hint">Preço unitário — multiplicado conforme o tipo de cobrança.</p>
+      </div>
+
+      <!-- Price tiers (PER_DAY only) -->
+      <div id="price-tiers-section" class="mb-5 hidden">
+        <div class="rounded-lg border border-slate-200 bg-slate-50 p-4 space-y-4">
+          <p class="text-xs font-semibold text-slate-500 uppercase tracking-wide">
+            Tarifas por tipo de dia
+            <span class="font-normal normal-case text-slate-400">— opcionais, substituem o preço base por tipo de dia</span>
+          </p>
+
+          <div>
+            <label class="r-label" for="price_weekday">Preço Dia de Semana (R$)</label>
+            <div class="flex items-center gap-3">
+              <span class="text-sm font-bold text-slate-500">R$</span>
+              <input type="number"
+                     id="price_weekday"
+                     name="price_weekday"
+                     class="r-input flex-1"
+                     value="{{ "%.2f"|format(item.price_weekday|float) if item and item.price_weekday is not none else '' }}"
+                     placeholder="Padrão: usa Preço base"
+                     step="0.01"
+                     min="0" />
+            </div>
+            <p class="r-hint">Segunda a sexta-feira. Deixe vazio para usar o Preço base.</p>
+          </div>
+
+          <div>
+            <label class="r-label" for="price_weekend">Preço Fim de Semana (R$)</label>
+            <div class="flex items-center gap-3">
+              <span class="text-sm font-bold text-slate-500">R$</span>
+              <input type="number"
+                     id="price_weekend"
+                     name="price_weekend"
+                     class="r-input flex-1"
+                     value="{{ "%.2f"|format(item.price_weekend|float) if item and item.price_weekend is not none else '' }}"
+                     placeholder="Padrão: usa Preço base"
+                     step="0.01"
+                     min="0" />
+            </div>
+            <p class="r-hint">Sábado e domingo. Deixe vazio para usar o Preço base.</p>
+          </div>
+
+          <div>
+            <label class="r-label" for="price_holiday">Preço Feriado (R$)</label>
+            <div class="flex items-center gap-3">
+              <span class="text-sm font-bold text-slate-500">R$</span>
+              <input type="number"
+                     id="price_holiday"
+                     name="price_holiday"
+                     class="r-input flex-1"
+                     value="{{ "%.2f"|format(item.price_holiday|float) if item and item.price_holiday is not none else '' }}"
+                     placeholder="Padrão: usa Preço base"
+                     step="0.01"
+                     min="0" />
+            </div>
+            <p class="r-hint">Feriados nacionais e municipais (máxima prioridade). Deixe vazio para usar o Preço base.</p>
+          </div>
+        </div>
+      </div>
+
+      <!-- Billing type -->
+      <div class="mb-5">
+        <label class="r-label r-label-req" for="billing_type">Tipo de Cobrança</label>
+        <select id="billing_type" name="billing_type" class="r-select" required>
+          <option value="">Selecione o tipo...</option>
+          <option value="FIXED"
+                  {% if item and item.billing_type.value == 'FIXED' %}selected{% endif %}>
+            Fixo — um valor único por reserva
+          </option>
+          <option value="PER_DAY"
+                  {% if item and item.billing_type.value == 'PER_DAY' %}selected{% endif %}>
+            Por Dia — preço × nº de dias de estadia
+          </option>
+          <option value="PER_HOUR"
+                  {% if item and item.billing_type.value == 'PER_HOUR' %}selected{% endif %}>
+            Por Hora — preço × nº de horas
+          </option>
+          <option value="DAILY_PRORATED_HOURLY"
+                  {% if item and item.billing_type.value == 'DAILY_PRORATED_HOURLY' %}selected{% endif %}>
+            Diária + Pró-rata — 1ª diária completa; horas extras a (preço ÷ 24)
+          </option>
+        </select>
+        <p class="r-hint">Define como o total é calculado no checkout.</p>
+      </div>
+
+      <!-- Group (optional) -->
+      <div class="mb-5">
+        <label class="r-label" for="group_id">
+          Grupo de Exibição <span class="text-slate-400 font-normal">(opcional)</span>
+        </label>
+        <select id="group_id" name="group_id" class="r-select">
+          <option value="">Nenhum — exibe sem prefixo de grupo</option>
+          {% for group in groups %}
+          <option value="{{ group.id }}"
+                  {% if item and item.group_id == group.id %}selected{% endif %}>
+            {{ group.display_path }}
+          </option>
+          {% endfor %}
+        </select>
+        <p class="r-hint">
+          Organiza o item no painel admin como
+          <strong>[Grupo] - Nome</strong> ou <strong>[Grupo &rsaquo; Sub] - Nome</strong>.
+          Não afeta preço nem a API pública.
+        </p>
+      </div>
+
+      <!-- Requires deposit checkbox -->
+      <div class="mb-6">
+        <label class="r-check-wrap" for="requires_deposit">
+          <input type="checkbox"
+                 id="requires_deposit"
+                 name="requires_deposit"
+                 {% if item and item.requires_deposit %}checked{% endif %} />
+          <span>Requer depósito / caução para confirmar a reserva</span>
+        </label>
+      </div>
+
+      <div class="flex items-center gap-3">
+        <button type="submit"
+                class="inline-flex items-center gap-1.5 px-4 py-2.5 bg-teal-600 hover:bg-teal-700
+                       text-white text-sm font-semibold rounded-lg transition-colors">
+          {% if item %}💾 Salvar Alterações{% else %}➕ Criar Item{% endif %}
+        </button>
+        <a href="{{ url_for('reservas.admin_listar_itens') }}"
+           class="inline-flex items-center px-4 py-2.5 text-sm font-semibold text-slate-600
+                  bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors">
+          Cancelar
+        </a>
+      </div>
+
+    </form>
+  </div>
+
+</div>
+
+{% endblock %}
+
+{% block extra_js %}
+<script>
+(function () {
+  var billingSelect = document.getElementById('billing_type');
+  var tiersSection  = document.getElementById('price-tiers-section');
+
+  function updateTiersVisibility() {
+    var bt = billingSelect.value;
+    if (bt === 'PER_DAY' || bt === 'FIXED' || bt === 'DAILY_PRORATED_HOURLY') {
+      tiersSection.classList.remove('hidden');
+    } else {
+      tiersSection.classList.add('hidden');
+    }
+  }
+
+  billingSelect.addEventListener('change', updateTiersVisibility);
+  updateTiersVisibility();
+})();
+</script>
+{% endblock %}

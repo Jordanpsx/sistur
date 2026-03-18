@@ -1,0 +1,486 @@
+# Copyright (c) 2026 Jordan Barbosa Machado — All Rights Reserved
+
+"""
+Testes para o ReservaService.
+"""
+
+from datetime import date, datetime, timedelta, timezone
+
+import pytest
+
+from app.models.reservas import (
+    BillingType,
+    Reserva,
+    ReservaCategory,
+    ReservaGroup,
+    ReservaItem,
+    ReservaItemLink,
+    ReservaResource,
+    ReservaSource,
+    ReservaStatus,
+)
+from app.services.reserva_service import ReservaService
+from app.core.audit import AuditLog
+
+@pytest.fixture
+def reserva_item(db):
+    """Cria um ReservaItem fixo para os testes."""
+    source = ReservaSource(name="Cachoeira")
+    cat = ReservaCategory(name="Day Use", source=source)
+    resource = ReservaResource(name="Acesso", stock_quantity=1, source=source)
+    
+    item = ReservaItem(
+        name="Chalé 1", 
+        billing_type="PER_DAY", 
+        price=150.00,
+        requires_deposit=False,
+        category=cat,
+        resource=resource
+    )
+    db.session.add(cat)
+    db.session.add(resource)
+    db.session.add(item)
+    db.session.commit()
+    return item
+
+def test_criar_reserva_sucesso(db, reserva_item):
+    """Testa a criação de uma reserva básica."""
+    payload = [{
+        "item_id": reserva_item.id,
+        "quantity": 1,
+        "price_override": "150.00"
+    }]
+    
+    check_in = date.today()
+    check_out = check_in + timedelta(days=1)
+    
+    reserva = ReservaService.criar(
+        source_name="Cachoeira",
+        category_name="Day Use",
+        customer_name="João Silva",
+        customer_document="12345678901",
+        origin="WEB",
+        check_in_date=check_in,
+        check_out_date=check_out,
+        items_payload=payload,
+        metadata_info={"pet_name": "Rex"}
+    )
+    
+    # 1. Assert DB Creation
+    assert reserva.id is not None
+    assert reserva.customer_name == "João Silva"
+    assert reserva.metadata_info == {"pet_name": "Rex"}
+    
+    # 2. Assert Audit Log (Rule #6)
+    logs = db.session.query(AuditLog).filter_by(action="create", module="reservas", entity_id=reserva.id).count()
+    assert logs == 1
+
+def test_criar_reserva_sem_item_falha(db):
+    """Testa falha se nenhum item for passado."""
+    check_in = date.today()
+    with pytest.raises(ValueError, match="A reserva deve conter ao menos um item."):
+        ReservaService.criar(
+            source_name="Cachoeira",
+            category_name="Day Use",
+            customer_name="João Silva",
+            customer_document="12345678901",
+            origin="WEB",
+            check_in_date=check_in,
+            check_out_date=None,
+            items_payload=[],
+        )
+
+def test_detalhe_sucesso(db, reserva_item):
+    """Testa buscar o detalhe de uma reserva."""
+    payload = [{
+        "item_id": reserva_item.id,
+        "quantity": 1,
+        "price_override": "150.00"
+    }]
+    
+    check_in = date.today()
+    check_out = check_in + timedelta(days=1)
+    reserva = ReservaService.criar(
+        source_name="Cachoeira",
+        category_name="Day Use",
+        customer_name="João Silva",
+        customer_document="12345678901",
+        origin="WEB",
+        check_in_date=check_in,
+        check_out_date=check_out,
+        items_payload=payload,
+    )
+    
+    result = ReservaService.detalhe(reserva.id)
+    assert result.id == reserva.id
+    assert result.customer_name == "João Silva"
+
+def test_detalhe_nao_encontrado(db):
+    """Testa buscar uma reserva inexistente."""
+    with pytest.raises(ValueError, match="Reserva não encontrada."):
+        ReservaService.detalhe(9999)
+
+
+def test_catalogo_inclui_internal_slug(db):
+    """Verifica que catalogo() retorna internal_slug no JSON de itens, incluindo None para itens sem slug."""
+    from app.models.reservas import BillingType
+
+    source = ReservaSource(name="CatalogoTeste", is_active=True)
+    db.session.add(source)
+    db.session.flush()
+
+    cat = ReservaCategory(source_id=source.id, name="Cat")
+    db.session.add(cat)
+    db.session.flush()
+
+    item_com_slug = ReservaItem(
+        category_id=cat.id,
+        name="Inteira",
+        price=100.0,
+        billing_type=BillingType.FIXED,
+        internal_slug="dayuse_inteira",
+    )
+    item_sem_slug = ReservaItem(
+        category_id=cat.id,
+        name="Meia",
+        price=50.0,
+        billing_type=BillingType.FIXED,
+        internal_slug=None,
+    )
+    db.session.add_all([item_com_slug, item_sem_slug])
+    db.session.commit()
+
+    resultado = ReservaService.catalogo(source_id=source.id)
+
+    assert len(resultado) == 1
+    items_out = resultado[0]["categories"][0]["items"]
+    slugs = {i["name"]: i["internal_slug"] for i in items_out}
+
+    assert slugs["Inteira"] == "dayuse_inteira"
+    assert slugs["Meia"] is None
+    # price deve ser float, nunca Decimal
+    for item_out in items_out:
+        assert isinstance(item_out["price"], float)
+
+
+# ---------------------------------------------------------------------------
+# Fixture — grupo de churrasqueiras para testes de atribuição de recursos
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def churrasqueiras(db):
+    """Cria cenário com 3 churrasqueiras (A1, B2, C3) num grupo compartilhado.
+
+    Estrutura:
+        Source "Cachoeira"
+          └── Category "Day Use"
+                └── Item "Churrasqueira pequena" (FIXED R$100, group=grupo)
+        Group "Churrasqueiras" (source=Cachoeira)
+          ├── Resource "Churrasqueira A1" (stock=1)
+          ├── Resource "Churrasqueira B2" (stock=1)
+          └── Resource "Churrasqueira C3" (stock=1)
+    """
+    source = ReservaSource(name="Cachoeira")
+    cat = ReservaCategory(name="Day Use", source=source)
+    db.session.add(cat)
+    db.session.flush()
+
+    grupo = ReservaGroup(name="Churrasqueiras", source_id=source.id)
+    db.session.add(grupo)
+    db.session.flush()
+
+    a1 = ReservaResource(
+        name="Churrasqueira A1", stock_quantity=1,
+        source=source, group_id=grupo.id,
+    )
+    b2 = ReservaResource(
+        name="Churrasqueira B2", stock_quantity=1,
+        source=source, group_id=grupo.id,
+    )
+    c3 = ReservaResource(
+        name="Churrasqueira C3", stock_quantity=1,
+        source=source, group_id=grupo.id,
+    )
+    db.session.add_all([a1, b2, c3])
+    db.session.flush()
+
+    item = ReservaItem(
+        name="Churrasqueira pequena",
+        billing_type=BillingType.FIXED,
+        price=100.0,
+        category=cat,
+        group_id=grupo.id,
+    )
+    db.session.add(item)
+    db.session.commit()
+
+    return {
+        "source": source,
+        "cat": cat,
+        "grupo": grupo,
+        "a1": a1,
+        "b2": b2,
+        "c3": c3,
+        "item": item,
+    }
+
+
+def _criar_reserva_churrasqueira(source_name, category_name, item_id,
+                                  resource_id=None, customer="João Silva",
+                                  check_in=None, check_out=None):
+    """Helper que monta e chama ReservaService.criar() para 1 item de churrasqueira (FIXED R$100)."""
+    today = date.today()
+    payload = {
+        "item_id": item_id,
+        "quantity": 1,
+        "price_override": "100.00",
+    }
+    if resource_id is not None:
+        payload["resource_id"] = resource_id
+
+    return ReservaService.criar(
+        source_name=source_name,
+        category_name=category_name,
+        customer_name=customer,
+        customer_document="12345678901",
+        origin="BALCAO",
+        check_in_date=check_in or today,
+        check_out_date=check_out,
+        items_payload=[payload],
+    )
+
+
+# ---------------------------------------------------------------------------
+# Testes de regressão — atribuição de recurso físico (churrasqueira)
+# ---------------------------------------------------------------------------
+
+
+def test_resource_id_explicito_preservado(db, churrasqueiras):
+    """Regressão: resource_id explícito no payload deve ser honrado integralmente.
+
+    Cenário que gerou o bug original:
+    - Cliente escolheu B2 no wizard
+    - PHP não enviava churrasqueira_resource_id no campo sanitizado
+    - Python recebia resource_id=None e auto-atribuía A1 (primeira alfabeticamente)
+
+    Este teste garante que, quando resource_id=B2 é enviado, o link criado
+    aponta para B2, não para qualquer outro recurso.
+    """
+    g = churrasqueiras
+
+    reserva = _criar_reserva_churrasqueira(
+        source_name="Cachoeira",
+        category_name="Day Use",
+        item_id=g["item"].id,
+        resource_id=g["b2"].id,  # escolha explícita de B2
+    )
+
+    link = reserva.items[0]
+    assert link.resource_id == g["b2"].id, (
+        f"Esperado B2 (id={g['b2'].id}), mas link.resource_id={link.resource_id}. "
+        "Provável causa: sanitizador PHP não está enviando churrasqueira_resource_id."
+    )
+
+
+def test_resource_id_explicito_nao_e_substituido_pelo_primeiro_alfabetico(db, churrasqueiras):
+    """Auto-assignment NÃO deve rodar quando resource_id explícito é fornecido.
+
+    Garante que o bloco 'if resource_id is None and item.group_id is not None'
+    não é atingido quando o cliente já escolheu um recurso.
+    """
+    g = churrasqueiras
+
+    # Escolhe C3 — o último alfabeticamente. Auto-assignment daria A1.
+    reserva = _criar_reserva_churrasqueira(
+        source_name="Cachoeira",
+        category_name="Day Use",
+        item_id=g["item"].id,
+        resource_id=g["c3"].id,
+    )
+
+    assert reserva.items[0].resource_id == g["c3"].id
+
+
+def test_auto_assignment_sem_resource_id_pega_primeiro_alfabetico(db, churrasqueiras):
+    """Sem resource_id: auto-assignment deve selecionar A1 (primeiro alfabeticamente).
+
+    Este comportamento é o esperado quando o cliente não especifica uma
+    churrasqueira e o sistema escolhe automaticamente.
+    """
+    g = churrasqueiras
+
+    reserva = _criar_reserva_churrasqueira(
+        source_name="Cachoeira",
+        category_name="Day Use",
+        item_id=g["item"].id,
+        resource_id=None,  # sem escolha explícita
+    )
+
+    assert reserva.items[0].resource_id == g["a1"].id, (
+        "Auto-assignment deve selecionar A1 (primeiro alfabeticamente) quando não há escolha explícita."
+    )
+
+
+def test_auto_assignment_pula_recurso_ocupado(db, churrasqueiras):
+    """Auto-assignment deve pular A1 (já reservada) e atribuir B2.
+
+    Simula o cenário em que dois clientes chegam sem escolha explícita
+    de churrasqueira no mesmo dia: o segundo deve receber B2, não A1.
+    """
+    g = churrasqueiras
+    today = date.today()
+
+    # Primeira reserva ocupa A1
+    _criar_reserva_churrasqueira(
+        source_name="Cachoeira",
+        category_name="Day Use",
+        item_id=g["item"].id,
+        resource_id=g["a1"].id,
+        customer="Cliente 1",
+        check_in=today,
+    )
+
+    # Segunda reserva sem escolha explícita — A1 está ocupada, deve pegar B2
+    reserva2 = _criar_reserva_churrasqueira(
+        source_name="Cachoeira",
+        category_name="Day Use",
+        item_id=g["item"].id,
+        resource_id=None,
+        customer="Cliente 2",
+        check_in=today,
+    )
+
+    assert reserva2.items[0].resource_id == g["b2"].id, (
+        "Auto-assignment deveria ter pulado A1 (ocupada) e selecionado B2."
+    )
+
+
+def test_dois_itens_mesmo_grupo_recebem_recursos_distintos(db, churrasqueiras):
+    """Dois itens no mesmo payload com mesmo group_id devem receber recursos diferentes.
+
+    Garante que seen_resource_ids evita que o segundo item receba o mesmo
+    recurso já atribuído ao primeiro item no mesmo request.
+    """
+    g = churrasqueiras
+
+    # Segundo item no mesmo grupo (nome diferente para respeitar unique constraint)
+    item2 = ReservaItem(
+        name="Churrasqueira pequena 2",
+        billing_type=BillingType.FIXED,
+        price=100.0,
+        category=g["cat"],
+        group_id=g["grupo"].id,
+    )
+    db.session.add(item2)
+    db.session.commit()
+
+    today = date.today()
+    reserva = ReservaService.criar(
+        source_name="Cachoeira",
+        category_name="Day Use",
+        customer_name="Grupo Família",
+        customer_document="12345678901",
+        origin="BALCAO",
+        check_in_date=today,
+        check_out_date=None,
+        items_payload=[
+            {"item_id": g["item"].id, "quantity": 1, "price_override": "100.00"},
+            {"item_id": item2.id, "quantity": 1, "price_override": "100.00"},
+        ],
+    )
+
+    resource_ids = {link.resource_id for link in reserva.items}
+    assert len(resource_ids) == 2, (
+        "Dois itens do mesmo grupo devem receber recursos físicos distintos."
+    )
+    # Os dois primeiros alfabeticamente devem ser A1 e B2
+    assert g["a1"].id in resource_ids
+    assert g["b2"].id in resource_ids
+
+
+def test_item_sem_grupo_nao_recebe_auto_assignment(db):
+    """Item com group_id=None não deve acionar auto-assignment (resource_id fica None).
+
+    Itens como 'Taxa de estacionamento' ou 'Lanche' não têm recurso físico
+    e não devem receber um automaticamente.
+    """
+    source = ReservaSource(name="Parque")
+    cat = ReservaCategory(name="Day Use", source=source)
+    item = ReservaItem(
+        name="Taxa de entrada",
+        billing_type=BillingType.FIXED,
+        price=50.0,
+        category=cat,
+        group_id=None,  # sem grupo — sem auto-assignment
+    )
+    db.session.add_all([cat, item])
+    db.session.commit()
+
+    reserva = ReservaService.criar(
+        source_name="Parque",
+        category_name="Day Use",
+        customer_name="Visitante",
+        customer_document="12345678901",
+        origin="BALCAO",
+        check_in_date=date.today(),
+        check_out_date=None,
+        items_payload=[{"item_id": item.id, "quantity": 1, "price_override": "50.00"}],
+    )
+
+    assert reserva.items[0].resource_id is None, (
+        "Item sem group_id não deve ter recurso físico atribuído automaticamente."
+    )
+
+
+def test_link_resource_name_acessivel_apos_reserva(db, churrasqueiras):
+    """link.resource.name deve ser acessível após a reserva (usado em detalhe.html).
+
+    Garante que o relacionamento ORM ReservaItemLink → ReservaResource funciona
+    e que o nome do recurso pode ser exibido na página de detalhes da reserva.
+    """
+    g = churrasqueiras
+
+    reserva = _criar_reserva_churrasqueira(
+        source_name="Cachoeira",
+        category_name="Day Use",
+        item_id=g["item"].id,
+        resource_id=g["b2"].id,
+    )
+
+    db.session.refresh(reserva)
+    link = reserva.items[0]
+
+    assert link.resource_id == g["b2"].id
+    assert link.resource is not None
+    assert link.resource.name == "Churrasqueira B2"
+    assert link.resource.deleted_at is None
+
+
+def test_resource_atual_nome_construido_corretamente(db, churrasqueiras):
+    """resource_atual_nome deve mapear item_id → resource.name para links ativos.
+
+    Simula a lógica do route admin_editar_reserva_form que constrói o dict
+    resource_atual_nome usado no accordion label de reserva_edit.html.
+    """
+    g = churrasqueiras
+
+    reserva = _criar_reserva_churrasqueira(
+        source_name="Cachoeira",
+        category_name="Day Use",
+        item_id=g["item"].id,
+        resource_id=g["b2"].id,
+    )
+
+    db.session.refresh(reserva)
+
+    # Reproduz exatamente a lógica do route
+    resource_atual_nome: dict[int, str] = {}
+    for link in reserva.items:
+        if link.deleted_at is None and link.item_id is not None:
+            if link.resource_id is not None and link.resource and not link.resource.deleted_at:
+                resource_atual_nome[link.item_id] = link.resource.name
+
+    assert resource_atual_nome == {g["item"].id: "Churrasqueira B2"}, (
+        "resource_atual_nome deve mapear item_id → nome do recurso para exibição no accordion."
+    )

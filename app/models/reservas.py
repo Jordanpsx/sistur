@@ -1,0 +1,968 @@
+# Copyright (c) 2026 Jordan Barbosa Machado — All Rights Reserved
+
+"""
+Módulo de Reservas — foundational models for generic booking system.
+
+ARQUITETURA 3-TIER — Inventory Model:
+  1. ReservaSource (venue/location) → owns Resources, Categories, Items, Config
+  2. ReservaResource (physical inventory) → stock pool que múltiplos items podem compartilhar
+     Exemplo: 'Capacidade Day Use' (50 spots) used by both 'Inteira' e 'Meia' tariffs
+  3. ReservaItem (tariff/pricing) → pricepoint que decrémenta um Resource
+     Cada item aponta a um Resource + Category
+
+Padrões especiais:
+  1. Soft Delete: `deleted_at` timestamp (NOT `ativo` boolean) — ativo = deleted_at IS NULL
+  2. Versioning: `Reserva` nunca é atualizado in-place. Edições criam nova versão (row).
+     Todas as versões compartilham o mesmo `group_id` UUID. Chave única: (group_id, version).
+     Versão anterior é marcada `status=ARCHIVED_VERSION` quando nova versão é criada.
+  3. Dynamic Config: `ReservaConfig` é key-value store JSON para settings globais ou por-source.
+
+Permissões RBAC dinâmicas: inserir novo `ReservaSource` automaticamente cria permissões
+para roles super_admin via SQLAlchemy event listener.
+
+Headless API backend — múltiplos frontends (WordPress legado, portal, POS) consomem as mesmas tabelas.
+"""
+
+from __future__ import annotations
+
+import enum
+from datetime import date, datetime, timezone
+
+from sqlalchemy import event
+
+from app.extensions import db
+
+
+# ---------------------------------------------------------------------------
+# ReservaGroup — Hierarchical grouping for admin visualization
+# ---------------------------------------------------------------------------
+
+
+class ReservaGroup(db.Model):
+    """Grupo hierárquico para organização visual de itens no painel admin.
+
+    Permite criar grupos como "Entradas" ou "Churrasqueiras" e sub-grupos
+    como "Churrasqueiras > Pequenas > Cobertas". Cada ReservaItem ou
+    ReservaResource pode referenciar um grupo para exibição contextual
+    nas telas de gestão e white-label.
+
+    A hierarquia suporta profundidade arbitrária via parent_id (N níveis).
+    O atributo display_path percorre toda a cadeia de ancestrais.
+
+    source_id: NULL = grupo global (disponível em qualquer fonte).
+               Integer = grupo exclusivo de uma fonte específica.
+    parent_id: NULL = grupo raiz. Integer = sub-grupo de outro grupo (qualquer profundidade).
+    deleted_at: soft-delete — ativo = deleted_at IS NULL.
+    """
+
+    __tablename__ = "sistur_reserva_groups"
+
+    id = db.Column(db.Integer, primary_key=True)
+    source_id = db.Column(
+        db.Integer,
+        db.ForeignKey("sistur_reserva_sources.id", ondelete="CASCADE"),
+        nullable=True,
+        index=True,
+    )
+    parent_id = db.Column(
+        db.Integer,
+        db.ForeignKey("sistur_reserva_groups.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    name = db.Column(db.String(100), nullable=False)
+    description = db.Column(db.Text, nullable=True)
+    sort_order = db.Column(db.Integer, nullable=False, default=0)
+    deleted_at = db.Column(db.DateTime, nullable=True, default=None)
+    criado_em = db.Column(
+        db.DateTime,
+        default=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
+
+    __table_args__ = (
+        db.UniqueConstraint("source_id", "name", name="uq_reserva_group_source_name"),
+    )
+
+    # Relationships
+    source = db.relationship("ReservaSource", foreign_keys=[source_id], lazy="select")
+    parent = db.relationship(
+        "ReservaGroup",
+        remote_side="ReservaGroup.id",
+        foreign_keys=[parent_id],
+        lazy="select",
+    )
+    children = db.relationship(
+        "ReservaGroup",
+        foreign_keys=[parent_id],
+        lazy="select",
+        overlaps="parent",
+    )
+    items = db.relationship("ReservaItem", back_populates="group", lazy="select")
+
+    @property
+    def display_path(self) -> str:
+        """Retorna o caminho de exibição hierárquico completo do grupo.
+
+        Percorre toda a cadeia de ancestrais (N níveis) para construir o breadcrumb.
+        Protege contra referências circulares via conjunto visited.
+
+        Returns:
+            String no formato 'Raiz > Intermediário > Folha' para qualquer profundidade.
+        """
+        parts = [self.name]
+        current = self
+        visited: set[int] = set()
+        while current.parent and current.parent.deleted_at is None:
+            if current.parent.id in visited:
+                break  # guarda contra referência circular
+            visited.add(current.parent.id)
+            parts.insert(0, current.parent.name)
+            current = current.parent
+        return " > ".join(parts)
+
+    def to_dict_recursive(self) -> dict:
+        """Serializa o grupo e todos os seus descendentes ativos em estrutura JSON aninhada.
+
+        Percorre a árvore de filhos recursivamente. Útil para endpoints de API que
+        precisam retornar a hierarquia completa de grupos em uma única chamada.
+
+        Returns:
+            Dict com id, name, description, sort_order, source_id e lista children recursiva.
+        """
+        return {
+            "id": self.id,
+            "name": self.name,
+            "display_path": self.display_path,
+            "description": self.description,
+            "sort_order": self.sort_order,
+            "source_id": self.source_id,
+            "children": [
+                child.to_dict_recursive()
+                for child in self.children
+                if child.deleted_at is None
+            ],
+        }
+
+    def __repr__(self) -> str:
+        return (
+            f"<ReservaGroup id={self.id} name={self.name!r} "
+            f"parent_id={self.parent_id} source_id={self.source_id}>"
+        )
+
+
+# ---------------------------------------------------------------------------
+# Enums
+# ---------------------------------------------------------------------------
+
+
+class BillingType(str, enum.Enum):
+    """Tipos de cobrança para itens da reserva.
+
+    Valores:
+        FIXED:                  Preço fixo — sem multiplicador de dias ou horas.
+                                Tiered pricing (feriado/fim-de-semana/dia-útil) aplicado
+                                com base na data de check-in.
+        PER_DAY:                Diária — preço × quantidade × número de dias.
+                                Cada diária é tarifada individualmente (tiered pricing).
+        PER_HOUR:               Por hora — preço × quantidade × horas totais (precisão
+                                de datetime quando disponível; dias inteiros como fallback).
+        DAILY_PRORATED_HOURLY:  Diária com pró-rata horário — modalidade híbrida para
+                                camping e estadas com hora de entrada/saída variáveis.
+                                - 1ª diária: cobrada integralmente (mínimo garantido).
+                                - Horas adicionais: (tarifa_diária / 24) por hora excedente.
+                                - Fórmula: se horas > 24:
+                                    total = tarifa + ((horas - 24) × (tarifa / 24))
+                                - tarifa = _price_for_day(check_in) → respeita tiered pricing.
+                                - Requer datetime com hora para precisão; cai para diária
+                                  inteira quando apenas date é fornecido.
+    """
+    FIXED = "FIXED"
+    PER_DAY = "PER_DAY"
+    PER_HOUR = "PER_HOUR"
+    DAILY_PRORATED_HOURLY = "DAILY_PRORATED_HOURLY"
+
+
+class ReservaOrigin(str, enum.Enum):
+    """Origem do pedido de reserva."""
+    WEB = "WEB"
+    BALCAO = "BALCAO"
+
+
+class ReservaStatus(str, enum.Enum):
+    """Estados da reserva ao longo do seu ciclo de vida."""
+    PENDING = "PENDING"
+    PAID = "PAID"
+    CANCELED = "CANCELED"
+    COMPLETED = "COMPLETED"
+    ARCHIVED_VERSION = "ARCHIVED_VERSION"
+
+
+# ---------------------------------------------------------------------------
+# Models
+# ---------------------------------------------------------------------------
+
+
+class ReservaSource(db.Model):
+    """
+    Fonte de reserva — location ou venue onde reservas são feitas.
+
+    Exemplo: "Cachoeira" (Parque Cachoeira), "Vinhedo" (Parque Vinhedo).
+    Inserir novo source cria automaticamente permissões RBAC via event listener.
+    """
+
+    __tablename__ = "sistur_reserva_sources"
+
+    id = db.Column(db.Integer, primary_key=True)
+    name = db.Column(db.String(100), unique=True, nullable=False)
+    is_active = db.Column(db.Boolean, default=True, nullable=False)
+    deleted_at = db.Column(db.DateTime, nullable=True, default=None)
+    criado_em = db.Column(
+        db.DateTime,
+        default=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
+
+    # Relationships
+    categories = db.relationship(
+        "ReservaCategory",
+        back_populates="source",
+        cascade="all, delete-orphan",
+        lazy="select",
+    )
+    resources = db.relationship(
+        "ReservaResource",
+        back_populates="source",
+        cascade="all, delete-orphan",
+        lazy="select",
+    )
+    config = db.relationship(
+        "ReservaConfig",
+        back_populates="source",
+        cascade="all, delete-orphan",
+        lazy="select",
+    )
+
+    def __repr__(self) -> str:
+        return f"<ReservaSource id={self.id} name={self.name!r} active={self.is_active}>"
+
+
+class ReservaCategory(db.Model):
+    """
+    Categoria de reserva dentro de uma fonte (ex: "Day Use", "Camping").
+
+    Unique constraint: (source_id, name) — não pode haver categoria duplicada na mesma fonte.
+    """
+
+    __tablename__ = "sistur_reserva_categories"
+
+    id = db.Column(db.Integer, primary_key=True)
+    source_id = db.Column(
+        db.Integer,
+        db.ForeignKey("sistur_reserva_sources.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    name = db.Column(db.String(100), nullable=False)
+    deleted_at = db.Column(db.DateTime, nullable=True, default=None)
+    criado_em = db.Column(
+        db.DateTime,
+        default=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
+
+    __table_args__ = (
+        db.UniqueConstraint(
+            "source_id", "name", name="uq_reserva_category_source_name"
+        ),
+    )
+
+    # Relationships
+    source = db.relationship("ReservaSource", back_populates="categories")
+    items = db.relationship(
+        "ReservaItem",
+        back_populates="category",
+        cascade="all, delete-orphan",
+        lazy="select",
+    )
+
+    def __repr__(self) -> str:
+        return f"<ReservaCategory id={self.id} source_id={self.source_id} name={self.name!r}>"
+
+
+class ReservaResource(db.Model):
+    """
+    Recurso físico (ativo específico) — unidade física reservável pelo atendente no momento do booking.
+
+    Exemplos:
+      - 'Churrasqueira A1' (stock=1) — ativo único, escolhido pelo atendente ao criar a reserva
+      - 'Capacidade Day Use' (stock=50) — pool compartilhado, decrémenta por quantidade
+
+    Arquitetura de Seleção Dinâmica:
+      O resource_id NÃO fica mais no ReservaItem (catálogo). Ele vai para ReservaItemLink
+      (a linha de pedido), onde o atendente escolhe o ativo físico em tempo de reserva.
+      Assim: 1 tarifa genérica ('Day Use Inteira') funciona com qualquer ativo físico.
+
+    group_id: Grupo visual para accordion no admin. NULL = sem grupo / nível raiz.
+    stock_quantity: NULL = estoque infinito. 1 = ativo único (ex: churrasqueira).
+    image_url: URL da imagem para galeria no painel do atendente.
+    description: Descrição opcional exibida na galeria.
+    deleted_at: soft-delete — ativo = deleted_at IS NULL.
+    """
+
+    __tablename__ = "sistur_reserva_resources"
+
+    id = db.Column(db.Integer, primary_key=True)
+    source_id = db.Column(
+        db.Integer,
+        db.ForeignKey("sistur_reserva_sources.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    group_id = db.Column(
+        db.Integer,
+        db.ForeignKey("sistur_reserva_groups.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    name = db.Column(db.String(150), nullable=False)
+    description = db.Column(db.Text, nullable=True)
+    image_url = db.Column(db.String(512), nullable=True)
+    stock_quantity = db.Column(db.Integer, nullable=True)
+    deleted_at = db.Column(db.DateTime, nullable=True, default=None)
+    criado_em = db.Column(
+        db.DateTime,
+        default=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
+
+    __table_args__ = (
+        db.UniqueConstraint("source_id", "name", name="uq_reserva_resource_source_name"),
+    )
+
+    # Relationships
+    source = db.relationship("ReservaSource", back_populates="resources")
+    group = db.relationship("ReservaGroup", foreign_keys=[group_id], lazy="select")
+    links = db.relationship("ReservaItemLink", back_populates="resource", lazy="select")
+    images = db.relationship(
+        "ResourceImage",
+        back_populates="resource",
+        order_by="ResourceImage.sort_order",
+        lazy="select",
+        primaryjoin="and_(ResourceImage.resource_id == ReservaResource.id, ResourceImage.deleted_at.is_(None))",
+    )
+
+    def __repr__(self) -> str:
+        return (
+            f"<ReservaResource id={self.id} source_id={self.source_id} "
+            f"name={self.name!r} stock={self.stock_quantity} group_id={self.group_id}>"
+        )
+
+
+class ResourceImage(db.Model):
+    """Imagem da galeria de um ReservaResource.
+
+    Permite múltiplas fotos por recurso físico (churrasqueira, sala, etc.),
+    ordenadas por sort_order para exibição em carousel no frontend.
+
+    sort_order: menor = exibida primeiro. Padrão 0.
+    deleted_at: soft-delete — imagens ativas têm deleted_at IS NULL.
+    """
+
+    __tablename__ = "sistur_resource_images"
+
+    id = db.Column(db.Integer, primary_key=True)
+    resource_id = db.Column(
+        db.Integer,
+        db.ForeignKey("sistur_reserva_resources.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    image_url = db.Column(db.String(512), nullable=False)
+    sort_order = db.Column(db.Integer, nullable=False, default=0)
+    deleted_at = db.Column(db.DateTime, nullable=True, default=None)
+    criado_em = db.Column(
+        db.DateTime,
+        default=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
+
+    resource = db.relationship(
+        "ReservaResource",
+        back_populates="images",
+        foreign_keys=[resource_id],
+    )
+
+    def __repr__(self) -> str:
+        return f"<ResourceImage id={self.id} resource_id={self.resource_id} order={self.sort_order}>"
+
+
+class ReservaItem(db.Model):
+    """
+    Item/Tariff — pricepoint genérico do catálogo de reservas.
+
+    Representa UMA TARIFA de preço, sem vínculo com ativo físico específico.
+    O ativo físico (ReservaResource) é escolhido pelo atendente ao criar a reserva
+    e fica gravado no ReservaItemLink, não aqui.
+
+    Exemplo: 'Day Use Inteira' (R$ 150/pessoa, FIXED) pode ser reservada em
+    qualquer churrasqueira — A1, A2, B1 — sem criar 3 itens de catálogo.
+
+    Campos de preço:
+        price:         Preço-base obrigatório. Usado como fallback quando o campo
+                       específico de dia (abaixo) for NULL, e como preço único para
+                       itens FIXED e PER_HOUR.
+        price_weekday: Preço por dia em dias de semana (Seg–Sex). Só afeta PER_DAY.
+                       Se NULL, usa `price`.
+        price_weekend: Preço por dia nos fins de semana (Sáb e Dom). Só afeta PER_DAY.
+                       Se NULL, usa `price`.
+        price_holiday: Preço por dia em feriados (cadastrados em GlobalEvent via
+                       CalendarService). Tem prioridade sobre price_weekend. Se NULL,
+                       cai para price_weekend ou price_weekday conforme o dia.
+
+    billing_type: Como cobrar (FIXED=preço fixo; PER_DAY=diária; PER_HOUR=por hora;
+                  DAILY_PRORATED_HOURLY=diária + pró-rata horário para estadas variáveis).
+    requires_deposit: Se requer depósito/caução para reservação.
+    group_id: Grupo de visualização admin (opcional). Exibe como '[Grupo] - Nome' no painel.
+    deleted_at: soft-delete timestamp — ativo = deleted_at IS NULL.
+    """
+
+    __tablename__ = "sistur_reserva_items"
+
+    id = db.Column(db.Integer, primary_key=True)
+    category_id = db.Column(
+        db.Integer,
+        db.ForeignKey("sistur_reserva_categories.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    group_id = db.Column(
+        db.Integer,
+        db.ForeignKey("sistur_reserva_groups.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    name = db.Column(db.String(150), nullable=False)
+    internal_slug = db.Column(db.String(100), unique=True, nullable=True, index=True)
+    price = db.Column(db.Numeric(10, 2), nullable=False)
+    price_weekday = db.Column(db.Numeric(10, 2), nullable=True)   # Mon–Fri override
+    price_weekend = db.Column(db.Numeric(10, 2), nullable=True)   # Sat–Sun override
+    price_holiday = db.Column(db.Numeric(10, 2), nullable=True)   # Holiday override (highest priority)
+    billing_type = db.Column(db.Enum(BillingType), nullable=False)
+    requires_deposit = db.Column(db.Boolean, default=False, nullable=False)
+    deleted_at = db.Column(db.DateTime, nullable=True, default=None)
+    criado_em = db.Column(
+        db.DateTime,
+        default=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
+
+    __table_args__ = (
+        db.UniqueConstraint("category_id", "name", name="uq_reserva_item_category_name"),
+    )
+
+    # Relationships
+    category = db.relationship("ReservaCategory", back_populates="items")
+    group = db.relationship("ReservaGroup", back_populates="items", lazy="select")
+
+    @property
+    def display_name(self) -> str:
+        """Retorna o nome de exibição com prefixo de grupo para o painel admin.
+
+        Returns:
+            String no formato '[Grupo] - Nome' ou '[Grupo > Sub] - Nome' se o item
+            pertencer a um grupo ativo; caso contrário, retorna apenas o nome.
+        """
+        if self.group and self.group.deleted_at is None:
+            return f"[{self.group.display_path}] - {self.name}"
+        return self.name
+
+    def __repr__(self) -> str:
+        return (
+            f"<ReservaItem id={self.id} name={self.name!r} category_id={self.category_id} "
+            f"billing={self.billing_type.value}>"
+        )
+
+
+# ---------------------------------------------------------------------------
+# ReservaTemplate — Dynamic Form Builder Templates
+# ---------------------------------------------------------------------------
+
+# Tabelas de associação M2M (Table objects sem model próprio).
+# Definidas antes de ReservaTemplate para que os relacionamentos possam
+# referenciar as tabelas via string 'sistur_template_*'.
+
+template_groups = db.Table(
+    "sistur_template_groups",
+    db.Column(
+        "template_id",
+        db.Integer,
+        db.ForeignKey("sistur_reserva_templates.id", ondelete="CASCADE"),
+        primary_key=True,
+    ),
+    db.Column(
+        "group_id",
+        db.Integer,
+        db.ForeignKey("sistur_reserva_groups.id", ondelete="CASCADE"),
+        primary_key=True,
+    ),
+)
+
+template_items = db.Table(
+    "sistur_template_items",
+    db.Column(
+        "template_id",
+        db.Integer,
+        db.ForeignKey("sistur_reserva_templates.id", ondelete="CASCADE"),
+        primary_key=True,
+    ),
+    db.Column(
+        "item_id",
+        db.Integer,
+        db.ForeignKey("sistur_reserva_items.id", ondelete="CASCADE"),
+        primary_key=True,
+    ),
+)
+
+
+class ReservaTemplate(db.Model):
+    """Template de reserva — definição reutilizável do formulário dinâmico.
+
+    O template controla quais grupos de recursos (ex: 'Churrasqueiras') e
+    quais itens/tarifas (ex: 'Inteira', 'Meia') ficam disponíveis quando o
+    operador abre o Construtor de Reservas para aquele tipo de booking.
+
+    `timeout_hours` determina por quanto tempo uma reserva PENDING gerada
+    por este template permanece ativa antes de expirar automaticamente.
+    NULL = sem expiração automática (reserva fica PENDING indefinidamente).
+
+    Quando nenhum template é fornecido na criação da reserva, o serviço
+    aplica um soft-lock padrão de 15 minutos (comportamento legado).
+
+    Attributes:
+        slug: Identificador único usado em URLs e código (ex: 'day-use').
+        name: Nome legível exibido no seletor de templates (ex: 'Day Use').
+        description: Texto explicativo exibido ao operador no formulário.
+        timeout_hours: Horas até expiração automática de PENDING.
+            NULL = sem timeout (reserva não expira automaticamente).
+        is_active: Se False, o template não aparece no seletor para novos
+            bookings, mas reservas existentes com este template não são afetadas.
+        groups: Grupos de recursos disponíveis sob este template (M2M via
+            sistur_template_groups). Define quais ativos físicos o operador
+            pode selecionar no wizard de reserva.
+        items: Itens/tarifas vendáveis sob este template (M2M via
+            sistur_template_items). Define o catálogo de preços disponível.
+        deleted_at: Soft-delete — ativo = deleted_at IS NULL.
+    """
+
+    __tablename__ = "sistur_reserva_templates"
+
+    id = db.Column(db.Integer, primary_key=True)
+    slug = db.Column(db.String(100), unique=True, nullable=False, index=True)
+    name = db.Column(db.String(150), nullable=False)
+    description = db.Column(db.Text, nullable=True)
+    timeout_hours = db.Column(db.Integer, nullable=True)
+    is_active = db.Column(db.Boolean, nullable=False, default=True)
+    deleted_at = db.Column(db.DateTime, nullable=True, default=None)
+    criado_em = db.Column(
+        db.DateTime,
+        default=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
+    atualizado_em = db.Column(
+        db.DateTime,
+        default=lambda: datetime.now(timezone.utc),
+        onupdate=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
+
+    # M2M: quais grupos de recursos este template expõe ao operador
+    groups = db.relationship(
+        "ReservaGroup",
+        secondary="sistur_template_groups",
+        lazy="select",
+    )
+    # M2M: quais itens/tarifas este template expõe ao operador
+    items = db.relationship(
+        "ReservaItem",
+        secondary="sistur_template_items",
+        lazy="select",
+    )
+
+    def __repr__(self) -> str:
+        return (
+            f"<ReservaTemplate id={self.id} slug={self.slug!r} "
+            f"timeout_hours={self.timeout_hours} active={self.is_active}>"
+        )
+
+
+class Reserva(db.Model):
+    """
+    Reserva — pedido de booking em uma fonte específica.
+
+    Versioning: Edições NÃO modificam esta linha. Em vez disso:
+      1. Marca a linha anterior com status=ARCHIVED_VERSION
+      2. Insere nova linha com mesmo group_id + version incrementado
+      Todas as versões compartilham group_id (UUID String). Chave única: (group_id, version).
+
+    Soft Delete: deleted_at IS NULL = registro ativo.
+    """
+
+    __tablename__ = "sistur_reservas"
+
+    id = db.Column(db.Integer, primary_key=True)
+    group_id = db.Column(db.String(36), nullable=False, index=True)
+    version = db.Column(db.Integer, nullable=False, default=1)
+    source_id = db.Column(
+        db.Integer,
+        db.ForeignKey("sistur_reserva_sources.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    category_id = db.Column(
+        db.Integer,
+        db.ForeignKey("sistur_reserva_categories.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    template_id = db.Column(
+        db.Integer,
+        db.ForeignKey("sistur_reserva_templates.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    customer_name = db.Column(db.String(255), nullable=False)
+    customer_document = db.Column(db.String(20), nullable=True)
+    origin = db.Column(db.Enum(ReservaOrigin), nullable=False)
+    status = db.Column(db.Enum(ReservaStatus), default=ReservaStatus.PENDING, nullable=False, index=True)
+    check_in_date = db.Column(db.DateTime, nullable=False, index=True)
+    check_out_date = db.Column(db.DateTime, nullable=True)
+    expires_at = db.Column(db.DateTime, nullable=True)
+    metadata_info = db.Column(db.JSON, nullable=True)
+    # Pricing snapshots (server-calculated, for audit trail)
+    subtotal_amount = db.Column(db.Numeric(10, 2), nullable=True)
+    discount_amount = db.Column(db.Numeric(10, 2), nullable=True)
+    service_fee_amount = db.Column(db.Numeric(10, 2), nullable=True)
+    total_amount = db.Column(db.Numeric(10, 2), nullable=True)
+    payment_id = db.Column(db.String(50), nullable=True, index=True)  # MP payment ID para estornos e rastreio
+    payment_data = db.Column(db.JSON, nullable=True)  # Registro imutável do pagamento: transaction_id, amount_paid, payment_type, approval_date
+    pix_data = db.Column(db.JSON, nullable=True)  # Dados do QR Code PIX: qr_code, qr_code_base64, ticket_url, generated_at (sobrescrito a cada geração)
+    # Operador: quem criou/editou esta versão específica (FK para Funcionario)
+    criado_por_id = db.Column(
+        db.Integer,
+        db.ForeignKey("sistur_funcionarios.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    # Visibilidade: primeira vez que esta versão foi aberta por um operador
+    visualizada_em = db.Column(db.DateTime, nullable=True, default=None)
+    # Anotações internas do operador (copiadas entre versões)
+    notas_operador = db.Column(db.Text, nullable=True)
+    deleted_at = db.Column(db.DateTime, nullable=True, default=None)
+    criado_em = db.Column(
+        db.DateTime,
+        default=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
+    atualizado_em = db.Column(
+        db.DateTime,
+        default=lambda: datetime.now(timezone.utc),
+        onupdate=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
+
+    __table_args__ = (
+        db.UniqueConstraint("group_id", "version", name="uq_reserva_group_version"),
+    )
+
+    # Relationships
+    source = db.relationship("ReservaSource", lazy="select")
+    category = db.relationship("ReservaCategory", lazy="select")
+    template = db.relationship("ReservaTemplate", lazy="select")
+    criado_por = db.relationship("Funcionario", foreign_keys=[criado_por_id], lazy="select")
+    items = db.relationship(
+        "ReservaItemLink",
+        back_populates="reserva",
+        cascade="all, delete-orphan",
+        lazy="select",
+    )
+
+    def __repr__(self) -> str:
+        return (
+            f"<Reserva id={self.id} group={self.group_id!r} v={self.version} "
+            f"status={self.status.value} customer={self.customer_name!r}>"
+        )
+
+
+class ReservaItemLink(db.Model):
+    """
+    Linha de pedido de reserva — associa Reserva, ReservaItem (tarifa) e ReservaResource (ativo).
+
+    O resource_id armazena QUAL ativo físico específico foi escolhido pelo atendente
+    no momento da reserva (ex: Churrasqueira A1). Isso é a implementação de
+    Seleção Dinâmica de Recurso: a tarifa é genérica, o ativo é escolhido no pedido.
+
+    Constraint: (reserva_id, resource_id) — um ativo físico não pode aparecer duas vezes
+    na mesma reserva. Se resource_id for NULL, a linha não participa desta constraint.
+
+    locked_price: Preço congelado no momento da reserva (Numeric, não FK).
+    deleted_at: marca exclusão lógica de item da reserva.
+    """
+
+    __tablename__ = "sistur_reserva_item_links"
+
+    id = db.Column(db.Integer, primary_key=True)
+    reserva_id = db.Column(
+        db.Integer,
+        db.ForeignKey("sistur_reservas.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    item_id = db.Column(
+        db.Integer,
+        db.ForeignKey("sistur_reserva_items.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    resource_id = db.Column(
+        db.Integer,
+        db.ForeignKey("sistur_reserva_resources.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    quantity = db.Column(db.Integer, nullable=False, default=1)
+    locked_price = db.Column(db.Numeric(10, 2), nullable=False)
+    # Pricing breakdown from ReservaPricingService (server-calculated snapshot)
+    unit_price = db.Column(db.Numeric(10, 2), nullable=True)
+    item_total = db.Column(db.Numeric(10, 2), nullable=True)
+    deleted_at = db.Column(db.DateTime, nullable=True, default=None)
+
+    __table_args__ = (
+        # Um ativo físico (resource) não pode aparecer duas vezes na mesma reserva.
+        # NULL resource_id não participa do constraint (MySQL: NULL != NULL).
+        db.UniqueConstraint("reserva_id", "resource_id", name="uq_reserva_resource_link"),
+    )
+
+    # Relationships
+    reserva = db.relationship("Reserva", back_populates="items")
+    item = db.relationship("ReservaItem", lazy="select")
+    resource = db.relationship("ReservaResource", back_populates="links", lazy="select")
+
+    def __repr__(self) -> str:
+        return (
+            f"<ReservaItemLink reserva_id={self.reserva_id} item_id={self.item_id} "
+            f"resource_id={self.resource_id} qty={self.quantity} price={self.locked_price}>"
+        )
+
+
+class ReservaConfig(db.Model):
+    """
+    Configuração dinâmica — key-value store JSON para settings de reservas.
+
+    scope_id: NULL = global a todos sources. Integer = específico para um source.
+
+    Exemplos de config_key:
+      - 'taxa_servico' (float): 10.0
+      - 'precificacao_dinamica' (bool): true
+      - 'margem_lucro_minima' (float): 25.0
+      - 'limite_antecedencia_dias' (int): 90
+      - 'email_confirmacao' (bool): true
+
+    config_value: JSON field — pode conter qualquer estrutura (object, array, scalar).
+    """
+
+    __tablename__ = "sistur_reserva_config"
+
+    id = db.Column(db.Integer, primary_key=True)
+    source_id = db.Column(
+        db.Integer,
+        db.ForeignKey("sistur_reserva_sources.id", ondelete="CASCADE"),
+        nullable=True,
+        index=True,
+    )
+    config_key = db.Column(db.String(100), nullable=False)
+    config_value = db.Column(db.JSON, nullable=False)
+    description = db.Column(db.String(255), nullable=True)
+    criado_em = db.Column(
+        db.DateTime,
+        default=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
+    atualizado_em = db.Column(
+        db.DateTime,
+        default=lambda: datetime.now(timezone.utc),
+        onupdate=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
+
+    __table_args__ = (
+        db.UniqueConstraint("source_id", "config_key", name="uq_reserva_config_source_key"),
+    )
+
+    # Relationships
+    source = db.relationship("ReservaSource", back_populates="config")
+
+    def __repr__(self) -> str:
+        return (
+            f"<ReservaConfig id={self.id} source_id={self.source_id} "
+            f"key={self.config_key!r} value={self.config_value}>"
+        )
+
+
+# ---------------------------------------------------------------------------
+# ReservaStatusConfig — Dynamic Status Configuration
+# ---------------------------------------------------------------------------
+
+
+_STATUS_CONFIG_DEFAULTS = [
+    {
+        "internal_name": "PENDING",
+        "label": "Pendente",
+        "color_hex": "#F59E0B",
+        "blocks_resource": True,
+        "show_on_dashboard": True,
+        "is_system_reserved": True,
+    },
+    {
+        "internal_name": "PAID",
+        "label": "Pago",
+        "color_hex": "#10B981",
+        "blocks_resource": True,
+        "show_on_dashboard": True,
+        "is_system_reserved": True,
+    },
+    {
+        "internal_name": "COMPLETED",
+        "label": "Finalizada",
+        "color_hex": "#0D9488",
+        "blocks_resource": False,
+        "show_on_dashboard": True,
+        "is_system_reserved": True,
+    },
+    {
+        "internal_name": "CANCELED",
+        "label": "Cancelada",
+        "color_hex": "#EF4444",
+        "blocks_resource": False,
+        "show_on_dashboard": True,
+        "is_system_reserved": True,
+    },
+    {
+        "internal_name": "DEPOSIT",
+        "label": "Com Caução",
+        "color_hex": "#7C3AED",
+        "blocks_resource": True,
+        "show_on_dashboard": False,
+        "is_system_reserved": False,
+    },
+]
+
+
+class ReservaStatusConfig(db.Model):
+    """Configuração dinâmica de status de reserva.
+
+    Permite customizar rótulos, cores e regras de negócio dos status de reserva
+    sem alterar código-fonte. Substitui checagens hardcoded de ReservaStatus
+    por flags consultadas em tempo de execução.
+
+    A tabela é pré-populada com valores padrão (seed) via event listener
+    after_create para garantir consistência em instalações novas e testes.
+
+    Attributes:
+        internal_name: Slug único mapeado ao enum ReservaStatus (ex: 'PENDING').
+            O valor especial 'DEPOSIT' controla a cor visual de slots com caução
+            no Mapa de Ativos.
+        label: Rótulo em pt-BR exibido na interface (ex: 'Pendente').
+        color_hex: Cor hexadecimal para badges e indicadores visuais (ex: '#F59E0B').
+        blocks_resource: Se True, reservas neste status ocupam estoque físico
+            e são contadas na verificação de disponibilidade.
+        show_on_dashboard: Se True, este status aparece nos cards do dashboard.
+        is_system_reserved: Se True, impede exclusão ou renomeação via painel admin.
+    """
+
+    __tablename__ = "sistur_reserva_status_config"
+
+    id = db.Column(db.Integer, primary_key=True)
+    internal_name = db.Column(db.String(50), unique=True, nullable=False)
+    label = db.Column(db.String(100), nullable=False)
+    color_hex = db.Column(db.String(7), nullable=False, default="#6B7280")
+    blocks_resource = db.Column(db.Boolean, nullable=False, default=False)
+    show_on_dashboard = db.Column(db.Boolean, nullable=False, default=True)
+    is_system_reserved = db.Column(db.Boolean, nullable=False, default=False)
+
+    def __repr__(self) -> str:
+        return (
+            f"<ReservaStatusConfig id={self.id} internal_name={self.internal_name!r} "
+            f"blocks_resource={self.blocks_resource}>"
+        )
+
+
+@event.listens_for(ReservaStatusConfig.__table__, "after_create")
+def _seed_status_config(target, connection, **kw):
+    """Popula a tabela com valores padrão ao ser criada pela primeira vez.
+
+    Args:
+        target: SQLAlchemy Table object (ReservaStatusConfig.__table__).
+        connection: Database connection usada pelo DDL.
+        **kw: Argumentos adicionais passados pelo evento (não utilizados).
+    """
+    connection.execute(target.insert(), _STATUS_CONFIG_DEFAULTS)
+
+
+# ---------------------------------------------------------------------------
+# SQLAlchemy Event Listener — Dynamic RBAC
+# ---------------------------------------------------------------------------
+
+
+@event.listens_for(ReservaSource, "after_insert")
+def _criar_permissoes_source(mapper, connection, target):
+    """Cria permissões RBAC automáticas para roles super_admin ao inserir nova fonte.
+
+    Quando uma nova ReservaSource é inserida, esta função dispara e adiciona
+    permissões (view + edit) para a fonte em todos os roles com is_super_admin=True.
+
+    Nota: SQLAlchemy emite um warning sobre Session.add() durante flush, mas
+    as permissões SÃO criadas corretamente. O warning é benign e não afeta
+    a funcionalidade. Alternativas mais complexas foram evitadas em favor
+    da simplicidade e clareza do código.
+
+    Args:
+        mapper: SQLAlchemy mapper (unused).
+        connection: Database connection (unused).
+        target: A instância de ReservaSource que foi inserida.
+    """
+    try:
+        # Lazy imports para evitar circular imports no carregamento do módulo
+        from app.models.role import Role, RolePermission
+        from app.extensions import db
+
+        # Cria nome do módulo baseado no nome da fonte
+        modulo = f"reservas_{target.name.lower().replace(' ', '_').replace('-', '_')}"
+
+        # Busca todos os roles super_admin ativos
+        super_roles = (
+            db.session.query(Role)
+            .filter_by(is_super_admin=True, ativo=True)
+            .all()
+        )
+
+        # Para cada role super_admin, cria permissões view + edit (se não existirem)
+        for role in super_roles:
+            for acao in ("view", "edit"):
+                exists = (
+                    db.session.query(RolePermission)
+                    .filter_by(role_id=role.id, modulo=modulo, acao=acao)
+                    .first()
+                )
+                if not exists:
+                    db.session.add(
+                        RolePermission(role_id=role.id, modulo=modulo, acao=acao)
+                    )
+    except Exception as e:
+        # Log silenciosamente — não deve causar falha na inserção do source
+        import sys
+
+        print(
+            f"Warning: Falha ao criar permissoes automaticas para ReservaSource: {e}",
+            file=sys.stderr,
+        )

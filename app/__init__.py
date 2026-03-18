@@ -25,12 +25,50 @@ def create_app(config_name: str = "default") -> Flask:
 
     # Branding context processor — makes {{ company_name }} and {{ company_logo }}
     # available in every Jinja2 template without manual passing.
+    # Os valores do banco de dados têm prioridade sobre as variáveis de ambiente.
     @app.context_processor
     def inject_branding():
-        return {
-            "company_name": app.config["COMPANY_NAME"],
-            "company_logo": app.config["COMPANY_LOGO"],
-        }
+        try:
+            from app.services.configuracao_service import ConfiguracaoService
+            nome = ConfiguracaoService.get("branding.empresa_nome") or app.config["COMPANY_NAME"]
+            logo = ConfiguracaoService.get("branding.empresa_logo") or app.config["COMPANY_LOGO"]
+        except Exception:
+            # Fallback para env vars se o banco ainda não estiver disponível
+            # (ex: durante execução de migrações ou testes sem tabelas criadas)
+            nome = app.config["COMPANY_NAME"]
+            logo = app.config["COMPANY_LOGO"]
+        return {"company_name": nome, "company_logo": logo}
+
+    # Avisos context processor — injeta avisos_nao_lidos em todos os templates
+    # para exibir o badge no sino de notificações da topbar.
+    @app.context_processor
+    def inject_avisos():
+        """Injeta contagens de notificações em todos os templates para o badge da sineta.
+
+        Retorna:
+            avisos_nao_lidos      — avisos não lidos do colaborador logado.
+            ajustes_pendentes_count — solicitações de ajuste PENDENTE (apenas para quem tem
+                                       permissão ajuste_ponto.aprovar). Zero para demais.
+        """
+        try:
+            from flask import session
+            fid = session.get("funcionario_id")
+            if fid:
+                from app.services.aviso_service import AvisoService
+                from app.core.permissions import has_permission
+                nao_lidos = AvisoService.contar_nao_lidos(fid)
+                pendentes = 0
+                if has_permission(fid, "ajuste_ponto", "aprovar"):
+                    from app.services.ajuste_ponto_service import AjustePontoService
+                    pendentes = AjustePontoService.contar_pendentes()
+                return {
+                    "avisos_nao_lidos": nao_lidos,
+                    "ajustes_pendentes_count": pendentes,
+                }
+        except Exception:
+            pass
+        return {"avisos_nao_lidos": 0, "ajustes_pendentes_count": 0}
+
 
     # Root route — serve the login page at /
     @app.route("/")
@@ -42,6 +80,33 @@ def create_app(config_name: str = "default") -> Flask:
         from app.core import models  # noqa: F401
         from app.models import funcionario  # noqa: F401
         from app.models import role  # noqa: F401
+        from app.models import ponto  # noqa: F401
+        from app.models import estoque  # noqa: F401
+        from app.models import configuracoes  # noqa: F401
+        from app.models import geofence  # noqa: F401
+        from app.models import calendario  # noqa: F401
+        from app.models import avisos  # noqa: F401  — sistur_avisos, sistur_ausencias_justificadas
+        from app.models import ajuste_ponto  # noqa: F401  — sistur_ajuste_ponto_requests
+        from app.models import reservas  # noqa: F401  — sistur_reserva_sources, categories, items, reservas, item_links, templates
+
+    # Seed padrões de status de reserva se a tabela existir mas estiver vazia.
+    # Necessário porque o evento after_create do SQLAlchemy não dispara via Alembic.
+    with app.app_context():
+        try:
+            from app.models.reservas import ReservaStatusConfig, _STATUS_CONFIG_DEFAULTS
+            if db.session.query(ReservaStatusConfig).count() == 0:
+                db.session.bulk_insert_mappings(ReservaStatusConfig, _STATUS_CONFIG_DEFAULTS)
+                db.session.commit()
+            else:
+                # Corrige flags de negócio que mudaram após o seed inicial.
+                deposit = db.session.query(ReservaStatusConfig).filter_by(
+                    internal_name="DEPOSIT"
+                ).first()
+                if deposit and not deposit.blocks_resource:
+                    deposit.blocks_resource = True
+                    db.session.commit()
+        except Exception:
+            db.session.rollback()
 
     # Blueprints
     from app.blueprints.portal.routes import bp as portal_bp
@@ -50,8 +115,66 @@ def create_app(config_name: str = "default") -> Flask:
     from app.blueprints.rh.routes import bp as rh_bp
     app.register_blueprint(rh_bp, url_prefix="/rh")
 
+    from app.blueprints.ponto.routes import bp as ponto_bp
+    app.register_blueprint(ponto_bp, url_prefix="/ponto")
+
+    from app.blueprints.estoque.routes import bp as estoque_bp
+    app.register_blueprint(estoque_bp, url_prefix="/estoque")
+
+    from app.blueprints.restaurante.routes import bp as restaurante_bp
+    app.register_blueprint(restaurante_bp, url_prefix="/restaurante")
+
+    from app.blueprints.admin.routes import bp as admin_bp
+    app.register_blueprint(admin_bp, url_prefix="/admin")
+
+    from app.blueprints.configuracoes.routes import bp as configuracoes_bp
+    app.register_blueprint(configuracoes_bp, url_prefix="/admin/configuracoes")
+
+    from app.blueprints.api_internal.routes import bp as api_internal_bp
+    app.register_blueprint(api_internal_bp, url_prefix="/api/internal")
+
+    from app.blueprints.api_public import bp as api_public_bp
+    app.register_blueprint(api_public_bp, url_prefix="/api/public")
+
+    from app.blueprints.avisos.routes import bp as avisos_bp
+    app.register_blueprint(avisos_bp, url_prefix="/avisos")
+
+    from app.blueprints.reservas.routes import bp as reservas_bp
+    app.register_blueprint(reservas_bp, url_prefix="/reservas")
+
+    from app.blueprints.pagamentos import bp as pagamentos_bp
+    app.register_blueprint(pagamentos_bp, url_prefix="/api/v1/payments")
+
     # CLI commands
     from app.cli import register_commands
     register_commands(app)
+
+    # APScheduler — monitoramento de presença em background.
+    # Não inicializado em modo de teste para evitar jobs disparando durante pytest.
+    if config_name != "testing":
+        try:
+            from flask_apscheduler import APScheduler
+        except ImportError:
+            APScheduler = None  # type: ignore[assignment,misc]
+
+        if APScheduler is not None:
+            scheduler = APScheduler()
+            scheduler.init_app(app)
+
+            @scheduler.task("interval", id="verificar_atrasos", minutes=5, misfire_grace_time=60)
+            def job_verificar_atrasos():
+                """Job periódico: detecta colaboradores com atraso e aplica débito provisório."""
+                from app.services.aviso_service import AvisoService
+                with scheduler.app.app_context():
+                    AvisoService.verificar_atrasos()
+
+            @scheduler.task("cron", id="finalizar_ausencias", hour=23, minute=0, misfire_grace_time=300)
+            def job_finalizar_ausencias():
+                """Job diário às 23h: confirma faltas do dia e notifica supervisores."""
+                from app.services.aviso_service import AvisoService
+                with scheduler.app.app_context():
+                    AvisoService.finalizar_ausencias()
+
+            scheduler.start()
 
     return app

@@ -1,0 +1,1407 @@
+# Copyright (c) 2026 Jordan Barbosa Machado — All Rights Reserved
+
+"""
+ReservaService — Business logic for the Reservas (Bookings) module.
+
+This service handles all mutations and queries on the Reserva data model,
+including create, list, detail, availability checks, and source/category
+management.
+
+No Flask imports — pure Python, Cython-ready for future compilation.
+"""
+
+from __future__ import annotations
+
+import uuid
+from datetime import date, datetime, timedelta, timezone
+from decimal import Decimal
+
+from sqlalchemy import and_, func, or_
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import contains_eager, selectinload
+
+from app.core.audit import AuditService
+from app.extensions import db
+from app.models.reservas import (
+    Reserva,
+    ReservaCategory,
+    ReservaItem,
+    ReservaItemLink,
+    ReservaOrigin,
+    ReservaResource,
+    ReservaSource,
+    ReservaStatus,
+    ReservaStatusConfig,
+    ReservaTemplate,
+)
+from app.services.base import BaseService
+from app.services.reserva_pricing_service import ReservaPricingService
+
+
+class ReservaService(BaseService):
+    """Serviço de gerenciamento de reservas (bookings)."""
+
+    _CAMPOS_SNAPSHOT = [
+        "id",
+        "group_id",
+        "version",
+        "source_id",
+        "category_id",
+        "template_id",
+        "customer_name",
+        "customer_document",
+        "origin",
+        "status",
+        "check_in_date",
+        "check_out_date",
+        "expires_at",
+        "subtotal_amount",
+        "discount_amount",
+        "service_fee_amount",
+        "total_amount",
+    ]
+
+    @classmethod
+    def criar(
+        cls,
+        source_name: str,
+        category_name: str,
+        customer_name: str,
+        customer_document: str | None,
+        origin: str | ReservaOrigin,
+        check_in_date: date | datetime,
+        check_out_date: date | datetime | None,
+        items_payload: list[dict],
+        metadata_info: dict | None = None,
+        template_id: int | None = None,
+        *,
+        ator_id: int | None = None,
+    ) -> Reserva:
+        """Cria uma nova reserva com itens associados e validação de preço server-side.
+
+        Implementa a lógica de booking com:
+        - Lookup ou criação dinâmica de fonte e categoria
+        - Validação de disponibilidade de estoque
+        - Server-side pricing validation via ReservaPricingService (anti-fraud)
+        - Soft lock por 15 minutos (expires_at)
+        - Versioning (group_id + version=1)
+        - Logging de auditoria com snapshots de preço
+
+        Server-side Pricing Validation (Double-Check):
+        Antes de persistir, o método:
+        1. Chama ReservaPricingService.calculate() para calcular o preço correto
+        2. Compara o total calculado contra o total enviado pelo frontend
+        3. Se a diferença for > 0.01, levanta ValueError (divergência de preço)
+        4. Se válido, salva os snapshots de preço na Reserva e ReservaItemLink
+
+        Args:
+            source_name: Nome da fonte/venue (cria se não existir)
+            category_name: Nome da categoria dentro da fonte
+            customer_name: Nome completo do cliente
+            customer_document: CPF ou CNPJ (opcional)
+            origin: ReservaOrigin.WEB ou ReservaOrigin.BALCAO
+            check_in_date: Data de check-in
+            check_out_date: Data de check-out (opcional)
+            items_payload: Lista de dicts com "item_id", "quantity", "price_override" (total esperado do frontend)
+            metadata_info: Dicionário de metadados genéricos adicionais (opcional)
+            template_id: ID do ReservaTemplate que gerou esta reserva (opcional).
+                Quando fornecido, o `expires_at` é calculado como
+                `criado_em + timedelta(hours=template.timeout_hours)`.
+                Se o template não tiver timeout_hours configurado, expires_at = None.
+                Quando None, aplica soft-lock padrão de 15 minutos (comportamento legado).
+            ator_id: ID do usuário fazendo a ação (para auditoria)
+
+        Returns:
+            Instância de Reserva persistida no banco de dados com snapshots de preço.
+
+        Raises:
+            ValueError: Se validação falhar (campos obrigatórios, datas, itens, ou divergência de preço)
+        """
+        # 1. Validações básicas
+        cls._require(source_name, "source_name")
+        cls._require(category_name, "category_name")
+        cls._require(customer_name, "customer_name")
+
+        # 2. Validar origin
+        if isinstance(origin, str):
+            try:
+                origin_enum = ReservaOrigin[origin.upper()]
+            except KeyError:
+                raise ValueError(f"origin deve ser 'WEB' ou 'BALCAO', recebido: {origin}")
+        else:
+            origin_enum = origin
+
+        # 3. Normalizar date → datetime (necessário para coluna DateTime e pró-rata horário)
+        if isinstance(check_in_date, date) and not isinstance(check_in_date, datetime):
+            check_in_date = datetime(check_in_date.year, check_in_date.month, check_in_date.day, 0, 0, 0)
+        if isinstance(check_out_date, date) and not isinstance(check_out_date, datetime):
+            check_out_date = datetime(check_out_date.year, check_out_date.month, check_out_date.day, 0, 0, 0)
+
+        # 3b. Validar datas
+        if check_out_date and check_out_date < check_in_date:
+            raise ValueError(
+                "check_out_date deve ser igual ou posterior a check_in_date."
+            )
+
+        # 4. Validar itens_payload não está vazio
+        if not items_payload:
+            raise ValueError("A reserva deve conter ao menos um item.")
+
+        # 5. Source lookup-or-create
+        source = db.session.query(ReservaSource).filter(
+            ReservaSource.name == source_name,
+            ReservaSource.deleted_at.is_(None),
+        ).first()
+
+        if not source:
+            try:
+                source = ReservaSource(name=source_name)
+                db.session.add(source)
+                db.session.flush()  # triggers RBAC event listener
+            except IntegrityError:
+                db.session.rollback()
+                source = db.session.query(ReservaSource).filter_by(
+                    name=source_name
+                ).first()
+                if not source:
+                    raise ValueError(f"Falha ao criar/recuperar fonte '{source_name}'.")
+
+        # 6. Category lookup-or-create within source
+        category = db.session.query(ReservaCategory).filter(
+            ReservaCategory.source_id == source.id,
+            ReservaCategory.name == category_name,
+            ReservaCategory.deleted_at.is_(None),
+        ).first()
+
+        if not category:
+            try:
+                category = ReservaCategory(source_id=source.id, name=category_name)
+                db.session.add(category)
+                db.session.flush()
+            except IntegrityError:
+                db.session.rollback()
+                category = db.session.query(ReservaCategory).filter(
+                    ReservaCategory.source_id == source.id,
+                    ReservaCategory.name == category_name,
+                ).first()
+                if not category:
+                    raise ValueError(
+                        f"Falha ao criar/recuperar categoria '{category_name}'."
+                    )
+
+        # 7. Process items and validate stock
+        validated_items = []
+        seen_resource_ids: set[int] = set()
+        frontend_total_price = Decimal("0.00")
+        # Acumulador de consumo por recurso neste payload (previne overbooking
+        # quando múltiplos itens consomem o mesmo recurso físico no mesmo pedido)
+        resource_consumed_in_payload: dict[int, int] = {}
+
+        for entry in items_payload:
+            item_id = entry.get("item_id")
+            quantity = entry.get("quantity", 1)
+            price_override = entry.get("price_override")
+            resource_id_raw = entry.get("resource_id")
+
+            # Fetch item
+            item = db.session.query(ReservaItem).filter(
+                ReservaItem.id == item_id,
+                ReservaItem.deleted_at.is_(None),
+            ).first()
+
+            if not item:
+                raise ValueError(f"Item com ID {item_id} não encontrado.")
+
+            # price_override is required
+            if not price_override:
+                raise ValueError(
+                    f"Item {item_id}: campo 'price_override' é obrigatório."
+                )
+
+            # Resolver resource_id (opcional — itens sem recurso físico são permitidos)
+            resource = None
+            resource_id: int | None = None
+            if resource_id_raw is not None:
+                try:
+                    resource_id = int(resource_id_raw)
+                except (ValueError, TypeError):
+                    raise ValueError(f"Item {item_id}: resource_id deve ser inteiro.")
+
+                resource = db.session.query(ReservaResource).filter(
+                    ReservaResource.id == resource_id,
+                    ReservaResource.deleted_at.is_(None),
+                ).first()
+
+                if not resource:
+                    raise ValueError(
+                        f"Item {item_id}: recurso ID {resource_id} não encontrado."
+                    )
+
+                # Prevenir dupla reserva do mesmo ativo na mesma requisição
+                if resource_id in seen_resource_ids:
+                    raise ValueError(
+                        f"Recurso '{resource.name}' aparece mais de uma vez no payload."
+                    )
+                seen_resource_ids.add(resource_id)
+
+                # Validar estoque do recurso (inclui acumulação intra-payload)
+                if resource.stock_quantity is not None:
+                    extra = resource_consumed_in_payload.get(resource_id, 0)
+                    cls._verificar_estoque(
+                        resource, check_in_date, check_out_date, quantity,
+                        extra_consumed=extra,
+                    )
+                    resource_consumed_in_payload[resource_id] = extra + quantity
+
+            # Smart assignment: atribui automaticamente um recurso disponível
+            # quando o item pertence a um grupo e nenhum recurso foi especificado.
+            # Ocorre quando o cliente escolhe "qualquer churrasqueira" no wizard.
+            if resource_id is None and item.group_id is not None:
+                auto_resource = cls._auto_selecionar_recurso(
+                    source_id=source.id,
+                    group_id=item.group_id,
+                    check_in=check_in_date,
+                    check_out=check_out_date,
+                    quantidade=quantity,
+                    excluir_ids=seen_resource_ids,
+                    resource_consumed_in_payload=resource_consumed_in_payload,
+                )
+                if auto_resource is not None:
+                    resource_id = auto_resource.id
+                    seen_resource_ids.add(resource_id)
+                    extra = resource_consumed_in_payload.get(resource_id, 0)
+                    resource_consumed_in_payload[resource_id] = extra + quantity
+
+            price_override_decimal = Decimal(str(price_override))
+            frontend_total_price += price_override_decimal
+
+            validated_items.append({
+                "item": item,
+                "resource_id": resource_id,
+                "quantity": quantity,
+                "price_override": price_override_decimal,
+            })
+
+        # 8. Server-side pricing validation (Anti-Fraud)
+        # Call ReservaPricingService to calculate the correct total
+        pricing_result = ReservaPricingService.calculate(
+            source_id=source.id,
+            check_in_date=check_in_date,
+            check_out_date=check_out_date or check_in_date,
+            items=[{"item_id": entry["item"].id, "quantity": entry["quantity"]}
+                   for entry in validated_items],
+        )
+
+        server_total = Decimal(str(pricing_result["total"]))
+
+        # Compare frontend total against server-calculated total
+        # Allow tolerance of 0.01 for floating-point rounding
+        price_difference = abs(server_total - frontend_total_price)
+        if price_difference > Decimal("0.01"):
+            raise ValueError(
+                f"Divergência de preço: O valor calculado pelo servidor ({float(server_total):.2f}) "
+                f"difere do valor enviado ({float(frontend_total_price):.2f}). "
+                f"Diferença: {float(price_difference):.2f}."
+            )
+
+        # 9. Resolver template e calcular expires_at
+        now = datetime.now(timezone.utc)
+        template: ReservaTemplate | None = None
+
+        if template_id is not None:
+            template = db.session.get(ReservaTemplate, template_id)
+            if not template or template.deleted_at is not None:
+                raise ValueError(
+                    f"Template com ID {template_id} não encontrado ou removido."
+                )
+            if not template.is_active:
+                raise ValueError(
+                    f"Template '{template.name}' está desativado e não aceita novas reservas."
+                )
+            # timeout_hours = None → reserva não expira automaticamente
+            expires_at = (
+                now + timedelta(hours=template.timeout_hours)
+                if template.timeout_hours is not None
+                else None
+            )
+        else:
+            # Comportamento legado: soft-lock de 15 minutos sem template
+            expires_at = now + timedelta(minutes=15)
+
+        group_id = str(uuid.uuid4())
+
+        reserva = Reserva(
+            group_id=group_id,
+            version=1,
+            source_id=source.id,
+            category_id=category.id,
+            template_id=template_id,
+            customer_name=customer_name,
+            customer_document=customer_document,
+            origin=origin_enum,
+            status=ReservaStatus.PENDING,
+            check_in_date=check_in_date,
+            check_out_date=check_out_date,
+            expires_at=expires_at,
+            metadata_info=metadata_info,
+            # Store pricing snapshots from server calculation
+            subtotal_amount=Decimal(str(pricing_result["subtotal"])),
+            discount_amount=Decimal(str(pricing_result["discount_amount"])),
+            service_fee_amount=Decimal(str(pricing_result["service_fee"])),
+            total_amount=server_total,
+            criado_por_id=ator_id,
+        )
+        db.session.add(reserva)
+        db.session.flush()  # get PK
+
+        # 10. Create ReservaItemLink rows with pricing snapshots
+        # Map item_id to its breakdown from pricing service
+        breakdown_map = {item["item_id"]: item for item in pricing_result["items_breakdown"]}
+
+        for entry in validated_items:
+            item_id = entry["item"].id
+            breakdown = breakdown_map.get(item_id, {})
+
+            link = ReservaItemLink(
+                reserva_id=reserva.id,
+                item_id=item_id,
+                resource_id=entry["resource_id"],
+                quantity=entry["quantity"],
+                locked_price=entry["price_override"],
+                # Store pricing breakdown from server calculation
+                unit_price=Decimal(str(breakdown.get("unit_price", 0))),
+                item_total=Decimal(str(breakdown.get("item_total", 0))),
+            )
+            db.session.add(link)
+
+        db.session.flush()
+
+        # 10. Log to audit trail
+        AuditService.log_create(
+            "reservas",
+            entity_id=reserva.id,
+            new_state=cls._snapshot(reserva, cls._CAMPOS_SNAPSHOT),
+            actor_id=ator_id,
+        )
+
+        db.session.commit()
+        return reserva
+
+    @classmethod
+    def listar(
+        cls,
+        *,
+        source_id: int | None = None,
+        categoria_id: int | None = None,
+        status: str | None = None,
+        q: str | None = None,
+        page: int = 1,
+        per_page: int = 20,
+        sort_by: str = "criado_em",
+        sort_dir: str = "desc",
+    ) -> tuple[list[Reserva], int]:
+        """Lista reservas ativas com filtros, ordenação e paginação.
+
+        Args:
+            source_id: Filtro por ID da fonte (opcional)
+            categoria_id: Filtro por ID de categoria (opcional)
+            status: Filtro por status (PENDING, PAID, CANCELED, COMPLETED)
+            q: Busca livre por nome, CPF ou telefone do cliente
+            page: Número da página (começa em 1)
+            per_page: Quantidade de itens por página
+            sort_by: Campo de ordenação (check_in_date, customer_name, status, total_amount, criado_em, visualizada_em)
+            sort_dir: Direção (asc | desc)
+
+        Returns:
+            Tupla (lista de Reserva, total de registros)
+
+        Raises:
+            ValueError: Se status inválido
+        """
+        # Base filter: deleted_at IS NULL AND status != ARCHIVED_VERSION
+        query = db.session.query(Reserva).filter(
+            Reserva.deleted_at.is_(None),
+            Reserva.status != ReservaStatus.ARCHIVED_VERSION,
+        )
+
+        # Apply optional filters
+        if source_id:
+            query = query.filter(Reserva.source_id == source_id)
+
+        if categoria_id:
+            query = query.filter(Reserva.category_id == categoria_id)
+
+        if status:
+            # Validate status is a valid enum value
+            try:
+                status_enum = ReservaStatus[status.upper()]
+                query = query.filter(Reserva.status == status_enum)
+            except KeyError:
+                raise ValueError(f"Status inválido: {status}")
+
+        if q:
+            q_filter = f"%{q}%"
+            query = query.filter(
+                or_(
+                    Reserva.customer_name.ilike(q_filter),
+                    Reserva.customer_document.ilike(q_filter),
+                    func.json_unquote(
+                        func.json_extract(Reserva.metadata_info, "$.telefone")
+                    ).ilike(q_filter),
+                )
+            )
+
+        # Count total
+        total = query.count()
+
+        # Apply ordering and pagination
+        _sort_map = {
+            "check_in_date": Reserva.check_in_date,
+            "customer_name": Reserva.customer_name,
+            "status": Reserva.status,
+            "total_amount": Reserva.total_amount,
+            "criado_em": Reserva.criado_em,
+            "visualizada_em": Reserva.visualizada_em,
+        }
+        sort_col = _sort_map.get(sort_by, Reserva.criado_em)
+        order_expr = sort_col.asc() if sort_dir == "asc" else sort_col.desc()
+
+        reservas = (
+            query.order_by(order_expr)
+            .limit(per_page)
+            .offset((page - 1) * per_page)
+            .all()
+        )
+
+        return reservas, total
+
+    @classmethod
+    def marcar_visualizada(cls, reserva_id: int) -> None:
+        """Registra a primeira abertura de uma reserva pelo operador.
+
+        Só atualiza se visualizada_em ainda for NULL (idempotente).
+
+        Args:
+            reserva_id: ID da reserva a marcar como visualizada.
+        """
+        from datetime import timezone
+        reserva = db.session.get(Reserva, reserva_id)
+        if reserva and reserva.visualizada_em is None:
+            reserva.visualizada_em = datetime.now(timezone.utc)
+            db.session.commit()
+
+    @classmethod
+    def salvar_notas(cls, reserva_id: int, notas: str, ator_id: int | None = None) -> None:
+        """Salva ou atualiza as anotações do operador em uma reserva.
+
+        Não cria nova versão — atualiza a coluna diretamente.
+
+        Args:
+            reserva_id: ID da reserva.
+            notas: Texto das anotações (pode ser vazio para apagar).
+            ator_id: ID do operador (para auditoria).
+
+        Raises:
+            ValueError: Se reserva não encontrada.
+        """
+        reserva = db.session.get(Reserva, reserva_id)
+        if not reserva or reserva.deleted_at is not None:
+            raise ValueError("Reserva não encontrada.")
+        reserva.notas_operador = notas.strip() or None
+        AuditService.log_update(
+            "reservas",
+            entity_id=reserva_id,
+            previous_state={"notas_operador": None},
+            new_state={"notas_operador": reserva.notas_operador},
+            actor_id=ator_id,
+        )
+        db.session.commit()
+
+    @classmethod
+    def detalhe(cls, reserva_id: int) -> Reserva:
+        """Retorna os detalhes completos de uma reserva específica.
+
+        Args:
+            reserva_id: ID da reserva a recuperar
+
+        Returns:
+            Instância de Reserva com itens carregados
+
+        Raises:
+            ValueError: Se reserva não encontrada ou foi deletada
+        """
+        reserva = db.session.get(Reserva, reserva_id)
+
+        if not reserva or reserva.deleted_at is not None:
+            raise ValueError("Reserva não encontrada.")
+
+        return reserva
+
+    @classmethod
+    def historico_versoes(cls, reserva_id: int) -> list[Reserva]:
+        """Retorna todas as versões de uma reserva ordenadas da mais antiga para a mais recente.
+
+        Busca o group_id da reserva indicada e recupera todas as linhas que
+        compartilham esse group_id, incluindo versões arquivadas e canceladas.
+        Versões soft-deletadas (deleted_at IS NOT NULL) também são incluídas
+        para garantir rastreabilidade completa do histórico.
+
+        Args:
+            reserva_id: ID de qualquer versão da reserva (atual ou arquivada).
+
+        Returns:
+            Lista de Reserva ordenada por version ASC (v1 primeiro, vN atual por último).
+            Itens (ReservaItemLink) são carregados via selectinload.
+
+        Raises:
+            ValueError: Se nenhuma reserva for encontrada com o ID informado.
+        """
+        # Busca a reserva alvo — aceita qualquer status (inclusive ARCHIVED_VERSION)
+        reserva_ref = db.session.get(Reserva, reserva_id)
+        if not reserva_ref:
+            raise ValueError("Reserva não encontrada.")
+
+        versoes = (
+            db.session.query(Reserva)
+            .filter(Reserva.group_id == reserva_ref.group_id)
+            .options(selectinload(Reserva.items).selectinload(ReservaItemLink.item))
+            .order_by(Reserva.version.asc())
+            .all()
+        )
+        return versoes
+
+    @classmethod
+    def atualizar(
+        cls,
+        reserva_id: int,
+        *,
+        items_payload: list[dict],
+        metadata_info: dict | None = None,
+        customer_name: str | None = None,
+        customer_document: str | None = None,
+        check_in_date: date | None = None,
+        check_out_date: date | None = None,
+        status: str | None = None,
+        ator_id: int | None = None,
+    ) -> Reserva:
+        """Atualiza uma reserva criando nova versão imutável (group_id + version+1).
+
+        Implementa o padrão de versionamento: a versão anterior é arquivada com
+        status=ARCHIVED_VERSION e uma nova linha é inserida com version incrementado,
+        preservando o group_id original para rastreabilidade histórica.
+
+        Se o total recalculado for diferente do anterior e o status era PAID,
+        o sistema automaticamente rebaixa para PENDING (cliente deve diferença).
+
+        Args:
+            reserva_id: ID da versão atual da reserva a ser editada.
+            items_payload: Lista de dicts com 'item_id', 'quantity', 'price_override'.
+            metadata_info: Metadados adicionais (opcional; sobrescreve o anterior se fornecido).
+            customer_name: Novo nome do cliente (opcional; copia anterior se omitido).
+            customer_document: Novo CPF/CNPJ do cliente (opcional).
+            check_in_date: Nova data de check-in (opcional).
+            check_out_date: Nova data de check-out (opcional).
+            status: Novo status (PENDING, PAID, COMPLETED, CANCELED) — opcional. Se omitido, herda anterior.
+            ator_id: ID do usuário executando a ação (para auditoria).
+
+        Returns:
+            Nova instância de Reserva persistida (versão N+1).
+
+        Raises:
+            ValueError: Se reserva não encontrada, deletada ou já arquivada.
+        """
+        reserva_anterior = db.session.get(Reserva, reserva_id)
+
+        if not reserva_anterior or reserva_anterior.deleted_at is not None:
+            raise ValueError("Reserva não encontrada.")
+
+        if reserva_anterior.status == ReservaStatus.ARCHIVED_VERSION:
+            raise ValueError("Não é possível editar uma versão arquivada.")
+
+        snapshot_anterior = cls._snapshot(reserva_anterior, cls._CAMPOS_SNAPSHOT)
+
+        # Resolver datas efetivas (override ou herdar do anterior)
+        efetivo_check_in = check_in_date if check_in_date is not None else reserva_anterior.check_in_date
+        efetivo_check_out = check_out_date if check_out_date is not None else (reserva_anterior.check_out_date or reserva_anterior.check_in_date)
+
+        # Recalcular preço server-side
+        if items_payload:
+            item_ids = [it["item_id"] for it in items_payload]
+            first_item = db.session.get(ReservaItem, item_ids[0])
+            source_id = first_item.category.source_id if first_item else reserva_anterior.source_id
+
+            pricing = ReservaPricingService.calculate(
+                source_id=source_id,
+                check_in_date=efetivo_check_in,
+                check_out_date=efetivo_check_out,
+                items=items_payload,
+            )
+            frontend_total = sum(
+                float(it.get("price_override", 0)) for it in items_payload
+            )
+            server_total = pricing["total"]
+            if abs(frontend_total - server_total) > 0.01:
+                raise ValueError(
+                    f"Divergência de preço: calculado R$ {server_total:.2f}, "
+                    f"enviado R$ {frontend_total:.2f}."
+                )
+        else:
+            pricing = None
+
+        # Arquivar versão anterior
+        reserva_anterior.status = ReservaStatus.ARCHIVED_VERSION
+
+        # Determinar novo total para análise de status
+        novo_total = Decimal(str(pricing["total"])) if pricing else reserva_anterior.total_amount
+        total_anterior = reserva_anterior.total_amount or Decimal("0")
+
+        # Criar nova versão
+        nova = Reserva(
+            group_id=reserva_anterior.group_id,
+            version=reserva_anterior.version + 1,
+            source_id=reserva_anterior.source_id,
+            category_id=reserva_anterior.category_id,
+            customer_name=customer_name if customer_name else reserva_anterior.customer_name,
+            customer_document=customer_document if customer_document is not None else reserva_anterior.customer_document,
+            origin=reserva_anterior.origin,
+            status=ReservaStatus.PENDING,  # provisório; corrigido abaixo
+            check_in_date=efetivo_check_in,
+            check_out_date=efetivo_check_out,
+            expires_at=reserva_anterior.expires_at,
+            metadata_info=metadata_info if metadata_info is not None else reserva_anterior.metadata_info,
+            subtotal_amount=Decimal(str(pricing["subtotal"])) if pricing else reserva_anterior.subtotal_amount,
+            discount_amount=Decimal(str(pricing["discount_amount"])) if pricing else reserva_anterior.discount_amount,
+            service_fee_amount=Decimal(str(pricing["service_fee"])) if pricing else reserva_anterior.service_fee_amount,
+            total_amount=novo_total,
+            criado_por_id=ator_id,
+            notas_operador=reserva_anterior.notas_operador,  # preserva notas entre versões
+        )
+        # Determinar status: usar override manual ou herdar anterior
+        if status:
+            # Status fornecido explicitamente (override manual)
+            try:
+                nova.status = ReservaStatus[status.upper()]
+            except KeyError:
+                raise ValueError(f"Status inválido: {status}")
+        else:
+            # Herdar status anterior; rebaixar PAID→PENDING se total aumentou
+            status_anterior = snapshot_anterior.get("status")
+            try:
+                status_herdado = ReservaStatus[status_anterior] if status_anterior else ReservaStatus.PENDING
+            except KeyError:
+                status_herdado = ReservaStatus.PENDING
+
+            if (
+                status_herdado == ReservaStatus.PAID
+                and pricing
+                and novo_total > total_anterior + Decimal("0.01")
+            ):
+                nova.status = ReservaStatus.PENDING
+            else:
+                nova.status = status_herdado
+
+        db.session.add(nova)
+        db.session.flush()
+
+        # Migrar item links se não foram fornecidos novos
+        if items_payload:
+            for it in items_payload:
+                item = db.session.get(ReservaItem, it["item_id"])
+                if not item:
+                    raise ValueError(f"Item {it['item_id']} não encontrado.")
+                link = ReservaItemLink(
+                    reserva_id=nova.id,
+                    item_id=it["item_id"],
+                    resource_id=it.get("resource_id"),
+                    quantity=it.get("quantity", 1),
+                    locked_price=Decimal(str(it.get("price_override", item.price))),
+                )
+                db.session.add(link)
+        else:
+            for link_anterior in reserva_anterior.items:
+                if link_anterior.deleted_at is None:
+                    novo_link = ReservaItemLink(
+                        reserva_id=nova.id,
+                        item_id=link_anterior.item_id,
+                        resource_id=link_anterior.resource_id,
+                        quantity=link_anterior.quantity,
+                        locked_price=link_anterior.locked_price,
+                        unit_price=link_anterior.unit_price,
+                        item_total=link_anterior.item_total,
+                    )
+                    db.session.add(novo_link)
+
+        snapshot_novo = cls._snapshot(nova, cls._CAMPOS_SNAPSHOT)
+        AuditService.log_update(
+            "reservas",
+            entity_id=nova.id,
+            previous_state=snapshot_anterior,
+            new_state=snapshot_novo,
+            actor_id=ator_id,
+        )
+
+        db.session.commit()
+        return nova
+
+    @classmethod
+    def cancelar(
+        cls,
+        reserva_id: int,
+        *,
+        motivo: str | None = None,
+        ator_id: int | None = None,
+    ) -> Reserva:
+        """Cancela uma reserva criando nova versão com status=CANCELED.
+
+        Preserva o histórico de versões — a versão anterior é arquivada e
+        uma nova linha com status CANCELED é inserida.
+
+        Args:
+            reserva_id: ID da reserva ativa a ser cancelada.
+            motivo: Motivo do cancelamento (armazenado em metadata_info).
+            ator_id: ID do usuário executando a ação (para auditoria).
+
+        Returns:
+            Nova instância de Reserva com status=CANCELED.
+
+        Raises:
+            ValueError: Se reserva não encontrada, deletada ou já cancelada.
+        """
+        reserva = db.session.get(Reserva, reserva_id)
+
+        if not reserva or reserva.deleted_at is not None:
+            raise ValueError("Reserva não encontrada.")
+
+        if reserva.status == ReservaStatus.CANCELED:
+            raise ValueError("Reserva já está cancelada.")
+
+        if reserva.status == ReservaStatus.ARCHIVED_VERSION:
+            raise ValueError("Não é possível cancelar uma versão arquivada.")
+
+        snapshot_anterior = cls._snapshot(reserva, cls._CAMPOS_SNAPSHOT)
+
+        reserva.status = ReservaStatus.ARCHIVED_VERSION
+
+        nova_meta = dict(reserva.metadata_info or {})
+        if motivo:
+            nova_meta["motivo_cancelamento"] = motivo
+
+        nova = Reserva(
+            group_id=reserva.group_id,
+            version=reserva.version + 1,
+            source_id=reserva.source_id,
+            category_id=reserva.category_id,
+            customer_name=reserva.customer_name,
+            customer_document=reserva.customer_document,
+            origin=reserva.origin,
+            status=ReservaStatus.CANCELED,
+            check_in_date=reserva.check_in_date,
+            check_out_date=reserva.check_out_date,
+            expires_at=reserva.expires_at,
+            metadata_info=nova_meta,
+            subtotal_amount=reserva.subtotal_amount,
+            discount_amount=reserva.discount_amount,
+            service_fee_amount=reserva.service_fee_amount,
+            total_amount=reserva.total_amount,
+        )
+        db.session.add(nova)
+        db.session.flush()
+
+        for link in reserva.items:
+            if link.deleted_at is None:
+                novo_link = ReservaItemLink(
+                    reserva_id=nova.id,
+                    item_id=link.item_id,
+                    quantity=link.quantity,
+                    locked_price=link.locked_price,
+                    unit_price=link.unit_price,
+                    item_total=link.item_total,
+                )
+                db.session.add(novo_link)
+
+        snapshot_novo = cls._snapshot(nova, cls._CAMPOS_SNAPSHOT)
+        AuditService.log_update(
+            "reservas",
+            entity_id=nova.id,
+            previous_state=snapshot_anterior,
+            new_state=snapshot_novo,
+            actor_id=ator_id,
+        )
+
+        db.session.commit()
+        return nova
+
+    @classmethod
+    def deletar(
+        cls,
+        reserva_id: int,
+        *,
+        ator_id: int | None = None,
+    ) -> None:
+        """Soft-deleta uma reserva definindo deleted_at (nunca remove a linha).
+
+        Aplica soft delete em todas as versões do mesmo group_id para
+        garantir que o histórico completo seja oculto consistentemente.
+        Registra AuditService.log_delete() com snapshot da versão ativa.
+
+        Args:
+            reserva_id: ID da reserva a ser deletada.
+            ator_id: ID do usuário executando a ação (para auditoria).
+
+        Raises:
+            ValueError: Se reserva não encontrada ou já deletada.
+        """
+        reserva = db.session.get(Reserva, reserva_id)
+
+        if not reserva or reserva.deleted_at is not None:
+            raise ValueError("Reserva não encontrada.")
+
+        snapshot = cls._snapshot(reserva, cls._CAMPOS_SNAPSHOT)
+
+        agora = datetime.now(timezone.utc)
+
+        # Soft-deleta todas as versões do mesmo grupo
+        todas_versoes = db.session.query(Reserva).filter(
+            Reserva.group_id == reserva.group_id,
+            Reserva.deleted_at.is_(None),
+        ).all()
+
+        for versao in todas_versoes:
+            versao.deleted_at = agora
+
+        AuditService.log_delete(
+            "reservas",
+            entity_id=reserva_id,
+            previous_state=snapshot,
+            actor_id=ator_id,
+        )
+
+        db.session.commit()
+
+    @classmethod
+    def listar_fontes(cls) -> list[ReservaSource]:
+        """Lista todas as fontes (venues) ativas com suas categorias.
+
+        Retorna apenas fontes com `deleted_at IS NULL` e `is_active=True`,
+        com categorias ativas aninhadas.
+
+        Returns:
+            Lista de ReservaSource com categorias não deletadas carregadas
+        """
+        sources = (
+            db.session.query(ReservaSource)
+            .outerjoin(ReservaSource.categories)
+            .options(contains_eager(ReservaSource.categories))
+            .filter(
+                ReservaSource.deleted_at.is_(None),
+                ReservaSource.is_active == True,
+                or_(
+                    ReservaCategory.deleted_at.is_(None),
+                    ReservaCategory.id.is_(None),
+                ),
+            )
+            .order_by(ReservaSource.name)
+            .all()
+        )
+
+        return sources
+
+    @staticmethod
+    def catalogo(source_id: int | None = None) -> list[dict]:
+        """Retorna catálogo público de fontes, categorias e itens disponíveis.
+
+        Usado pelo endpoint público GET /reservas/api/public/catalogo.
+        Não expõe quantidades de estoque — apenas exclui itens esgotados.
+
+        Regras de inclusão de itens:
+          - Incluído: sem resource vinculado (resource_id IS NULL)
+          - Incluído: resource com stock_quantity IS NULL (ilimitado)
+          - Incluído: resource com stock_quantity > 0
+          - Excluído: resource com stock_quantity = 0 (esgotado)
+
+        Args:
+            source_id: Se informado, filtra pela fonte específica. Se None,
+                       retorna todas as fontes ativas.
+
+        Returns:
+            Lista de dicts no formato:
+            [{"id": int, "name": str, "categories": [{"id": int, "name": str,
+            "items": [{"id": int, "name": str, "price": float,
+            "billing_type": str, "requires_deposit": bool}]}]}]
+        """
+        source_query = (
+            db.session.query(ReservaSource)
+            .filter(
+                ReservaSource.deleted_at.is_(None),
+                ReservaSource.is_active == True,
+            )
+            .options(
+                selectinload(ReservaSource.categories)
+                .selectinload(ReservaCategory.items)
+            )
+            .order_by(ReservaSource.name)
+        )
+
+        if source_id is not None:
+            source_query = source_query.filter(ReservaSource.id == source_id)
+
+        sources = source_query.all()
+
+        result = []
+        for source in sources:
+            categories_out = []
+            for category in source.categories:
+                if category.deleted_at is not None:
+                    continue
+                items_out = []
+                for item in category.items:
+                    if item.deleted_at is not None:
+                        continue
+                    items_out.append({
+                        "id": item.id,
+                        "internal_slug": item.internal_slug,
+                        "name": item.name,
+                        "price": float(item.price),
+                        "billing_type": item.billing_type.value,
+                        "requires_deposit": item.requires_deposit,
+                        "group_id": item.group_id,
+                    })
+                categories_out.append({
+                    "id": category.id,
+                    "name": category.name,
+                    "items": items_out,
+                })
+            result.append({
+                "id": source.id,
+                "name": source.name,
+                "categories": categories_out,
+            })
+
+        return result
+
+    @classmethod
+    def verificar_disponibilidade(
+        cls,
+        category_id: int,
+        check_in: date,
+        check_out: date,
+    ) -> list[dict]:
+        """Calcula a disponibilidade de itens em uma categoria para um período.
+
+        Implementa o motor de disponibilidade: para cada item global,
+        calcula estoque consumido por reservas ativas que sobrepõem
+        o período solicitado.
+
+        Regras:
+        - Respeita `stock_quantity = NULL` como estoque infinito
+        - Ignora reservas CANCELED e ARCHIVED_VERSION
+        - PENDING incluso apenas se expires_at > agora
+        - PAID sempre incluído
+
+        Args:
+            category_id: ID da categoria a verificar
+            check_in: Data de início (YYYY-MM-DD)
+            check_out: Data de término (YYYY-MM-DD)
+
+        Returns:
+            Lista de dicts com {"item_id", "name", "billing_type", "requires_deposit",
+                                "stock_quantity", "consumed", "available"}
+        """
+        # Validate dates
+        if check_out < check_in:
+            raise ValueError("check_out deve ser >= check_in.")
+
+        # Find overlapping reservas
+        effective_checkout = func.coalesce(Reserva.check_out_date, Reserva.check_in_date)
+        req_out_effective = check_out
+
+        overlapping_ids = (
+            db.session.query(Reserva.id)
+            .filter(
+                Reserva.category_id == category_id,
+                Reserva.deleted_at.is_(None),
+                Reserva.status != ReservaStatus.ARCHIVED_VERSION,
+                Reserva.status != ReservaStatus.CANCELED,
+                or_(
+                    and_(
+                        Reserva.status == ReservaStatus.PENDING,
+                        Reserva.expires_at > datetime.now(timezone.utc),
+                    ),
+                    Reserva.status == ReservaStatus.PAID,
+                ),
+                Reserva.check_in_date <= req_out_effective,
+                effective_checkout >= check_in,
+            )
+            .all()
+        )
+
+        overlapping_ids_list = [row.id for row in overlapping_ids]
+
+        # Agregar consumo por item_id a partir das reservas sobrepostas
+        item_consumed_map: dict[int, int] = {}
+        if overlapping_ids_list:
+            rows = (
+                db.session.query(
+                    ReservaItemLink.item_id,
+                    func.sum(ReservaItemLink.quantity).label("total_consumed"),
+                )
+                .filter(
+                    ReservaItemLink.reserva_id.in_(overlapping_ids_list),
+                    ReservaItemLink.deleted_at.is_(None),
+                )
+                .group_by(ReservaItemLink.item_id)
+                .all()
+            )
+            item_consumed_map = {row.item_id: row.total_consumed for row in rows}
+
+        # Fetch all active items in the category
+        items = db.session.query(ReservaItem).filter(
+            ReservaItem.category_id == category_id,
+            ReservaItem.deleted_at.is_(None)
+        ).all()
+
+        # Build result: consumo por item (items não têm mais resource_id próprio;
+        # disponibilidade de recursos físicos é consultada via verificar_disponibilidade_recursos)
+        result = []
+        for item in items:
+            consumed = item_consumed_map.get(item.id, 0)
+
+            result.append({
+                "item_id": item.id,
+                "name": item.name,
+                "billing_type": item.billing_type.value,
+                "requires_deposit": item.requires_deposit,
+                "stock_quantity": None,   # sem recurso fixo no catálogo
+                "consumed": consumed,
+                "available": None,        # usar verificar_disponibilidade_recursos para recursos físicos
+            })
+
+        return result
+
+    @classmethod
+    def verificar_disponibilidade_recursos(
+        cls,
+        source_id: int,
+        check_in: date,
+        check_out: date,
+    ) -> list[dict]:
+        """Calcula a disponibilidade de recursos físicos de uma fonte para um período.
+
+        Retorna cada ativo (ReservaResource) com seu status de disponibilidade,
+        agrupado pelo ReservaGroup para exibição em accordion no painel do atendente.
+
+        Regras:
+        - stock_quantity NULL = infinito (is_available sempre True)
+        - Conta consumo de ReservaItemLink.resource_id em reservas PENDING/PAID
+        - Ignora CANCELED e ARCHIVED_VERSION
+        - PENDING conta apenas se expires_at > agora
+
+        Args:
+            source_id: ID da fonte (venue) a verificar
+            check_in: Data de início
+            check_out: Data de término
+
+        Returns:
+            Lista de dicts com {resource_id, name, description, image_url,
+            stock_quantity, consumed, available, is_available, group_id,
+            group_name, group_path} ordenados por group_path, name.
+        """
+        if check_out < check_in:
+            raise ValueError("check_out deve ser >= check_in.")
+
+        # Encontrar reservas com sobreposição de datas nesta fonte
+        effective_checkout = func.coalesce(Reserva.check_out_date, Reserva.check_in_date)
+
+        overlapping_ids_list = [
+            row.id
+            for row in db.session.query(Reserva.id).filter(
+                Reserva.source_id == source_id,
+                Reserva.deleted_at.is_(None),
+                Reserva.status != ReservaStatus.ARCHIVED_VERSION,
+                Reserva.status != ReservaStatus.CANCELED,
+                or_(
+                    and_(
+                        Reserva.status == ReservaStatus.PENDING,
+                        Reserva.expires_at > datetime.now(timezone.utc),
+                    ),
+                    Reserva.status == ReservaStatus.PAID,
+                ),
+                Reserva.check_in_date <= check_out,
+                effective_checkout >= check_in,
+            ).all()
+        ]
+
+        # Agregar consumo por resource_id nas reservas sobrepostas
+        resource_consumed_map: dict[int, int] = {}
+        if overlapping_ids_list:
+            rows = (
+                db.session.query(
+                    ReservaItemLink.resource_id,
+                    func.sum(ReservaItemLink.quantity).label("total_consumed"),
+                )
+                .filter(
+                    ReservaItemLink.reserva_id.in_(overlapping_ids_list),
+                    ReservaItemLink.resource_id.isnot(None),
+                    ReservaItemLink.deleted_at.is_(None),
+                )
+                .group_by(ReservaItemLink.resource_id)
+                .all()
+            )
+            resource_consumed_map = {row.resource_id: row.total_consumed for row in rows}
+
+        # Buscar todos os recursos ativos da fonte
+        resources = (
+            db.session.query(ReservaResource)
+            .filter(
+                ReservaResource.source_id == source_id,
+                ReservaResource.deleted_at.is_(None),
+            )
+            .order_by(ReservaResource.name)
+            .all()
+        )
+
+        # Pré-carregar itens por group_id em uma única query — evita N+1.
+        # Retorna todos os items cujo group_id coincide com algum recurso desta fonte.
+        group_ids = {r.group_id for r in resources if r.group_id is not None}
+        items_by_group: dict[int, list] = {}
+        if group_ids:
+            group_item_rows = (
+                db.session.query(ReservaItem, ReservaCategory)
+                .join(ReservaCategory, ReservaItem.category_id == ReservaCategory.id)
+                .filter(
+                    ReservaItem.group_id.in_(group_ids),
+                    ReservaItem.deleted_at.is_(None),
+                    ReservaCategory.source_id == source_id,
+                    ReservaCategory.deleted_at.is_(None),
+                )
+                .all()
+            )
+            for item, category in group_item_rows:
+                gid = item.group_id
+                if gid not in items_by_group:
+                    items_by_group[gid] = []
+                items_by_group[gid].append({
+                    "item_id": item.id,
+                    "internal_slug": item.internal_slug,
+                    "category_name": category.name,
+                    "price": float(item.price),
+                    "price_weekday": float(item.price_weekday) if item.price_weekday is not None else None,
+                    "price_weekend": float(item.price_weekend) if item.price_weekend is not None else None,
+                    "price_holiday": float(item.price_holiday) if item.price_holiday is not None else None,
+                })
+
+        result = []
+        for resource in resources:
+            stock = resource.stock_quantity
+            consumed = resource_consumed_map.get(resource.id, 0)
+
+            if stock is None:
+                available = None
+                is_available = True
+            else:
+                available = max(0, stock - consumed)
+                is_available = available > 0
+
+            group_id = resource.group_id
+            group_name = None
+            group_path = None
+            if resource.group and resource.group.deleted_at is None:
+                group_name = resource.group.name
+                group_path = resource.group.display_path
+
+            # Galeria de imagens: lista ordenada por sort_order.
+            # image_url do recurso serve como fallback se a galeria estiver vazia.
+            gallery = [
+                {"url": img.image_url, "sort_order": img.sort_order}
+                for img in resource.images
+                # images relationship já filtra deleted_at via primaryjoin
+            ]
+            primary_image = gallery[0]["url"] if gallery else resource.image_url
+
+            result.append({
+                "resource_id": resource.id,
+                "name": resource.name,
+                "description": resource.description,
+                "image_url": primary_image,   # backward compat — primeira imagem ou legado
+                "images": gallery,             # galeria completa para carousel
+                "stock_quantity": stock,
+                "consumed": consumed,
+                "available": available,
+                "is_available": is_available,
+                "group_id": group_id,
+                "group_name": group_name,
+                "group_path": group_path,
+                # Items vinculados ao mesmo grupo — inclui tarifas por tipo de dia.
+                "items": items_by_group.get(group_id, []),
+            })
+
+        # Ordenar por group_path (None por último), depois name
+        result.sort(key=lambda r: (r["group_path"] or "\xff", r["name"]))
+        return result
+
+    @classmethod
+    def _auto_selecionar_recurso(
+        cls,
+        source_id: int,
+        group_id: int,
+        check_in: date,
+        check_out: date | None,
+        quantidade: int,
+        excluir_ids: set[int],
+        resource_consumed_in_payload: dict[int, int],
+    ) -> "ReservaResource | None":
+        """Seleciona automaticamente o primeiro recurso disponível do grupo para o período.
+
+        Usado no 'smart assignment': quando o cliente não escolhe um recurso físico
+        específico, o servidor seleciona o primeiro ativo disponível do mesmo grupo
+        do item, ordenado por nome.
+
+        Args:
+            source_id: ID da fonte (venue) para filtrar recursos.
+            group_id: ID do grupo a buscar recursos (deve coincidir com item.group_id).
+            check_in: Data de início da reserva.
+            check_out: Data de término (None = mesmo dia).
+            quantidade: Quantidade solicitada para o recurso.
+            excluir_ids: IDs de recursos já selecionados neste payload (evita duplicata).
+            resource_consumed_in_payload: Consumo acumulado por recurso neste request.
+
+        Returns:
+            Primeiro ReservaResource disponível, ou None se nenhum estiver disponível.
+        """
+        candidatos = (
+            db.session.query(ReservaResource)
+            .filter(
+                ReservaResource.source_id == source_id,
+                ReservaResource.group_id == group_id,
+                ReservaResource.deleted_at.is_(None),
+            )
+            .order_by(ReservaResource.name)
+            .all()
+        )
+
+        for resource in candidatos:
+            if resource.id in excluir_ids:
+                continue
+
+            if resource.stock_quantity is None:
+                # Estoque infinito — disponível sem verificação
+                return resource
+
+            extra = resource_consumed_in_payload.get(resource.id, 0)
+            try:
+                cls._verificar_estoque(
+                    resource, check_in, check_out, quantidade, extra_consumed=extra
+                )
+                return resource
+            except ValueError:
+                continue
+
+        return None
+
+    @classmethod
+    def _verificar_estoque(
+        cls,
+        resource: "ReservaResource",
+        check_in: date,
+        check_out: date | None,
+        requested_qty: int,
+        extra_consumed: int = 0,
+        exclude_reserva_id: int | None = None,
+    ) -> None:
+        """Verifica se há estoque disponível em um recurso físico para um período.
+
+        Implementa a verificação de disponibilidade com Seleção Dinâmica de Recurso:
+        consulta diretamente na coluna resource_id de ReservaItemLink, eliminando
+        a necessidade de agregar "itens irmãos" (o recurso é o nível correto de agregação).
+
+        Args:
+            resource: ReservaResource (ativo físico) a verificar
+            check_in: Data de início
+            check_out: Data de término (ou None para 1 dia)
+            requested_qty: Quantidade solicitada para este recurso
+            extra_consumed: Consumo já acumulado por outros itens no mesmo payload
+                (previne overbooking intra-request). Padrão: 0.
+            exclude_reserva_id: ID de reserva a excluir da contagem (útil em edições,
+                para não contar a própria reserva que está sendo atualizada).
+
+        Raises:
+            ValueError: Se estoque insuficiente para o recurso solicitado
+        """
+        stock = resource.stock_quantity
+
+        if stock is None:
+            # Estoque infinito — sem restrição
+            return
+
+        # Encontrar reservas ativas que se sobrepõem ao período solicitado
+        effective_checkout = func.coalesce(Reserva.check_out_date, Reserva.check_in_date)
+        req_out_effective = check_out or check_in
+
+        # Consulta configuração dinâmica de blocking statuses
+        blocking_rows = (
+            db.session.query(ReservaStatusConfig.internal_name)
+            .filter(ReservaStatusConfig.blocks_resource.is_(True))
+            .all()
+        )
+        blocking_names = {row.internal_name for row in blocking_rows}
+
+        # Fallback para comportamento padrão se tabela estiver vazia
+        if not blocking_names:
+            blocking_names = {"PENDING", "PAID"}
+
+        # Constrói condições por status — PENDING exige expires_at no futuro
+        status_conditions = []
+        for name in blocking_names:
+            try:
+                status_val = ReservaStatus(name)
+            except ValueError:
+                continue
+            if status_val == ReservaStatus.PENDING:
+                status_conditions.append(
+                    and_(
+                        Reserva.status == ReservaStatus.PENDING,
+                        Reserva.expires_at > datetime.now(timezone.utc),
+                    )
+                )
+            else:
+                status_conditions.append(Reserva.status == status_val)
+
+        if not status_conditions:
+            return
+
+        overlap_filter = [
+            Reserva.deleted_at.is_(None),
+            or_(*status_conditions),
+            Reserva.check_in_date <= req_out_effective,
+            effective_checkout >= check_in,
+        ]
+        if exclude_reserva_id is not None:
+            overlap_filter.append(Reserva.id != exclude_reserva_id)
+
+        overlapping_ids_list = [
+            row.id
+            for row in db.session.query(Reserva.id).filter(*overlap_filter).all()
+        ]
+
+        # Agregar consumo deste recurso específico nas reservas sobrepostas
+        consumed = 0
+        if overlapping_ids_list:
+            row = (
+                db.session.query(func.sum(ReservaItemLink.quantity).label("total"))
+                .filter(
+                    ReservaItemLink.reserva_id.in_(overlapping_ids_list),
+                    ReservaItemLink.resource_id == resource.id,
+                    ReservaItemLink.deleted_at.is_(None),
+                )
+                .first()
+            )
+            consumed = row.total or 0
+
+        # Verificar disponibilidade considerando consumo intra-payload
+        total_needed = consumed + extra_consumed + requested_qty
+        if total_needed > stock:
+            available = max(0, stock - consumed - extra_consumed)
+            raise ValueError(
+                f"Estoque insuficiente para o recurso '{resource.name}'. "
+                f"Disponível: {available}, solicitado: {requested_qty}."
+            )

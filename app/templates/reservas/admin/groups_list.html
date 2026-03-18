@@ -1,0 +1,192 @@
+{% extends 'reservas/reservas_base.html' %}
+
+{% block html_title %}Grupos de Itens{% endblock %}
+
+{% block page_title %}Grupos de Itens{% endblock %}
+
+{% block page_subtitle %}
+<p class="text-xs text-slate-400 mt-0.5 hidden sm:block">Organização hierárquica para visualização no painel admin</p>
+{% endblock %}
+
+{% block page_actions %}
+<a href="{{ url_for('reservas.admin_criar_grupo') }}"
+   class="inline-flex items-center gap-1.5 px-3.5 py-2 bg-teal-600 hover:bg-teal-700
+          text-white text-sm font-semibold rounded-lg transition-colors">
+  <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24">
+    <path stroke-linecap="round" stroke-linejoin="round" d="M12 4.5v15m7.5-7.5h-15" />
+  </svg>
+  Novo Grupo
+</a>
+{% endblock %}
+
+{% block reservas_content %}
+
+{% if not groups %}
+<div class="bg-white rounded-xl border border-slate-200 shadow-sm py-16 text-center">
+  <div class="text-5xl mb-4">🗂️</div>
+  <p class="text-slate-700 font-semibold">Nenhum grupo cadastrado</p>
+  <p class="text-slate-400 text-sm mt-1 mb-6">
+    Crie grupos como "Entradas" ou "Churrasqueiras" para organizar a visualização dos itens.
+  </p>
+  <a href="{{ url_for('reservas.admin_criar_grupo') }}"
+     class="inline-flex items-center gap-1.5 px-4 py-2.5 bg-teal-600 hover:bg-teal-700
+            text-white text-sm font-semibold rounded-lg transition-colors">
+    ➕ Criar Primeiro Grupo
+  </a>
+</div>
+
+{% else %}
+
+{# Separa grupos raiz e sub-grupos para exibição #}
+{% set root_groups = groups | selectattr('parent_id', 'none') | list %}
+{% set sub_groups = groups | rejectattr('parent_id', 'none') | list %}
+
+{% if root_groups %}
+<div class="mb-6">
+  <h2 class="text-xs font-bold text-slate-500 uppercase tracking-widest mb-3 px-1">Grupos Raiz</h2>
+  <div class="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
+    <table class="r-table">
+      <thead>
+        <tr>
+          <th>Nome</th>
+          <th class="hidden sm:table-cell">Escopo</th>
+          <th class="hidden md:table-cell">Descrição</th>
+          <th class="hidden sm:table-cell">Ordem</th>
+          <th class="hidden md:table-cell">Itens vinculados</th>
+          <th style="width: 110px;">Ações</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for group in root_groups %}
+        <tr>
+          <td>
+            <div class="font-semibold text-slate-800">{{ group.name }}</div>
+            {# Conta sub-grupos ativos #}
+            {% set child_count = groups | selectattr('parent_id', 'equalto', group.id) | list | length %}
+            {% if child_count > 0 %}
+            <div class="text-xs text-teal-600 font-medium mt-0.5">
+              {{ child_count }} sub-grupo{{ 's' if child_count > 1 else '' }}
+            </div>
+            {% endif %}
+          </td>
+          <td class="hidden sm:table-cell text-slate-500 text-sm">
+            {% if group.source %}
+              <span class="inline-flex items-center gap-1 px-2 py-0.5 bg-blue-50 text-blue-700
+                           text-xs font-semibold rounded-full">
+                📍 {{ group.source.name }}
+              </span>
+            {% else %}
+              <span class="text-slate-300 text-xs">Global</span>
+            {% endif %}
+          </td>
+          <td class="hidden md:table-cell text-slate-500 text-sm max-w-xs truncate">
+            {{ group.description or '—' }}
+          </td>
+          <td class="hidden sm:table-cell text-slate-500 text-sm text-center">
+            {{ group.sort_order }}
+          </td>
+          <td class="hidden md:table-cell text-slate-500 text-sm text-center">
+            {{ group.items | selectattr('deleted_at', 'none') | list | length }}
+          </td>
+          <td>
+            <div class="flex items-center gap-1.5">
+              <a href="{{ url_for('reservas.admin_editar_grupo', group_id=group.id) }}"
+                 class="inline-flex items-center px-2.5 py-1.5 rounded-lg text-xs font-semibold
+                        text-slate-600 bg-slate-100 hover:bg-slate-200 transition-colors"
+                 title="Editar">
+                ✏️
+              </a>
+              <form method="POST"
+                    action="{{ url_for('reservas.admin_deletar_grupo', group_id=group.id) }}"
+                    class="inline"
+                    onsubmit="return confirm('Deletar o grupo \'{{ group.name }}\'? Sub-grupos e itens serão desvinculados.')">
+                <button type="submit"
+                        class="inline-flex items-center px-2.5 py-1.5 rounded-lg text-xs font-semibold
+                               text-red-600 bg-red-50 hover:bg-red-100 transition-colors"
+                        title="Deletar">
+                  🗑️
+                </button>
+              </form>
+            </div>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endif %}
+
+{% if sub_groups %}
+<div>
+  <h2 class="text-xs font-bold text-slate-500 uppercase tracking-widest mb-3 px-1">Sub-grupos</h2>
+  <div class="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
+    <table class="r-table">
+      <thead>
+        <tr>
+          <th>Caminho Hierárquico</th>
+          <th class="hidden sm:table-cell">Escopo</th>
+          <th class="hidden md:table-cell">Descrição</th>
+          <th class="hidden md:table-cell">Itens vinculados</th>
+          <th style="width: 110px;">Ações</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for group in sub_groups %}
+        <tr>
+          <td>
+            <div class="font-semibold text-slate-800">
+              <span class="text-slate-400 font-normal text-xs">
+                {{ group.parent.name if group.parent else '?' }} &rsaquo;
+              </span>
+              {{ group.name }}
+            </div>
+          </td>
+          <td class="hidden sm:table-cell text-slate-500 text-sm">
+            {% if group.source %}
+              <span class="inline-flex items-center gap-1 px-2 py-0.5 bg-blue-50 text-blue-700
+                           text-xs font-semibold rounded-full">
+                📍 {{ group.source.name }}
+              </span>
+            {% else %}
+              <span class="text-slate-300 text-xs">Global</span>
+            {% endif %}
+          </td>
+          <td class="hidden md:table-cell text-slate-500 text-sm max-w-xs truncate">
+            {{ group.description or '—' }}
+          </td>
+          <td class="hidden md:table-cell text-slate-500 text-sm text-center">
+            {{ group.items | selectattr('deleted_at', 'none') | list | length }}
+          </td>
+          <td>
+            <div class="flex items-center gap-1.5">
+              <a href="{{ url_for('reservas.admin_editar_grupo', group_id=group.id) }}"
+                 class="inline-flex items-center px-2.5 py-1.5 rounded-lg text-xs font-semibold
+                        text-slate-600 bg-slate-100 hover:bg-slate-200 transition-colors"
+                 title="Editar">
+                ✏️
+              </a>
+              <form method="POST"
+                    action="{{ url_for('reservas.admin_deletar_grupo', group_id=group.id) }}"
+                    class="inline"
+                    onsubmit="return confirm('Deletar o sub-grupo \'{{ group.name }}\'?')">
+                <button type="submit"
+                        class="inline-flex items-center px-2.5 py-1.5 rounded-lg text-xs font-semibold
+                               text-red-600 bg-red-50 hover:bg-red-100 transition-colors"
+                        title="Deletar">
+                  🗑️
+                </button>
+              </form>
+            </div>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endif %}
+
+{% endif %}
+
+{% endblock %}
