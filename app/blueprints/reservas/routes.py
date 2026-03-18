@@ -245,7 +245,7 @@ def index():
         # Agrega por dia da semana (0=Seg … 6=Dom)
         for i in range(7):
             day_date = monday + timedelta(days=i)
-            day_reservas = [r for r in weekly_reservas if r.check_in_date == day_date]
+            day_reservas = [r for r in weekly_reservas if r.check_in_date.date() == day_date]
             day_revenue = Decimal("0")
             enriched = []
             for r in day_reservas:
@@ -588,16 +588,16 @@ def api_criar():
         if not data.get(field):
             return jsonify({"erro": f"Campo obrigatório ausente: '{field}'."}), 400
 
-    # Parse dates
+    # Parse dates (aceita YYYY-MM-DD e YYYY-MM-DDTHH:MM)
     try:
-        check_in = date.fromisoformat(data["check_in_date"])
+        check_in = _parse_dt(data["check_in_date"])
         check_out = (
-            date.fromisoformat(data["check_out_date"])
+            _parse_dt(data["check_out_date"])
             if data.get("check_out_date")
             else None
         )
     except ValueError:
-        return jsonify({"erro": "Formato de data inválido. Use YYYY-MM-DD."}), 400
+        return jsonify({"erro": "Formato de data inválido. Use YYYY-MM-DD ou YYYY-MM-DDTHH:MM."}), 400
 
     # Create reservation
     try:
@@ -803,13 +803,13 @@ def simular_preco():
             "erro": "source_id deve ser um número inteiro."
         }), 400
 
-    # Parse dates
+    # Parse dates (aceita YYYY-MM-DD e YYYY-MM-DDTHH:MM)
     try:
-        check_in_date = date.fromisoformat(data["check_in_date"])
-        check_out_date = date.fromisoformat(data["check_out_date"])
+        check_in_date = _parse_dt(data["check_in_date"])
+        check_out_date = _parse_dt(data["check_out_date"])
     except ValueError:
         return jsonify({
-            "erro": "Formato de data inválido. Use YYYY-MM-DD."
+            "erro": "Formato de data inválido. Use YYYY-MM-DD ou YYYY-MM-DDTHH:MM."
         }), 400
 
     # Validar items
