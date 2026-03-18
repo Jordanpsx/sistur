@@ -231,14 +231,22 @@ def index():
     week_total_count = 0
     week_total_revenue = Decimal("0")
 
+    # Carrega configuracao dinamica de status para labels e cores
+    status_configs = db.session.query(ReservaStatusConfig).all()
+    status_config_map = {s.internal_name: s for s in status_configs}
+
+    # Statuses que devem aparecer na visao semanal (conforme show_on_dashboard do admin)
+    _enum_by_name = {s.name: s for s in ReservaStatus}
+    semanal_statuses = [
+        _enum_by_name[cfg.internal_name]
+        for cfg in status_configs
+        if cfg.show_on_dashboard and cfg.internal_name in _enum_by_name
+    ] or [ReservaStatus.PAID, ReservaStatus.COMPLETED]  # fallback de seguranca
+
     if view == "semanal":
         weekly_reservas = db.session.query(Reserva).filter(
             Reserva.deleted_at.is_(None),
-            Reserva.status.in_([
-                ReservaStatus.PENDING,
-                ReservaStatus.PAID,
-                ReservaStatus.COMPLETED,
-            ]),
+            Reserva.status.in_(semanal_statuses),
             Reserva.check_in_date >= monday,
             Reserva.check_in_date <= sunday,
         ).order_by(Reserva.check_in_date, Reserva.criado_em).all()
@@ -278,11 +286,6 @@ def index():
                 "count": len(day_reservas),
                 "revenue": day_revenue,
             })
-
-    # Carrega configuração dinâmica de status para labels e cores
-    status_configs = db.session.query(ReservaStatusConfig).all()
-    status_config_map = {s.internal_name: s for s in status_configs}
-
     return render_template(
         "reservas/dashboard.html",
         total_sources=total_sources,
