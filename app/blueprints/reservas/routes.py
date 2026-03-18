@@ -997,7 +997,7 @@ def admin_editar_reserva_form(reserva_id: int):
     if reserva.status == ReservaStatus.ARCHIVED_VERSION:
         abort(404)
 
-    # Itens disponíveis para a categoria desta reserva
+    # Itens disponíveis para a categoria desta reserva (lista plana, usada no JS)
     itens_disponiveis = []
     if reserva.category_id:
         itens_disponiveis = db.session.query(ReservaItem).filter(
@@ -1017,40 +1017,56 @@ def admin_editar_reserva_form(reserva_id: int):
                 if link.resource and not link.resource.deleted_at:
                     resource_atual_nome[link.item_id] = link.resource.name
 
-    # Recursos do source desta reserva em estrutura de árvore para o accordion N-níveis
-    grupos_tree: list = []
+    # ── Árvore unificada: grupos → itens + recursos (filtrado por grupo) ──
+    # Cada nó: {group, items, resources_list, children}
+    # Itens e recursos partilham group_id — cada item vê apenas recursos
+    # do seu próprio grupo, eliminando o ruído de ativo de outras categorias.
+    grupos_com_itens: list = []
+    itens_sem_grupo: list = []
     recursos_sem_grupo: list = []
+
     if reserva.source_id:
+        items_by_group_id: dict = {}
+        for item in itens_disponiveis:
+            items_by_group_id.setdefault(item.group_id, []).append(item)
+        itens_sem_grupo = items_by_group_id.pop(None, [])
+
         recursos = db.session.query(ReservaResource).filter(
             ReservaResource.source_id == reserva.source_id,
             ReservaResource.deleted_at.is_(None),
         ).order_by(ReservaResource.name).all()
 
+        recursos_by_group_id: dict = {}
+        for r in recursos:
+            if r.group_id:
+                recursos_by_group_id.setdefault(r.group_id, []).append(r)
+            else:
+                recursos_sem_grupo.append(r)
+
         all_groups = db.session.query(ReservaGroup).filter(
             ReservaGroup.deleted_at.is_(None)
         ).order_by(ReservaGroup.sort_order, ReservaGroup.name).all()
 
-        resources_by_group_id: dict[int, list] = {}
-        for r in recursos:
-            if r.group_id:
-                resources_by_group_id.setdefault(r.group_id, []).append(r)
-            else:
-                recursos_sem_grupo.append(r)
-
-        group_map = {
-            g.id: {"group": g, "children": [], "resources_list": resources_by_group_id.get(g.id, [])}
+        group_nodes = {
+            g.id: {
+                "group": g,
+                "items": items_by_group_id.get(g.id, []),
+                "resources_list": recursos_by_group_id.get(g.id, []),
+                "children": [],
+            }
             for g in all_groups
         }
+        root_nodes: list = []
         for g in all_groups:
-            if g.parent_id and g.parent_id in group_map:
-                group_map[g.parent_id]["children"].append(group_map[g.id])
+            if g.parent_id and g.parent_id in group_nodes:
+                group_nodes[g.parent_id]["children"].append(group_nodes[g.id])
             else:
-                grupos_tree.append(group_map[g.id])
+                root_nodes.append(group_nodes[g.id])
 
-        def _has_resources(node: dict) -> bool:
-            return bool(node["resources_list"]) or any(_has_resources(c) for c in node["children"])
+        def _has_items(node: dict) -> bool:
+            return bool(node["items"]) or any(_has_items(c) for c in node["children"])
 
-        grupos_tree = [g for g in grupos_tree if _has_resources(g)]
+        grupos_com_itens = [n for n in root_nodes if _has_items(n)]
 
     # Telefone do metadata_info
     telefone_atual = ""
@@ -1064,7 +1080,8 @@ def admin_editar_reserva_form(reserva_id: int):
         qtd_atual=qtd_atual,
         resource_atual=resource_atual,
         resource_atual_nome=resource_atual_nome,
-        grupos_tree=grupos_tree,
+        grupos_com_itens=grupos_com_itens,
+        itens_sem_grupo=itens_sem_grupo,
         recursos_sem_grupo=recursos_sem_grupo,
         telefone_atual=telefone_atual,
     )
