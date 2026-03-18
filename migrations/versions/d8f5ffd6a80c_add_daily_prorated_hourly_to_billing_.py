@@ -17,8 +17,9 @@ depends_on = None
 
 
 def upgrade():
-    pass
-
+    # Alterando o ENUM para incluir os novos tipos
+    op.execute("ALTER TABLE sistur_reserva_items MODIFY COLUMN billing_type ENUM('FIXED', 'PER_DAY', 'PER_HOUR', 'DAILY', 'PRORATED', 'HOURLY') NOT NULL")
 
 def downgrade():
-    pass
+    # Voltando para o estado anterior (cuidado: se houver dados novos, o MariaDB pode dar erro)
+    op.execute("ALTER TABLE sistur_reserva_items MODIFY COLUMN billing_type ENUM('FIXED', 'PER_DAY', 'PER_HOUR') NOT NULL")
