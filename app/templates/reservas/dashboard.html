@@ -326,22 +326,25 @@
   <div class="flex items-center justify-between px-5 py-4 border-b border-slate-100">
     <div class="flex items-center gap-3">
       <h2 class="text-sm font-bold text-slate-700">Visão Semanal</h2>
-      {# Date range label — click opens the hidden date picker #}
-      <label for="week-jump-input"
-             class="inline-flex items-center gap-1.5 text-xs font-medium text-slate-500
-                    cursor-pointer hover:text-teal-600 hover:underline transition-colors select-none"
-             title="Saltar para semana">
-        <svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="2"
-             viewBox="0 0 24 24">
-          <path stroke-linecap="round" stroke-linejoin="round"
-                d="M6.75 3v2.25M17.25 3v2.25M3 18.75V7.5a2.25 2.25 0 012.25-2.25h13.5A2.25 2.25 0 0121 7.5v11.25m-18 0A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75m-18 0v-7.5" />
-        </svg>
-        {{ monday.strftime('%d/%m') }} – {{ sunday.strftime('%d/%m/%Y') }}
-      </label>
-      <input type="date" id="week-jump-input"
-             value="{{ monday.isoformat() }}"
-             class="sr-only"
-             aria-label="Saltar para semana" />
+      {# Date range button — JS opens the hidden date picker #}
+      <div class="relative">
+        <button type="button" id="week-jump-btn"
+                class="inline-flex items-center gap-1.5 text-xs font-medium text-slate-500
+                       cursor-pointer hover:text-teal-600 hover:underline transition-colors select-none"
+                title="Saltar para semana">
+          <svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="2"
+               viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round"
+                  d="M6.75 3v2.25M17.25 3v2.25M3 18.75V7.5a2.25 2.25 0 012.25-2.25h13.5A2.25 2.25 0 0121 7.5v11.25m-18 0A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75m-18 0v-7.5" />
+          </svg>
+          {{ monday.strftime('%d/%m') }} – {{ sunday.strftime('%d/%m/%Y') }}
+        </button>
+        <input type="date" id="week-jump-input"
+               value="{{ monday.isoformat() }}"
+               class="absolute opacity-0 pointer-events-none w-0 h-0 top-full left-0"
+               tabindex="-1"
+               aria-hidden="true" />
+      </div>
     </div>
     <div class="flex items-center gap-2">
       {# Weekly summary pills #}
@@ -526,21 +529,27 @@
 {# ─── Date badge JS ─── #}
 {% block extra_js %}
 <script>
-  // ── Week jump: clicking the date range label opens a date picker ──────────
+  // ── Week jump: button click opens native date picker ─────────────────────
   (function () {
+    const btn   = document.getElementById('week-jump-btn');
     const input = document.getElementById('week-jump-input');
-    if (!input) return;
+    if (!btn || !input) return;
     const TODAY = '{{ today.isoformat() }}';
+    btn.addEventListener('click', function () {
+      if (input.showPicker) {
+        input.showPicker();
+      } else {
+        input.focus();
+        input.click();
+      }
+    });
     input.addEventListener('change', function () {
-      // Find Monday of selected week (JS: Sun=0 → Mon=0 using (dow+6)%7)
       const sel = new Date(this.value + 'T12:00:00');
-      const selDow = (sel.getDay() + 6) % 7;
-      sel.setDate(sel.getDate() - selDow); // move to Monday
-      // Find Monday of today's week
+      const selDow = (sel.getDay() + 6) % 7; // 0=Mon
+      sel.setDate(sel.getDate() - selDow);    // move to Monday
       const tod = new Date(TODAY + 'T12:00:00');
       const todDow = (tod.getDay() + 6) % 7;
       tod.setDate(tod.getDate() - todDow);
-      // Week offset (integer)
       const offset = Math.round((sel - tod) / (7 * 86400000));
       window.location.href = '?view=semanal&week_offset=' + offset;
     });
