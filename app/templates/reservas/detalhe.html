@@ -252,12 +252,12 @@
         </div>
         <div class="info-group">
           <div class="info-label">Check-in</div>
-          <div class="info-value">{{ reserva.check_in_date.strftime('%d/%m/%Y') }}</div>
+          <div class="info-value">{{ reserva.check_in_date.strftime('%d/%m/%Y %H:%M') }}</div>
         </div>
         {% if reserva.check_out_date %}
         <div class="info-group">
           <div class="info-label">Check-out</div>
-          <div class="info-value">{{ reserva.check_out_date.strftime('%d/%m/%Y') }}</div>
+          <div class="info-value">{{ reserva.check_out_date.strftime('%d/%m/%Y %H:%M') }}</div>
         </div>
         {% endif %}
       </div>

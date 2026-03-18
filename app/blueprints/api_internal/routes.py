@@ -201,8 +201,15 @@ def ingest_reserva():
     Returns:
         JSON da reserva criada com soft lock 15min.
     """
-    from datetime import date
+    from datetime import date, datetime
     from app.services.reserva_service import ReservaService
+
+    def _parse_dt(s: str) -> datetime:
+        """Converte string YYYY-MM-DD ou YYYY-MM-DDTHH:MM em datetime."""
+        if 'T' in s:
+            return datetime.fromisoformat(s)
+        d = date.fromisoformat(s)
+        return datetime(d.year, d.month, d.day)
 
     data = request.get_json(silent=True)
     if not data:
@@ -221,10 +228,10 @@ def ingest_reserva():
         return jsonify({"erro": "Payload deve conter 'items' (array) ou 'item_id' + 'price_override'."}), 400
 
     try:
-        check_in = date.fromisoformat(data["check_in_date"])
-        check_out = date.fromisoformat(data["check_out_date"]) if data.get("check_out_date") else None
+        check_in = _parse_dt(data["check_in_date"])
+        check_out = _parse_dt(data["check_out_date"]) if data.get("check_out_date") else None
     except ValueError:
-        return jsonify({"erro": "Formato de data inválido. Use YYYY-MM-DD."}), 400
+        return jsonify({"erro": "Formato de data inválido. Use YYYY-MM-DD ou YYYY-MM-DDTHH:MM."}), 400
 
     source_name = data.pop("source_name")
     category_name = data.pop("category_name")

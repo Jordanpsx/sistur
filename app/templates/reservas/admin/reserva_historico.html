@@ -198,7 +198,7 @@
                             {% if prev and v.check_in_date != prev.check_in_date %}
                               bg-amber-50 px-1.5 py-0.5 rounded border border-amber-200
                             {% endif %}">
-                  {{ v.check_in_date.strftime('%d/%m/%Y') }}
+                  {{ v.check_in_date.strftime('%d/%m/%Y %H:%M') }}
                   {% if prev and v.check_in_date != prev.check_in_date %}
                   <span class="ml-1 text-[9px] font-bold text-amber-600 uppercase">alterado</span>
                   {% endif %}
@@ -213,7 +213,7 @@
                               bg-amber-50 px-1.5 py-0.5 rounded border border-amber-200
                             {% endif %}">
                   {% if v.check_out_date %}
-                    {{ v.check_out_date.strftime('%d/%m/%Y') }}
+                    {{ v.check_out_date.strftime('%d/%m/%Y %H:%M') }}
                     {% if prev and v.check_out_date != prev.check_out_date %}
                     <span class="ml-1 text-[9px] font-bold text-amber-600 uppercase">alterado</span>
                     {% endif %}

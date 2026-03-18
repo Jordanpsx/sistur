@@ -120,10 +120,11 @@
       <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
         <div>
           <label class="r-label r-label-req" for="check_in_date">Check-in</label>
-          <input type="date"
+          <input type="datetime-local"
                  id="check_in_date"
                  name="check_in_date"
                  class="r-input"
+                 step="60"
                  value="{{ form_values.get('check_in_date', '') }}"
                  required />
         </div>
@@ -131,10 +132,11 @@
           <label class="r-label" for="check_out_date">
             Check-out <span class="text-slate-400 font-normal">(opcional)</span>
           </label>
-          <input type="date"
+          <input type="datetime-local"
                  id="check_out_date"
                  name="check_out_date"
                  class="r-input"
+                 step="60"
                  value="{{ form_values.get('check_out_date', '') }}" />
           <p class="r-hint">Para Day Use, pode ser igual ao check-in ou deixar em branco.</p>
         </div>
@@ -483,8 +485,8 @@
     loadTimer = setTimeout(function () {
       var params = new URLSearchParams({
         source_id: currentSourceId,
-        check_in: ciVal,
-        check_out: coVal || ciVal,
+        check_in: ciVal.split('T')[0],
+        check_out: (coVal || ciVal).split('T')[0],
       });
 
       document.querySelectorAll('.availability-badge').forEach(function (badge) {

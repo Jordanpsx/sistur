@@ -35,7 +35,7 @@ correspondente (@require_permission).
 from __future__ import annotations
 
 import json
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 
 from flask import Blueprint, abort, flash, jsonify, redirect, render_template, request, session, url_for
@@ -84,6 +84,24 @@ def verificar_modulo_ativo():
 def _get_ator_id() -> int:
     """Retorna o ID do funcionário logado a partir da sessão Flask."""
     return session["funcionario_id"]
+
+
+def _parse_dt(s: str) -> datetime:
+    """Converte string YYYY-MM-DD ou YYYY-MM-DDTHH:MM em datetime.
+
+    Args:
+        s: String de data/datetime no formato ISO.
+
+    Returns:
+        Objeto datetime correspondente (meia-noite se apenas data).
+
+    Raises:
+        ValueError: Se o formato for inválido.
+    """
+    if 'T' in s:
+        return datetime.fromisoformat(s)
+    d = date.fromisoformat(s)
+    return datetime(d.year, d.month, d.day)
 
 
 def _serializar_reserva(r: Reserva, *, include_items: bool = False) -> dict:
@@ -1066,10 +1084,10 @@ def admin_editar_reserva_submit(reserva_id: int):
 
     # 2. Parsear datas
     try:
-        check_in = date.fromisoformat(check_in_str) if check_in_str else reserva.check_in_date
-        check_out = date.fromisoformat(check_out_str) if check_out_str else reserva.check_out_date
+        check_in = _parse_dt(check_in_str) if check_in_str else reserva.check_in_date
+        check_out = _parse_dt(check_out_str) if check_out_str else reserva.check_out_date
     except ValueError:
-        return _render_edit_form_error(reserva, "Formato de data inválido. Use YYYY-MM-DD.")
+        return _render_edit_form_error(reserva, "Formato de data inválido. Use YYYY-MM-DD ou YYYY-MM-DDTHH:MM.")
 
     if check_out and check_out < check_in:
         return _render_edit_form_error(reserva, "Data de check-out não pode ser anterior ao check-in.")
@@ -1306,17 +1324,17 @@ def admin_nova_reserva_submit():
 
     # Parsear datas
     try:
-        check_in = date.fromisoformat(check_in_str) if check_in_str else None
+        check_in = _parse_dt(check_in_str) if check_in_str else None
     except ValueError:
-        return _erro("Formato de data de check-in inválido. Use YYYY-MM-DD.")
+        return _erro("Formato de data de check-in inválido. Use YYYY-MM-DDTHH:MM.")
 
     if not check_in:
         return _erro("Data de check-in é obrigatória.")
 
     try:
-        check_out = date.fromisoformat(check_out_str) if check_out_str else None
+        check_out = _parse_dt(check_out_str) if check_out_str else None
     except ValueError:
-        return _erro("Formato de data de check-out inválido. Use YYYY-MM-DD.")
+        return _erro("Formato de data de check-out inválido. Use YYYY-MM-DDTHH:MM.")
 
     if check_out and check_out < check_in:
         return _erro("Data de check-out não pode ser anterior ao check-in.")

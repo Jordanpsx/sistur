@@ -69,8 +69,8 @@ class ReservaService(BaseService):
         customer_name: str,
         customer_document: str | None,
         origin: str | ReservaOrigin,
-        check_in_date: date,
-        check_out_date: date | None,
+        check_in_date: date | datetime,
+        check_out_date: date | datetime | None,
         items_payload: list[dict],
         metadata_info: dict | None = None,
         template_id: int | None = None,
@@ -131,7 +131,13 @@ class ReservaService(BaseService):
         else:
             origin_enum = origin
 
-        # 3. Validar datas
+        # 3. Normalizar date → datetime (necessário para coluna DateTime e pró-rata horário)
+        if isinstance(check_in_date, date) and not isinstance(check_in_date, datetime):
+            check_in_date = datetime(check_in_date.year, check_in_date.month, check_in_date.day, 0, 0, 0)
+        if isinstance(check_out_date, date) and not isinstance(check_out_date, datetime):
+            check_out_date = datetime(check_out_date.year, check_out_date.month, check_out_date.day, 0, 0, 0)
+
+        # 3b. Validar datas
         if check_out_date and check_out_date < check_in_date:
             raise ValueError(
                 "check_out_date deve ser igual ou posterior a check_in_date."
