@@ -192,6 +192,8 @@ def index():
     q_lista = ""
     status_lista = ""
     categoria_id_lista = None
+    sort_by_lista = "criado_em"
+    sort_dir_lista = "desc"
 
     if view == "lista":
         q_lista = request.args.get("q", "").strip()
