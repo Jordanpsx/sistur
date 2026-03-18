@@ -9,10 +9,12 @@ ENV/
 env/
 build/
 dist/
+docker-compose.yml
 *.egg-info/
 .pytest_cache/
 
 # === LEGACY (Sistur Original em /legacy) ===
+/legacy
 /legacy/vendor/
 /legacy/composer.lock
 /legacy/wp-config-local.php
