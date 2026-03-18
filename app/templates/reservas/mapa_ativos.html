@@ -24,15 +24,27 @@
     </svg>
   </a>
 
-  <div class="flex items-center gap-1.5 px-3 py-1.5 bg-white border border-slate-200
-              rounded-lg text-sm font-semibold text-slate-700 min-w-[120px] justify-center">
+  <label for="map-jump-input"
+         class="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white border border-slate-200
+                rounded-lg text-sm font-semibold text-slate-700 min-w-[120px] justify-center
+                cursor-pointer hover:border-teal-400 hover:text-teal-700 transition-colors select-none"
+         title="Saltar para data">
     {% if selected_date == today %}
     <span class="w-2 h-2 rounded-full bg-teal-500 shrink-0"></span>
     <span>Hoje</span>
     {% else %}
+    <svg class="w-3.5 h-3.5 text-slate-400 shrink-0" fill="none" stroke="currentColor"
+         stroke-width="2" viewBox="0 0 24 24">
+      <path stroke-linecap="round" stroke-linejoin="round"
+            d="M6.75 3v2.25M17.25 3v2.25M3 18.75V7.5a2.25 2.25 0 012.25-2.25h13.5A2.25 2.25 0 0121 7.5v11.25m-18 0A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75m-18 0v-7.5" />
+    </svg>
     <span>{{ selected_date.strftime('%d/%m/%Y') }}</span>
     {% endif %}
-  </div>
+  </label>
+  <input type="date" id="map-jump-input"
+         value="{{ selected_date.isoformat() }}"
+         class="sr-only"
+         aria-label="Saltar para data" />
 
   <a href="{{ url_for('reservas.mapa_ativos', date=next_date.isoformat()) }}"
      class="flex items-center justify-center w-8 h-8 rounded-lg text-slate-500
@@ -375,6 +387,15 @@ function refreshMetrics() {
 
 // Ensure metrics are correct on load if some groups are closed (they are open by default though)
 document.addEventListener('DOMContentLoaded', refreshMetrics);
+
+// ── Date jump picker ─────────────────────────────────────────────────────────
+(function () {
+  const input = document.getElementById('map-jump-input');
+  if (!input) return;
+  input.addEventListener('change', function () {
+    window.location.href = '{{ url_for("reservas.mapa_ativos") }}?date=' + this.value;
+  });
+})();
 </script>
 
 {% endif %}
