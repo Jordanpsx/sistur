@@ -832,7 +832,8 @@ def listar_descontos_antecipados():
         db.session.query(AdvanceDiscountRule)
         .order_by(
             AdvanceDiscountRule.source_id,
-            AdvanceDiscountRule.category_id.nullslast(),
+            db.func.isnull(AdvanceDiscountRule.category_id),  # NULLs last no MariaDB
+            AdvanceDiscountRule.category_id,
             AdvanceDiscountRule.min_days_in_advance,
         )
         .all()
