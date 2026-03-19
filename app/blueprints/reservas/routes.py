@@ -3610,3 +3610,35 @@ def api_internal_ingest():
             "total": float(reserva.total_amount),
         }
     }), 201
+
+
+# ========================================================================
+# ALIAS ROUTES — Compatibilidade com WordPress
+# ========================================================================
+# O WordPress espera estes endpoints sob /reservas/api/public/
+# Importamos as funções da api_public blueprint e as re-exponemos aqui.
+
+from app.blueprints.api_public.routes import (
+    catalogo as _api_public_catalogo,
+    simular as _api_public_simular,
+)
+
+
+@bp.route("/api/public/catalogo", methods=["GET"])
+def api_public_catalogo_alias():
+    """Alias: GET /reservas/api/public/catalogo → /api/public/reservas/catalogo
+
+    Compatibilidade com WordPress client que espera este endpoint aqui.
+    Delega para a implementação de api_public blueprint.
+    """
+    return _api_public_catalogo()
+
+
+@bp.route("/api/public/simular", methods=["POST"])
+def api_public_simular_alias():
+    """Alias: POST /reservas/api/public/simular → /api/public/reservas/simular
+
+    Compatibilidade com WordPress client que espera este endpoint aqui.
+    Delega para a implementação de api_public blueprint.
+    """
+    return _api_public_simular()
