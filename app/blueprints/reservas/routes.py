@@ -3616,11 +3616,12 @@ def api_internal_ingest():
 # ALIAS ROUTES — Compatibilidade com WordPress
 # ========================================================================
 # O WordPress espera estes endpoints sob /reservas/api/public/
-# Importamos as funções da api_public blueprint e as re-exponemos aqui.
+# Importamos a função de catálogo da api_public blueprint e re-exponemos aqui.
+# A função simular_preco já existe neste próprio arquivo em /api/public/simular,
+# então criamos um alias que aponta para o mesmo endpoint.
 
 from app.blueprints.api_public.routes import (
     catalogo as _api_public_catalogo,
-    simular as _api_public_simular,
 )
 
 
@@ -3639,6 +3640,6 @@ def api_public_simular_alias():
     """Alias: POST /reservas/api/public/simular → /api/public/reservas/simular
 
     Compatibilidade com WordPress client que espera este endpoint aqui.
-    Delega para a implementação de api_public blueprint.
+    Delega para a função simular_preco já definida neste arquivo.
     """
-    return _api_public_simular()
+    return simular_preco()
