@@ -1,0 +1,456 @@
+"""
+Leitor de QR code para totem/kiosk local — modo interativo com janela de vídeo.
+
+Adaptado de qr_service/qr_reader.py para uso em máquinas locais (Windows/Linux)
+com suporte a câmera IP via RTSP, impressora térmica e sons de feedback.
+
+Variáveis de ambiente:
+    FLASK_API_URL      URL do endpoint (default: http://sistur-flask:5000/api/internal/ponto/qr-scan)
+    QR_SERVICE_TOKEN   Token Bearer para autenticação na API interna
+    CAMERA_INDEX       Índice da câmera USB (default: 0) — ignorado se usar RTSP
+    DEBOUNCE_SECONDS   Intervalo mínimo entre leituras do mesmo QR (default: 5)
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+import sys
+import time
+
+import cv2
+import requests
+from pyzbar.pyzbar import decode as pyzbar_decode
+
+# ---------------------------------------------------------------------------
+# Configuração via variáveis de ambiente
+# ---------------------------------------------------------------------------
+
+FLASK_API_URL = os.environ.get(
+    "FLASK_API_URL",
+    "http://sistur-flask:5000/api/internal/ponto/qr-scan",
+)
+QR_SERVICE_TOKEN = os.environ.get("QR_SERVICE_TOKEN", "")
+CAMERA_INDEX = int(os.environ.get("CAMERA_INDEX", "0"))
+DEBOUNCE_SECONDS = int(os.environ.get("DEBOUNCE_SECONDS", "5"))
+
+# --- Câmera IP via RTSP ---
+RTSP_URL = "rtsp://192.168.1.102:554/user=umeb_password=ggt3Apld_channel=0_stream=0&onvif=0.sdp?real_stream"
+# Resolução após recorte (câmera exibe duas imagens empilhadas verticalmente)
+RESOLUCAO_PROCESSAMENTO = (960, 360)
+
+# --- Impressora térmica ---
+# Nome da impressora no Windows (ex: "EPSON TM-T20"). None = detectar automaticamente.
+PRINTER_NAME = None
+PAPER_WIDTH = 48  # 80mm ≈ 48 caracteres
+
+THERMAL_PRINTER_KEYWORDS = [
+    'pos', 'thermal', 'termica', 'receipt', 'ticket', 'cupom',
+    'tm-t', 'tm-u', 'epson', 'elgin', 'bematech', 'daruma',
+    'sweda', 'tanca', 'diebold', 'gertec', '80mm', '58mm',
+    'usb', 'print', 'printer',
+]
+
+REQUEST_TIMEOUT = 10  # segundos
+
+# ---------------------------------------------------------------------------
+# Logging
+# ---------------------------------------------------------------------------
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s [%(levelname)s] %(message)s",
+    datefmt="%Y-%m-%d %H:%M:%S",
+)
+logger = logging.getLogger("ponto_local")
+
+# ---------------------------------------------------------------------------
+# Sons de feedback (Windows: winsound — opcional)
+# ---------------------------------------------------------------------------
+
+def _tocar_beep_leitura() -> None:
+    """Beep imediato ao detectar QR code."""
+    try:
+        import winsound
+        winsound.MessageBeep(-1)
+    except Exception:
+        pass
+
+
+def _tocar_beep_sucesso() -> None:
+    """Beep de confirmação após registro com sucesso."""
+    try:
+        import winsound
+        winsound.MessageBeep(winsound.MB_ICONASTERISK)
+    except Exception:
+        pass
+
+
+def _tocar_beep_erro() -> None:
+    """Beep de erro após falha no registro."""
+    try:
+        import winsound
+        winsound.MessageBeep(winsound.MB_ICONHAND)
+    except Exception:
+        pass
+
+
+# ---------------------------------------------------------------------------
+# Detecção e impressão térmica (Windows: win32print + Pillow — opcional)
+# ---------------------------------------------------------------------------
+
+def _listar_impressoras() -> list[dict]:
+    """Lista impressoras instaladas e identifica as USB/térmicas.
+
+    Returns:
+        Lista de dicts com nome, porta, driver, is_usb, is_termica.
+    """
+    try:
+        import win32print
+        impressoras = []
+        flags = win32print.PRINTER_ENUM_LOCAL | win32print.PRINTER_ENUM_CONNECTIONS
+        for printer in win32print.EnumPrinters(flags):
+            nome = printer[2]
+            try:
+                handle = win32print.OpenPrinter(nome)
+                info = win32print.GetPrinter(handle, 2)
+                win32print.ClosePrinter(handle)
+                porta = info.get("pPortName", "")
+                driver = info.get("pDriverName", "")
+            except Exception:
+                porta = driver = ""
+            impressoras.append({
+                "nome": nome,
+                "porta": porta,
+                "driver": driver,
+                "is_usb": "usb" in porta.lower() or "usb" in nome.lower(),
+                "is_termica": any(
+                    kw in nome.lower() or kw in driver.lower()
+                    for kw in THERMAL_PRINTER_KEYWORDS
+                ),
+            })
+        return impressoras
+    except ImportError:
+        return []
+    except Exception:
+        return []
+
+
+def _detectar_impressora() -> str | None:
+    """Detecta automaticamente uma impressora térmica USB.
+
+    Prioridade: USB+térmica > térmica > USB > padrão do Windows.
+
+    Returns:
+        Nome da impressora selecionada, ou None se não encontrada.
+    """
+    if PRINTER_NAME:
+        return PRINTER_NAME
+
+    impressoras = _listar_impressoras()
+    for prioridade in [
+        lambda i: i["is_usb"] and i["is_termica"],
+        lambda i: i["is_termica"],
+        lambda i: i["is_usb"],
+    ]:
+        for imp in impressoras:
+            if prioridade(imp):
+                logger.info("Impressora detectada: %s", imp["nome"])
+                return imp["nome"]
+
+    try:
+        import win32print
+        return win32print.GetDefaultPrinter()
+    except Exception:
+        return None
+
+
+def _imprimir_comprovante(dados: dict) -> None:
+    """Imprime comprovante gráfico em impressora térmica 80mm via PIL.
+
+    Tenta impressão gráfica (win32ui + Pillow); fallback para texto simples.
+
+    Args:
+        dados: dict com chaves nome, hora, tipo, data_completa.
+    """
+    nome = dados.get("nome", "Funcionário")
+    hora = dados.get("hora", "--:--")
+    tipo = dados.get("tipo", "registro")
+    data_completa = dados.get("data_completa", "")
+
+    try:
+        import win32ui
+        from PIL import Image, ImageDraw, ImageFont, ImageWin
+
+        dpi = 203
+        width_px = int(80 * dpi / 25.4)
+        height_px = 450
+        img = Image.new("1", (width_px, height_px), color=1)
+        draw = ImageDraw.Draw(img)
+
+        try:
+            f_title = ImageFont.truetype("arial.ttf", 24)
+            f_sub   = ImageFont.truetype("arial.ttf", 18)
+            f_name  = ImageFont.truetype("arialbd.ttf", 28)
+            f_time  = ImageFont.truetype("arialbd.ttf", 36)
+            f_type  = ImageFont.truetype("arial.ttf", 22)
+            f_foot  = ImageFont.truetype("arial.ttf", 16)
+        except Exception:
+            f_title = f_sub = f_name = f_time = f_type = f_foot = ImageFont.load_default()
+
+        cx = width_px // 2
+        y = 10
+
+        def _centro(texto, fonte):
+            bb = draw.textbbox((0, 0), texto, font=fonte)
+            return cx - (bb[2] - bb[0]) // 2
+
+        draw.line([(10, y), (width_px - 10, y)], fill=0, width=2); y += 15
+        draw.text((_centro("CACHOEIRA DO GIRASSOL", f_title), y), "CACHOEIRA DO GIRASSOL", font=f_title, fill=0); y += 30
+        draw.text((_centro("Controle de Ponto", f_sub), y), "Controle de Ponto", font=f_sub, fill=0); y += 35
+        draw.line([(10, y), (width_px - 10, y)], fill=0, width=2); y += 25
+        draw.text((_centro(nome, f_name), y), nome, font=f_name, fill=0); y += 50
+        draw.text((_centro(hora, f_time), y), hora, font=f_time, fill=0); y += 50
+        draw.text((_centro(tipo, f_type), y), tipo, font=f_type, fill=0); y += 40
+        msg = "Batida registrada com sucesso!"
+        draw.text((_centro(msg, f_foot), y), msg, font=f_foot, fill=0); y += 30
+        draw.text((_centro(data_completa, f_foot), y), data_completa, font=f_foot, fill=0); y += 25
+        draw.line([(10, y), (width_px - 10, y)], fill=0, width=2)
+        img = img.crop((0, 0, width_px, y + 20))
+
+        impressora = _detectar_impressora()
+        if not impressora:
+            logger.warning("Nenhuma impressora encontrada para impressão gráfica.")
+            return
+
+        hdc = win32ui.CreateDC()
+        hdc.CreatePrinterDC(impressora)
+        hdc.StartDoc("Comprovante de Ponto")
+        hdc.StartPage()
+        ImageWin.Dib(img).draw(hdc.GetHandleOutput(), (0, 0, img.width, img.height))
+        hdc.EndPage()
+        hdc.EndDoc()
+        hdc.DeleteDC()
+        logger.info("Comprovante impresso com sucesso (gráfico).")
+
+    except ImportError:
+        _imprimir_texto(dados)
+    except Exception as exc:
+        logger.warning("Erro na impressão gráfica: %s. Tentando texto simples.", exc)
+        _imprimir_texto(dados)
+
+
+def _imprimir_texto(dados: dict) -> None:
+    """Fallback: imprime comprovante em modo texto RAW.
+
+    Args:
+        dados: dict com chaves nome, hora, tipo, data_completa.
+    """
+    try:
+        import win32print
+
+        nome = dados.get("nome", "Funcionário")
+        hora = dados.get("hora", "--:--")
+        tipo = dados.get("tipo", "registro")
+        data_completa = dados.get("data_completa", "")
+        linha = "=" * PAPER_WIDTH
+
+        texto = (
+            f"\n{linha}\n"
+            f"{('CACHOEIRA DO GIRASSOL').center(PAPER_WIDTH)}\n"
+            f"{'Controle de Ponto'.center(PAPER_WIDTH)}\n"
+            f"{linha}\n\n"
+            f"{nome.center(PAPER_WIDTH)}\n\n"
+            f"{hora.center(PAPER_WIDTH)}\n"
+            f"{tipo.center(PAPER_WIDTH)}\n\n"
+            f"{'Batida registrada com sucesso!'.center(PAPER_WIDTH)}\n\n"
+            f"{data_completa.center(PAPER_WIDTH)}\n"
+            f"{linha}\n\n\n"
+        )
+
+        impressora = _detectar_impressora()
+        if not impressora:
+            logger.warning("Nenhuma impressora encontrada para impressão de texto.")
+            return
+
+        hprinter = win32print.OpenPrinter(impressora)
+        try:
+            job = win32print.StartDocPrinter(hprinter, 1, ("Comprovante Ponto", None, "RAW"))
+            try:
+                win32print.StartPagePrinter(hprinter)
+                win32print.WritePrinter(hprinter, texto.encode("cp850"))
+                win32print.EndPagePrinter(hprinter)
+            finally:
+                win32print.EndDocPrinter(hprinter)
+        finally:
+            win32print.ClosePrinter(hprinter)
+
+        logger.info("Comprovante impresso com sucesso (texto).")
+
+    except ImportError:
+        logger.warning("win32print não instalado. Impressão ignorada.")
+    except Exception as exc:
+        logger.warning("Erro na impressão de texto: %s", exc)
+
+
+# ---------------------------------------------------------------------------
+# Comunicação com a API Flask
+# ---------------------------------------------------------------------------
+
+def _enviar_para_api(qr_payload: str) -> None:
+    """Envia o payload do QR code para a API interna do Flask.
+
+    Autentica via Bearer token (QR_SERVICE_TOKEN). Em caso de sucesso (HTTP 201),
+    emite beep e imprime comprovante com os dados retornados pela API.
+
+    Args:
+        qr_payload: String Fernet criptografada lida do QR code.
+    """
+    headers = {"Authorization": f"Bearer {QR_SERVICE_TOKEN}"}
+    body = {"qr_payload": qr_payload}
+
+    logger.info("Enviando para API: %s", FLASK_API_URL)
+
+    try:
+        resp = requests.post(
+            FLASK_API_URL,
+            json=body,
+            headers=headers,
+            timeout=REQUEST_TIMEOUT,
+        )
+    except requests.ConnectionError:
+        logger.error("Sem conexão com a API Flask (%s).", FLASK_API_URL)
+        _tocar_beep_erro()
+        return
+    except requests.Timeout:
+        logger.error("Timeout ao conectar com a API Flask.")
+        _tocar_beep_erro()
+        return
+    except requests.RequestException as exc:
+        logger.error("Erro na requisição: %s", exc)
+        _tocar_beep_erro()
+        return
+
+    if resp.status_code == 201:
+        data = resp.json()
+        logger.info(
+            "SUCESSO — %s | %s | %s",
+            data.get("nome", "?"),
+            data.get("hora", "?"),
+            data.get("tipo_batida", "?"),
+        )
+        _tocar_beep_sucesso()
+        if "impressao" in data:
+            _imprimir_comprovante(data["impressao"])
+    else:
+        try:
+            erro = resp.json().get("erro", resp.text)
+        except Exception:
+            erro = resp.text
+        logger.warning("API retornou %d: %s", resp.status_code, erro)
+        _tocar_beep_erro()
+
+
+# ---------------------------------------------------------------------------
+# Loop principal
+# ---------------------------------------------------------------------------
+
+def main() -> None:
+    """Loop principal: abre câmera RTSP, exibe vídeo, detecta e processa QR codes."""
+    if not QR_SERVICE_TOKEN:
+        logger.error("QR_SERVICE_TOKEN não configurado. Defina a variável de ambiente e tente novamente.")
+        sys.exit(1)
+
+    logger.info("Iniciando totem de ponto...")
+    logger.info("API: %s", FLASK_API_URL)
+    logger.info("Stream RTSP: %s", RTSP_URL)
+
+    # Detectar impressora na inicialização
+    impressora = _detectar_impressora()
+    if impressora:
+        logger.info("Impressora selecionada: %s", impressora)
+    else:
+        logger.warning("Nenhuma impressora detectada. Comprovantes não serão impressos.")
+
+    logger.info("Conectando ao stream RTSP...")
+    cap = cv2.VideoCapture(RTSP_URL)
+    if not cap.isOpened():
+        logger.error("Não foi possível conectar ao stream RTSP: %s", RTSP_URL)
+        logger.error("Verifique a URL e a conectividade de rede.")
+        sys.exit(1)
+
+    logger.info("Câmera aberta. Aguardando QR codes... (pressione 'q' para sair)")
+
+    ultimo_scan: dict[str, float] = {}  # payload → timestamp da última leitura
+
+    while True:
+        ret, frame = cap.read()
+        if not ret:
+            if cv2.waitKey(100) & 0xFF == ord("q"):
+                break
+            continue
+
+        # Recorta metade inferior (câmera RTSP exibe duas imagens empilhadas)
+        altura = frame.shape[0]
+        frame = frame[altura // 2 :, :]
+        frame = cv2.resize(frame, RESOLUCAO_PROCESSAMENTO, interpolation=cv2.INTER_LINEAR)
+
+        agora = time.monotonic()
+
+        # Verifica se algum QR está em cooldown
+        em_cooldown = any(
+            (agora - t) < DEBOUNCE_SECONDS for t in ultimo_scan.values()
+        )
+
+        if em_cooldown:
+            # Calcula o menor tempo restante entre todos os em cooldown
+            restante = min(
+                DEBOUNCE_SECONDS - (agora - t)
+                for t in ultimo_scan.values()
+                if (agora - t) < DEBOUNCE_SECONDS
+            )
+            cv2.putText(
+                frame, f"Aguarde {restante:.1f}s", (10, 30),
+                cv2.FONT_HERSHEY_SIMPLEX, 0.8, (0, 165, 255), 2,
+            )
+        else:
+            gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+            qr_codes = pyzbar_decode(gray)
+
+            for qr in qr_codes:
+                conteudo = qr.data.decode("utf-8", errors="replace")
+                ultimo_visto = ultimo_scan.get(conteudo)
+                if ultimo_visto and (agora - ultimo_visto) < DEBOUNCE_SECONDS:
+                    continue
+
+                # Feedback visual no frame
+                x, y, w, h = qr.rect
+                cv2.rectangle(frame, (x, y), (x + w, y + h), (0, 255, 0), 3)
+                cv2.putText(
+                    frame, "REGISTRANDO...", (x, y - 10),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.8, (0, 255, 0), 2,
+                )
+
+                _tocar_beep_leitura()
+                _enviar_para_api(conteudo)
+                ultimo_scan[conteudo] = time.monotonic()
+                logger.info("Cooldown de %ds iniciado.", DEBOUNCE_SECONDS)
+                break  # processa um QR por frame
+
+        # Limpa entradas antigas do cache
+        ultimo_scan = {
+            k: v for k, v in ultimo_scan.items()
+            if (agora - v) < DEBOUNCE_SECONDS * 10
+        }
+
+        cv2.imshow("Leitor Ponto — Cachoeira do Girassol", frame)
+        if cv2.waitKey(1) & 0xFF == ord("q"):
+            break
+
+    cap.release()
+    cv2.destroyAllWindows()
+    logger.info("Totem encerrado.")
+
+
+if __name__ == "__main__":
+    main()
