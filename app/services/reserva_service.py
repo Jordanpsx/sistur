@@ -290,6 +290,7 @@ class ReservaService(BaseService):
             check_out_date=check_out_date or check_in_date,
             items=[{"item_id": entry["item"].id, "quantity": entry["quantity"]}
                    for entry in validated_items],
+            category_id=category.id,
         )
 
         server_total = Decimal(str(pricing_result["total"]))

@@ -888,6 +888,15 @@ def simular_preco():
                 "erro": f"quantity deve ser um número inteiro."
             }), 400
 
+    # category_id opcional — quando fornecido, regras de desconto específicas
+    # da categoria têm prioridade sobre regras da fonte.
+    category_id = None
+    if "category_id" in data:
+        try:
+            category_id = int(data["category_id"])
+        except (ValueError, TypeError):
+            return jsonify({"erro": "category_id deve ser um número inteiro."}), 400
+
     # Calcular preço
     try:
         result = ReservaPricingService.calculate(
@@ -895,6 +904,7 @@ def simular_preco():
             check_in_date=check_in_date,
             check_out_date=check_out_date,
             items=data["items"],
+            category_id=category_id,
         )
     except ValueError as exc:
         return jsonify({
