@@ -1,0 +1,282 @@
+{% extends 'reservas/reservas_base.html' %}
+{# Copyright (c) 2026 Jordan Barbosa Machado — All Rights Reserved #}
+
+{% block html_title %}Ajustes de Preços{% endblock %}
+
+{% block page_title %}Outros ajustes de preços{% endblock %}
+
+{% block page_subtitle %}
+<p class="text-xs text-slate-400 mt-0.5 hidden sm:block">
+  Early Bird e demais regras de desconto automático sobre reservas
+</p>
+{% endblock %}
+
+{% block reservas_content %}
+
+{# ── Flash messages ── #}
+{% with messages = get_flashed_messages(with_categories=true) %}
+  {% if messages %}
+    {% for category, message in messages %}
+    <div class="mb-4 px-4 py-3 rounded-lg text-sm font-medium
+                {{ 'bg-green-50 text-green-800 border border-green-200' if category == 'sucesso'
+                   else 'bg-amber-50 text-amber-800 border border-amber-200' if category == 'aviso'
+                   else 'bg-red-50 text-red-800 border border-red-200' }}">
+      {{ message }}
+    </div>
+    {% endfor %}
+  {% endif %}
+{% endwith %}
+
+{# ══════════════════════════════════════════════════════════════════════
+   Early Bird — Desconto por Reserva Antecipada
+══════════════════════════════════════════════════════════════════════ #}
+
+<div class="flex items-center gap-3 mb-4">
+  <h2 class="text-sm font-bold text-slate-700 whitespace-nowrap">Early Bird — Desconto por Antecedência</h2>
+  <div class="flex-1 h-px bg-slate-200"></div>
+</div>
+
+{# Info panel #}
+<div class="bg-teal-50 border border-teal-200 rounded-xl px-4 py-3 text-sm text-teal-800 mb-6 leading-relaxed">
+  <strong>Como funciona:</strong> O sistema verifica automaticamente se o cliente está reservando
+  com antecedência mínima e aplica o maior desconto disponível. Regras específicas de
+  <em>categoria</em> têm prioridade sobre regras de <em>fonte</em>. Dentro do mesmo nível,
+  a regra com maior antecedência mínima que o booking ainda qualifica é aplicada.
+</div>
+
+{# ── Tabela de regras ── #}
+<div class="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden mb-8">
+  <div class="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
+    <h3 class="font-bold text-slate-800">Regras cadastradas</h3>
+    <span class="text-xs text-slate-400 font-medium">{{ regras|length }} regra(s)</span>
+  </div>
+
+  {% if regras %}
+  <div class="overflow-x-auto">
+    <table class="r-table">
+      <thead>
+        <tr>
+          <th>#</th>
+          <th>Fonte</th>
+          <th>Categoria</th>
+          <th>Antecedência mínima</th>
+          <th>Desconto</th>
+          <th>Status</th>
+          <th style="width: 160px;">Ações</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for regra in regras %}
+        <tr>
+          <td><span class="font-mono text-xs text-slate-400">{{ regra.id }}</span></td>
+          <td><span class="font-semibold text-slate-700">{{ regra.source.name if regra.source else '—' }}</span></td>
+          <td>
+            {% if regra.category %}
+              <span class="inline-block px-2 py-0.5 rounded-full text-xs font-semibold bg-teal-100 text-teal-700">
+                {{ regra.category.name }}
+              </span>
+            {% else %}
+              <span class="inline-block px-2 py-0.5 rounded-full text-xs font-semibold bg-slate-100 text-slate-500">
+                Todas
+              </span>
+            {% endif %}
+          </td>
+          <td>
+            <strong class="text-slate-800">{{ regra.min_days_in_advance }}</strong>
+            <span class="text-slate-400 text-xs"> dias</span>
+          </td>
+          <td>
+            <strong class="text-green-600">{{ regra.discount_percentage }}%</strong>
+          </td>
+          <td>
+            {% if regra.is_active %}
+              <span class="inline-block px-2 py-0.5 rounded-full text-xs font-semibold bg-green-100 text-green-700">Ativa</span>
+            {% else %}
+              <span class="inline-block px-2 py-0.5 rounded-full text-xs font-semibold bg-red-100 text-red-600">Inativa</span>
+            {% endif %}
+          </td>
+          <td>
+            <div class="flex items-center gap-2">
+              <button type="button"
+                class="px-3 py-1.5 bg-slate-50 hover:bg-slate-100 text-slate-600 text-xs font-semibold rounded-lg border border-slate-200 transition-colors"
+                onclick="abrirEdicao({{ regra.id }}, {{ regra.min_days_in_advance }}, {{ regra.discount_percentage }}, {{ 'true' if regra.is_active else 'false' }})">
+                Editar
+              </button>
+              <form method="POST"
+                action="{{ url_for('reservas.admin_ajustes_preco_deletar', rule_id=regra.id) }}"
+                onsubmit="return confirm('Remover esta regra permanentemente?')">
+                <button type="submit"
+                  class="px-3 py-1.5 bg-red-50 hover:bg-red-100 text-red-600 text-xs font-semibold rounded-lg border border-red-200 transition-colors">
+                  Remover
+                </button>
+              </form>
+            </div>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <div class="py-12 text-center text-slate-400">
+    <svg class="w-10 h-10 mx-auto mb-3 opacity-30" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5">
+      <path stroke-linecap="round" stroke-linejoin="round"
+        d="M9 14l6-6m-5.5.5h.01m4.99 5h.01M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16l3.5-2 3.5 2 3.5-2 3.5 2z" />
+    </svg>
+    <p class="text-sm">Nenhuma regra cadastrada ainda. Crie a primeira abaixo.</p>
+  </div>
+  {% endif %}
+</div>
+
+{# ── Formulário de criação ── #}
+<div class="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
+  <div class="px-5 py-4 border-b border-slate-100">
+    <h3 class="font-bold text-slate-800">Nova regra de desconto por antecedência</h3>
+  </div>
+  <form method="POST" action="{{ url_for('reservas.admin_ajustes_preco_criar') }}"
+        class="px-5 py-5">
+
+    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+
+      <div>
+        <label class="block text-xs font-semibold text-slate-500 mb-1">Fonte (venue) *</label>
+        <select name="source_id" required onchange="filtrarCategorias()"
+                class="w-full border border-slate-200 rounded-lg px-3 py-2 text-sm
+                       focus:outline-none focus:ring-2 focus:ring-teal-400">
+          <option value="">Selecione…</option>
+          {% for s in sources %}
+            <option value="{{ s.id }}">{{ s.name }}</option>
+          {% endfor %}
+        </select>
+      </div>
+
+      <div>
+        <label class="block text-xs font-semibold text-slate-500 mb-1">Categoria</label>
+        <select id="category_id" name="category_id"
+                class="w-full border border-slate-200 rounded-lg px-3 py-2 text-sm
+                       focus:outline-none focus:ring-2 focus:ring-teal-400">
+          <option value="">Todas as categorias</option>
+          {% for c in categories %}
+            <option value="{{ c.id }}" data-source="{{ c.source_id }}">{{ c.name }}</option>
+          {% endfor %}
+        </select>
+        <p class="text-xs text-slate-400 mt-1">Vazio = aplica a todas da fonte.</p>
+      </div>
+
+      <div>
+        <label class="block text-xs font-semibold text-slate-500 mb-1">Antecedência mínima (dias) *</label>
+        <input type="number" name="min_days_in_advance" min="1" max="365" required
+               placeholder="Ex: 30"
+               class="w-full border border-slate-200 rounded-lg px-3 py-2 text-sm
+                      focus:outline-none focus:ring-2 focus:ring-teal-400">
+        <p class="text-xs text-slate-400 mt-1">Reservas feitas com pelo menos este número de dias.</p>
+      </div>
+
+      <div>
+        <label class="block text-xs font-semibold text-slate-500 mb-1">Percentual de desconto (%) *</label>
+        <input type="number" name="discount_percentage" min="0.01" max="100" step="0.01" required
+               placeholder="Ex: 10.00"
+               class="w-full border border-slate-200 rounded-lg px-3 py-2 text-sm
+                      focus:outline-none focus:ring-2 focus:ring-teal-400">
+        <p class="text-xs text-slate-400 mt-1">Aplicado sobre o subtotal dos itens.</p>
+      </div>
+
+    </div>
+
+    <div class="flex items-center gap-2 mt-4">
+      <input type="checkbox" id="is_active_new" name="is_active" value="1" checked
+             class="w-4 h-4 rounded text-teal-600 focus:ring-teal-400">
+      <label for="is_active_new" class="text-sm text-slate-600">Regra ativa imediatamente</label>
+    </div>
+
+    <div class="mt-4">
+      <button type="submit"
+              class="px-4 py-2 bg-teal-600 hover:bg-teal-700 text-white text-sm font-semibold rounded-lg transition-colors">
+        Criar regra
+      </button>
+    </div>
+
+  </form>
+</div>
+
+{# ── Modal de edição ── #}
+<div id="editModal"
+     class="hidden fixed inset-0 z-50 bg-black/40 flex items-center justify-center"
+     onclick="fecharEdicaoFora(event)">
+  <div class="bg-white rounded-2xl shadow-2xl p-7 w-full max-w-sm mx-4">
+    <h3 class="font-bold text-slate-800 mb-5">Editar regra</h3>
+    <form method="POST" id="editForm">
+
+      <div class="grid grid-cols-2 gap-4">
+        <div>
+          <label class="block text-xs font-semibold text-slate-500 mb-1">Antecedência mínima (dias) *</label>
+          <input type="number" id="edit_min_days" name="min_days_in_advance"
+                 min="1" max="365" required
+                 class="w-full border border-slate-200 rounded-lg px-3 py-2 text-sm
+                        focus:outline-none focus:ring-2 focus:ring-teal-400">
+        </div>
+        <div>
+          <label class="block text-xs font-semibold text-slate-500 mb-1">Desconto (%) *</label>
+          <input type="number" id="edit_pct" name="discount_percentage"
+                 min="0.01" max="100" step="0.01" required
+                 class="w-full border border-slate-200 rounded-lg px-3 py-2 text-sm
+                        focus:outline-none focus:ring-2 focus:ring-teal-400">
+        </div>
+      </div>
+
+      <div class="flex items-center gap-2 mt-4">
+        <input type="checkbox" id="edit_is_active" name="is_active" value="1"
+               class="w-4 h-4 rounded text-teal-600 focus:ring-teal-400">
+        <label for="edit_is_active" class="text-sm text-slate-600">Regra ativa</label>
+      </div>
+
+      <div class="flex gap-3 mt-6">
+        <button type="submit"
+                class="flex-1 px-4 py-2 bg-teal-600 hover:bg-teal-700 text-white text-sm font-semibold rounded-lg transition-colors">
+          Salvar alterações
+        </button>
+        <button type="button" onclick="fecharEdicao()"
+                class="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-600 text-sm font-semibold rounded-lg transition-colors">
+          Cancelar
+        </button>
+      </div>
+
+    </form>
+  </div>
+</div>
+
+<script>
+  function filtrarCategorias() {
+    const sourceId = document.querySelector('[name=source_id]').value;
+    const select = document.getElementById('category_id');
+    Array.from(select.options).forEach(opt => {
+      if (!opt.value) return;
+      opt.hidden = opt.dataset.source !== sourceId;
+    });
+    const selected = select.options[select.selectedIndex];
+    if (selected && selected.dataset.source && selected.dataset.source !== sourceId) {
+      select.value = '';
+    }
+  }
+
+  function abrirEdicao(ruleId, minDays, pct, isActive) {
+    const modal = document.getElementById('editModal');
+    document.getElementById('editForm').action = `/reservas/admin/config/ajustes-preco/${ruleId}/editar`;
+    document.getElementById('edit_min_days').value = minDays;
+    document.getElementById('edit_pct').value = pct;
+    document.getElementById('edit_is_active').checked = isActive;
+    modal.classList.remove('hidden');
+  }
+
+  function fecharEdicao() {
+    document.getElementById('editModal').classList.add('hidden');
+  }
+
+  function fecharEdicaoFora(e) {
+    if (e.target === document.getElementById('editModal')) fecharEdicao();
+  }
+
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') fecharEdicao(); });
+</script>
+
+{% endblock %}

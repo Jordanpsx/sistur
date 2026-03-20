@@ -1,32 +1,51 @@
 # Copyright (c) 2026 Jordan Barbosa Machado — All Rights Reserved
 
 """
-Serviço de Pagamentos — integração com Mercado Pago.
+Serviço de Pagamentos — integração com Mercado Pago (modelo multi-transação).
 
-Processa pagamentos via cartão e PIX usando o SDK do Mercado Pago.
-O Access Token é lido exclusivamente de variáveis de ambiente (MP_ACCESS_TOKEN),
-nunca de configurações do WordPress ou de outros sistemas externos.
+Fluxo de pagamento:
+  1. processar_pagamento() cria um PaymentTransaction(PENDING) antes de chamar o MP.
+  2. O UUID da transação é enviado como `external_reference` ao MP.
+  3. Webhook do MP → processar_webhook() identifica a transação pelo external_reference.
+  4. Atualiza PaymentTransaction.status → _recalcular_saldo_reserva() → Reserva.status.
+
+Compatibilidade retroativa (legacy path):
+  Pagamentos gerados antes desta refatoração não possuem `external_reference` UUID.
+  processar_webhook() detecta isso (external_reference ausente ou em formato antigo)
+  e cai no caminho legado: busca Reserva por Reserva.payment_id — comportamento
+  idêntico ao anterior.
 """
 
 from __future__ import annotations
 
 import logging
 import os
+import re
+import uuid
 from datetime import datetime, timedelta, timezone
 
 logger = logging.getLogger(__name__)
+
+# Regex para detectar external_reference no formato UUID (novo) vs. legado (ausente/string)
+_UUID_RE = re.compile(
+    r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+    re.IGNORECASE,
+)
 
 
 class MercadoPagoService:
     """Serviço de integração com o Mercado Pago para processamento de pagamentos.
 
     Responsabilidades:
+      - Criar PaymentTransaction(PENDING) antes de cada chamada ao MP.
       - Processar pagamentos com cartão (via token do MP Bricks).
-      - Processar pagamentos PIX (gera QR Code retornado ao frontend).
-      - Processar notificações de webhook do MP e atualizar status das Reservas.
-      - Persistir o payment_id na Reserva para rastreio e estornos futuros.
+      - Processar pagamentos PIX (gera QR Code para exibição ao operador).
+      - Processar notificações de webhook com dual-path (novo UUID / legado).
+      - Recalcular saldo e status da Reserva após cada aprovação.
 
-    O access token do MP jamais é exposto ao WordPress ou ao frontend.
+    Compatibilidade retroativa:
+      O webhook aceita tanto `external_reference` UUID (novo) quanto o caminho
+      legado via Reserva.payment_id para pagamentos criados antes da refatoração.
     """
 
     @classmethod
@@ -34,8 +53,8 @@ class MercadoPagoService:
         """Retorna instância autenticada do SDK do Mercado Pago.
 
         Prioridade de leitura do Access Token:
-          1. Configuração do banco de dados (chave 'mercadopago.access_token' em sistur_system_settings).
-          2. Variável de ambiente MP_ACCESS_TOKEN (fallback para containers sem acesso ao DB).
+          1. Banco de dados (chave 'mercadopago.access_token' em sistur_system_settings).
+          2. Variável de ambiente MP_ACCESS_TOKEN (fallback para containers).
 
         Returns:
             Instância de mercadopago.SDK configurada com o Access Token.
@@ -45,18 +64,17 @@ class MercadoPagoService:
         """
         import mercadopago  # importação lazy — não força dependência em testes sem MP
 
-        # Tenta o banco de dados primeiro (configurável via /admin/configuracoes/)
         access_token: str | None = None
         try:
             from app.services.configuracao_service import (
                 CHAVE_MP_ACCESS_TOKEN,
                 ConfiguracaoService,
             )
+
             access_token = ConfiguracaoService.get(CHAVE_MP_ACCESS_TOKEN)
         except Exception:
             pass  # DB pode não estar disponível em contextos de teste
 
-        # Fallback para variável de ambiente
         if not access_token:
             access_token = os.environ.get("MP_ACCESS_TOKEN")
 
@@ -68,38 +86,44 @@ class MercadoPagoService:
         return mercadopago.SDK(access_token)
 
     @classmethod
-    def processar_pagamento(cls, reserva_id: int, dados: dict) -> dict:
-        """Processa pagamento via Mercado Pago e atualiza a Reserva com o payment_id.
+    def processar_pagamento(
+        cls,
+        reserva_id: int,
+        dados: dict,
+        partial_amount: float | None = None,
+    ) -> dict:
+        """Processa pagamento via Mercado Pago com suporte a pagamentos parciais.
 
-        Suporta dois métodos de pagamento:
-          - Cartão de crédito/débito: requer `token` gerado pelo MP Bricks no frontend.
-          - PIX: gera QR Code e retorna dados para exibição ao cliente.
-
-        Se o pagamento for aprovado imediatamente (status=approved), o status da Reserva
-        é atualizado para PAID. Pagamentos PIX ficam pendentes até o webhook confirmar.
+        Cria um PaymentTransaction(PENDING) antes de chamar o MP. O UUID da
+        transação é enviado como `external_reference` para identificação no webhook.
 
         Args:
             reserva_id: ID da Reserva no banco de dados do Sistur.
             dados: Dicionário com os dados do pagamento:
-                - transaction_amount (float): Valor total a cobrar.
+                - transaction_amount (float): Valor a cobrar (usado como fallback).
                 - payment_method_id (str): Ex: "pix", "visa", "master".
                 - payer (dict): Dados do pagador (email, first_name, last_name, identification).
                 - token (str, somente cartão): Token gerado pelo MP Bricks.
                 - installments (int, somente cartão): Número de parcelas.
                 - issuer_id (str, opcional): ID da bandeira emissora.
+            partial_amount: Valor parcial a cobrar. Se fornecido e > 0, prevalece
+                sobre reserva.total_amount. Deve ser validado pelo chamador (admin).
 
         Returns:
-            Resposta bruta da API do Mercado Pago. Para PIX inclui:
-            - qr_code (str): Código copia-e-cola
-            - qr_code_base64 (str): QR Code em base64 para exibição como imagem
-            - ticket_url (str): Link do boleto/comprovante
+            Response da API do Mercado Pago com campo extra `_transaction_id`
+            (UUID do PaymentTransaction criado). Para PIX inclui qr_code,
+            qr_code_base64 e ticket_url.
 
         Raises:
-            ValueError: Se a Reserva não for encontrada ou estiver deletada.
+            ValueError: Se a Reserva não for encontrada, deletada ou sem total válido.
             RuntimeError: Se MP_ACCESS_TOKEN não estiver configurado.
-            Exception: Propaga erros da API do Mercado Pago.
         """
+        from decimal import Decimal
+
+        from sqlalchemy.orm.attributes import flag_modified
+
         from app.extensions import db
+        from app.models.payment import PaymentTransaction, TransactionStatus
         from app.models.reservas import Reserva, ReservaStatus
 
         reserva = db.session.get(Reserva, reserva_id)
@@ -110,19 +134,40 @@ class MercadoPagoService:
         payment_type = dados.get("payment_type", "")
         is_pix = payment_method_id == "pix" or payment_type == "bank_transfer"
 
-        # Usa o total calculado pelo servidor para evitar manipulação de valor pelo frontend.
-        # Fallback para o valor enviado caso total_amount ainda não esteja persistido.
-        amount = float(reserva.total_amount or dados.get("transaction_amount") or 0)
+        # Determina o valor a cobrar:
+        #   - partial_amount: pagamento parcial (validado pelo operador admin)
+        #   - reserva.total_amount: total calculado pelo servidor (anti-fraude)
+        #   - dados["transaction_amount"]: fallback quando total_amount não está persistido
+        if partial_amount is not None and partial_amount > 0:
+            amount = round(float(partial_amount), 2)
+        else:
+            amount = float(reserva.total_amount or dados.get("transaction_amount") or 0)
+
         if amount <= 0:
             raise ValueError(
                 "Valor do pagamento inválido. A Reserva pode não ter um total calculado."
             )
 
+        # ── Cria PaymentTransaction(PENDING) antes de chamar o MP ──────────────
+        txn = PaymentTransaction(
+            id=str(uuid.uuid4()),
+            reserva_group_id=reserva.group_id,
+            reserva_id=reserva.id,
+            status=TransactionStatus.PENDING,
+            amount=Decimal(str(amount)),
+            payment_method="pix" if is_pix else payment_method_id,
+        )
+        db.session.add(txn)
+        db.session.flush()  # garante txn.id antes de enviar ao MP
+
+        # ── Monta payload para o Mercado Pago ───────────────────────────────────
         payment_data: dict = {
             "transaction_amount": amount,
             "description": f"Reserva #{reserva_id}",
             "payment_method_id": "pix" if is_pix else payment_method_id,
             "payer": dados.get("payer", {}),
+            # UUID da PaymentTransaction como external_reference para o webhook
+            "external_reference": txn.id,
         }
 
         if is_pix:
@@ -139,62 +184,184 @@ class MercadoPagoService:
             if dados.get("issuer_id"):
                 payment_data["issuer_id"] = dados["issuer_id"]
 
+        # ── Chama a API do Mercado Pago ──────────────────────────────────────────
         sdk = cls._sdk()
         result = sdk.payment().create(payment_data)
         response: dict = result.get("response", {})
 
-        payment_id = str(response.get("id", ""))
-        if payment_id:
-            reserva.payment_id = payment_id
-            logger.info(
-                "Reserva %d: payment_id=%s status=%s",
-                reserva_id,
-                payment_id,
-                response.get("status"),
-            )
+        mp_payment_id = str(response.get("id", ""))
+        mp_status = response.get("status", "")
 
-        # Persiste dados do QR Code PIX para exibição permanente na interface admin
+        # ── Atualiza PaymentTransaction com dados retornados pelo MP ────────────
+        txn.mp_payment_id = mp_payment_id if mp_payment_id else None
+        txn.mp_status = mp_status
+        txn.mp_status_detail = response.get("status_detail")
+        txn.mp_response_snapshot = {
+            "id": response.get("id"),
+            "status": mp_status,
+            "status_detail": response.get("status_detail"),
+            "date_created": response.get("date_created"),
+        }
+
+        # ── Persiste QR Code na transação e na Reserva (compatibilidade legada) ──
         if is_pix:
             point = response.get("point_of_interaction", {})
             td = point.get("transaction_data", {})
             qr = td.get("qr_code", "")
             if qr:
+                txn.qr_code = qr
+                txn.qr_code_base64 = td.get("qr_code_base64", "")
+                txn.ticket_url = td.get("ticket_url", "")
+                # Mantém reserva.pix_data para exibição legada na UI admin
                 reserva.pix_data = {
                     "qr_code": qr,
                     "qr_code_base64": td.get("qr_code_base64", ""),
                     "ticket_url": td.get("ticket_url", ""),
                     "generated_at": datetime.now(timezone.utc).isoformat(),
+                    "transaction_id": txn.id,  # referência à transação para rastreio
                 }
+                flag_modified(reserva, "pix_data")
 
-        if response.get("status") == "approved":
-            reserva.status = ReservaStatus.PAID
+        # Atualiza payment_id legado na Reserva (mantém compatibilidade da UI)
+        if mp_payment_id:
+            reserva.payment_id = mp_payment_id
+            logger.info(
+                "Reserva %d: nova transação %s, mp_payment_id=%s status=%s",
+                reserva_id,
+                txn.id[:8],
+                mp_payment_id,
+                mp_status,
+            )
+
+        # ── Aprovação imediata (pagamentos de cartão aprovados na hora) ──────────
+        if mp_status == "approved":
+            txn.status = TransactionStatus.APPROVED
+            txn.approved_at = datetime.now(timezone.utc)
+            # Atualiza payment_data legado
             reserva.payment_data = {
-                "transaction_id": payment_id,
-                "amount_paid": float(reserva.total_amount or amount),
+                "transaction_id": mp_payment_id,
+                "amount_paid": amount,
                 "payment_type": "pix" if is_pix else payment_method_id,
                 "approval_date": datetime.now(timezone.utc).isoformat(),
             }
-            logger.info("Reserva %d marcada como PAID (pagamento aprovado).", reserva_id)
+            db.session.commit()
+            cls._recalcular_saldo_reserva(reserva.group_id)
+            logger.info(
+                "Reserva %d: transação %s aprovada imediatamente.",
+                reserva_id,
+                txn.id[:8],
+            )
+        else:
+            db.session.commit()
 
-        db.session.commit()
+        # Inclui transaction_id no response para uso pelo chamador (rota admin)
+        response["_transaction_id"] = txn.id
         return response
 
     @classmethod
-    def processar_webhook(cls, notification: dict) -> dict:
-        """Processa notificação de webhook do Mercado Pago e atualiza status da Reserva.
+    def _recalcular_saldo_reserva(cls, group_id: str) -> None:
+        """Recalcula o status da Reserva com base no saldo de transações aprovadas.
 
-        O MP envia notificações assíncronas quando o status de um pagamento muda
-        (ex: PIX pago, cartão aprovado/rejeitado). Este método:
-          1. Extrai o payment_id da notificação.
-          2. Consulta o MP para obter o status atual do pagamento.
-          3. Localiza a Reserva pelo payment_id.
-          4. Atualiza o status conforme o resultado.
+        Soma todas as PaymentTransaction com status APPROVED para o group_id e
+        compara com total_amount da Reserva ativa. Atualiza o status:
+          - sum >= total_amount (tolerância 0.01): PAID
+          - 0 < sum < total_amount: PARTIALLY_PAID
+          - sum == 0: PENDING (sem alteração em geral)
+
+        Chamado após cada transação aprovada pelo webhook ou imediatamente no
+        caso de cartões aprovados na hora.
 
         Args:
-            notification: Payload JSON enviado pelo MP. Formato esperado:
+            group_id: UUID do grupo de versões da Reserva (Reserva.group_id).
+        """
+        from sqlalchemy import func
+
+        from app.extensions import db
+        from app.models.payment import PaymentTransaction, TransactionStatus
+        from app.models.reservas import Reserva, ReservaStatus
+
+        # Soma dos pagamentos aprovados para este grupo de reserva
+        total_paid_raw = (
+            db.session.query(func.coalesce(func.sum(PaymentTransaction.amount), 0))
+            .filter(
+                PaymentTransaction.reserva_group_id == group_id,
+                PaymentTransaction.status == TransactionStatus.APPROVED,
+            )
+            .scalar()
+        )
+        total_paid = float(total_paid_raw or 0)
+
+        # Versão ativa da Reserva (mais recente, não arquivada, não deletada)
+        reserva = (
+            db.session.query(Reserva)
+            .filter(
+                Reserva.group_id == group_id,
+                Reserva.deleted_at.is_(None),
+                Reserva.status.notin_(
+                    [
+                        ReservaStatus.ARCHIVED_VERSION,
+                        ReservaStatus.CANCELED,
+                        ReservaStatus.COMPLETED,
+                    ]
+                ),
+            )
+            .order_by(Reserva.version.desc())
+            .first()
+        )
+
+        if not reserva:
+            logger.debug(
+                "_recalcular_saldo: sem reserva ativa para group=%s", group_id
+            )
+            return
+
+        total_amount = float(reserva.total_amount or 0)
+        if total_amount <= 0:
+            logger.warning(
+                "_recalcular_saldo: group=%s sem total_amount válido", group_id
+            )
+            return
+
+        old_status = reserva.status
+
+        if total_paid >= total_amount - 0.01:
+            novo_status = ReservaStatus.PAID
+        elif total_paid > 0:
+            novo_status = ReservaStatus.PARTIALLY_PAID
+        else:
+            novo_status = ReservaStatus.PENDING
+
+        if novo_status != old_status:
+            reserva.status = novo_status
+            db.session.commit()
+            logger.info(
+                "_recalcular_saldo: group=%s paid=%.2f/%.2f %s → %s",
+                group_id,
+                total_paid,
+                total_amount,
+                old_status.value,
+                novo_status.value,
+            )
+
+    @classmethod
+    def processar_webhook(cls, notification: dict) -> dict:
+        """Processa notificação de webhook do Mercado Pago com dual-path.
+
+        NOVO PATH (external_reference é UUID):
+          Identifica o PaymentTransaction pelo UUID em external_reference.
+          Atualiza status da transação e recalcula Reserva via _recalcular_saldo_reserva().
+
+        LEGADO PATH (external_reference ausente ou formato antigo):
+          Busca a Reserva diretamente por Reserva.payment_id.
+          Comportamento idêntico ao anterior à refatoração multi-transação.
+
+        O MP envia o payment_id da notificação, mas o status real é sempre buscado
+        via API (nunca confiar somente no payload do webhook).
+
+        Args:
+            notification: Payload JSON enviado pelo MP:
                 { "type": "payment", "data": { "id": "12345" } }
-                Também aceita o formato action-based:
-                { "action": "payment.updated", "data": { "id": "12345" } }
+                Também aceita: { "action": "payment.updated", "data": { "id": "12345" } }
 
         Returns:
             Dict com chave "msg" descrevendo o resultado do processamento.
@@ -203,11 +370,14 @@ class MercadoPagoService:
             RuntimeError: Se MP_ACCESS_TOKEN não estiver configurado.
         """
         from app.extensions import db
+        from app.models.payment import PaymentTransaction, TransactionStatus
         from app.models.reservas import Reserva, ReservaStatus
 
         notification_type = notification.get("type") or notification.get("action", "")
         if "payment" not in str(notification_type):
-            logger.debug("Webhook: notificação ignorada (type=%s).", notification_type)
+            logger.debug(
+                "Webhook: notificação ignorada (type=%s).", notification_type
+            )
             return {"msg": "Notificação ignorada."}
 
         payment_id = str(
@@ -218,28 +388,199 @@ class MercadoPagoService:
             logger.warning("Webhook: payment_id ausente na notificação.")
             return {"msg": "payment_id ausente na notificação."}
 
+        # ── Consulta o MP pela API — nunca confiar só no payload do webhook ──────
         sdk = cls._sdk()
         result = sdk.payment().get(payment_id)
         mp_payment: dict = result.get("response", {})
         mp_status = mp_payment.get("status", "")
+        external_reference = mp_payment.get("external_reference") or ""
 
+        logger.info(
+            "Webhook: mp_payment_id=%s mp_status=%s external_reference=%s",
+            payment_id,
+            mp_status,
+            (external_reference[:36] if external_reference else "—"),
+        )
+
+        # ── Roteamento: UUID (novo) ou legado ────────────────────────────────────
+        if external_reference and _UUID_RE.match(external_reference.strip()):
+            return cls._processar_webhook_novo(
+                payment_id=payment_id,
+                mp_payment=mp_payment,
+                mp_status=mp_status,
+                transaction_id=external_reference.strip(),
+                db=db,
+                PaymentTransaction=PaymentTransaction,
+                TransactionStatus=TransactionStatus,
+            )
+        else:
+            return cls._processar_webhook_legado(
+                payment_id=payment_id,
+                mp_payment=mp_payment,
+                mp_status=mp_status,
+                db=db,
+                Reserva=Reserva,
+                ReservaStatus=ReservaStatus,
+            )
+
+    @classmethod
+    def _processar_webhook_novo(
+        cls,
+        payment_id: str,
+        mp_payment: dict,
+        mp_status: str,
+        transaction_id: str,
+        db,
+        PaymentTransaction,
+        TransactionStatus,
+    ) -> dict:
+        """Atualiza PaymentTransaction identificada pelo external_reference UUID.
+
+        Caminho principal do webhook após a refatoração multi-transação.
+        Após atualizar o status da transação, chama _recalcular_saldo_reserva()
+        para propagar a mudança para a Reserva.
+
+        Args:
+            payment_id: ID do pagamento no Mercado Pago.
+            mp_payment: Response completo da API do MP para este pagamento.
+            mp_status: Status atual do pagamento no MP.
+            transaction_id: UUID do PaymentTransaction (do external_reference).
+            db, PaymentTransaction, TransactionStatus: injetados para testabilidade.
+
+        Returns:
+            Dict com resultado do processamento.
+        """
+        txn = db.session.get(PaymentTransaction, transaction_id)
+        if not txn:
+            logger.warning(
+                "Webhook novo: PaymentTransaction %s não encontrada.", transaction_id
+            )
+            return {"msg": f"PaymentTransaction {transaction_id} não encontrada."}
+
+        # Atualiza campos de rastreio (mesmo que status não mude)
+        txn.mp_payment_id = payment_id
+        txn.mp_status = mp_status
+        txn.mp_status_detail = mp_payment.get("status_detail")
+
+        if mp_status == "approved" and txn.status != TransactionStatus.APPROVED:
+            txn.status = TransactionStatus.APPROVED
+            txn.approved_at = datetime.now(timezone.utc)
+            txn.mp_response_snapshot = {
+                "id": payment_id,
+                "status": mp_status,
+                "status_detail": mp_payment.get("status_detail"),
+                "date_approved": mp_payment.get("date_approved"),
+                "transaction_amount": mp_payment.get("transaction_amount"),
+                "payment_type_id": mp_payment.get("payment_type_id"),
+            }
+
+            # Atualiza campos legados na Reserva para compatibilidade com a UI
+            if txn.reserva_id:
+                from app.models.reservas import Reserva
+
+                reserva = db.session.get(Reserva, txn.reserva_id)
+                if reserva:
+                    reserva.payment_id = payment_id
+                    reserva.payment_data = {
+                        "transaction_id": payment_id,
+                        "amount_paid": float(
+                            mp_payment.get("transaction_amount") or txn.amount or 0
+                        ),
+                        "payment_type": mp_payment.get("payment_type_id") or "pix",
+                        "approval_date": (
+                            mp_payment.get("date_approved")
+                            or datetime.now(timezone.utc).isoformat()
+                        ),
+                    }
+
+            db.session.commit()
+            # Recalcula saldo e propaga status para a Reserva
+            cls._recalcular_saldo_reserva(txn.reserva_group_id)
+
+            logger.info(
+                "Webhook novo: transação %s aprovada (mp_payment_id=%s).",
+                transaction_id[:8],
+                payment_id,
+            )
+            return {"msg": f"PaymentTransaction {transaction_id[:8]}… aprovada."}
+
+        elif mp_status in ("cancelled", "rejected"):
+            status_map = {
+                "cancelled": TransactionStatus.CANCELLED,
+                "rejected": TransactionStatus.REJECTED,
+            }
+            novo_status = status_map[mp_status]
+            if txn.status not in (
+                TransactionStatus.APPROVED,
+                TransactionStatus.REFUNDED,
+            ):
+                txn.status = novo_status
+                txn.mp_response_snapshot = {
+                    "id": payment_id,
+                    "status": mp_status,
+                    "status_detail": mp_payment.get("status_detail"),
+                }
+                db.session.commit()
+                logger.info(
+                    "Webhook novo: transação %s → %s.",
+                    transaction_id[:8],
+                    novo_status.value,
+                )
+                return {
+                    "msg": f"PaymentTransaction {transaction_id[:8]}… → {novo_status.value}."
+                }
+            db.session.commit()
+            return {"msg": f"Nenhuma mudança (transação já em {txn.status.value})."}
+
+        db.session.commit()  # Persiste mp_status/mp_payment_id atualizado
+        return {"msg": f"Nenhuma mudança necessária (mp_status={mp_status})."}
+
+    @classmethod
+    def _processar_webhook_legado(
+        cls,
+        payment_id: str,
+        mp_payment: dict,
+        mp_status: str,
+        db,
+        Reserva,
+        ReservaStatus,
+    ) -> dict:
+        """Atualiza Reserva diretamente via Reserva.payment_id — caminho legado.
+
+        Mantém o comportamento original para pagamentos gerados antes da
+        refatoração multi-transação (sem external_reference UUID).
+
+        Args:
+            payment_id: ID do pagamento no Mercado Pago.
+            mp_payment: Response completo da API do MP para este pagamento.
+            mp_status: Status atual do pagamento no MP.
+            db, Reserva, ReservaStatus: injetados para testabilidade.
+
+        Returns:
+            Dict com resultado do processamento.
+        """
         reserva = (
             db.session.query(Reserva)
-            .filter(Reserva.payment_id == payment_id, Reserva.deleted_at.is_(None))
+            .filter(
+                Reserva.payment_id == payment_id, Reserva.deleted_at.is_(None)
+            )
             .first()
         )
 
         if not reserva:
             logger.warning(
-                "Webhook: nenhuma Reserva com payment_id=%s encontrada.", payment_id
+                "Webhook legado: nenhuma Reserva com payment_id=%s.", payment_id
             )
             return {"msg": f"Reserva com payment_id={payment_id} não encontrada."}
 
         if mp_status == "approved" and reserva.status != ReservaStatus.PAID:
             approval_date = (
-                mp_payment.get("date_approved") or datetime.now(timezone.utc).isoformat()
+                mp_payment.get("date_approved")
+                or datetime.now(timezone.utc).isoformat()
             )
-            amount_paid = float(mp_payment.get("transaction_amount") or reserva.total_amount or 0)
+            amount_paid = float(
+                mp_payment.get("transaction_amount") or reserva.total_amount or 0
+            )
             payment_type = (
                 mp_payment.get("payment_type_id")
                 or mp_payment.get("payment_method_id")
@@ -254,11 +595,11 @@ class MercadoPagoService:
             }
             db.session.commit()
             logger.info(
-                "Webhook: Reserva %d marcada como PAID via payment_id=%s.",
+                "Webhook legado: Reserva %d marcada como PAID (payment_id=%s).",
                 reserva.id,
                 payment_id,
             )
-            return {"msg": f"Reserva {reserva.id} atualizada para PAID."}
+            return {"msg": f"Reserva {reserva.id} atualizada para PAID (legado)."}
 
         if mp_status in ("cancelled", "rejected") and reserva.status not in (
             ReservaStatus.CANCELED,
@@ -267,12 +608,12 @@ class MercadoPagoService:
             reserva.status = ReservaStatus.CANCELED
             db.session.commit()
             logger.info(
-                "Webhook: Reserva %d marcada como CANCELED (mp_status=%s).",
+                "Webhook legado: Reserva %d cancelada (mp_status=%s).",
                 reserva.id,
                 mp_status,
             )
             return {
-                "msg": f"Reserva {reserva.id} atualizada para CANCELED (mp={mp_status})."
+                "msg": f"Reserva {reserva.id} cancelada (legado, mp={mp_status})."
             }
 
         return {"msg": f"Nenhuma mudança necessária (mp_status={mp_status})."}

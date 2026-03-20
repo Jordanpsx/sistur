@@ -62,6 +62,29 @@ class ReservaService(BaseService):
     ]
 
     @classmethod
+    def _proximo_nome_balcao(cls) -> str:
+        """Gera o próximo nome sequencial para reservas de balcão sem identificação.
+
+        Conta as reservas criadas hoje cujo nome começa com "Balcão " (exclui
+        versões arquivadas, que são artefatos de edição da mesma reserva).
+        A contagem reinicia automaticamente a cada dia.
+
+        Returns:
+            String no formato "Balcão N" onde N é o próximo número disponível.
+        """
+        hoje = date.today()
+        count = (
+            db.session.query(func.count(Reserva.id))
+            .filter(
+                func.date(Reserva.criado_em) == hoje,
+                Reserva.customer_name.like("Balcão %"),
+                Reserva.status != ReservaStatus.ARCHIVED_VERSION,
+            )
+            .scalar()
+        ) or 0
+        return f"Balcão {count + 1}"
+
+    @classmethod
     def criar(
         cls,
         source_name: str,
@@ -74,6 +97,7 @@ class ReservaService(BaseService):
         items_payload: list[dict],
         metadata_info: dict | None = None,
         template_id: int | None = None,
+        manual_discount_amount: float = 0.0,
         *,
         ator_id: int | None = None,
     ) -> Reserva:
@@ -104,6 +128,8 @@ class ReservaService(BaseService):
             check_out_date: Data de check-out (opcional)
             items_payload: Lista de dicts com "item_id", "quantity", "price_override" (total esperado do frontend)
             metadata_info: Dicionário de metadados genéricos adicionais (opcional)
+            manual_discount_amount: Desconto manual em R$ aplicado pelo operador (balcão).
+                Somado aos descontos automáticos antes do cálculo da taxa de serviço.
             template_id: ID do ReservaTemplate que gerou esta reserva (opcional).
                 Quando fornecido, o `expires_at` é calculado como
                 `criado_em + timedelta(hours=template.timeout_hours)`.
@@ -291,6 +317,7 @@ class ReservaService(BaseService):
             items=[{"item_id": entry["item"].id, "quantity": entry["quantity"]}
                    for entry in validated_items],
             category_id=category.id,
+            manual_discount_amount=manual_discount_amount,
         )
 
         server_total = Decimal(str(pricing_result["total"]))
@@ -330,6 +357,11 @@ class ReservaService(BaseService):
             expires_at = now + timedelta(minutes=15)
 
         group_id = str(uuid.uuid4())
+
+        # Registrar desconto manual nos metadados para trilha de auditoria
+        if manual_discount_amount and manual_discount_amount > 0:
+            metadata_info = dict(metadata_info or {})
+            metadata_info["_manual_discount_amount"] = round(float(manual_discount_amount), 2)
 
         reserva = Reserva(
             group_id=group_id,

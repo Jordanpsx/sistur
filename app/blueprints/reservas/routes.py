@@ -15,6 +15,11 @@ GET  /reservas/admin/config/status               → admin_status_config()      
 POST /reservas/admin/config/status/<id>/editar   → admin_status_config_editar() # salva edição inline
 POST /reservas/admin/config/status/<id>/deletar  → admin_status_config_deletar() # remove entry não-reservada
 POST /reservas/admin/config/status/novo          → admin_status_config_novo()  # cria nova entry
+GET  /reservas/admin/config/ajustes-preco                      → admin_ajustes_preco()         # Outros ajustes de preços (Early Bird e futuros)
+POST /reservas/admin/config/ajustes-preco/criar                → admin_ajustes_preco_criar()   # cria AdvanceDiscountRule
+POST /reservas/admin/config/ajustes-preco/<id>/editar          → admin_ajustes_preco_editar()  # edita AdvanceDiscountRule
+POST /reservas/admin/config/ajustes-preco/<id>/deletar         → admin_ajustes_preco_deletar() # remove AdvanceDiscountRule
+GET  /reservas/api/public/desconto-antecipado                  → api_public_desconto_antecipado() # desconto early bird para uma data (público)
 
 Rotas JSON API (Headless)
 -------------------------
@@ -47,7 +52,7 @@ from app.models.funcionario import Funcionario
 from app.models.reservas import (
     Reserva, ReservaSource, ReservaCategory, ReservaResource,
     ReservaItem, ReservaItemLink, ReservaGroup, BillingType, ReservaStatus,
-    ReservaStatusConfig, ResourceImage,
+    ReservaStatusConfig, ResourceImage, AdvanceDiscountRule,
 )
 from app.services.configuracao_service import ConfiguracaoService
 from app.services.reserva_pricing_service import ReservaPricingService
@@ -360,9 +365,41 @@ def detalhe(reserva_id: int):
     # Registra primeira visualização (idempotente — só muda se ainda NULL)
     ReservaService.marcar_visualizada(reserva_id)
 
+    # Sumário financeiro multi-pagamento
+    from app.models.payment import PaymentTransaction, TransactionStatus
+
+    total_amount = float(reserva.total_amount or 0)
+
+    # Busca todas as transações do grupo (todas as versões da reserva)
+    transactions = (
+        db.session.query(PaymentTransaction)
+        .filter(PaymentTransaction.reserva_group_id == reserva.group_id)
+        .order_by(PaymentTransaction.created_at.asc())
+        .all()
+    )
+
+    # total_paid = soma das transações APPROVED
+    total_paid = float(sum(
+        t.amount for t in transactions if t.status == TransactionStatus.APPROVED
+    ))
+
+    # Fallback legado se não há transações no novo modelo
+    if not transactions:
+        payment_data = reserva.payment_data or {}
+        if reserva.status.value == "PAID" and total_amount > 0:
+            total_paid = total_amount
+        else:
+            total_paid = float(payment_data.get("amount_paid", 0) or 0)
+
+    pending_balance = round(max(0.0, total_amount - total_paid), 2)
+
     return render_template(
         "reservas/detalhe.html",
         reserva=reserva,
+        total_amount=total_amount,
+        total_paid=total_paid,
+        pending_balance=pending_balance,
+        transactions=transactions,
     )
 
 
@@ -897,6 +934,16 @@ def simular_preco():
         except (ValueError, TypeError):
             return jsonify({"erro": "category_id deve ser um número inteiro."}), 400
 
+    # manual_discount_amount opcional — desconto manual em R$ (operador de balcão)
+    manual_discount_amount = 0.0
+    if "manual_discount_amount" in data:
+        try:
+            manual_discount_amount = float(data["manual_discount_amount"])
+            if manual_discount_amount < 0:
+                return jsonify({"erro": "manual_discount_amount não pode ser negativo."}), 400
+        except (ValueError, TypeError):
+            return jsonify({"erro": "manual_discount_amount deve ser um número."}), 400
+
     # Calcular preço
     try:
         result = ReservaPricingService.calculate(
@@ -905,6 +952,7 @@ def simular_preco():
             check_out_date=check_out_date,
             items=data["items"],
             category_id=category_id,
+            manual_discount_amount=manual_discount_amount,
         )
     except ValueError as exc:
         return jsonify({
@@ -919,6 +967,91 @@ def simular_preco():
         }), 500
 
     return jsonify(result), 200
+
+
+@bp.route("/api/public/desconto-antecipado", methods=["GET"])
+def api_public_desconto_antecipado():
+    """Consulta o desconto por reserva antecipada aplicável a uma data e fonte (público, sem autenticação).
+
+    Permite que frontends exibam imediatamente o desconto disponível quando o
+    cliente seleciona a data de check-in, antes de montar o carrinho completo.
+
+    Query parameters:
+        source_id (int):      ID da ReservaSource. Obrigatório.
+        check_in_date (str):  Data de check-in no formato YYYY-MM-DD. Obrigatório.
+        category_id (int):    ID da ReservaCategory. Opcional — refina a busca para
+                              regras específicas da categoria.
+
+    Returns:
+        200 JSON:
+            {
+                "aplicado": true,
+                "percentual": 10.0,
+                "dias_antecedencia": 45,
+                "dias_minimos": 30,
+                "regra_id": 5
+            }
+            ou, se nenhum desconto aplicável:
+            {
+                "aplicado": false,
+                "percentual": 0,
+                "dias_antecedencia": 12,
+                "dias_minimos": null,
+                "regra_id": null
+            }
+        400 Se source_id ou check_in_date estiverem ausentes ou inválidos.
+    """
+    from datetime import date as _date
+
+    source_id_raw = request.args.get("source_id")
+    check_in_raw  = request.args.get("check_in_date")
+    category_raw  = request.args.get("category_id")
+
+    if not source_id_raw or not check_in_raw:
+        return jsonify({"erro": "source_id e check_in_date são obrigatórios."}), 400
+
+    try:
+        source_id = int(source_id_raw)
+    except ValueError:
+        return jsonify({"erro": "source_id inválido."}), 400
+
+    try:
+        check_in_date = _date.fromisoformat(check_in_raw)
+    except ValueError:
+        return jsonify({"erro": "check_in_date inválido. Use o formato YYYY-MM-DD."}), 400
+
+    category_id: int | None = None
+    if category_raw:
+        try:
+            category_id = int(category_raw)
+        except ValueError:
+            return jsonify({"erro": "category_id inválido."}), 400
+
+    from datetime import date as _today_ref
+    days_in_advance = (check_in_date - _today_ref.today()).days
+
+    discount = ReservaPricingService._find_best_advance_discount(
+        source_id=source_id,
+        category_id=category_id,
+        check_in_date=check_in_date,
+    )
+
+    if discount:
+        return jsonify({
+            "aplicado": True,
+            "percentual": discount["percent"],
+            "dias_antecedencia": discount["days_in_advance"],
+            "dias_minimos": discount["required_days"],
+            "regra_id": discount["rule_id"],
+        }), 200
+
+    return jsonify({
+        "aplicado": False,
+        "percentual": 0,
+        "dias_antecedencia": max(days_in_advance, 0),
+        "dias_minimos": None,
+        "regra_id": None,
+    }), 200
 
 
 @bp.route("/api/public/catalogo", methods=["GET"])
@@ -1356,6 +1489,7 @@ def admin_nova_reserva_submit():
     email = request.form.get("email", "").strip()
     check_in_str = request.form.get("check_in_date", "").strip()
     check_out_str = request.form.get("check_out_date", "").strip()
+    is_balcao_mode = request.form.get("is_balcao_mode", "0").strip() == "1"
 
     # Preservar valores do formulário para re-exibição em caso de erro
     form_values = {
@@ -1367,6 +1501,7 @@ def admin_nova_reserva_submit():
         "email": email,
         "check_in_date": check_in_str,
         "check_out_date": check_out_str,
+        "manual_discount_amount": request.form.get("manual_discount_amount", "0"),
     }
 
     def _erro(msg: str):
@@ -1401,8 +1536,12 @@ def admin_nova_reserva_submit():
         return _erro("Categoria não encontrada.")
 
     # Validar cliente
+    # Em modo balcão, nome/CPF/email/telefone são opcionais — gerado nome sequencial se ausente.
     if not customer_name:
-        return _erro("Nome do cliente é obrigatório.")
+        if is_balcao_mode:
+            customer_name = ReservaService._proximo_nome_balcao()
+        else:
+            return _erro("Nome do cliente é obrigatório.")
 
     # Parsear datas
     try:
@@ -1443,28 +1582,53 @@ def admin_nova_reserva_submit():
     if not itens_form:
         return _erro("Selecione ao menos um item com quantidade maior que zero.")
 
-    # Calcular preços server-side
+    # Desconto manual — valor em R$ informado pelo operador
+    manual_discount_raw = request.form.get("manual_discount_amount", "0").strip().replace(",", ".")
+    try:
+        manual_discount_amount = float(manual_discount_raw) if manual_discount_raw else 0.0
+        if manual_discount_amount < 0:
+            return _erro("Desconto manual não pode ser negativo.")
+    except (ValueError, TypeError):
+        manual_discount_amount = 0.0
+
+    # Calcular preços server-side (com category_id e desconto manual)
     try:
         pricing = ReservaPricingService.calculate(
             source_id=source_id,
             check_in_date=check_in,
             check_out_date=check_out or check_in,
             items=itens_form,
+            category_id=category_id,
+            manual_discount_amount=manual_discount_amount,
         )
     except ValueError as exc:
         return _erro(f"Erro no cálculo de preço: {exc}")
 
-    # Injetar price_override calculado (satisfaz validação anti-fraude)
+    # Distribuir price_override proporcionalmente a partir do total final.
+    # Garante sum(price_overrides) == server_total → validação anti-fraude passa com zero divergência.
+    sim_subtotal = pricing["subtotal"]
+    sim_total    = pricing["total"]
     breakdown_map = {entry["item_id"]: entry["item_total"] for entry in pricing["items_breakdown"]}
-    items_payload = [
-        {
+
+    items_payload = []
+    for it in itens_form:
+        item_total = breakdown_map.get(it["item_id"], 0)
+        price_override = round(item_total / sim_subtotal * sim_total, 2) if sim_subtotal > 0 else 0
+        items_payload.append({
             "item_id": it["item_id"],
             "quantity": it["quantity"],
             "resource_id": it.get("resource_id"),
-            "price_override": breakdown_map.get(it["item_id"], 0),
-        }
-        for it in itens_form
-    ]
+            "price_override": price_override,
+        })
+
+    # Corrigir arredondamento: garantir que a soma seja exatamente sim_total
+    sum_overrides = sum(it["price_override"] for it in items_payload)
+    rounding_diff = round(sim_total - sum_overrides, 2)
+    if abs(rounding_diff) >= 0.01 and items_payload:
+        largest_idx = max(range(len(items_payload)), key=lambda i: items_payload[i]["price_override"])
+        items_payload[largest_idx]["price_override"] = round(
+            items_payload[largest_idx]["price_override"] + rounding_diff, 2
+        )
 
     metadata: dict = {}
     if telefone:
@@ -1484,10 +1648,16 @@ def admin_nova_reserva_submit():
             check_out_date=check_out,
             items_payload=items_payload,
             metadata_info=metadata,
+            manual_discount_amount=manual_discount_amount,
             ator_id=_get_ator_id(),
         )
     except ValueError as exc:
         return _erro(str(exc))
+
+    # Reservas de balcão são marcadas como pagas imediatamente
+    if is_balcao_mode:
+        nova.status = ReservaStatus.PAID
+        db.session.commit()
 
     flash(f"Reserva #{nova.id} criada com sucesso!", "sucesso")
     return redirect(url_for("reservas.detalhe", reserva_id=nova.id))
@@ -1568,6 +1738,30 @@ def admin_gerar_pix_manual(reserva_id: int):
 
     body = request.get_json(silent=True) or {}
     payer_email = body.get("payer_email") or f"{reserva.id}@sistur.local"
+
+    # Suporte a pagamento parcial: se partial_amount fornecido, usa esse valor.
+    # Caso contrário, cobra somente o saldo devedor (total - já pago).
+    raw_partial = body.get("partial_amount")
+    if raw_partial is not None:
+        try:
+            transaction_amount = round(float(raw_partial), 2)
+            if transaction_amount <= 0:
+                return jsonify({"erro": "partial_amount deve ser maior que zero."}), 400
+        except (TypeError, ValueError):
+            return jsonify({"erro": "partial_amount inválido."}), 400
+    else:
+        # PIX Integral: cobra apenas o saldo devedor (evita cobrar o total quando já há parcial pago)
+        _total_val = float(reserva.total_amount or 0)
+        _payment_data_leg = reserva.payment_data or {}
+        if reserva.status.value == "PAID" and _total_val > 0:
+            _total_paid = _total_val
+        else:
+            _total_paid = float(_payment_data_leg.get("amount_paid", 0) or 0)
+        transaction_amount = round(max(0.01, _total_val - _total_paid), 2)
+
+    # validated_partial é sempre o valor efetivo a cobrar (passado explicitamente ao serviço)
+    validated_partial = transaction_amount
+
     nome_parts = (reserva.customer_name or "Cliente").split(" ", 1)
     payer: dict = {
         "email": payer_email,
@@ -1583,12 +1777,16 @@ def admin_gerar_pix_manual(reserva_id: int):
 
     payment_dados: dict = {
         "payment_method_id": "pix",
-        "transaction_amount": float(reserva.total_amount),
+        "transaction_amount": transaction_amount,
         "payer": payer,
     }
 
     try:
-        mp_response = MercadoPagoService.processar_pagamento(reserva_id, payment_dados)
+        mp_response = MercadoPagoService.processar_pagamento(
+            reserva_id,
+            payment_dados,
+            partial_amount=validated_partial,
+        )
     except ValueError as exc:
         return jsonify({"erro": str(exc)}), 400
     except RuntimeError as exc:
@@ -1613,6 +1811,7 @@ def admin_gerar_pix_manual(reserva_id: int):
     return jsonify({
         "success": True,
         "payment_id": str(mp_response.get("id", "")),
+        "transaction_id": mp_response.get("_transaction_id", ""),
         "qr_code": qr_code,
         "qr_code_base64": qr_code_base64,
         "ticket_url": transaction_data.get("ticket_url", ""),
@@ -1664,6 +1863,7 @@ def admin_verificar_pagamento(reserva_id: int):
         from app.models.reservas import ReservaStatus
         mp_status_map = {
             ReservaStatus.PAID: "approved",
+            ReservaStatus.PARTIALLY_PAID: "partially_paid",
             ReservaStatus.CANCELED: "rejected",
         }
         status = mp_status_map.get(reserva.status, "pending")
@@ -1831,6 +2031,235 @@ def admin_status_config_novo():
 
     flash(f"Configuração '{internal_name}' criada com sucesso.", "sucesso")
     return redirect(url_for("reservas.admin_status_config"))
+
+
+# ---------------------------------------------------------------------------
+# Outros ajustes de preços — CRUD de AdvanceDiscountRule (Early Bird)
+# ---------------------------------------------------------------------------
+
+
+@bp.route("/admin/config/ajustes-preco", methods=["GET"])
+@login_required
+@require_permission("reservas", "edit")
+def admin_ajustes_preco():
+    """Exibe o painel de ajustes de preço (Early Bird e futuros tipos).
+
+    Lista todas as AdvanceDiscountRule ordenadas por fonte, categoria e antecedência.
+    Também carrega fontes e categorias ativas para o formulário de criação.
+
+    Returns:
+        Renderização de reservas/admin/ajustes_preco.html.
+    """
+    regras = (
+        db.session.query(AdvanceDiscountRule)
+        .order_by(
+            AdvanceDiscountRule.source_id,
+            db.func.isnull(AdvanceDiscountRule.category_id),
+            AdvanceDiscountRule.category_id,
+            AdvanceDiscountRule.min_days_in_advance,
+        )
+        .all()
+    )
+    sources = (
+        db.session.query(ReservaSource)
+        .filter(ReservaSource.deleted_at.is_(None), ReservaSource.is_active.is_(True))
+        .order_by(ReservaSource.name)
+        .all()
+    )
+    categories = (
+        db.session.query(ReservaCategory)
+        .filter(ReservaCategory.deleted_at.is_(None))
+        .order_by(ReservaCategory.source_id, ReservaCategory.name)
+        .all()
+    )
+    return render_template(
+        "reservas/admin/ajustes_preco.html",
+        regras=regras,
+        sources=sources,
+        categories=categories,
+    )
+
+
+@bp.route("/admin/config/ajustes-preco/criar", methods=["POST"])
+@login_required
+@require_permission("reservas", "edit")
+def admin_ajustes_preco_criar():
+    """Cria uma nova regra de desconto por antecedência (Early Bird).
+
+    Form fields:
+        source_id (int): ID da ReservaSource. Obrigatório.
+        category_id (int|''): ID da ReservaCategory. Vazio = aplica a toda a fonte.
+        min_days_in_advance (int): Mínimo de dias de antecedência. Deve ser > 0.
+        discount_percentage (float): Percentual de desconto (0 < valor <= 100).
+        is_active (str): '1' se ativa. Ausente = inativa.
+
+    Returns:
+        Redirect para admin_ajustes_preco.
+    """
+    from datetime import datetime, timezone
+
+    from app.core.audit import AuditService
+    from app.services.base import BaseService
+
+    try:
+        source_id = int(request.form["source_id"])
+        category_id_raw = request.form.get("category_id", "").strip()
+        category_id = int(category_id_raw) if category_id_raw else None
+        min_days = int(request.form["min_days_in_advance"])
+        pct = float(request.form["discount_percentage"])
+        is_active = request.form.get("is_active") == "1"
+    except (KeyError, ValueError):
+        flash("Dados inválidos. Verifique todos os campos.", "erro")
+        return redirect(url_for("reservas.admin_ajustes_preco"))
+
+    if min_days <= 0:
+        flash("Mínimo de dias deve ser maior que zero.", "erro")
+        return redirect(url_for("reservas.admin_ajustes_preco"))
+
+    if not (0 < pct <= 100):
+        flash("Percentual de desconto deve estar entre 0 e 100.", "erro")
+        return redirect(url_for("reservas.admin_ajustes_preco"))
+
+    source = db.session.get(ReservaSource, source_id)
+    if not source:
+        flash("Fonte não encontrada.", "erro")
+        return redirect(url_for("reservas.admin_ajustes_preco"))
+
+    if category_id:
+        cat = db.session.get(ReservaCategory, category_id)
+        if not cat or cat.source_id != source_id:
+            flash("Categoria inválida para a fonte selecionada.", "erro")
+            return redirect(url_for("reservas.admin_ajustes_preco"))
+
+    now = datetime.now(timezone.utc)
+    regra = AdvanceDiscountRule(
+        source_id=source_id,
+        category_id=category_id,
+        min_days_in_advance=min_days,
+        discount_percentage=pct,
+        is_active=is_active,
+        criado_em=now,
+        atualizado_em=now,
+    )
+    db.session.add(regra)
+    db.session.flush()
+
+    snapshot = BaseService._snapshot(
+        regra,
+        ["id", "source_id", "category_id", "min_days_in_advance", "discount_percentage", "is_active"],
+    )
+    db.session.commit()
+
+    AuditService.log_create(
+        module="desconto_antecipado",
+        entity_id=regra.id,
+        new_state=snapshot,
+        actor_id=_get_ator_id(),
+    )
+
+    cat_label = f" (categoria {category_id})" if category_id else " (todas categorias)"
+    flash(f"Regra criada: {min_days} dias → {pct}% em {source.name}{cat_label}.", "sucesso")
+    return redirect(url_for("reservas.admin_ajustes_preco"))
+
+
+@bp.route("/admin/config/ajustes-preco/<int:rule_id>/editar", methods=["POST"])
+@login_required
+@require_permission("reservas", "edit")
+def admin_ajustes_preco_editar(rule_id: int):
+    """Atualiza uma regra de desconto por antecedência existente.
+
+    Args:
+        rule_id: PK da AdvanceDiscountRule a editar.
+
+    Form fields:
+        min_days_in_advance (int): Novo mínimo de dias. Deve ser > 0.
+        discount_percentage (float): Novo percentual (0 < valor <= 100).
+        is_active (str): '1' se ativa. Ausente = inativa.
+
+    Returns:
+        Redirect para admin_ajustes_preco.
+    """
+    from app.core.audit import AuditService
+    from app.services.base import BaseService
+
+    regra = db.session.get(AdvanceDiscountRule, rule_id)
+    if not regra:
+        flash("Regra não encontrada.", "erro")
+        return redirect(url_for("reservas.admin_ajustes_preco"))
+
+    try:
+        min_days = int(request.form["min_days_in_advance"])
+        pct = float(request.form["discount_percentage"])
+        is_active = request.form.get("is_active") == "1"
+    except (KeyError, ValueError):
+        flash("Dados inválidos. Verifique todos os campos.", "erro")
+        return redirect(url_for("reservas.admin_ajustes_preco"))
+
+    if min_days <= 0:
+        flash("Mínimo de dias deve ser maior que zero.", "erro")
+        return redirect(url_for("reservas.admin_ajustes_preco"))
+
+    if not (0 < pct <= 100):
+        flash("Percentual de desconto deve estar entre 0 e 100.", "erro")
+        return redirect(url_for("reservas.admin_ajustes_preco"))
+
+    _FIELDS = ["id", "source_id", "category_id", "min_days_in_advance", "discount_percentage", "is_active"]
+    antes = BaseService._snapshot(regra, _FIELDS)
+
+    regra.min_days_in_advance = min_days
+    regra.discount_percentage = pct
+    regra.is_active = is_active
+    db.session.commit()
+
+    depois = BaseService._snapshot(regra, _FIELDS)
+    AuditService.log_update(
+        module="desconto_antecipado",
+        entity_id=regra.id,
+        previous_state=antes,
+        new_state=depois,
+        actor_id=_get_ator_id(),
+    )
+
+    flash(f"Regra #{rule_id} atualizada.", "sucesso")
+    return redirect(url_for("reservas.admin_ajustes_preco"))
+
+
+@bp.route("/admin/config/ajustes-preco/<int:rule_id>/deletar", methods=["POST"])
+@login_required
+@require_permission("reservas", "edit")
+def admin_ajustes_preco_deletar(rule_id: int):
+    """Remove permanentemente uma regra de desconto por antecedência.
+
+    Args:
+        rule_id: PK da AdvanceDiscountRule a remover.
+
+    Returns:
+        Redirect para admin_ajustes_preco.
+    """
+    from app.core.audit import AuditService
+    from app.services.base import BaseService
+
+    regra = db.session.get(AdvanceDiscountRule, rule_id)
+    if not regra:
+        flash("Regra não encontrada.", "erro")
+        return redirect(url_for("reservas.admin_ajustes_preco"))
+
+    snapshot = BaseService._snapshot(
+        regra,
+        ["id", "source_id", "category_id", "min_days_in_advance", "discount_percentage", "is_active"],
+    )
+    db.session.delete(regra)
+    db.session.commit()
+
+    AuditService.log_delete(
+        module="desconto_antecipado",
+        entity_id=rule_id,
+        previous_state=snapshot,
+        actor_id=_get_ator_id(),
+    )
+
+    flash(f"Regra #{rule_id} removida.", "aviso")
+    return redirect(url_for("reservas.admin_ajustes_preco"))
 
 
 def _render_edit_form_error(reserva: "Reserva", error: str):
@@ -3653,3 +4082,13 @@ def api_public_simular_alias():
     Delega para a função simular_preco já definida neste arquivo.
     """
     return simular_preco()
+
+
+@bp.route("/api/public/desconto-antecipado", methods=["GET"])
+def api_public_desconto_antecipado_alias():
+    """Alias: GET /reservas/api/public/desconto-antecipado
+
+    Compatibilidade com WordPress client que pode chamar com prefixo /reservas.
+    Delega para api_public_desconto_antecipado já definido neste arquivo.
+    """
+    return api_public_desconto_antecipado()
