@@ -365,16 +365,33 @@ def detalhe(reserva_id: int):
     # Registra primeira visualização (idempotente — só muda se ainda NULL)
     ReservaService.marcar_visualizada(reserva_id)
 
-    # Sumário financeiro — compatível com modelo multi-pagamento futuro.
-    # Enquanto PaymentTransaction não existe, usa payment_data legado.
+    # Sumário financeiro multi-pagamento
+    from app.models.payment import PaymentTransaction, TransactionStatus
+
     total_amount = float(reserva.total_amount or 0)
-    payment_data = reserva.payment_data or {}
-    if reserva.status.value == "PAID" and total_amount > 0:
-        total_paid = total_amount
-    else:
-        total_paid = float(payment_data.get("amount_paid", 0) or 0)
+
+    # Busca todas as transações do grupo (todas as versões da reserva)
+    transactions = (
+        db.session.query(PaymentTransaction)
+        .filter(PaymentTransaction.reserva_group_id == reserva.group_id)
+        .order_by(PaymentTransaction.created_at.asc())
+        .all()
+    )
+
+    # total_paid = soma das transações APPROVED
+    total_paid = float(sum(
+        t.amount for t in transactions if t.status == TransactionStatus.APPROVED
+    ))
+
+    # Fallback legado se não há transações no novo modelo
+    if not transactions:
+        payment_data = reserva.payment_data or {}
+        if reserva.status.value == "PAID" and total_amount > 0:
+            total_paid = total_amount
+        else:
+            total_paid = float(payment_data.get("amount_paid", 0) or 0)
+
     pending_balance = round(max(0.0, total_amount - total_paid), 2)
-    transactions: list = []  # Populated once PaymentTransaction model is deployed
 
     return render_template(
         "reservas/detalhe.html",
