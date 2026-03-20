@@ -19,6 +19,7 @@ GET  /reservas/admin/config/ajustes-preco                      → admin_ajustes
 POST /reservas/admin/config/ajustes-preco/criar                → admin_ajustes_preco_criar()   # cria AdvanceDiscountRule
 POST /reservas/admin/config/ajustes-preco/<id>/editar          → admin_ajustes_preco_editar()  # edita AdvanceDiscountRule
 POST /reservas/admin/config/ajustes-preco/<id>/deletar         → admin_ajustes_preco_deletar() # remove AdvanceDiscountRule
+GET  /reservas/api/public/desconto-antecipado                  → api_public_desconto_antecipado() # desconto early bird para uma data (público)
 
 Rotas JSON API (Headless)
 -------------------------
@@ -923,6 +924,91 @@ def simular_preco():
         }), 500
 
     return jsonify(result), 200
+
+
+@bp.route("/api/public/desconto-antecipado", methods=["GET"])
+def api_public_desconto_antecipado():
+    """Consulta o desconto por reserva antecipada aplicável a uma data e fonte (público, sem autenticação).
+
+    Permite que frontends exibam imediatamente o desconto disponível quando o
+    cliente seleciona a data de check-in, antes de montar o carrinho completo.
+
+    Query parameters:
+        source_id (int):      ID da ReservaSource. Obrigatório.
+        check_in_date (str):  Data de check-in no formato YYYY-MM-DD. Obrigatório.
+        category_id (int):    ID da ReservaCategory. Opcional — refina a busca para
+                              regras específicas da categoria.
+
+    Returns:
+        200 JSON:
+            {
+                "aplicado": true,
+                "percentual": 10.0,
+                "dias_antecedencia": 45,
+                "dias_minimos": 30,
+                "regra_id": 5
+            }
+            ou, se nenhum desconto aplicável:
+            {
+                "aplicado": false,
+                "percentual": 0,
+                "dias_antecedencia": 12,
+                "dias_minimos": null,
+                "regra_id": null
+            }
+        400 Se source_id ou check_in_date estiverem ausentes ou inválidos.
+    """
+    from datetime import date as _date
+
+    source_id_raw = request.args.get("source_id")
+    check_in_raw  = request.args.get("check_in_date")
+    category_raw  = request.args.get("category_id")
+
+    if not source_id_raw or not check_in_raw:
+        return jsonify({"erro": "source_id e check_in_date são obrigatórios."}), 400
+
+    try:
+        source_id = int(source_id_raw)
+    except ValueError:
+        return jsonify({"erro": "source_id inválido."}), 400
+
+    try:
+        check_in_date = _date.fromisoformat(check_in_raw)
+    except ValueError:
+        return jsonify({"erro": "check_in_date inválido. Use o formato YYYY-MM-DD."}), 400
+
+    category_id: int | None = None
+    if category_raw:
+        try:
+            category_id = int(category_raw)
+        except ValueError:
+            return jsonify({"erro": "category_id inválido."}), 400
+
+    from datetime import date as _today_ref
+    days_in_advance = (check_in_date - _today_ref.today()).days
+
+    discount = ReservaPricingService._find_best_advance_discount(
+        source_id=source_id,
+        category_id=category_id,
+        check_in_date=check_in_date,
+    )
+
+    if discount:
+        return jsonify({
+            "aplicado": True,
+            "percentual": discount["percent"],
+            "dias_antecedencia": discount["days_in_advance"],
+            "dias_minimos": discount["required_days"],
+            "regra_id": discount["rule_id"],
+        }), 200
+
+    return jsonify({
+        "aplicado": False,
+        "percentual": 0,
+        "dias_antecedencia": max(days_in_advance, 0),
+        "dias_minimos": None,
+        "regra_id": None,
+    }), 200
 
 
 @bp.route("/api/public/catalogo", methods=["GET"])
@@ -3886,3 +3972,13 @@ def api_public_simular_alias():
     Delega para a função simular_preco já definida neste arquivo.
     """
     return simular_preco()
+
+
+@bp.route("/api/public/desconto-antecipado", methods=["GET"])
+def api_public_desconto_antecipado_alias():
+    """Alias: GET /reservas/api/public/desconto-antecipado
+
+    Compatibilidade com WordPress client que pode chamar com prefixo /reservas.
+    Delega para api_public_desconto_antecipado já definido neste arquivo.
+    """
+    return api_public_desconto_antecipado()
