@@ -814,3 +814,301 @@ Cria reserva via token Bearer (`QR_SERVICE_TOKEN`) — endpoint machine-to-machi
 | `POST` | `/reservas/<id>/cancelar` | Cancel booking |
 
 **For detailed schemas and business logic, see `docs/reservas/README.md`.**
+
+---
+
+## Module: Pagamentos (`/api/v1/payments`) — Integração Mercado Pago
+
+> **Autenticação:**
+> - Rotas `/process` e `/generate-manual-pix`: Bearer token (`QR_SERVICE_TOKEN`) — mesmo mecanismo dos endpoints internos.
+> - Rota `/webhook`: pública — chamada diretamente pelo Mercado Pago.
+> - Rota `/status/<payment_id>` e `/config`: públicas — consultadas pelo WordPress.
+
+### `POST /api/v1/payments/process`
+
+Processa pagamento via Mercado Pago (cartão ou PIX) enviado pelo WordPress via proxy.
+
+**Auth required:** `Authorization: Bearer {QR_SERVICE_TOKEN}`
+
+**Request body (JSON):**
+
+| Campo | Tipo | Obrigatório | Descrição |
+|---|---|---|---|
+| `reserva_id` | int | Sim | ID da Reserva no Sistur |
+| `transaction_amount` | float | Sim | Valor total do pagamento |
+| `payment_method_id` | string | Sim | `"pix"`, `"visa"`, `"master"`, etc. |
+| `payer` | object | Sim | `{ email, first_name, last_name, identification: { type: "CPF", number } }` |
+| `token` | string | Cartão | Token gerado pelo MP Bricks |
+| `installments` | int | Cartão | Número de parcelas |
+| `issuer_id` | string | Não | ID da bandeira emissora |
+
+**Respostas de sucesso (HTTP 200):**
+
+```json
+{
+  "success": true,
+  "payment_id": "123456789",
+  "status": "pending",
+  "status_detail": "pending_waiting_transfer",
+  "payment_method": "pix",
+  "message": "pending_waiting_transfer",
+  "qr_code": "00020101...",
+  "qr_code_base64": "base64...",
+  "ticket_url": "https://mercadopago.com/cobro/..."
+}
+```
+
+> `qr_code`, `qr_code_base64` e `ticket_url` aparecem apenas para PIX (`payment_method_id == "pix"`).
+
+**Resposta de rejeição (HTTP 422):**
+
+```json
+{ "success": false, "payment_id": "...", "status": "rejected", "status_detail": "...", "payment_method": "card", "message": "..." }
+```
+
+**Erros:**
+
+| Status | Corpo | Situação |
+|---|---|---|
+| 400 | `{ "erro": "Campo 'reserva_id' é obrigatório." }` | Campo ausente |
+| 400 | `{ "erro": "..." }` | ValueError do serviço (Reserva não encontrada, valor inválido) |
+| 500 | `{ "erro": "..." }` | MP_ACCESS_TOKEN não configurado ou erro inesperado |
+
+**Notas:**
+- O campo `_transaction_id` (UUID interno da PaymentTransaction) é removido do response antes de retornar ao WordPress.
+- A PaymentTransaction é criada com status `PENDING` antes da chamada ao MP.
+- O UUID da transação é enviado como `external_reference` para identificação no webhook.
+
+---
+
+### `POST /api/v1/payments/generate-manual-pix`
+
+Gera um pagamento PIX manualmente. Destinado a uso interno (ex: balcão via WordPress admin).
+
+**Auth required:** `Authorization: Bearer {QR_SERVICE_TOKEN}`
+
+**Request body (JSON):**
+
+| Campo | Tipo | Obrigatório | Descrição |
+|---|---|---|---|
+| `reserva_id` | int | Sim | ID da Reserva no Sistur |
+| `payer_email` | string | Não | E-mail do pagador. Padrão: `"<id>@sistur.local"` |
+
+**Resposta de sucesso (HTTP 200):**
+
+```json
+{
+  "success": true,
+  "payment_id": "123456789",
+  "qr_code": "00020101...",
+  "qr_code_base64": "base64...",
+  "ticket_url": "https://mercadopago.com/cobro/...",
+  "status": "pending"
+}
+```
+
+**Erros:**
+
+| Status | Corpo | Situação |
+|---|---|---|
+| 400 | `{ "erro": "Campo 'reserva_id' é obrigatório." }` | Campo ausente |
+| 404 | `{ "erro": "Reserva X não encontrada." }` | Reserva inexistente ou deletada |
+| 400 | `{ "erro": "Reserva não possui valor total calculado..." }` | `total_amount` zerado |
+| 422 | `{ "erro": "Mercado Pago não retornou QR Code.", "mp_status": "...", "mp_detail": "..." }` | MP não gerou QR |
+| 500 | `{ "erro": "..." }` | Configuração ausente ou erro inesperado |
+
+---
+
+### `GET /api/v1/payments/status/<payment_id>`
+
+Retorna o status atual de um pagamento consultando a Reserva no banco. Usado pelo WordPress para polling de PIX sem chamar a API do MP diretamente.
+
+**Auth required:** Não
+
+**Path param:** `payment_id` (string) — ID do pagamento no Mercado Pago.
+
+**Resposta de sucesso (HTTP 200):**
+
+```json
+{ "payment_id": "123456789", "status": "approved" }
+```
+
+| `status` | Situação |
+|---|---|
+| `"approved"` | Reserva está `PAID` |
+| `"rejected"` | Reserva está `CANCELED` |
+| `"pending"` | Qualquer outro status, incluindo `PARTIALLY_PAID` (WordPress continua polling) |
+
+**Erro (HTTP 404):**
+
+```json
+{ "erro": "Pagamento 123456789 não encontrado." }
+```
+
+> Retorna 404 enquanto o webhook não chegar — o WordPress deve continuar o polling ao receber 404.
+
+---
+
+### `GET /api/v1/payments/config`
+
+Retorna configurações públicas de pagamento para o frontend WordPress.
+
+**Auth required:** Não
+
+**Resposta (HTTP 200):**
+
+```json
+{ "enabled": true, "public_key": "APP_USR-abc..." }
+```
+
+> `enabled: false` quando a Public Key não está configurada. O `access_token` **nunca** é exposto.
+
+---
+
+### `POST /api/v1/payments/webhook`
+
+Recebe notificações assíncronas do Mercado Pago quando o status de um pagamento muda.
+
+**Auth required:** Não (chamado diretamente pelo Mercado Pago)
+
+**Request body (JSON):**
+
+```json
+{ "type": "payment", "data": { "id": "123456789" } }
+```
+
+> O MP também pode enviar `action: "payment.updated"` ou query params `?data.id=X`. Todos os formatos são aceitos.
+
+**Resposta (HTTP 200):**
+
+```json
+{ "msg": "PaymentTransaction abc12345… aprovada." }
+```
+
+> O MP exige HTTP 200 para considerar a notificação entregue com sucesso. Erros internos também retornam 200 em casos que não envolvem falha de configuração.
+
+**Roteamento dual-path interno:**
+
+| Situação | Caminho | Ação |
+|---|---|---|
+| `external_reference` é UUID v4 | **Novo** | Atualiza `PaymentTransaction` → `_recalcular_saldo_reserva()` |
+| `external_reference` ausente ou não-UUID | **Legado** | Busca `Reserva` por `payment_id`, atualiza status diretamente |
+
+**Erros:**
+
+| Status | Situação |
+|---|---|
+| 400 | Payload completamente ausente (sem body e sem query params) |
+| 500 | `MP_ACCESS_TOKEN` não configurado |
+
+---
+
+### `POST /reservas/admin/reservas/<int:reserva_id>/gerar-pix`
+
+Gera um PIX Mercado Pago manualmente para uma reserva via painel admin do Sistur.
+
+**Auth required:** Sessão ativa (`@login_required`) + permissão `reservas.edit`
+
+**Request body (JSON, opcional):**
+
+| Campo | Tipo | Obrigatório | Descrição |
+|---|---|---|---|
+| `payer_email` | string | Não | E-mail do pagador. Padrão: `"<id>@sistur.local"` |
+| `partial_amount` | float | Não | Valor parcial a cobrar. Se ausente, usa o **saldo devedor** (`total_amount - já pago`) |
+
+> **PIX Integral:** quando `partial_amount` está ausente, o sistema cobra apenas o saldo devedor (`total_amount - soma de transações APPROVED`), não o valor total da reserva. Isso garante que pagamentos parciais anteriores sejam considerados.
+
+**Resposta de sucesso (HTTP 200):**
+
+```json
+{
+  "success": true,
+  "payment_id": "123456789",
+  "transaction_id": "uuid-da-payment-transaction",
+  "qr_code": "00020101...",
+  "qr_code_base64": "base64...",
+  "ticket_url": "https://mercadopago.com/cobro/...",
+  "status": "pending"
+}
+```
+
+**Erros:**
+
+| Status | Corpo | Situação |
+|---|---|---|
+| 404 | `{ "erro": "Reserva X não encontrada." }` | Reserva inexistente ou deletada |
+| 400 | `{ "erro": "Reserva sem valor total calculado..." }` | `total_amount` zerado |
+| 400 | `{ "erro": "partial_amount deve ser maior que zero." }` | Valor parcial inválido |
+| 422 | `{ "erro": "Mercado Pago não retornou QR Code.", ... }` | MP não gerou QR |
+| 500 | `{ "erro": "..." }` | Configuração ausente ou erro inesperado |
+
+---
+
+### `POST /reservas/admin/reservas/<int:reserva_id>/verificar-pagamento`
+
+Sincroniza manualmente o status de pagamento de uma reserva com o Mercado Pago. Útil quando o webhook não foi entregue.
+
+**Auth required:** Sessão ativa + permissão `reservas.edit`
+
+**Request body:** Nenhum.
+
+**Resposta de sucesso (HTTP 200):**
+
+```json
+{ "status": "approved", "mp_status": "approved", "msg": "Reserva 42 atualizada para PAID (legado)." }
+```
+
+| `status` | Significado |
+|---|---|
+| `"approved"` | Reserva agora está `PAID` |
+| `"partially_paid"` | Reserva está `PARTIALLY_PAID` |
+| `"rejected"` | Reserva está `CANCELED` |
+| `"pending"` | Qualquer outro status |
+
+**Erros:**
+
+| Status | Situação |
+|---|---|
+| 404 | Reserva não encontrada |
+| 400 | Reserva sem `payment_id` (PIX ainda não foi gerado) |
+| 500 | `MP_ACCESS_TOKEN` não configurado ou erro inesperado |
+
+---
+
+## PaymentTransaction — Modelo de Dados
+
+```sql
+CREATE TABLE sistur_payment_transactions (
+    id            VARCHAR(36)    PRIMARY KEY,          -- UUID gerado pela aplicação
+    reserva_group_id VARCHAR(36) NOT NULL,             -- group_id da Reserva (cross-version)
+    reserva_id    INTEGER        REFERENCES sistur_reservas(id) ON DELETE SET NULL,
+    status        ENUM('PENDING','APPROVED','REJECTED','CANCELLED','REFUNDED') NOT NULL DEFAULT 'PENDING',
+    amount        NUMERIC(10,2)  NOT NULL,
+    payment_method VARCHAR(50),
+    mp_payment_id VARCHAR(100),                        -- ID retornado pelo Mercado Pago
+    mp_status     VARCHAR(50),
+    mp_status_detail VARCHAR(100),
+    qr_code       TEXT,
+    qr_code_base64 TEXT,
+    ticket_url    VARCHAR(512),
+    created_at    DATETIME NOT NULL,
+    approved_at   DATETIME,
+    mp_response_snapshot JSON,
+    INDEX ix_sistur_payment_transactions_reserva_group_id (reserva_group_id),
+    INDEX ix_sistur_payment_transactions_reserva_id (reserva_id),
+    INDEX ix_sistur_payment_transactions_status (status),
+    INDEX ix_sistur_payment_transactions_mp_payment_id (mp_payment_id)
+);
+```
+
+**Lógica de recálculo de status (cascade):**
+
+Após cada transação aprovada, `_recalcular_saldo_reserva(group_id)` soma todas as `PaymentTransaction` com `status = APPROVED` para o `reserva_group_id` e aplica:
+
+| Condição | Novo status da Reserva |
+|---|---|
+| `sum_approved >= total_amount - 0.01` | `PAID` |
+| `0 < sum_approved < total_amount` | `PARTIALLY_PAID` |
+| `sum_approved == 0` | `PENDING` |
+
+**Compatibilidade retroativa:** Pagamentos gerados antes da refatoração multi-transação têm `external_reference` ausente ou não-UUID. O webhook os roteia pelo caminho legado (`Reserva.payment_id`) sem criar `PaymentTransaction`.
