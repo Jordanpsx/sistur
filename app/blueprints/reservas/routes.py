@@ -902,6 +902,16 @@ def simular_preco():
         except (ValueError, TypeError):
             return jsonify({"erro": "category_id deve ser um número inteiro."}), 400
 
+    # manual_discount_amount opcional — desconto manual em R$ (operador de balcão)
+    manual_discount_amount = 0.0
+    if "manual_discount_amount" in data:
+        try:
+            manual_discount_amount = float(data["manual_discount_amount"])
+            if manual_discount_amount < 0:
+                return jsonify({"erro": "manual_discount_amount não pode ser negativo."}), 400
+        except (ValueError, TypeError):
+            return jsonify({"erro": "manual_discount_amount deve ser um número."}), 400
+
     # Calcular preço
     try:
         result = ReservaPricingService.calculate(
@@ -910,6 +920,7 @@ def simular_preco():
             check_out_date=check_out_date,
             items=data["items"],
             category_id=category_id,
+            manual_discount_amount=manual_discount_amount,
         )
     except ValueError as exc:
         return jsonify({
@@ -1457,6 +1468,7 @@ def admin_nova_reserva_submit():
         "email": email,
         "check_in_date": check_in_str,
         "check_out_date": check_out_str,
+        "manual_discount_amount": request.form.get("manual_discount_amount", "0"),
     }
 
     def _erro(msg: str):
@@ -1533,28 +1545,53 @@ def admin_nova_reserva_submit():
     if not itens_form:
         return _erro("Selecione ao menos um item com quantidade maior que zero.")
 
-    # Calcular preços server-side
+    # Desconto manual — valor em R$ informado pelo operador
+    manual_discount_raw = request.form.get("manual_discount_amount", "0").strip().replace(",", ".")
+    try:
+        manual_discount_amount = float(manual_discount_raw) if manual_discount_raw else 0.0
+        if manual_discount_amount < 0:
+            return _erro("Desconto manual não pode ser negativo.")
+    except (ValueError, TypeError):
+        manual_discount_amount = 0.0
+
+    # Calcular preços server-side (com category_id e desconto manual)
     try:
         pricing = ReservaPricingService.calculate(
             source_id=source_id,
             check_in_date=check_in,
             check_out_date=check_out or check_in,
             items=itens_form,
+            category_id=category_id,
+            manual_discount_amount=manual_discount_amount,
         )
     except ValueError as exc:
         return _erro(f"Erro no cálculo de preço: {exc}")
 
-    # Injetar price_override calculado (satisfaz validação anti-fraude)
+    # Distribuir price_override proporcionalmente a partir do total final.
+    # Garante sum(price_overrides) == server_total → validação anti-fraude passa com zero divergência.
+    sim_subtotal = pricing["subtotal"]
+    sim_total    = pricing["total"]
     breakdown_map = {entry["item_id"]: entry["item_total"] for entry in pricing["items_breakdown"]}
-    items_payload = [
-        {
+
+    items_payload = []
+    for it in itens_form:
+        item_total = breakdown_map.get(it["item_id"], 0)
+        price_override = round(item_total / sim_subtotal * sim_total, 2) if sim_subtotal > 0 else 0
+        items_payload.append({
             "item_id": it["item_id"],
             "quantity": it["quantity"],
             "resource_id": it.get("resource_id"),
-            "price_override": breakdown_map.get(it["item_id"], 0),
-        }
-        for it in itens_form
-    ]
+            "price_override": price_override,
+        })
+
+    # Corrigir arredondamento: garantir que a soma seja exatamente sim_total
+    sum_overrides = sum(it["price_override"] for it in items_payload)
+    rounding_diff = round(sim_total - sum_overrides, 2)
+    if abs(rounding_diff) >= 0.01 and items_payload:
+        largest_idx = max(range(len(items_payload)), key=lambda i: items_payload[i]["price_override"])
+        items_payload[largest_idx]["price_override"] = round(
+            items_payload[largest_idx]["price_override"] + rounding_diff, 2
+        )
 
     metadata: dict = {}
     if telefone:
@@ -1574,6 +1611,7 @@ def admin_nova_reserva_submit():
             check_out_date=check_out,
             items_payload=items_payload,
             metadata_info=metadata,
+            manual_discount_amount=manual_discount_amount,
             ator_id=_get_ator_id(),
         )
     except ValueError as exc:

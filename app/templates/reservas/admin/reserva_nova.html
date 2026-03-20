@@ -153,20 +153,105 @@
 
       <div id="itens-lista" class="divide-y divide-slate-100"></div>
 
-      {# Resumo de preços estimado #}
-      <div id="price-preview"
-           class="mt-4 px-4 py-3 bg-slate-50 rounded-lg border border-slate-200 hidden">
-        <div class="text-xs font-semibold text-slate-500 mb-1">Previsão de total</div>
-        <div id="price-preview-total" class="text-lg font-extrabold text-teal-700">—</div>
-        <div class="text-xs text-slate-400 mt-0.5">
-          Estimativa baseada no preço unitário × quantidade × dias.
-          O valor final é validado e recalculado pelo servidor.
-        </div>
-      </div>
+      {# placeholder — previsão agora em painel dedicado abaixo #}
 
       <div id="itens-vazio" class="py-6 text-center text-sm text-slate-400 hidden">
         Nenhum item disponível para esta categoria.
       </div>
+    </div>
+
+    {# ── Simulação de Preço ── #}
+    <div id="preview-section"
+         class="bg-white rounded-xl border border-slate-200 shadow-sm p-6 mb-5 hidden">
+
+      <h2 class="text-sm font-bold text-slate-700 mb-4">&#128176; Simulação de Preço</h2>
+
+      {# Loading #}
+      <div id="preview-loading" class="hidden py-6 flex items-center justify-center gap-2 text-slate-400 text-sm">
+        <svg class="animate-spin w-4 h-4 text-teal-500" fill="none" viewBox="0 0 24 24">
+          <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+          <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z"></path>
+        </svg>
+        Calculando...
+      </div>
+
+      {# Error #}
+      <div id="preview-error" class="hidden text-sm text-red-600 py-2"></div>
+
+      {# Content #}
+      <div id="preview-content" class="hidden">
+
+        {# Item rows #}
+        <table class="w-full text-sm mb-4" id="preview-items-table">
+          <thead>
+            <tr class="text-xs text-slate-400 uppercase tracking-wide border-b border-slate-100">
+              <th class="text-left pb-1.5 font-medium">Item</th>
+              <th class="text-center pb-1.5 font-medium w-12">Qtd</th>
+              <th class="text-right pb-1.5 font-medium">Unitário</th>
+              <th class="text-right pb-1.5 font-medium">Total</th>
+            </tr>
+          </thead>
+          <tbody id="preview-items-body" class="divide-y divide-slate-50"></tbody>
+        </table>
+
+        {# Subtotals block #}
+        <div class="space-y-1.5 text-sm border-t border-slate-100 pt-3">
+
+          {# Subtotal #}
+          <div class="flex justify-between text-slate-600">
+            <span>Subtotal</span>
+            <span id="preview-subtotal" class="font-medium tabular-nums">—</span>
+          </div>
+
+          {# Automatic discounts (rendered by JS) #}
+          <div id="preview-auto-discounts"></div>
+
+          {# Manual discount row #}
+          <div class="flex items-center justify-between gap-3 py-1 px-3 bg-amber-50
+                      border border-amber-200 rounded-lg mt-2">
+            <label for="manual-discount-input"
+                   class="text-sm font-semibold text-amber-800 shrink-0 cursor-pointer select-none">
+              &#9999;&#65039; Desconto Manual (R$)
+            </label>
+            <div class="flex items-center gap-2">
+              <span id="manual-discount-pct"
+                    class="text-xs text-amber-600 font-medium tabular-nums hidden"></span>
+              <div class="relative">
+                <span class="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400 text-xs
+                             pointer-events-none select-none">R$</span>
+                <input type="number"
+                       id="manual-discount-input"
+                       min="0" step="0.01" placeholder="0,00"
+                       class="pl-7 pr-2 py-1.5 text-right text-sm font-mono font-semibold
+                              border border-amber-300 rounded-lg w-28 focus:outline-none
+                              focus:ring-2 focus:ring-amber-400 bg-white text-amber-900" />
+              </div>
+              <input type="hidden" name="manual_discount_amount" id="manual_discount_amount"
+                     value="{{ form_values.get('manual_discount_amount', '0') }}" />
+            </div>
+          </div>
+
+          {# Service fee #}
+          <div id="preview-fee-row"
+               class="flex justify-between text-slate-500 hidden">
+            <span id="preview-fee-label">Taxa de Serviço</span>
+            <span id="preview-fee" class="tabular-nums">—</span>
+          </div>
+
+        </div>
+
+        {# Total final #}
+        <div class="flex justify-between items-center mt-4 pt-3 border-t-2 border-slate-200">
+          <span class="text-base font-bold text-slate-800">Total Estimado</span>
+          <span id="preview-total"
+                class="text-2xl font-extrabold text-teal-700 tabular-nums">—</span>
+        </div>
+
+        <p class="text-xs text-slate-400 mt-2">
+          &#8505;&#65039; Valores calculados em tempo real pelo servidor. O total é validado novamente no momento da criação.
+        </p>
+
+      </div>{# /preview-content #}
     </div>
 
     {# ── Ações ── #}
@@ -222,8 +307,6 @@
   var itensLista   = document.getElementById('itens-lista');
   var itensVazio   = document.getElementById('itens-vazio');
   var btnSubmit    = document.getElementById('btn-submit');
-  var pricePreview = document.getElementById('price-preview');
-  var priceTotalEl = document.getElementById('price-preview-total');
 
   var currentSourceId = null;
   var loadTimer = null;
@@ -401,7 +484,6 @@
     itensLista.innerHTML = '';
     availabilityMap = {};
     itensSection.classList.remove('hidden');
-    pricePreview.classList.add('hidden');
     itensVazio.classList.add('hidden');
 
     var src = CATALOGO.find(function (s) { return String(s.id) === String(sourceId); });
@@ -525,37 +607,198 @@
     lbl.textContent = namEl ? 'Recurso selecionado — ' + namEl.textContent.trim() : 'Recurso selecionado';
   }
 
-  // ── Price preview ─────────────────────────────────────────────────────────
-  function getDays() {
-    var ci = document.getElementById('check_in_date').value;
-    var co = document.getElementById('check_out_date').value;
-    if (!ci) return 1;
-    var d1 = new Date(ci), d2 = co ? new Date(co) : d1;
-    return Math.max(Math.round((d2 - d1) / 86400000), 1);
+  // ── Price preview (AJAX simulate) ────────────────────────────────────────
+  var previewSection    = document.getElementById('preview-section');
+  var previewLoading    = document.getElementById('preview-loading');
+  var previewError      = document.getElementById('preview-error');
+  var previewContent    = document.getElementById('preview-content');
+  var previewItemsBody  = document.getElementById('preview-items-body');
+  var previewSubtotal   = document.getElementById('preview-subtotal');
+  var previewAutoDisc   = document.getElementById('preview-auto-discounts');
+  var previewFeeRow     = document.getElementById('preview-fee-row');
+  var previewFeeLabel   = document.getElementById('preview-fee-label');
+  var previewFee        = document.getElementById('preview-fee');
+  var previewTotal      = document.getElementById('preview-total');
+  var manualInput       = document.getElementById('manual-discount-input');
+  var manualHidden      = document.getElementById('manual_discount_amount');
+  var manualPct         = document.getElementById('manual-discount-pct');
+  var previewTimer      = null;
+  var lastPreviewData   = null;
+
+  // Restore manual discount after POST error
+  var savedManual = parseFloat(manualHidden.value) || 0;
+  if (savedManual > 0) manualInput.value = savedManual.toFixed(2);
+
+  function fmtBRL(val) {
+    return 'R$\u00a0' + Number(val).toLocaleString('pt-BR', {
+      minimumFractionDigits: 2, maximumFractionDigits: 2
+    });
   }
 
-  function updatePricePreview() {
-    var days = getDays();
-    var total = 0;
-    var hasItems = false;
+  function collectSimulatePayload() {
+    var sourceId   = selSource.value;
+    var categoryId = selCategory.value;
+    var ciVal      = document.getElementById('check_in_date').value;
+    var coVal      = document.getElementById('check_out_date').value;
+    if (!sourceId || !categoryId || !ciVal) return null;
+
+    var items = [];
     itensLista.querySelectorAll('.qty-input').forEach(function (inp) {
       var qty = parseInt(inp.value, 10) || 0;
       if (qty <= 0) return;
-      hasItems = true;
-      var price = parseFloat(inp.dataset.price) || 0;
-      var billing = inp.dataset.billing;
-      var mult = (billing === 'PER_DAY' || billing === 'DAILY_PRORATED_HOURLY') ? days : 1;
-      total += price * qty * mult;
+      // item_id is encoded in the input name: items_<id>
+      var match = inp.name.match(/^items_(\d+)$/);
+      if (match) items.push({ item_id: parseInt(match[1], 10), quantity: qty });
     });
-    if (hasItems) {
-      pricePreview.classList.remove('hidden');
-      priceTotalEl.textContent = 'R$ ' + total.toLocaleString('pt-BR', {
-        minimumFractionDigits: 2, maximumFractionDigits: 2
-      }) + ' *';
+    if (items.length === 0) return null;
+
+    var payload = {
+      source_id:             parseInt(sourceId, 10),
+      category_id:           parseInt(categoryId, 10),
+      check_in_date:         ciVal.split('T')[0],
+      check_out_date:        (coVal || ciVal).split('T')[0],
+      items:                 items,
+      manual_discount_amount: parseFloat(manualInput.value) || 0,
+    };
+    return payload;
+  }
+
+  function showPreviewLoading() {
+    previewSection.classList.remove('hidden');
+    previewLoading.classList.remove('hidden');
+    previewContent.classList.add('hidden');
+    previewError.classList.add('hidden');
+  }
+
+  function showPreviewContent(data) {
+    lastPreviewData = data;
+    previewLoading.classList.add('hidden');
+    previewError.classList.add('hidden');
+    previewContent.classList.remove('hidden');
+
+    // Item rows
+    previewItemsBody.innerHTML = '';
+    (data.items_breakdown || []).forEach(function (row) {
+      var billingNote = '';
+      if (row.num_days) billingNote = ' <span class="text-slate-400">× ' + row.num_days + 'd</span>';
+      var unitCell = row.unit_price != null
+        ? fmtBRL(row.unit_price) + billingNote
+        : '<span class="text-slate-400 text-xs">ver dias</span>';
+      var tr = '<tr>' +
+        '<td class="py-1.5 pr-2 text-slate-700">' + escHtml(row.item_name) + '</td>' +
+        '<td class="py-1.5 text-center text-slate-500">' + row.quantity + '</td>' +
+        '<td class="py-1.5 text-right text-slate-500 tabular-nums">' + unitCell + '</td>' +
+        '<td class="py-1.5 text-right font-medium text-slate-700 tabular-nums pl-3">' + fmtBRL(row.item_total) + '</td>' +
+        '</tr>';
+      previewItemsBody.insertAdjacentHTML('beforeend', tr);
+    });
+
+    // Subtotal
+    previewSubtotal.textContent = fmtBRL(data.subtotal);
+
+    // Auto discounts
+    previewAutoDisc.innerHTML = '';
+    var details = data.discount_details || {};
+    if (details.advance_booking) {
+      var ab = details.advance_booking;
+      previewAutoDisc.insertAdjacentHTML('beforeend',
+        '<div class="flex justify-between text-green-700">' +
+          '<span>&#127881; Reserva Antecipada (' + ab.percent + '%) — ' +
+            ab.days_in_advance + 'd antecedência</span>' +
+          '<span class="font-medium tabular-nums">− ' + fmtBRL(ab.amount) + '</span>' +
+        '</div>'
+      );
+    }
+    if (details.flat_discount) {
+      previewAutoDisc.insertAdjacentHTML('beforeend',
+        '<div class="flex justify-between text-green-700">' +
+          '<span>Desconto (' + details.flat_discount.percent + '%)</span>' +
+          '<span class="font-medium tabular-nums">− ' + fmtBRL(details.flat_discount.amount) + '</span>' +
+        '</div>'
+      );
+    }
+    if (details.manual_discount && details.manual_discount.amount > 0) {
+      // manual discount was already included in the simulate call — show it reflected in auto block
+      previewAutoDisc.insertAdjacentHTML('beforeend',
+        '<div class="flex justify-between text-amber-700">' +
+          '<span>&#9999;&#65039; Desconto Manual</span>' +
+          '<span class="font-medium tabular-nums">− ' + fmtBRL(details.manual_discount.amount) + '</span>' +
+        '</div>'
+      );
+    }
+
+    // Update manual discount % hint
+    updateManualPctHint(data.subtotal);
+
+    // Service fee
+    if (data.service_fee && data.service_fee > 0) {
+      previewFeeRow.classList.remove('hidden');
+      var feePct = data.service_fee_details ? data.service_fee_details.percent : '';
+      previewFeeLabel.textContent = 'Taxa de Serviço' + (feePct ? ' (' + feePct + '%)' : '');
+      previewFee.textContent = '+ ' + fmtBRL(data.service_fee);
     } else {
-      pricePreview.classList.add('hidden');
+      previewFeeRow.classList.add('hidden');
+    }
+
+    // Total
+    previewTotal.textContent = fmtBRL(data.total);
+  }
+
+  function showPreviewError(msg) {
+    previewLoading.classList.add('hidden');
+    previewContent.classList.add('hidden');
+    previewError.classList.remove('hidden');
+    previewError.textContent = msg || 'Erro ao calcular preço.';
+  }
+
+  function hidePreview() {
+    previewSection.classList.add('hidden');
+    lastPreviewData = null;
+  }
+
+  function updateManualPctHint(subtotal) {
+    var manualVal = parseFloat(manualInput.value) || 0;
+    if (manualVal > 0 && subtotal > 0) {
+      var pct = (manualVal / subtotal * 100).toFixed(1);
+      manualPct.textContent = '(' + pct + '%)';
+      manualPct.classList.remove('hidden');
+    } else {
+      manualPct.classList.add('hidden');
     }
   }
+
+  function triggerPreviewFetch(delay) {
+    clearTimeout(previewTimer);
+    previewTimer = setTimeout(function () {
+      var payload = collectSimulatePayload();
+      if (!payload) { hidePreview(); return; }
+      showPreviewLoading();
+      fetch('/reservas/api/public/simular', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+        body: JSON.stringify(payload),
+      })
+      .then(function (resp) { return resp.json().then(function (d) { return { ok: resp.ok, data: d }; }); })
+      .then(function (r) {
+        if (r.ok) showPreviewContent(r.data);
+        else showPreviewError(r.data.erro || 'Erro ao simular preço.');
+      })
+      .catch(function () { showPreviewError('Erro de conexão ao calcular preço.'); });
+    }, delay || 400);
+  }
+
+  function updatePricePreview() {
+    // Update manual discount hidden input before triggering
+    manualHidden.value = parseFloat(manualInput.value) || 0;
+    triggerPreviewFetch(400);
+  }
+
+  // Manual discount input events
+  manualInput.addEventListener('input', function () {
+    manualHidden.value = parseFloat(this.value) || 0;
+    if (lastPreviewData) updateManualPctHint(lastPreviewData.subtotal);
+    triggerPreviewFetch(600);
+  });
 
   // ── Submit button state ───────────────────────────────────────────────────
   function updateSubmitState() {
@@ -622,7 +865,7 @@
     populateCategories(this.value, '');
     itensSection.classList.add('hidden');
     itensLista.innerHTML = '';
-    pricePreview.classList.add('hidden');
+    hidePreview();
     updateSubmitState();
   });
 
