@@ -37,6 +37,7 @@ from flask import (
 
 from app.extensions import db
 from app.models.funcionario import Funcionario
+from app.models.reservas import AdvanceDiscountRule, ReservaSource, ReservaCategory
 from app.models.role import Role
 from app.services.configuracao_service import (
     CHAVE_BRANDING_EMPRESA_LOGO,
@@ -810,6 +811,232 @@ def calendario_editar(event_id: int):
 
     flash(f"Evento '{titulo}' atualizado.", "sucesso")
     return redirect(url_for("configuracoes.index"))
+
+
+# ---------------------------------------------------------------------------
+# Desconto por Reserva Antecipada (AdvanceDiscountRule) — CRUD
+# ---------------------------------------------------------------------------
+
+
+@bp.route("/desconto-antecipado", methods=["GET"])
+@_login_required
+@_super_admin_required
+def listar_descontos_antecipados():
+    """Lista todas as regras de desconto por antecedência com fontes e categorias.
+
+    Returns:
+        Renderização de admin/configuracoes/desconto_antecipado.html com a lista
+        de regras e os dados para o formulário de criação.
+    """
+    regras = (
+        db.session.query(AdvanceDiscountRule)
+        .order_by(
+            AdvanceDiscountRule.source_id,
+            db.func.isnull(AdvanceDiscountRule.category_id),  # NULLs last no MariaDB
+            AdvanceDiscountRule.category_id,
+            AdvanceDiscountRule.min_days_in_advance,
+        )
+        .all()
+    )
+    sources = (
+        db.session.query(ReservaSource)
+        .filter(ReservaSource.deleted_at.is_(None), ReservaSource.is_active.is_(True))
+        .order_by(ReservaSource.name)
+        .all()
+    )
+    categories = (
+        db.session.query(ReservaCategory)
+        .filter(ReservaCategory.deleted_at.is_(None))
+        .order_by(ReservaCategory.source_id, ReservaCategory.name)
+        .all()
+    )
+    return render_template(
+        "admin/configuracoes/desconto_antecipado.html",
+        regras=regras,
+        sources=sources,
+        categories=categories,
+    )
+
+
+@bp.route("/desconto-antecipado/criar", methods=["POST"])
+@_login_required
+@_super_admin_required
+def criar_desconto_antecipado():
+    """Cria nova regra de desconto por antecedência.
+
+    Form fields:
+        source_id (int): ID da ReservaSource. Obrigatório.
+        category_id (int|''): ID da ReservaCategory. Vazio = aplica a toda a fonte.
+        min_days_in_advance (int): Mínimo de dias de antecedência. Deve ser > 0.
+        discount_percentage (float): Percentual de desconto (0 < valor <= 100).
+        is_active (str): '1' se ativa. Ausente = inativa.
+
+    Returns:
+        Redirect para a listagem de descontos antecipados.
+    """
+    from app.core.audit import AuditService
+    from app.services.base import BaseService
+
+    try:
+        source_id = int(request.form["source_id"])
+        category_id_raw = request.form.get("category_id", "").strip()
+        category_id = int(category_id_raw) if category_id_raw else None
+        min_days = int(request.form["min_days_in_advance"])
+        pct = float(request.form["discount_percentage"])
+        is_active = request.form.get("is_active") == "1"
+    except (KeyError, ValueError):
+        flash("Dados inválidos. Verifique todos os campos.", "erro")
+        return redirect(url_for("configuracoes.listar_descontos_antecipados"))
+
+    if min_days <= 0:
+        flash("Mínimo de dias deve ser maior que zero.", "erro")
+        return redirect(url_for("configuracoes.listar_descontos_antecipados"))
+
+    if not (0 < pct <= 100):
+        flash("Percentual de desconto deve estar entre 0 e 100.", "erro")
+        return redirect(url_for("configuracoes.listar_descontos_antecipados"))
+
+    source = db.session.get(ReservaSource, source_id)
+    if not source:
+        flash("Fonte não encontrada.", "erro")
+        return redirect(url_for("configuracoes.listar_descontos_antecipados"))
+
+    if category_id:
+        cat = db.session.get(ReservaCategory, category_id)
+        if not cat or cat.source_id != source_id:
+            flash("Categoria inválida para a fonte selecionada.", "erro")
+            return redirect(url_for("configuracoes.listar_descontos_antecipados"))
+
+    from datetime import datetime, timezone
+    now = datetime.now(timezone.utc)
+    regra = AdvanceDiscountRule(
+        source_id=source_id,
+        category_id=category_id,
+        min_days_in_advance=min_days,
+        discount_percentage=pct,
+        is_active=is_active,
+        criado_em=now,
+        atualizado_em=now,
+    )
+    db.session.add(regra)
+    db.session.flush()
+
+    snapshot = BaseService._snapshot(
+        regra,
+        ["id", "source_id", "category_id", "min_days_in_advance", "discount_percentage", "is_active"],
+    )
+    db.session.commit()
+
+    AuditService.log_create(
+        module="desconto_antecipado",
+        entity_id=regra.id,
+        new_state=snapshot,
+        actor_id=_get_ator_id(),
+    )
+
+    cat_label = f" (categoria {category_id})" if category_id else " (todas categorias)"
+    flash(f"Regra criada: {min_days} dias → {pct}% em {source.name}{cat_label}.", "sucesso")
+    return redirect(url_for("configuracoes.listar_descontos_antecipados"))
+
+
+@bp.route("/desconto-antecipado/<int:rule_id>/editar", methods=["POST"])
+@_login_required
+@_super_admin_required
+def editar_desconto_antecipado(rule_id: int):
+    """Atualiza uma regra de desconto por antecedência existente.
+
+    Args:
+        rule_id: PK da AdvanceDiscountRule a editar.
+
+    Form fields:
+        min_days_in_advance (int): Novo mínimo de dias. Deve ser > 0.
+        discount_percentage (float): Novo percentual (0 < valor <= 100).
+        is_active (str): '1' se ativa. Ausente = inativa.
+
+    Returns:
+        Redirect para a listagem de descontos antecipados.
+    """
+    from app.core.audit import AuditService
+    from app.services.base import BaseService
+
+    regra = db.session.get(AdvanceDiscountRule, rule_id)
+    if not regra:
+        flash("Regra não encontrada.", "erro")
+        return redirect(url_for("configuracoes.listar_descontos_antecipados"))
+
+    try:
+        min_days = int(request.form["min_days_in_advance"])
+        pct = float(request.form["discount_percentage"])
+        is_active = request.form.get("is_active") == "1"
+    except (KeyError, ValueError):
+        flash("Dados inválidos. Verifique todos os campos.", "erro")
+        return redirect(url_for("configuracoes.listar_descontos_antecipados"))
+
+    if min_days <= 0:
+        flash("Mínimo de dias deve ser maior que zero.", "erro")
+        return redirect(url_for("configuracoes.listar_descontos_antecipados"))
+
+    if not (0 < pct <= 100):
+        flash("Percentual de desconto deve estar entre 0 e 100.", "erro")
+        return redirect(url_for("configuracoes.listar_descontos_antecipados"))
+
+    _FIELDS = ["id", "source_id", "category_id", "min_days_in_advance", "discount_percentage", "is_active"]
+    antes = BaseService._snapshot(regra, _FIELDS)
+
+    regra.min_days_in_advance = min_days
+    regra.discount_percentage = pct
+    regra.is_active = is_active
+    db.session.commit()
+
+    depois = BaseService._snapshot(regra, _FIELDS)
+    AuditService.log_update(
+        module="desconto_antecipado",
+        entity_id=regra.id,
+        previous_state=antes,
+        new_state=depois,
+        actor_id=_get_ator_id(),
+    )
+
+    flash(f"Regra #{rule_id} atualizada.", "sucesso")
+    return redirect(url_for("configuracoes.listar_descontos_antecipados"))
+
+
+@bp.route("/desconto-antecipado/<int:rule_id>/deletar", methods=["POST"])
+@_login_required
+@_super_admin_required
+def deletar_desconto_antecipado(rule_id: int):
+    """Remove permanentemente uma regra de desconto por antecedência.
+
+    Args:
+        rule_id: PK da AdvanceDiscountRule a remover.
+
+    Returns:
+        Redirect para a listagem de descontos antecipados.
+    """
+    from app.core.audit import AuditService
+    from app.services.base import BaseService
+
+    regra = db.session.get(AdvanceDiscountRule, rule_id)
+    if not regra:
+        flash("Regra não encontrada.", "erro")
+        return redirect(url_for("configuracoes.listar_descontos_antecipados"))
+
+    snapshot = BaseService._snapshot(
+        regra,
+        ["id", "source_id", "category_id", "min_days_in_advance", "discount_percentage", "is_active"],
+    )
+    db.session.delete(regra)
+    db.session.commit()
+
+    AuditService.log_delete(
+        module="desconto_antecipado",
+        entity_id=rule_id,
+        previous_state=snapshot,
+        actor_id=_get_ator_id(),
+    )
+
+    flash(f"Regra #{rule_id} removida.", "aviso")
+    return redirect(url_for("configuracoes.listar_descontos_antecipados"))
 
 
 @bp.route("/calendario/<int:event_id>/deletar", methods=["POST"])

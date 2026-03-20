@@ -2,6 +2,7 @@
 
 from flask import Flask, redirect, url_for
 from flask_migrate import Migrate
+from flask_cors import CORS
 
 from app.config import config
 from app.extensions import db
@@ -22,6 +23,13 @@ def create_app(config_name: str = "default") -> Flask:
     # Extensions
     db.init_app(app)
     migrate.init_app(app, db)
+
+    # CORS — Allow requests from WordPress at https://cachoeiradogirassol.com.br
+    CORS(app, origins=[
+        "https://cachoeiradogirassol.com.br",
+        "http://localhost:8080",
+        "http://cachoeira-wordpress-prod:80",
+    ], supports_credentials=True)
 
     # Branding context processor — makes {{ company_name }} and {{ company_logo }}
     # available in every Jinja2 template without manual passing.
