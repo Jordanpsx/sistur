@@ -1713,6 +1713,7 @@ def admin_gerar_pix_manual(reserva_id: int):
     payer_email = body.get("payer_email") or f"{reserva.id}@sistur.local"
 
     # Suporte a pagamento parcial: se partial_amount fornecido, usa esse valor.
+    # Caso contrário, cobra somente o saldo devedor (total - já pago).
     raw_partial = body.get("partial_amount")
     if raw_partial is not None:
         try:
@@ -1722,7 +1723,17 @@ def admin_gerar_pix_manual(reserva_id: int):
         except (TypeError, ValueError):
             return jsonify({"erro": "partial_amount inválido."}), 400
     else:
-        transaction_amount = float(reserva.total_amount)
+        # PIX Integral: cobra apenas o saldo devedor (evita cobrar o total quando já há parcial pago)
+        _total_val = float(reserva.total_amount or 0)
+        _payment_data_leg = reserva.payment_data or {}
+        if reserva.status.value == "PAID" and _total_val > 0:
+            _total_paid = _total_val
+        else:
+            _total_paid = float(_payment_data_leg.get("amount_paid", 0) or 0)
+        transaction_amount = round(max(0.01, _total_val - _total_paid), 2)
+
+    # validated_partial é sempre o valor efetivo a cobrar (passado explicitamente ao serviço)
+    validated_partial = transaction_amount
 
     nome_parts = (reserva.customer_name or "Cliente").split(" ", 1)
     payer: dict = {
@@ -1742,9 +1753,6 @@ def admin_gerar_pix_manual(reserva_id: int):
         "transaction_amount": transaction_amount,
         "payer": payer,
     }
-
-    # Extrai partial_amount validado para passar ao serviço
-    validated_partial = raw_partial if raw_partial is not None else None
 
     try:
         mp_response = MercadoPagoService.processar_pagamento(

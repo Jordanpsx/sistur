@@ -460,81 +460,96 @@
       <h2 class="section-title">💳 Transações de Pagamento</h2>
 
       {% if transactions %}
-      <!-- Carrossel multi-pagamento -->
-      <div class="carousel-track" id="txn-carousel">
-        {% for txn in transactions %}
-        {% set st = txn.status.value|lower %}
-        <div class="txn-card {{ st }}">
-          <span class="txn-status-badge {{ st }}">
-            {% if st == 'approved' %}Aprovado
-            {% elif st == 'pending' %}Pendente
-            {% elif st == 'rejected' %}Rejeitado
-            {% elif st == 'cancelled' %}Cancelado
-            {% elif st == 'refunded' %}Reembolsado
-            {% else %}{{ txn.status.value }}{% endif %}
-          </span>
-          <div style="font-size: 1.25rem; font-weight: 700; color: #0f172a; margin-bottom: .5rem;">
-            R$ {{ "%.2f"|format(txn.amount|float) }}
+      <!-- Carrossel multi-pagamento com navegação -->
+      <div style="position: relative;">
+        <button onclick="carouselNav(-1)" type="button" id="btn-prev"
+                style="position:absolute; left:-12px; top:50%; transform:translateY(-50%); z-index:2;
+                       width:32px; height:32px; border-radius:50%; border:1px solid #e2e8f0;
+                       background:#fff; cursor:pointer; font-size:1rem; line-height:1;
+                       display:flex; align-items:center; justify-content:center; color:#475569;
+                       box-shadow:0 1px 3px rgba(0,0,0,.1);">&#8249;</button>
+        <div class="carousel-track" id="txn-carousel">
+          {% for txn in transactions %}
+          {% set st = txn.status.value|lower %}
+          <div class="txn-card {{ st }}">
+            <div style="display:flex; justify-content:space-between; align-items:flex-start; margin-bottom:.5rem;">
+              <span class="txn-status-badge {{ st }}">
+                {% if st == 'approved' %}Aprovado
+                {% elif st == 'pending' %}Pendente
+                {% elif st == 'rejected' %}Rejeitado
+                {% elif st == 'cancelled' %}Cancelado
+                {% elif st == 'refunded' %}Reembolsado
+                {% else %}{{ txn.status.value }}{% endif %}
+              </span>
+              <span style="font-size:.7rem; color:#94a3b8;">{{ loop.index }}/{{ transactions|length }}</span>
+            </div>
+            <div style="font-size: 1.25rem; font-weight: 700; color: #0f172a; margin-bottom: .5rem;">
+              R$ {{ "%.2f"|format(txn.amount|float) }}
+            </div>
+            <div style="font-size: .8rem; color: #64748b; margin-bottom: .25rem;">
+              {% if txn.payment_method %}{{ txn.payment_method|upper }}{% else %}—{% endif %}
+            </div>
+            <div style="font-size: .75rem; color: #94a3b8; font-family: monospace; word-break: break-all; margin-bottom: .5rem;">
+              {{ txn.gateway_id or '—' }}
+            </div>
+            {% if txn.approved_at %}
+            <div style="font-size: .75rem; color: #64748b; margin-bottom: .5rem;">
+              {{ txn.approved_at.strftime('%d/%m/%Y %H:%M') }}
+            </div>
+            {% elif txn.created_at %}
+            <div style="font-size: .75rem; color: #94a3b8; margin-bottom: .5rem;">
+              {{ txn.created_at.strftime('%d/%m/%Y %H:%M') }}
+            </div>
+            {% endif %}
+            {% if st == 'pending' and txn.qr_code %}
+            <button onclick="copiarCodigoTxn('txn-qr-{{ loop.index }}')" type="button"
+                    style="font-size: .75rem; color: #1d4ed8; font-weight: 600;
+                           background: none; border: none; cursor: pointer; padding: 0;">
+              Copiar PIX
+            </button>
+            <textarea id="txn-qr-{{ loop.index }}" readonly style="position:absolute;opacity:0;pointer-events:none;">{{ txn.qr_code }}</textarea>
+            {% endif %}
+            {% if txn.ticket_url %}
+            <a href="{{ txn.ticket_url }}" target="_blank" rel="noopener"
+               style="font-size: .75rem; color: #0f766e; font-weight: 600; text-decoration: none; display: block; margin-top: .25rem;">
+              Ver recibo ↗
+            </a>
+            {% endif %}
           </div>
-          <div style="font-size: .8rem; color: #64748b; margin-bottom: .25rem;">
-            {% if txn.payment_method %}{{ txn.payment_method|upper }}{% else %}—{% endif %}
-          </div>
-          <div style="font-size: .75rem; color: #94a3b8; font-family: monospace; word-break: break-all; margin-bottom: .5rem;">
-            {{ txn.gateway_id or '—' }}
-          </div>
-          {% if txn.approved_at %}
-          <div style="font-size: .75rem; color: #64748b; margin-bottom: .5rem;">
-            {{ txn.approved_at.strftime('%d/%m/%Y %H:%M') }}
-          </div>
-          {% elif txn.created_at %}
-          <div style="font-size: .75rem; color: #94a3b8; margin-bottom: .5rem;">
-            {{ txn.created_at.strftime('%d/%m/%Y %H:%M') }}
-          </div>
-          {% endif %}
-          {% if st == 'pending' and txn.qr_code %}
-          <button onclick="copiarCodigoTxn('txn-qr-{{ loop.index }}')" type="button"
-                  style="font-size: .75rem; color: #1d4ed8; font-weight: 600;
-                         background: none; border: none; cursor: pointer; padding: 0;">
-            Copiar PIX
-          </button>
-          <textarea id="txn-qr-{{ loop.index }}" readonly style="position:absolute;opacity:0;pointer-events:none;">{{ txn.qr_code }}</textarea>
-          {% endif %}
-          {% if txn.ticket_url %}
-          <a href="{{ txn.ticket_url }}" target="_blank" rel="noopener"
-             style="font-size: .75rem; color: #0f766e; font-weight: 600; text-decoration: none; display: block; margin-top: .25rem;">
-            Ver recibo ↗
-          </a>
-          {% endif %}
+          {% endfor %}
         </div>
-        {% endfor %}
+        <button onclick="carouselNav(1)" type="button" id="btn-next"
+                style="position:absolute; right:-12px; top:50%; transform:translateY(-50%); z-index:2;
+                       width:32px; height:32px; border-radius:50%; border:1px solid #e2e8f0;
+                       background:#fff; cursor:pointer; font-size:1rem; line-height:1;
+                       display:flex; align-items:center; justify-content:center; color:#475569;
+                       box-shadow:0 1px 3px rgba(0,0,0,.1);">&#8250;</button>
       </div>
 
       {% else %}
-      <!-- Fallback legado: payment_data single record -->
+      <!-- Fallback legado: payment_data — exibido como card de transação -->
       {% if reserva.payment_data %}
-      <div class="grid-2">
-        <div class="info-group">
-          <div class="info-label">ID da Transação</div>
-          <div class="info-value" style="font-family: monospace; font-size: 0.875rem; word-break: break-all;">
-            {{ reserva.payment_data.transaction_id or '—' }}
-          </div>
-        </div>
-        <div class="info-group">
-          <div class="info-label">Valor Pago</div>
-          <div class="info-value" style="color: #059669;">
-            R$ {{ "%.2f"|format(reserva.payment_data.amount_paid|float) }}
-          </div>
-        </div>
-        <div class="info-group">
-          <div class="info-label">Método</div>
-          <div class="info-value" style="text-transform: uppercase;">
-            {{ reserva.payment_data.payment_type or '—' }}
-          </div>
-        </div>
-        <div class="info-group">
-          <div class="info-label">Data de Aprovação</div>
-          <div class="info-value" style="font-size: 0.9rem;">
-            {{ reserva.payment_data.approval_date[:19].replace('T', ' ') if reserva.payment_data.approval_date else '—' }}
+      <div style="position: relative;">
+        <div class="carousel-track" id="txn-carousel">
+          <div class="txn-card approved">
+            <div style="display:flex; justify-content:space-between; align-items:flex-start; margin-bottom:.5rem;">
+              <span class="txn-status-badge approved">Aprovado</span>
+              <span style="font-size:.7rem; color:#94a3b8;">1/1</span>
+            </div>
+            <div style="font-size: 1.25rem; font-weight: 700; color: #0f172a; margin-bottom: .5rem;">
+              R$ {{ "%.2f"|format(reserva.payment_data.amount_paid|float) }}
+            </div>
+            <div style="font-size: .8rem; color: #64748b; margin-bottom: .25rem; text-transform: uppercase;">
+              {{ reserva.payment_data.payment_type or '—' }}
+            </div>
+            <div style="font-size: .75rem; color: #94a3b8; font-family: monospace; word-break: break-all; margin-bottom: .5rem;">
+              {{ reserva.payment_data.transaction_id or '—' }}
+            </div>
+            {% if reserva.payment_data.approval_date %}
+            <div style="font-size: .75rem; color: #64748b;">
+              {{ reserva.payment_data.approval_date[:19].replace('T', ' ') }}
+            </div>
+            {% endif %}
           </div>
         </div>
       </div>
@@ -970,6 +985,12 @@ function salvarNotas() {
 function copiarCodigoTxn(elId) {
   var el = document.getElementById(elId);
   if (el) navigator.clipboard.writeText(el.value);
+}
+
+function carouselNav(dir) {
+  var track = document.getElementById('txn-carousel');
+  if (!track) return;
+  track.scrollBy({ left: dir * 290, behavior: 'smooth' });
 }
 </script>
 

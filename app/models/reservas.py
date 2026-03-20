@@ -845,13 +845,13 @@ class AdvanceDiscountRule(db.Model):
         db.Integer,
         db.ForeignKey("sistur_reserva_sources.id", ondelete="CASCADE"),
         nullable=False,
-        index=True,
+        index=False,  # índice explícito em __table_args__ para preservar nome do DB
     )
     category_id = db.Column(
         db.Integer,
         db.ForeignKey("sistur_reserva_categories.id", ondelete="CASCADE"),
         nullable=True,
-        index=True,
+        index=False,  # índice explícito em __table_args__ para preservar nome do DB
     )
     min_days_in_advance = db.Column(db.Integer, nullable=False)
     discount_percentage = db.Column(db.Numeric(5, 2), nullable=False)
@@ -866,6 +866,15 @@ class AdvanceDiscountRule(db.Model):
         default=lambda: datetime.now(timezone.utc),
         onupdate=lambda: datetime.now(timezone.utc),
         nullable=False,
+    )
+
+    # Índices com nomes explícitos que correspondem ao banco de dados existente.
+    # index=True nos FK columns geraria nomes no formato ix_sistur_<table>_<col>
+    # que divergem dos nomes criados pela migration original (ix_advance_discount_rules_*),
+    # causando falso-positivo no Alembic autogenerate e erro 1553 no MySQL.
+    __table_args__ = (
+        db.Index("ix_advance_discount_rules_source", "source_id"),
+        db.Index("ix_advance_discount_rules_category", "category_id"),
     )
 
     # Relationships
