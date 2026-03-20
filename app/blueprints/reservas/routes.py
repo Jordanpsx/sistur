@@ -1489,6 +1489,7 @@ def admin_nova_reserva_submit():
     email = request.form.get("email", "").strip()
     check_in_str = request.form.get("check_in_date", "").strip()
     check_out_str = request.form.get("check_out_date", "").strip()
+    is_balcao_mode = request.form.get("is_balcao_mode", "0").strip() == "1"
 
     # Preservar valores do formulário para re-exibição em caso de erro
     form_values = {
@@ -1534,9 +1535,13 @@ def admin_nova_reserva_submit():
     if not category or category.deleted_at is not None or category.source_id != source_id:
         return _erro("Categoria não encontrada.")
 
-    # Validar cliente
+    # Validar cliente (nome é opcional em modo balcão — placeholder gerado automaticamente)
     if not customer_name:
-        return _erro("Nome do cliente é obrigatório.")
+        if is_balcao_mode:
+            from datetime import datetime as _dt
+            customer_name = f"Balcão {_dt.now().strftime('%H%M')}"
+        else:
+            return _erro("Nome do cliente é obrigatório.")
 
     # Parsear datas
     try:
@@ -1648,6 +1653,11 @@ def admin_nova_reserva_submit():
         )
     except ValueError as exc:
         return _erro(str(exc))
+
+    # Reservas de balcão são marcadas como pagas imediatamente
+    if is_balcao_mode:
+        nova.status = ReservaStatus.PAID
+        db.session.commit()
 
     flash(f"Reserva #{nova.id} criada com sucesso!", "sucesso")
     return redirect(url_for("reservas.detalhe", reserva_id=nova.id))
