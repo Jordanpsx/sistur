@@ -194,6 +194,12 @@
       'reservas.admin_status_config_editar',
       'reservas.admin_status_config_deletar'
   ] %}
+  {% set _is_ajustes_preco = ep in [
+      'reservas.admin_ajustes_preco',
+      'reservas.admin_ajustes_preco_criar',
+      'reservas.admin_ajustes_preco_editar',
+      'reservas.admin_ajustes_preco_deletar'
+  ] %}
   {% set _is_nova_reserva = ep in ['reservas.admin_nova_reserva_form', 'reservas.admin_nova_reserva_submit'] %}
 
   <aside id="r-sidebar"
@@ -284,6 +290,12 @@
                   flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium mt-0.5">
           <span class="text-base w-5 text-center leading-none">🎨</span>
           Status de Reservas
+        </a>
+        <a href="{{ url_for('reservas.admin_ajustes_preco') }}"
+           class="r-nav-item {{ 'r-nav-active' if _is_ajustes_preco else '' }}
+                  flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium mt-0.5">
+          <span class="text-base w-5 text-center leading-none">💲</span>
+          Ajustes de Preços
         </a>
       </div>
 
