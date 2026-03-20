@@ -15,6 +15,10 @@ GET  /reservas/admin/config/status               → admin_status_config()      
 POST /reservas/admin/config/status/<id>/editar   → admin_status_config_editar() # salva edição inline
 POST /reservas/admin/config/status/<id>/deletar  → admin_status_config_deletar() # remove entry não-reservada
 POST /reservas/admin/config/status/novo          → admin_status_config_novo()  # cria nova entry
+GET  /reservas/admin/config/ajustes-preco                      → admin_ajustes_preco()         # Outros ajustes de preços (Early Bird e futuros)
+POST /reservas/admin/config/ajustes-preco/criar                → admin_ajustes_preco_criar()   # cria AdvanceDiscountRule
+POST /reservas/admin/config/ajustes-preco/<id>/editar          → admin_ajustes_preco_editar()  # edita AdvanceDiscountRule
+POST /reservas/admin/config/ajustes-preco/<id>/deletar         → admin_ajustes_preco_deletar() # remove AdvanceDiscountRule
 
 Rotas JSON API (Headless)
 -------------------------
@@ -47,7 +51,7 @@ from app.models.funcionario import Funcionario
 from app.models.reservas import (
     Reserva, ReservaSource, ReservaCategory, ReservaResource,
     ReservaItem, ReservaItemLink, ReservaGroup, BillingType, ReservaStatus,
-    ReservaStatusConfig, ResourceImage,
+    ReservaStatusConfig, ResourceImage, AdvanceDiscountRule,
 )
 from app.services.configuracao_service import ConfiguracaoService
 from app.services.reserva_pricing_service import ReservaPricingService
@@ -1831,6 +1835,235 @@ def admin_status_config_novo():
 
     flash(f"Configuração '{internal_name}' criada com sucesso.", "sucesso")
     return redirect(url_for("reservas.admin_status_config"))
+
+
+# ---------------------------------------------------------------------------
+# Outros ajustes de preços — CRUD de AdvanceDiscountRule (Early Bird)
+# ---------------------------------------------------------------------------
+
+
+@bp.route("/admin/config/ajustes-preco", methods=["GET"])
+@login_required
+@require_permission("reservas", "edit")
+def admin_ajustes_preco():
+    """Exibe o painel de ajustes de preço (Early Bird e futuros tipos).
+
+    Lista todas as AdvanceDiscountRule ordenadas por fonte, categoria e antecedência.
+    Também carrega fontes e categorias ativas para o formulário de criação.
+
+    Returns:
+        Renderização de reservas/admin/ajustes_preco.html.
+    """
+    regras = (
+        db.session.query(AdvanceDiscountRule)
+        .order_by(
+            AdvanceDiscountRule.source_id,
+            db.func.isnull(AdvanceDiscountRule.category_id),
+            AdvanceDiscountRule.category_id,
+            AdvanceDiscountRule.min_days_in_advance,
+        )
+        .all()
+    )
+    sources = (
+        db.session.query(ReservaSource)
+        .filter(ReservaSource.deleted_at.is_(None), ReservaSource.is_active.is_(True))
+        .order_by(ReservaSource.name)
+        .all()
+    )
+    categories = (
+        db.session.query(ReservaCategory)
+        .filter(ReservaCategory.deleted_at.is_(None))
+        .order_by(ReservaCategory.source_id, ReservaCategory.name)
+        .all()
+    )
+    return render_template(
+        "reservas/admin/ajustes_preco.html",
+        regras=regras,
+        sources=sources,
+        categories=categories,
+    )
+
+
+@bp.route("/admin/config/ajustes-preco/criar", methods=["POST"])
+@login_required
+@require_permission("reservas", "edit")
+def admin_ajustes_preco_criar():
+    """Cria uma nova regra de desconto por antecedência (Early Bird).
+
+    Form fields:
+        source_id (int): ID da ReservaSource. Obrigatório.
+        category_id (int|''): ID da ReservaCategory. Vazio = aplica a toda a fonte.
+        min_days_in_advance (int): Mínimo de dias de antecedência. Deve ser > 0.
+        discount_percentage (float): Percentual de desconto (0 < valor <= 100).
+        is_active (str): '1' se ativa. Ausente = inativa.
+
+    Returns:
+        Redirect para admin_ajustes_preco.
+    """
+    from datetime import datetime, timezone
+
+    from app.core.audit import AuditService
+    from app.services.base import BaseService
+
+    try:
+        source_id = int(request.form["source_id"])
+        category_id_raw = request.form.get("category_id", "").strip()
+        category_id = int(category_id_raw) if category_id_raw else None
+        min_days = int(request.form["min_days_in_advance"])
+        pct = float(request.form["discount_percentage"])
+        is_active = request.form.get("is_active") == "1"
+    except (KeyError, ValueError):
+        flash("Dados inválidos. Verifique todos os campos.", "erro")
+        return redirect(url_for("reservas.admin_ajustes_preco"))
+
+    if min_days <= 0:
+        flash("Mínimo de dias deve ser maior que zero.", "erro")
+        return redirect(url_for("reservas.admin_ajustes_preco"))
+
+    if not (0 < pct <= 100):
+        flash("Percentual de desconto deve estar entre 0 e 100.", "erro")
+        return redirect(url_for("reservas.admin_ajustes_preco"))
+
+    source = db.session.get(ReservaSource, source_id)
+    if not source:
+        flash("Fonte não encontrada.", "erro")
+        return redirect(url_for("reservas.admin_ajustes_preco"))
+
+    if category_id:
+        cat = db.session.get(ReservaCategory, category_id)
+        if not cat or cat.source_id != source_id:
+            flash("Categoria inválida para a fonte selecionada.", "erro")
+            return redirect(url_for("reservas.admin_ajustes_preco"))
+
+    now = datetime.now(timezone.utc)
+    regra = AdvanceDiscountRule(
+        source_id=source_id,
+        category_id=category_id,
+        min_days_in_advance=min_days,
+        discount_percentage=pct,
+        is_active=is_active,
+        criado_em=now,
+        atualizado_em=now,
+    )
+    db.session.add(regra)
+    db.session.flush()
+
+    snapshot = BaseService._snapshot(
+        regra,
+        ["id", "source_id", "category_id", "min_days_in_advance", "discount_percentage", "is_active"],
+    )
+    db.session.commit()
+
+    AuditService.log_create(
+        module="desconto_antecipado",
+        entity_id=regra.id,
+        new_state=snapshot,
+        actor_id=_get_ator_id(),
+    )
+
+    cat_label = f" (categoria {category_id})" if category_id else " (todas categorias)"
+    flash(f"Regra criada: {min_days} dias → {pct}% em {source.name}{cat_label}.", "sucesso")
+    return redirect(url_for("reservas.admin_ajustes_preco"))
+
+
+@bp.route("/admin/config/ajustes-preco/<int:rule_id>/editar", methods=["POST"])
+@login_required
+@require_permission("reservas", "edit")
+def admin_ajustes_preco_editar(rule_id: int):
+    """Atualiza uma regra de desconto por antecedência existente.
+
+    Args:
+        rule_id: PK da AdvanceDiscountRule a editar.
+
+    Form fields:
+        min_days_in_advance (int): Novo mínimo de dias. Deve ser > 0.
+        discount_percentage (float): Novo percentual (0 < valor <= 100).
+        is_active (str): '1' se ativa. Ausente = inativa.
+
+    Returns:
+        Redirect para admin_ajustes_preco.
+    """
+    from app.core.audit import AuditService
+    from app.services.base import BaseService
+
+    regra = db.session.get(AdvanceDiscountRule, rule_id)
+    if not regra:
+        flash("Regra não encontrada.", "erro")
+        return redirect(url_for("reservas.admin_ajustes_preco"))
+
+    try:
+        min_days = int(request.form["min_days_in_advance"])
+        pct = float(request.form["discount_percentage"])
+        is_active = request.form.get("is_active") == "1"
+    except (KeyError, ValueError):
+        flash("Dados inválidos. Verifique todos os campos.", "erro")
+        return redirect(url_for("reservas.admin_ajustes_preco"))
+
+    if min_days <= 0:
+        flash("Mínimo de dias deve ser maior que zero.", "erro")
+        return redirect(url_for("reservas.admin_ajustes_preco"))
+
+    if not (0 < pct <= 100):
+        flash("Percentual de desconto deve estar entre 0 e 100.", "erro")
+        return redirect(url_for("reservas.admin_ajustes_preco"))
+
+    _FIELDS = ["id", "source_id", "category_id", "min_days_in_advance", "discount_percentage", "is_active"]
+    antes = BaseService._snapshot(regra, _FIELDS)
+
+    regra.min_days_in_advance = min_days
+    regra.discount_percentage = pct
+    regra.is_active = is_active
+    db.session.commit()
+
+    depois = BaseService._snapshot(regra, _FIELDS)
+    AuditService.log_update(
+        module="desconto_antecipado",
+        entity_id=regra.id,
+        previous_state=antes,
+        new_state=depois,
+        actor_id=_get_ator_id(),
+    )
+
+    flash(f"Regra #{rule_id} atualizada.", "sucesso")
+    return redirect(url_for("reservas.admin_ajustes_preco"))
+
+
+@bp.route("/admin/config/ajustes-preco/<int:rule_id>/deletar", methods=["POST"])
+@login_required
+@require_permission("reservas", "edit")
+def admin_ajustes_preco_deletar(rule_id: int):
+    """Remove permanentemente uma regra de desconto por antecedência.
+
+    Args:
+        rule_id: PK da AdvanceDiscountRule a remover.
+
+    Returns:
+        Redirect para admin_ajustes_preco.
+    """
+    from app.core.audit import AuditService
+    from app.services.base import BaseService
+
+    regra = db.session.get(AdvanceDiscountRule, rule_id)
+    if not regra:
+        flash("Regra não encontrada.", "erro")
+        return redirect(url_for("reservas.admin_ajustes_preco"))
+
+    snapshot = BaseService._snapshot(
+        regra,
+        ["id", "source_id", "category_id", "min_days_in_advance", "discount_percentage", "is_active"],
+    )
+    db.session.delete(regra)
+    db.session.commit()
+
+    AuditService.log_delete(
+        module="desconto_antecipado",
+        entity_id=rule_id,
+        previous_state=snapshot,
+        actor_id=_get_ator_id(),
+    )
+
+    flash(f"Regra #{rule_id} removida.", "aviso")
+    return redirect(url_for("reservas.admin_ajustes_preco"))
 
 
 def _render_edit_form_error(reserva: "Reserva", error: str):

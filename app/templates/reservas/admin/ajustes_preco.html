@@ -1,14 +1,14 @@
 <!DOCTYPE html>
 <!--
   Copyright (c) 2026 Jordan Barbosa Machado — All Rights Reserved
-  Admin — Descontos por Reserva Antecipada (Early Bird)
+  Reservas Admin — Outros ajustes de preços
 -->
 <html lang="pt-BR">
 
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>{{ company_name }} | Descontos por Antecedência</title>
+  <title>{{ company_name }} | Ajustes de Preços — Reservas</title>
 
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -67,6 +67,18 @@
     .page-header h1 { font-size: 1.5rem; font-weight: 800; color: #0f172a; margin: 0 0 .25rem; }
     .page-header p { font-size: .9rem; color: var(--slate); margin: 0; }
 
+    /* ─── Section separator ───────────────────────────────────────────── */
+    .section-label {
+      display: flex; align-items: center; gap: .75rem;
+      margin: 2rem 0 1rem;
+    }
+    .section-label h2 {
+      font-size: 1rem; font-weight: 700; color: #0f172a; margin: 0;
+    }
+    .section-label .section-line {
+      flex: 1; height: 1px; background: #e2e8f0;
+    }
+
     /* ─── Flash messages ─────────────────────────────────────────────── */
     .flash { border-radius: 8px; padding: .75rem 1rem; margin-bottom: 1.5rem;
              font-size: .875rem; font-weight: 500; }
@@ -85,7 +97,7 @@
       border-bottom: 1px solid #f1f5f9;
       display: flex; align-items: center; justify-content: space-between; gap: 1rem;
     }
-    .card-header h2 { font-size: 1rem; font-weight: 700; color: #0f172a; margin: 0; }
+    .card-header h3 { font-size: 1rem; font-weight: 700; color: #0f172a; margin: 0; }
     .card-body { padding: 1.5rem; }
 
     /* ─── Table ──────────────────────────────────────────────────────── */
@@ -192,13 +204,13 @@
   <!-- ─── Topbar ──────────────────────────────────────────────────────── -->
   <header class="topbar">
     <div class="topbar-inner">
-      <a href="{{ url_for('configuracoes.index') }}" class="topbar-back">
+      <a href="{{ url_for('reservas.index') }}" class="topbar-back">
         <svg fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
           <path stroke-linecap="round" stroke-linejoin="round" d="M15 19l-7-7 7-7" />
         </svg>
-        Configurações
+        Reservas
       </a>
-      <span class="topbar-title">Descontos por Antecedência</span>
+      <span class="topbar-title">Outros ajustes de preços</span>
       <span></span>
     </div>
   </header>
@@ -207,8 +219,8 @@
   <main class="page-wrap">
 
     <div class="page-header">
-      <h1>Descontos por Reserva Antecipada</h1>
-      <p>Configure percentuais de desconto automáticos para clientes que reservam com antecedência mínima.</p>
+      <h1>Outros ajustes de preços</h1>
+      <p>Regras de ajuste de preço aplicadas automaticamente sobre reservas (Early Bird e futuras regras).</p>
     </div>
 
     <!-- Flash messages -->
@@ -218,7 +230,14 @@
       {% endfor %}
     {% endwith %}
 
-    <!-- ─── Painel informativo ─────────────────────────────────────────── -->
+    <!-- ═══════════════════════════════════════════════════════════════════
+         Early Bird — Desconto por Reserva Antecipada
+    ════════════════════════════════════════════════════════════════════ -->
+    <div class="section-label">
+      <h2>Early Bird — Desconto por Antecedência</h2>
+      <div class="section-line"></div>
+    </div>
+
     <div class="info-panel">
       <strong>Como funciona:</strong> O sistema verifica automaticamente se o cliente
       está reservando com antecedência mínima e aplica o maior desconto disponível.
@@ -227,10 +246,10 @@
       que o booking ainda qualifica é aplicada.
     </div>
 
-    <!-- ─── Lista de regras ────────────────────────────────────────────── -->
+    <!-- Lista de regras -->
     <div class="card">
       <div class="card-header">
-        <h2>Regras cadastradas</h2>
+        <h3>Regras cadastradas</h3>
         <span class="badge badge-slate">{{ regras|length }} regra(s)</span>
       </div>
 
@@ -282,7 +301,7 @@
                     Editar
                   </button>
                   <form method="POST"
-                    action="{{ url_for('configuracoes.deletar_desconto_antecipado', rule_id=regra.id) }}"
+                    action="{{ url_for('reservas.admin_ajustes_preco_deletar', rule_id=regra.id) }}"
                     onsubmit="return confirm('Remover esta regra permanentemente?')">
                     <button type="submit" class="btn btn-danger btn-sm">Remover</button>
                   </form>
@@ -304,13 +323,13 @@
       {% endif %}
     </div>
 
-    <!-- ─── Formulário de criação ──────────────────────────────────────── -->
+    <!-- Formulário de criação -->
     <div class="card">
       <div class="card-header">
-        <h2>Nova regra de desconto</h2>
+        <h3>Nova regra de desconto por antecedência</h3>
       </div>
       <div class="card-body">
-        <form method="POST" action="{{ url_for('configuracoes.criar_desconto_antecipado') }}">
+        <form method="POST" action="{{ url_for('reservas.admin_ajustes_preco_criar') }}">
 
           <div class="form-grid">
 
@@ -402,26 +421,23 @@
   </div>
 
   <script>
-    // ─── Filtra categorias pelo source selecionado ────────────────────────
     function filtrarCategorias() {
       const sourceId = document.getElementById('source_id').value;
       const select = document.getElementById('category_id');
       Array.from(select.options).forEach(opt => {
-        if (!opt.value) return; // "Todas" sempre visível
+        if (!opt.value) return;
         opt.hidden = opt.dataset.source !== sourceId;
       });
-      // Reset seleção se a categoria atual não pertence ao source
       const selected = select.options[select.selectedIndex];
       if (selected && selected.dataset.source && selected.dataset.source !== sourceId) {
         select.value = '';
       }
     }
 
-    // ─── Modal de edição ──────────────────────────────────────────────────
     function abrirEdicao(ruleId, minDays, pct, isActive) {
       const modal = document.getElementById('editModal');
       const form  = document.getElementById('editForm');
-      form.action = `/admin/configuracoes/desconto-antecipado/${ruleId}/editar`;
+      form.action = `/reservas/admin/config/ajustes-preco/${ruleId}/editar`;
       document.getElementById('edit_min_days').value = minDays;
       document.getElementById('edit_pct').value = pct;
       document.getElementById('edit_is_active').checked = isActive;
