@@ -15,6 +15,9 @@ qrcode[pil]==7.4.2
 cryptography==42.0.5
 Pillow>=10.0.0
 
+# CORS — Cross-Origin Resource Sharing (permite requisições do WordPress)
+Flask-CORS==4.0.0
+
 # Background scheduler — monitoramento de presença (atrasos e faltas)
 Flask-APScheduler==1.13.1
 

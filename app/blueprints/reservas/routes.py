@@ -888,6 +888,15 @@ def simular_preco():
                 "erro": f"quantity deve ser um número inteiro."
             }), 400
 
+    # category_id opcional — quando fornecido, regras de desconto específicas
+    # da categoria têm prioridade sobre regras da fonte.
+    category_id = None
+    if "category_id" in data:
+        try:
+            category_id = int(data["category_id"])
+        except (ValueError, TypeError):
+            return jsonify({"erro": "category_id deve ser um número inteiro."}), 400
+
     # Calcular preço
     try:
         result = ReservaPricingService.calculate(
@@ -895,6 +904,7 @@ def simular_preco():
             check_in_date=check_in_date,
             check_out_date=check_out_date,
             items=data["items"],
+            category_id=category_id,
         )
     except ValueError as exc:
         return jsonify({
@@ -3610,3 +3620,36 @@ def api_internal_ingest():
             "total": float(reserva.total_amount),
         }
     }), 201
+
+
+# ========================================================================
+# ALIAS ROUTES — Compatibilidade com WordPress
+# ========================================================================
+# O WordPress espera estes endpoints sob /reservas/api/public/
+# Importamos a função de catálogo da api_public blueprint e re-exponemos aqui.
+# A função simular_preco já existe neste próprio arquivo em /api/public/simular,
+# então criamos um alias que aponta para o mesmo endpoint.
+
+from app.blueprints.api_public.routes import (
+    catalogo as _api_public_catalogo,
+)
+
+
+@bp.route("/api/public/catalogo", methods=["GET"])
+def api_public_catalogo_alias():
+    """Alias: GET /reservas/api/public/catalogo → /api/public/reservas/catalogo
+
+    Compatibilidade com WordPress client que espera este endpoint aqui.
+    Delega para a implementação de api_public blueprint.
+    """
+    return _api_public_catalogo()
+
+
+@bp.route("/api/public/simular", methods=["POST"])
+def api_public_simular_alias():
+    """Alias: POST /reservas/api/public/simular → /api/public/reservas/simular
+
+    Compatibilidade com WordPress client que espera este endpoint aqui.
+    Delega para a função simular_preco já definida neste arquivo.
+    """
+    return simular_preco()

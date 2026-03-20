@@ -810,6 +810,75 @@ class ReservaConfig(db.Model):
 
 
 # ---------------------------------------------------------------------------
+# AdvanceDiscountRule — Motor de desconto por reserva antecipada
+# ---------------------------------------------------------------------------
+
+
+class AdvanceDiscountRule(db.Model):
+    """Regra de desconto automático por antecedência de reserva (Early Bird).
+
+    Define descontos aplicados quando o cliente reserva com antecedência mínima
+    configurada. Regras são vinculadas a uma fonte (ReservaSource) e
+    opcionalmente a uma categoria (ReservaCategory).
+
+    Hierarquia de prioridade na seleção:
+      1. Regra com category_id específico prevalece sobre regra da fonte (NULL).
+      2. Dentro do mesmo nível, seleciona a regra com maior min_days_in_advance
+         dentre as que o booking qualifica (days_in_advance >= min_days_in_advance).
+
+    Attributes:
+        source_id: FK obrigatória para ReservaSource. Regra sempre pertence a uma fonte.
+        category_id: FK opcional. NULL = aplica-se a todas categorias da fonte.
+        min_days_in_advance: Quantidade mínima de dias de antecedência para ativar.
+        discount_percentage: Percentual de desconto sobre o subtotal (ex: 10.00 = 10%).
+        is_active: Desativa sem necessidade de exclusão — permite suspensão temporária.
+        criado_em: Timestamp de criação (UTC).
+        atualizado_em: Timestamp da última atualização (UTC).
+    """
+
+    __tablename__ = "sistur_advance_discount_rules"
+
+    id = db.Column(db.Integer, primary_key=True)
+    source_id = db.Column(
+        db.Integer,
+        db.ForeignKey("sistur_reserva_sources.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    category_id = db.Column(
+        db.Integer,
+        db.ForeignKey("sistur_reserva_categories.id", ondelete="CASCADE"),
+        nullable=True,
+        index=True,
+    )
+    min_days_in_advance = db.Column(db.Integer, nullable=False)
+    discount_percentage = db.Column(db.Numeric(5, 2), nullable=False)
+    is_active = db.Column(db.Boolean, nullable=False, default=True)
+    criado_em = db.Column(
+        db.DateTime,
+        default=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
+    atualizado_em = db.Column(
+        db.DateTime,
+        default=lambda: datetime.now(timezone.utc),
+        onupdate=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
+
+    # Relationships
+    source = db.relationship("ReservaSource", lazy="select")
+    category = db.relationship("ReservaCategory", lazy="select")
+
+    def __repr__(self) -> str:
+        cat = f" cat={self.category_id}" if self.category_id else " cat=*"
+        return (
+            f"<AdvanceDiscountRule id={self.id} source={self.source_id}{cat} "
+            f"min_days={self.min_days_in_advance} pct={self.discount_percentage}%>"
+        )
+
+
+# ---------------------------------------------------------------------------
 # ReservaStatusConfig — Dynamic Status Configuration
 # ---------------------------------------------------------------------------
 

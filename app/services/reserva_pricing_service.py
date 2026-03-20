@@ -23,7 +23,7 @@ from decimal import Decimal, ROUND_HALF_UP
 from typing import Any, Union
 
 from app.extensions import db
-from app.models.reservas import ReservaItem, ReservaConfig, BillingType
+from app.models.reservas import AdvanceDiscountRule, ReservaItem, ReservaConfig, BillingType
 from app.models.calendario import GlobalEvent, TipoEvento
 from sqlalchemy import or_
 
@@ -37,6 +37,7 @@ class ReservaPricingService:
         check_in_date: Union[date, datetime],
         check_out_date: Union[date, datetime],
         items: list[dict[str, Any]],
+        category_id: int | None = None,
     ) -> dict[str, Any]:
         """Calcula total da reserva com descontos e taxas.
 
@@ -50,16 +51,23 @@ class ReservaPricingService:
             check_in_date:  Data (ou datetime) de entrada.
             check_out_date: Data (ou datetime) de saída.
             items:          Lista de dicts com {'item_id': int, 'quantity': int}.
+            category_id:    ID da ReservaCategory, opcional. Quando fornecido, regras
+                            de desconto específicas da categoria têm prioridade sobre
+                            regras da fonte. None = considera apenas regras da fonte.
 
         Returns:
             Dict com:
                 - items_breakdown: lista detalhada de items com preço calculado
                 - subtotal: soma dos items
-                - discount_amount: desconto aplicado (early bird, etc.)
-                - discount_details: dict explicando descontos
+                - discount_amount: desconto total aplicado
+                - discount_details: dict explicando cada desconto aplicado
                 - service_fee: taxa de serviço calculada
                 - service_fee_details: dict com percent e amount
                 - total: subtotal - desconto + taxa
+                - original_price: alias de subtotal (conveniência para frontend)
+                - discount_percentage: percentual de desconto antecipado aplicado
+                - discount_value: alias de discount_amount (conveniência para frontend)
+                - final_price: alias de total (conveniência para frontend)
 
         Raises:
             ValueError: Se item_id não existir, datas inválidas, billing_type desconhecido.
@@ -260,19 +268,30 @@ class ReservaPricingService:
         # ------------------------------------------------------------------ #
         discount_amount = Decimal("0.00")
         discount_details: dict[str, Any] = {}
+        advance_discount_pct = 0.0
 
+        # 4a. Desconto por reserva antecipada (AdvanceDiscountRule DB-backed)
+        advance_discount = ReservaPricingService._find_best_advance_discount(
+            source_id=source_id,
+            category_id=category_id,
+            check_in_date=ci_date,
+        )
+        if advance_discount:
+            pct = Decimal(str(advance_discount["percent"]))
+            ad_amount = (subtotal * pct / Decimal("100")).quantize(
+                Decimal("0.01"), rounding=ROUND_HALF_UP
+            )
+            discount_amount += ad_amount
+            advance_discount_pct = float(pct)
+            discount_details["advance_booking"] = {
+                **advance_discount,
+                "amount": float(ad_amount),
+            }
+
+        # 4b. Desconto fixo legado (pricing_rules JSON — mantido para compatibilidade)
         pricing_rules = ReservaPricingService._get_config_value(
             source_id, "pricing_rules", {}
         )
-
-        if pricing_rules.get("early_bird_enabled"):
-            early_bird_discount = ReservaPricingService._calculate_early_bird(
-                ci_date, pricing_rules
-            )
-            if early_bird_discount:
-                discount_amount += early_bird_discount["amount"]
-                discount_details["early_bird"] = early_bird_discount
-
         if pricing_rules.get("flat_discount_percent"):
             flat_discount = subtotal * Decimal(
                 str(pricing_rules["flat_discount_percent"]) or "0"
@@ -318,6 +337,11 @@ class ReservaPricingService:
             "service_fee": float(service_fee),
             "service_fee_details": service_fee_details,
             "total": float(total),
+            # Campos de conveniência para exibição no frontend
+            "original_price": float(subtotal),
+            "discount_percentage": advance_discount_pct,
+            "discount_value": float(discount_amount),
+            "final_price": float(total),
         }
 
     @staticmethod
@@ -432,42 +456,77 @@ class ReservaPricingService:
         return Decimal(str(item.price_weekday)) if item.price_weekday is not None else base
 
     @staticmethod
-    def _calculate_early_bird(check_in_date: date, pricing_rules: dict) -> dict | None:
-        """Calcula desconto early bird se o booking for feito com antecedência suficiente.
+    def _find_best_advance_discount(
+        source_id: int,
+        category_id: int | None,
+        check_in_date: date,
+    ) -> dict | None:
+        """Encontra a melhor regra de desconto por antecedência aplicável ao booking.
 
-        Estrutura esperada em pricing_rules:
-        {
-            "early_bird_enabled": true,
-            "early_bird_days": 30,
-            "early_bird_discount_percent": 10
-        }
+        Consulta a tabela AdvanceDiscountRule filtrando por source_id, is_active=True
+        e min_days_in_advance <= dias_de_antecedência. Quando category_id é fornecido,
+        considera tanto regras da categoria específica quanto regras da fonte (NULL),
+        dando prioridade às regras específicas da categoria. Dentro do mesmo nível
+        de especificidade, seleciona a regra com maior min_days_in_advance.
 
         Args:
-            check_in_date: Data de check-in da reserva.
-            pricing_rules: Dict de regras de precificação da ReservaConfig.
+            source_id:      ID da ReservaSource.
+            category_id:    ID da ReservaCategory. None = considera só regras da fonte.
+            check_in_date:  Data de check-in para calcular dias de antecedência.
 
         Returns:
-            Dict com detalhes do desconto (name, percent, days_in_advance,
-            required_days, amount) ou None se o desconto não se aplicar.
+            Dict com name, percent, days_in_advance, required_days, rule_id.
+            None se nenhuma regra aplicável existir ou a reserva não for antecipada.
         """
-        if not pricing_rules.get("early_bird_enabled"):
-            return None
-
-        early_bird_days = pricing_rules.get("early_bird_days", 0)
-        early_bird_discount_percent = pricing_rules.get("early_bird_discount_percent", 0)
-
-        if early_bird_days <= 0 or early_bird_discount_percent <= 0:
-            return None
-
         today = date.today()
-        days_until_checkin = (check_in_date - today).days
+        days_in_advance = (check_in_date - today).days
 
-        if days_until_checkin >= early_bird_days:
-            return {
-                "name": "Early Bird",
-                "percent": early_bird_discount_percent,
-                "days_in_advance": days_until_checkin,
-                "required_days": early_bird_days,
-            }
+        if days_in_advance <= 0:
+            return None
 
-        return None
+        base_q = (
+            db.session.query(AdvanceDiscountRule)
+            .filter(
+                AdvanceDiscountRule.source_id == source_id,
+                AdvanceDiscountRule.is_active.is_(True),
+                AdvanceDiscountRule.min_days_in_advance <= days_in_advance,
+            )
+        )
+
+        if category_id is not None:
+            rules = base_q.filter(
+                or_(
+                    AdvanceDiscountRule.category_id == category_id,
+                    AdvanceDiscountRule.category_id.is_(None),
+                )
+            ).all()
+        else:
+            rules = base_q.filter(
+                AdvanceDiscountRule.category_id.is_(None)
+            ).all()
+
+        if not rules:
+            return None
+
+        # Regras específicas da categoria têm prioridade sobre regras da fonte.
+        # Dentro do mesmo nível, escolhe a com maior min_days_in_advance (tier mais alto).
+        category_rules = sorted(
+            [r for r in rules if r.category_id is not None],
+            key=lambda r: r.min_days_in_advance,
+            reverse=True,
+        )
+        source_rules = sorted(
+            [r for r in rules if r.category_id is None],
+            key=lambda r: r.min_days_in_advance,
+            reverse=True,
+        )
+
+        best = (category_rules or source_rules)[0]
+
+        return {
+            "name": "Reserva Antecipada",
+            "percent": float(best.discount_percentage),
+            "days_in_advance": days_in_advance,
+            "required_days": best.min_days_in_advance,
+            "rule_id": best.id,
+        }
