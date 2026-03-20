@@ -73,6 +73,9 @@ def process_payment():
         logger.exception("Erro inesperado ao processar pagamento para reserva_id=%s", reserva_id)
         return jsonify({"erro": "Erro interno ao processar pagamento.", "detalhe": str(exc)}), 500
 
+    # _transaction_id é campo interno; não expor ao WordPress
+    mp_response.pop("_transaction_id", None)
+
     mp_status = mp_response.get("status", "unknown")
     is_pix = data.get("payment_method_id") == "pix"
 
@@ -169,6 +172,7 @@ def generate_manual_pix():
         logger.exception("Erro inesperado ao gerar PIX manual para reserva_id=%s", reserva_id)
         return jsonify({"erro": "Erro interno ao gerar PIX.", "detalhe": str(exc)}), 500
 
+    mp_response.pop("_transaction_id", None)  # campo interno, não expor
     point_of_interaction = mp_response.get("point_of_interaction", {})
     transaction_data = point_of_interaction.get("transaction_data", {})
     qr_code = transaction_data.get("qr_code", "")
@@ -218,6 +222,7 @@ def payment_status(payment_id: str):
         # Reserva ainda não recebeu o webhook — retorna 404 para o WP continuar o polling
         return jsonify({"erro": f"Pagamento {payment_id} não encontrado."}), 404
 
+    # PARTIALLY_PAID retorna "pending" — o WordPress continua o polling até PAID
     status_map = {
         ReservaStatus.PAID: "approved",
         ReservaStatus.CANCELED: "rejected",

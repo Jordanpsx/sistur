@@ -1743,8 +1743,15 @@ def admin_gerar_pix_manual(reserva_id: int):
         "payer": payer,
     }
 
+    # Extrai partial_amount validado para passar ao serviço
+    validated_partial = raw_partial if raw_partial is not None else None
+
     try:
-        mp_response = MercadoPagoService.processar_pagamento(reserva_id, payment_dados)
+        mp_response = MercadoPagoService.processar_pagamento(
+            reserva_id,
+            payment_dados,
+            partial_amount=validated_partial,
+        )
     except ValueError as exc:
         return jsonify({"erro": str(exc)}), 400
     except RuntimeError as exc:
@@ -1769,6 +1776,7 @@ def admin_gerar_pix_manual(reserva_id: int):
     return jsonify({
         "success": True,
         "payment_id": str(mp_response.get("id", "")),
+        "transaction_id": mp_response.get("_transaction_id", ""),
         "qr_code": qr_code,
         "qr_code_base64": qr_code_base64,
         "ticket_url": transaction_data.get("ticket_url", ""),
@@ -1820,6 +1828,7 @@ def admin_verificar_pagamento(reserva_id: int):
         from app.models.reservas import ReservaStatus
         mp_status_map = {
             ReservaStatus.PAID: "approved",
+            ReservaStatus.PARTIALLY_PAID: "partially_paid",
             ReservaStatus.CANCELED: "rejected",
         }
         status = mp_status_map.get(reserva.status, "pending")

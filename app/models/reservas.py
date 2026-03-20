@@ -191,7 +191,9 @@ class ReservaOrigin(str, enum.Enum):
 
 class ReservaStatus(str, enum.Enum):
     """Estados da reserva ao longo do seu ciclo de vida."""
+
     PENDING = "PENDING"
+    PARTIALLY_PAID = "PARTIALLY_PAID"   # pagamento parcial — saldo devedor > 0
     PAID = "PAID"
     CANCELED = "CANCELED"
     COMPLETED = "COMPLETED"
@@ -888,6 +890,14 @@ _STATUS_CONFIG_DEFAULTS = [
         "internal_name": "PENDING",
         "label": "Pendente",
         "color_hex": "#F59E0B",
+        "blocks_resource": True,
+        "show_on_dashboard": True,
+        "is_system_reserved": True,
+    },
+    {
+        "internal_name": "PARTIALLY_PAID",
+        "label": "Parcialmente Pago",
+        "color_hex": "#3B82F6",
         "blocks_resource": True,
         "show_on_dashboard": True,
         "is_system_reserved": True,
