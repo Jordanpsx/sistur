@@ -12,6 +12,7 @@ dist/
 docker-compose.yml
 *.egg-info/
 .pytest_cache/
+docker-compose.yml
 
 # === LEGACY (Sistur Original em /legacy) ===
 /legacy
