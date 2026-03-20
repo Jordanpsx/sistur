@@ -1535,11 +1535,11 @@ def admin_nova_reserva_submit():
     if not category or category.deleted_at is not None or category.source_id != source_id:
         return _erro("Categoria não encontrada.")
 
-    # Validar cliente (nome é opcional em modo balcão — placeholder gerado automaticamente)
+    # Validar cliente
+    # Em modo balcão, nome/CPF/email/telefone são opcionais — gerado nome sequencial se ausente.
     if not customer_name:
         if is_balcao_mode:
-            from datetime import datetime as _dt
-            customer_name = f"Balcão {_dt.now().strftime('%H%M')}"
+            customer_name = ReservaService._proximo_nome_balcao()
         else:
             return _erro("Nome do cliente é obrigatório.")
 

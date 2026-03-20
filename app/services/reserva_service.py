@@ -62,6 +62,29 @@ class ReservaService(BaseService):
     ]
 
     @classmethod
+    def _proximo_nome_balcao(cls) -> str:
+        """Gera o próximo nome sequencial para reservas de balcão sem identificação.
+
+        Conta as reservas criadas hoje cujo nome começa com "Balcão " (exclui
+        versões arquivadas, que são artefatos de edição da mesma reserva).
+        A contagem reinicia automaticamente a cada dia.
+
+        Returns:
+            String no formato "Balcão N" onde N é o próximo número disponível.
+        """
+        hoje = date.today()
+        count = (
+            db.session.query(func.count(Reserva.id))
+            .filter(
+                func.date(Reserva.criado_em) == hoje,
+                Reserva.customer_name.like("Balcão %"),
+                Reserva.status != ReservaStatus.ARCHIVED_VERSION,
+            )
+            .scalar()
+        ) or 0
+        return f"Balcão {count + 1}"
+
+    @classmethod
     def criar(
         cls,
         source_name: str,
