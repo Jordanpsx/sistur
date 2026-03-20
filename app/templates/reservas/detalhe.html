@@ -143,6 +143,127 @@
         grid-template-columns: 1fr;
       }
     }
+
+    /* ── Sumário financeiro ─────────────────────────────────── */
+    .fin-summary {
+      display: flex;
+      gap: 0;
+      background: white;
+      border: 1px solid #e2e8f0;
+      border-radius: 12px;
+      overflow: hidden;
+      box-shadow: 0 1px 2px rgba(0,0,0,.05);
+      margin-bottom: 1.5rem;
+    }
+
+    .fin-col {
+      flex: 1;
+      padding: 1rem 1.25rem;
+      text-align: center;
+      border-right: 1px solid #e2e8f0;
+    }
+
+    .fin-col:last-child { border-right: none; }
+
+    .fin-label {
+      font-size: 0.7rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: .06em;
+      color: #94a3b8;
+      margin-bottom: .25rem;
+    }
+
+    .fin-value {
+      font-size: 1.125rem;
+      font-weight: 700;
+      color: #1e293b;
+    }
+
+    .fin-value.paid   { color: #059669; }
+    .fin-value.debt   { color: #dc2626; }
+    .fin-value.zero   { color: #94a3b8; }
+
+    @media (max-width: 480px) {
+      .fin-summary { flex-direction: column; }
+      .fin-col { border-right: none; border-bottom: 1px solid #e2e8f0; }
+      .fin-col:last-child { border-bottom: none; }
+    }
+
+    /* ── Carrossel de transações ────────────────────────────── */
+    .carousel-track {
+      display: flex;
+      gap: .75rem;
+      overflow-x: auto;
+      scroll-snap-type: x mandatory;
+      padding-bottom: .5rem;
+      -webkit-overflow-scrolling: touch;
+      scrollbar-width: thin;
+      scrollbar-color: #cbd5e1 transparent;
+    }
+
+    .carousel-track::-webkit-scrollbar { height: 4px; }
+    .carousel-track::-webkit-scrollbar-track { background: transparent; }
+    .carousel-track::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 2px; }
+
+    .txn-card {
+      flex-shrink: 0;
+      scroll-snap-align: start;
+      width: 260px;
+      border: 1px solid #e2e8f0;
+      border-radius: 10px;
+      padding: 1rem;
+      background: #fafafa;
+    }
+
+    .txn-card.approved { border-color: #6ee7b7; background: #f0fdf4; }
+    .txn-card.pending  { border-color: #93c5fd; background: #eff6ff; }
+    .txn-card.rejected { border-color: #fca5a5; background: #fef2f2; }
+    .txn-card.cancelled, .txn-card.refunded { border-color: #e2e8f0; background: #f8fafc; }
+
+    .txn-status-badge {
+      display: inline-block;
+      padding: .2rem .6rem;
+      border-radius: 99px;
+      font-size: .7rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: .04em;
+      margin-bottom: .6rem;
+    }
+
+    .txn-status-badge.approved { background: #d1fae5; color: #065f46; }
+    .txn-status-badge.pending  { background: #dbeafe; color: #1e40af; }
+    .txn-status-badge.rejected { background: #fee2e2; color: #991b1b; }
+    .txn-status-badge.cancelled, .txn-status-badge.refunded { background: #f1f5f9; color: #475569; }
+
+    /* ── Modal PIX parcial ──────────────────────────────────── */
+    .modal-overlay {
+      position: fixed;
+      inset: 0;
+      background: rgba(15, 23, 42, .55);
+      z-index: 200;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 1rem;
+    }
+
+    .modal-box {
+      background: white;
+      border-radius: 14px;
+      padding: 1.75rem;
+      width: 100%;
+      max-width: 420px;
+      box-shadow: 0 20px 60px rgba(0,0,0,.25);
+    }
+
+    .modal-title {
+      font-size: 1.125rem;
+      font-weight: 700;
+      color: #0f172a;
+      margin-bottom: 1.25rem;
+    }
   </style>
 </head>
 
@@ -193,7 +314,7 @@
           {{ reserva.status.value }}
         </span>
       </div>
-      {% if reserva.status.value == 'PENDING' and reserva.payment_id %}
+      {% if reserva.status.value in ('PENDING', 'PARTIALLY_PAID') and reserva.payment_id %}
       <div style="display: flex; flex-direction: column; align-items: flex-end; gap: 0.4rem;">
         <button id="btn-verificar" type="button" onclick="verificarPagamento()"
                 style="display: inline-flex; align-items: center; gap: 0.375rem;
@@ -208,6 +329,28 @@
       </div>
       {% endif %}
     </div>
+
+    <!-- Sumário Financeiro -->
+    {% if total_amount > 0 %}
+    <div class="fin-summary">
+      <div class="fin-col">
+        <div class="fin-label">Valor Total</div>
+        <div class="fin-value">R$ {{ "%.2f"|format(total_amount) }}</div>
+      </div>
+      <div class="fin-col">
+        <div class="fin-label">Valor Pago</div>
+        <div class="fin-value {{ 'paid' if total_paid > 0 else 'zero' }}">
+          R$ {{ "%.2f"|format(total_paid) }}
+        </div>
+      </div>
+      <div class="fin-col">
+        <div class="fin-label">Saldo Devedor</div>
+        <div class="fin-value {{ 'debt' if pending_balance > 0 else 'zero' }}">
+          R$ {{ "%.2f"|format(pending_balance) }}
+        </div>
+      </div>
+    </div>
+    {% endif %}
 
     <!-- Dados do Cliente -->
     <div class="card" style="margin-bottom: 1.5rem;">
@@ -306,10 +449,64 @@
     </div>
     {% endif %}
 
-    <!-- Informações de Pagamento (audit imutável) -->
-    {% if reserva.payment_data %}
+    <!-- Transações de Pagamento -->
+    {% if transactions or reserva.payment_data %}
     <div class="card" style="margin-bottom: 1.5rem; border-color: #6ee7b7;">
-      <h2 class="section-title">💳 Informações de Pagamento</h2>
+      <h2 class="section-title">💳 Transações de Pagamento</h2>
+
+      {% if transactions %}
+      <!-- Carrossel multi-pagamento -->
+      <div class="carousel-track" id="txn-carousel">
+        {% for txn in transactions %}
+        {% set st = txn.status.value|lower %}
+        <div class="txn-card {{ st }}">
+          <span class="txn-status-badge {{ st }}">
+            {% if st == 'approved' %}Aprovado
+            {% elif st == 'pending' %}Pendente
+            {% elif st == 'rejected' %}Rejeitado
+            {% elif st == 'cancelled' %}Cancelado
+            {% elif st == 'refunded' %}Reembolsado
+            {% else %}{{ txn.status.value }}{% endif %}
+          </span>
+          <div style="font-size: 1.25rem; font-weight: 700; color: #0f172a; margin-bottom: .5rem;">
+            R$ {{ "%.2f"|format(txn.amount|float) }}
+          </div>
+          <div style="font-size: .8rem; color: #64748b; margin-bottom: .25rem;">
+            {% if txn.payment_method %}{{ txn.payment_method|upper }}{% else %}—{% endif %}
+          </div>
+          <div style="font-size: .75rem; color: #94a3b8; font-family: monospace; word-break: break-all; margin-bottom: .5rem;">
+            {{ txn.gateway_id or '—' }}
+          </div>
+          {% if txn.approved_at %}
+          <div style="font-size: .75rem; color: #64748b; margin-bottom: .5rem;">
+            {{ txn.approved_at.strftime('%d/%m/%Y %H:%M') }}
+          </div>
+          {% elif txn.created_at %}
+          <div style="font-size: .75rem; color: #94a3b8; margin-bottom: .5rem;">
+            {{ txn.created_at.strftime('%d/%m/%Y %H:%M') }}
+          </div>
+          {% endif %}
+          {% if st == 'pending' and txn.qr_code %}
+          <button onclick="copiarCodigoTxn('txn-qr-{{ loop.index }}')" type="button"
+                  style="font-size: .75rem; color: #1d4ed8; font-weight: 600;
+                         background: none; border: none; cursor: pointer; padding: 0;">
+            Copiar PIX
+          </button>
+          <textarea id="txn-qr-{{ loop.index }}" readonly style="position:absolute;opacity:0;pointer-events:none;">{{ txn.qr_code }}</textarea>
+          {% endif %}
+          {% if txn.ticket_url %}
+          <a href="{{ txn.ticket_url }}" target="_blank" rel="noopener"
+             style="font-size: .75rem; color: #0f766e; font-weight: 600; text-decoration: none; display: block; margin-top: .25rem;">
+            Ver recibo ↗
+          </a>
+          {% endif %}
+        </div>
+        {% endfor %}
+      </div>
+
+      {% else %}
+      <!-- Fallback legado: payment_data single record -->
+      {% if reserva.payment_data %}
       <div class="grid-2">
         <div class="info-group">
           <div class="info-label">ID da Transação</div>
@@ -336,11 +533,14 @@
           </div>
         </div>
       </div>
+      {% endif %}
+      {% endif %}
+
     </div>
     {% endif %}
 
-    <!-- PIX — exibe QR Code salvo (PENDING) ou botão para gerar -->
-    {% if reserva.status.value == 'PENDING' %}
+    <!-- PIX — disponível para PENDING e PARTIALLY_PAID -->
+    {% if reserva.status.value in ('PENDING', 'PARTIALLY_PAID') %}
     <div class="card" style="margin-bottom: 1.5rem; border-color: #93c5fd;" id="pix-card">
       <h2 class="section-title" style="color: #1d4ed8; border-color: #bfdbfe;">⚡ Pagamento via PIX</h2>
 
@@ -373,10 +573,9 @@
             </div>
           </div>
         </div>
-        <!-- Botão para regenerar PIX expirado -->
         <div style="border-top: 1px solid #e2e8f0; padding-top: 1rem;">
           <p style="font-size: 0.8rem; color: #64748b; margin-bottom: 0.75rem;">
-            O PIX expira em 12 minutos após a geração. Se expirou, gere um novo abaixo.
+            O PIX expira em 12 minutos. Se expirou, gere um novo abaixo.
           </p>
           <button id="btn-regenerar-pix" type="button" onclick="mostrarFormPix()"
                   style="display: inline-flex; align-items: center; gap: 0.375rem;
@@ -389,7 +588,7 @@
       </div>
       {% endif %}
 
-      <!-- Formulário de geração (visível se não há QR ou após clicar regenerar) -->
+      <!-- Formulário com botões dual PIX -->
       <div id="pix-form-section" {% if reserva.pix_data and reserva.pix_data.qr_code %}style="display:none;"{% endif %}>
         <div style="margin-bottom: 1rem;">
           <label style="display: block; font-size: 0.875rem; font-weight: 600;
@@ -401,13 +600,25 @@
                  style="width: 100%; padding: 0.625rem 0.75rem; border: 1px solid #e2e8f0;
                         border-radius: 8px; font-size: 0.875rem; box-sizing: border-box;" />
         </div>
-        <button id="btn-gerar-pix" type="button" onclick="gerarPix()"
-                style="display: inline-flex; align-items: center; gap: 0.375rem;
-                       padding: 0.625rem 1.25rem; background: #1d4ed8;
-                       border: none; border-radius: 8px; font-size: 0.875rem;
-                       font-weight: 600; color: white; cursor: pointer;">
-          Gerar QR Code PIX
-        </button>
+        <div style="display: flex; gap: 0.75rem; flex-wrap: wrap;">
+          <button id="btn-gerar-pix-integral" type="button" onclick="gerarPixIntegral()"
+                  style="display: inline-flex; align-items: center; gap: 0.375rem;
+                         padding: 0.625rem 1.25rem; background: #1d4ed8;
+                         border: none; border-radius: 8px; font-size: 0.875rem;
+                         font-weight: 600; color: white; cursor: pointer;">
+            Gerar PIX Integral
+            <span style="font-size: 0.75rem; opacity: .8;">(R$ {{ "%.2f"|format(pending_balance) }})</span>
+          </button>
+          {% if pending_balance > 0 %}
+          <button id="btn-gerar-pix-parcial" type="button" onclick="abrirModalParcial()"
+                  style="display: inline-flex; align-items: center; gap: 0.375rem;
+                         padding: 0.625rem 1.25rem; background: white;
+                         border: 1px solid #93c5fd; border-radius: 8px; font-size: 0.875rem;
+                         font-weight: 600; color: #1d4ed8; cursor: pointer;">
+            Gerar PIX Parcial…
+          </button>
+          {% endif %}
+        </div>
       </div>
 
       <!-- Resultado gerado via AJAX -->
@@ -536,61 +747,120 @@ function salvarNotas() {
 }
 </script>
 
-{% if reserva.status.value == 'PENDING' %}
+{% if reserva.status.value in ('PENDING', 'PARTIALLY_PAID') %}
 <script>
 (function () {
   "use strict";
 
   var PIX_URL = '{{ url_for("reservas.admin_gerar_pix_manual", reserva_id=reserva.id) }}';
+  var PENDING_BALANCE = {{ pending_balance }};
+
+  /* ── helpers ─────────────────────────────────────────────── */
+
+  function mostrarResultado(qr_code_base64, qr_code) {
+    document.getElementById('pix-novo-img').src = 'data:image/png;base64,' + qr_code_base64;
+    document.getElementById('pix-novo-code').value = qr_code;
+    document.getElementById('pix-novo-resultado').style.display = '';
+  }
+
+  function setErro(msg) {
+    var el = document.getElementById('pix-erro-detalhe');
+    el.textContent = msg;
+    el.style.display = '';
+  }
+
+  function limparEstado() {
+    document.getElementById('pix-erro-detalhe').style.display = 'none';
+    document.getElementById('pix-novo-resultado').style.display = 'none';
+  }
+
+  function chamarPix(payload, btnEl, labelOriginal) {
+    limparEstado();
+    btnEl.disabled = true;
+    btnEl.textContent = 'Aguarde…';
+
+    fetch(PIX_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    })
+    .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, data: d }; }); })
+    .then(function (res) {
+      if (!res.ok || !res.data.success) {
+        setErro(res.data.erro || 'Erro desconhecido ao gerar PIX.');
+      } else {
+        mostrarResultado(res.data.qr_code_base64, res.data.qr_code);
+      }
+    })
+    .catch(function () { setErro('Erro de rede ao gerar PIX.'); })
+    .finally(function () {
+      btnEl.disabled = false;
+      btnEl.textContent = labelOriginal;
+    });
+  }
+
+  /* ── API pública ─────────────────────────────────────────── */
 
   window.mostrarFormPix = function () {
     var s = document.getElementById('pix-salvo');
     var f = document.getElementById('pix-form-section');
     var btn = document.getElementById('btn-regenerar-pix');
-    if (s) s.style.display = 'none';
-    if (f) f.style.display = '';
+    if (s)   s.style.display   = 'none';
+    if (f)   f.style.display   = '';
     if (btn) btn.style.display = 'none';
   };
 
-  window.gerarPix = function () {
-    var btn = document.getElementById('btn-gerar-pix');
-    var erroEl = document.getElementById('pix-erro-detalhe');
-    var resultEl = document.getElementById('pix-novo-resultado');
+  window.gerarPixIntegral = function () {
+    var btn = document.getElementById('btn-gerar-pix-integral');
     var email = (document.getElementById('pix-email') || {}).value || '';
+    var payload = {};
+    if (email) payload.payer_email = email;
+    // partial_amount omitido → backend usa total_amount da reserva
+    chamarPix(payload, btn, 'Gerar PIX Integral (R$ ' + PENDING_BALANCE.toFixed(2) + ')');
+  };
 
-    btn.disabled = true;
-    btn.textContent = 'Aguarde…';
+  window.abrirModalParcial = function () {
+    var input = document.getElementById('modal-valor-parcial');
+    input.value = PENDING_BALANCE.toFixed(2);
+    document.getElementById('modal-valor-erro').style.display = 'none';
+    document.getElementById('modal-pix-parcial').style.display = 'flex';
+    setTimeout(function () { input.focus(); input.select(); }, 60);
+  };
+
+  window.fecharModalParcial = function () {
+    document.getElementById('modal-pix-parcial').style.display = 'none';
+  };
+
+  window.fecharModalSeOverlay = function (evt) {
+    if (evt.target === document.getElementById('modal-pix-parcial')) {
+      fecharModalParcial();
+    }
+  };
+
+  window.confirmarPixParcial = function () {
+    var input = document.getElementById('modal-valor-parcial');
+    var erroEl = document.getElementById('modal-valor-erro');
+    var valor = parseFloat(input.value);
+
     erroEl.style.display = 'none';
-    resultEl.style.display = 'none';
-
-    var body = {};
-    if (email) body.payer_email = email;
-
-    fetch(PIX_URL, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-    })
-    .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, data: d }; }); })
-    .then(function (res) {
-      if (!res.ok || !res.data.success) {
-        erroEl.textContent = res.data.erro || 'Erro desconhecido ao gerar PIX.';
-        erroEl.style.display = '';
-      } else {
-        var d = res.data;
-        document.getElementById('pix-novo-img').src = 'data:image/png;base64,' + d.qr_code_base64;
-        document.getElementById('pix-novo-code').value = d.qr_code;
-        resultEl.style.display = '';
-      }
-    })
-    .catch(function () {
-      erroEl.textContent = 'Erro de rede ao gerar PIX.';
+    if (isNaN(valor) || valor <= 0) {
+      erroEl.textContent = 'Informe um valor maior que zero.';
       erroEl.style.display = '';
-    })
-    .finally(function () {
-      btn.disabled = false;
-      btn.textContent = 'Gerar QR Code PIX';
-    });
+      return;
+    }
+    if (valor > PENDING_BALANCE + 0.01) {
+      erroEl.textContent = 'Valor superior ao saldo devedor (R$ ' + PENDING_BALANCE.toFixed(2) + ').';
+      erroEl.style.display = '';
+      return;
+    }
+
+    fecharModalParcial();
+
+    var btnIntegral = document.getElementById('btn-gerar-pix-integral');
+    var email = (document.getElementById('pix-email') || {}).value || '';
+    var payload = { partial_amount: valor };
+    if (email) payload.payer_email = email;
+    chamarPix(payload, btnIntegral, 'Gerar PIX Integral (R$ ' + PENDING_BALANCE.toFixed(2) + ')');
   };
 
   window.verificarPagamento = function () {
@@ -607,7 +877,6 @@ function salvarNotas() {
     .then(function (res) {
       var d = res.data;
       if (d.status === 'approved') {
-        // Pagamento confirmado — recarrega para atualizar toda a UI
         window.location.reload();
       } else {
         btn.disabled = false;
@@ -640,9 +909,64 @@ function salvarNotas() {
       });
     }
   };
+
+  // Fechar modal com Escape
+  document.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape') fecharModalParcial();
+  });
 })();
 </script>
 {% endif %}
+
+{% if reserva.status.value in ('PENDING', 'PARTIALLY_PAID') %}
+<!-- Modal: PIX Parcial -->
+<div id="modal-pix-parcial" class="modal-overlay" style="display:none;" onclick="fecharModalSeOverlay(event)">
+  <div class="modal-box">
+    <div class="modal-title">Gerar PIX Parcial</div>
+    <p style="font-size: 0.875rem; color: #64748b; margin-bottom: 1.25rem;">
+      Insira o valor a cobrar neste PIX. O saldo devedor atual é
+      <strong>R$ {{ "%.2f"|format(pending_balance) }}</strong>.
+    </p>
+    <div style="margin-bottom: 1rem;">
+      <label style="display: block; font-size: 0.875rem; font-weight: 600;
+                    color: #64748b; margin-bottom: 0.375rem;">
+        Valor (R$)
+      </label>
+      <input type="number" id="modal-valor-parcial"
+             min="0.01" max="{{ '%.2f'|format(pending_balance) }}" step="0.01"
+             placeholder="0,00"
+             style="width: 100%; padding: 0.625rem 0.75rem; border: 1.5px solid #93c5fd;
+                    border-radius: 8px; font-size: 1rem; box-sizing: border-box;
+                    outline: none; font-weight: 600;" />
+      <div id="modal-valor-erro" style="display:none; font-size: 0.8rem;
+           color: #b91c1c; margin-top: .375rem;"></div>
+    </div>
+    <div style="display: flex; gap: 0.75rem; justify-content: flex-end;">
+      <button type="button" onclick="fecharModalParcial()"
+              style="padding: 0.5rem 1.25rem; background: white; border: 1px solid #e2e8f0;
+                     border-radius: 8px; font-size: 0.875rem; font-weight: 600;
+                     color: #64748b; cursor: pointer;">
+        Cancelar
+      </button>
+      <button type="button" onclick="confirmarPixParcial()"
+              id="btn-confirmar-parcial"
+              style="padding: 0.5rem 1.25rem; background: #1d4ed8; border: none;
+                     border-radius: 8px; font-size: 0.875rem; font-weight: 600;
+                     color: white; cursor: pointer;">
+        Gerar PIX
+      </button>
+    </div>
+  </div>
+</div>
+
+{% endif %}
+
+<script>
+function copiarCodigoTxn(elId) {
+  var el = document.getElementById(elId);
+  if (el) navigator.clipboard.writeText(el.value);
+}
+</script>
 
 </body>
 

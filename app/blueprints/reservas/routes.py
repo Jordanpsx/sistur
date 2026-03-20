@@ -365,9 +365,24 @@ def detalhe(reserva_id: int):
     # Registra primeira visualização (idempotente — só muda se ainda NULL)
     ReservaService.marcar_visualizada(reserva_id)
 
+    # Sumário financeiro — compatível com modelo multi-pagamento futuro.
+    # Enquanto PaymentTransaction não existe, usa payment_data legado.
+    total_amount = float(reserva.total_amount or 0)
+    payment_data = reserva.payment_data or {}
+    if reserva.status.value == "PAID" and total_amount > 0:
+        total_paid = total_amount
+    else:
+        total_paid = float(payment_data.get("amount_paid", 0) or 0)
+    pending_balance = round(max(0.0, total_amount - total_paid), 2)
+    transactions: list = []  # Populated once PaymentTransaction model is deployed
+
     return render_template(
         "reservas/detalhe.html",
         reserva=reserva,
+        total_amount=total_amount,
+        total_paid=total_paid,
+        pending_balance=pending_balance,
+        transactions=transactions,
     )
 
 
@@ -1696,6 +1711,19 @@ def admin_gerar_pix_manual(reserva_id: int):
 
     body = request.get_json(silent=True) or {}
     payer_email = body.get("payer_email") or f"{reserva.id}@sistur.local"
+
+    # Suporte a pagamento parcial: se partial_amount fornecido, usa esse valor.
+    raw_partial = body.get("partial_amount")
+    if raw_partial is not None:
+        try:
+            transaction_amount = round(float(raw_partial), 2)
+            if transaction_amount <= 0:
+                return jsonify({"erro": "partial_amount deve ser maior que zero."}), 400
+        except (TypeError, ValueError):
+            return jsonify({"erro": "partial_amount inválido."}), 400
+    else:
+        transaction_amount = float(reserva.total_amount)
+
     nome_parts = (reserva.customer_name or "Cliente").split(" ", 1)
     payer: dict = {
         "email": payer_email,
@@ -1711,7 +1739,7 @@ def admin_gerar_pix_manual(reserva_id: int):
 
     payment_dados: dict = {
         "payment_method_id": "pix",
-        "transaction_amount": float(reserva.total_amount),
+        "transaction_amount": transaction_amount,
         "payer": payer,
     }
 
