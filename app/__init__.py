@@ -96,6 +96,7 @@ def create_app(config_name: str = "default") -> Flask:
         from app.models import avisos  # noqa: F401  — sistur_avisos, sistur_ausencias_justificadas
         from app.models import ajuste_ponto  # noqa: F401  — sistur_ajuste_ponto_requests
         from app.models import reservas  # noqa: F401  — sistur_reserva_sources, categories, items, reservas, item_links, templates
+        from app.models import payment  # noqa: F401  — sistur_payment_transactions
 
     # Seed padrões de status de reserva se a tabela existir mas estiver vazia.
     # Necessário porque o evento after_create do SQLAlchemy não dispara via Alembic.
