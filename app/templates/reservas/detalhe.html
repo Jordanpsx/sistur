@@ -934,6 +934,11 @@
   </main>
 
 <script>
+function toggleFormCaucao() {
+  var f = document.getElementById('form-caucao');
+  f.style.display = f.style.display === 'none' ? 'block' : 'none';
+}
+
 function salvarNotas() {
   var notas = document.getElementById('notas-textarea').value;
   var fb = document.getElementById('notas-feedback');
@@ -971,12 +976,6 @@ function salvarNotas() {
 </script>
 
 {% if reserva.status.value in ('PENDING', 'PARTIALLY_PAID') %}
-<script>
-  function toggleFormCaucao() {
-    var f = document.getElementById('form-caucao');
-    f.style.display = f.style.display === 'none' ? 'block' : 'none';
-  }
-</script>
 <script>
 (function () {
   "use strict";
