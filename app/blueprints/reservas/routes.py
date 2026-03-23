@@ -274,6 +274,22 @@ def index():
                 cat = db.session.get(ReservaCategory, r.category_id)
                 _cat_cache[r.category_id] = cat.name if cat else "—"
 
+        # Set de reserva_ids com caução ativa (qualquer estado, exceto devolvida/deletada)
+        _weekly_ids = [r.id for r in weekly_reservas]
+        _deposit_reserva_ids: set[int] = set()
+        if _weekly_ids:
+            _dep_rows = (
+                db.session.query(SecurityDeposit.reserva_id)
+                .filter(
+                    SecurityDeposit.reserva_id.in_(_weekly_ids),
+                    SecurityDeposit.is_refunded.is_(False),
+                    SecurityDeposit.deleted_at.is_(None),
+                )
+                .distinct()
+                .all()
+            )
+            _deposit_reserva_ids = {row[0] for row in _dep_rows}
+
         # Agrega por dia da semana (0=Seg … 6=Dom)
         for i in range(7):
             day_date = monday + timedelta(days=i)
@@ -292,6 +308,7 @@ def index():
                     "reserva": r,
                     "total": total,
                     "category_name": _cat_cache.get(r.category_id, "—") if r.category_id else "—",
+                    "has_active_deposit": r.id in _deposit_reserva_ids,
                 })
             week_total_count += len(day_reservas)
             week_total_revenue += day_revenue
