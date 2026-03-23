@@ -410,9 +410,42 @@ def detalhe(reserva_id: int):
     )
     pending_balance = round(max(0.0, total_amount - total_paid) + pending_deposits, 2)
 
-    # Ativos físicos do source para o select de "Adicionar Caução"
+    # Ativos físicos do source para o select de "Adicionar Caução".
+    # Garante que todo ReservaResource dos itens desta reserva tenha um
+    # PhysicalAsset correspondente (criação automática idempotente).
     ativos_disponiveis = []
     if reserva.source_id:
+        from app.models.reservas import AssetStatus
+
+        # Coleta recursos físicos escolhidos nos itens desta reserva
+        recursos_da_reserva = {
+            link.resource_id: link.resource
+            for link in reserva.items
+            if link.resource_id and not link.deleted_at and link.resource
+        }
+
+        # Cria PhysicalAsset para cada recurso que ainda não tiver um
+        for resource_id, resource in recursos_da_reserva.items():
+            existe = (
+                db.session.query(PhysicalAsset)
+                .filter(
+                    PhysicalAsset.resource_id == resource_id,
+                    PhysicalAsset.deleted_at.is_(None),
+                )
+                .first()
+            )
+            if not existe:
+                novo_ativo = PhysicalAsset(
+                    source_id=reserva.source_id,
+                    resource_id=resource_id,
+                    name=resource.name,
+                    asset_type=resource.group.name if resource.group and not resource.group.deleted_at else None,
+                    current_status=AssetStatus.AVAILABLE,
+                )
+                db.session.add(novo_ativo)
+
+        db.session.commit()
+
         ativos_disponiveis = (
             db.session.query(PhysicalAsset)
             .filter(
