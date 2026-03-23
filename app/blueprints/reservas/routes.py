@@ -3993,6 +3993,11 @@ def mapa_ativos():
     ]
 
     # ── Single query: all active links for all resources on selected_date ──
+    # Usa func.date() para ignorar o componente de hora em check_in/check_out
+    # (campos são DateTime mas a comparação deve ser apenas por data).
+    # check_out_date NULL é tratado como reserva de dia único (sem saída definida).
+    from sqlalchemy import func, or_
+
     if resources:
         resource_ids = [r.id for r in resources]
         raw_links = (
@@ -4004,8 +4009,11 @@ def mapa_ativos():
                 ReservaItemLink.deleted_at.is_(None),
                 Reserva.deleted_at.is_(None),
                 Reserva.status.in_(blocking_statuses),
-                Reserva.check_in_date <= selected_date,
-                Reserva.check_out_date >= selected_date,
+                func.date(Reserva.check_in_date) <= selected_date,
+                or_(
+                    Reserva.check_out_date.is_(None),
+                    func.date(Reserva.check_out_date) >= selected_date,
+                ),
             )
             .all()
         )
