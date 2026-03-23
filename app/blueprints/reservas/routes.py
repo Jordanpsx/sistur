@@ -50,13 +50,24 @@ from app.core.permissions import require_permission
 from app.extensions import db
 from app.models.funcionario import Funcionario
 from app.models.reservas import (
-    Reserva, ReservaSource, ReservaCategory, ReservaResource,
-    ReservaItem, ReservaItemLink, ReservaGroup, BillingType, ReservaStatus,
-    ReservaStatusConfig, ResourceImage, AdvanceDiscountRule,
+    AdvanceDiscountRule,
+    BillingType,
+    PhysicalAsset,
+    Reserva,
+    ReservaCategory,
+    ReservaGroup,
+    ReservaItem,
+    ReservaItemLink,
+    ReservaResource,
+    ReservaSource,
+    ReservaStatus,
+    ReservaStatusConfig,
+    ResourceImage,
+    SecurityDeposit,
 )
 from app.services.configuracao_service import ConfiguracaoService
 from app.services.reserva_pricing_service import ReservaPricingService
-from app.services.reserva_service import ReservaService
+from app.services.reserva_service import ReservaService, SecurityDepositService
 
 bp = Blueprint("reservas", __name__)
 
@@ -391,7 +402,13 @@ def detalhe(reserva_id: int):
         else:
             total_paid = float(payment_data.get("amount_paid", 0) or 0)
 
-    pending_balance = round(max(0.0, total_amount - total_paid), 2)
+    # Cauções não-pagas incrementam o saldo devedor separadamente do total_amount
+    pending_deposits = sum(
+        float(d.amount)
+        for d in reserva.deposits
+        if not d.is_paid and not d.is_refunded
+    )
+    pending_balance = round(max(0.0, total_amount - total_paid) + pending_deposits, 2)
 
     return render_template(
         "reservas/detalhe.html",
@@ -399,6 +416,7 @@ def detalhe(reserva_id: int):
         total_amount=total_amount,
         total_paid=total_paid,
         pending_balance=pending_balance,
+        pending_deposits=pending_deposits,
         transactions=transactions,
     )
 
@@ -3841,6 +3859,29 @@ def mapa_ativos():
     else:
         raw_links = []
 
+    # ── Recursos com caução ativa (PhysicalAsset com SecurityDeposit pago) ──
+    # Consulta única: resource_ids que possuem ao menos um ativo com caução paga
+    # e ainda não devolvida na data selecionada.
+    resources_with_active_deposit: set[int] = set()
+    if resources:
+        deposit_rows = (
+            db.session.query(PhysicalAsset.resource_id)
+            .join(
+                SecurityDeposit,
+                SecurityDeposit.linked_asset_id == PhysicalAsset.id,
+            )
+            .filter(
+                PhysicalAsset.resource_id.in_(resource_ids),
+                PhysicalAsset.deleted_at.is_(None),
+                SecurityDeposit.is_paid.is_(True),
+                SecurityDeposit.is_refunded.is_(False),
+                SecurityDeposit.deleted_at.is_(None),
+            )
+            .distinct()
+            .all()
+        )
+        resources_with_active_deposit = {row[0] for row in deposit_rows}
+
     # ── Group occupation entries by resource_id ────────────────────────────
     # Each booking with quantity=N occupies N sequential slots.
     occupations_by_resource = defaultdict(list)
@@ -3909,6 +3950,8 @@ def mapa_ativos():
             "occupied": occupied_count,
             "available": total - occupied_count,
             "occ_level": occ_level,
+            # Flag para frontend colorir o recurso quando há caução ativa vinculada
+            "has_active_deposit": resource.id in resources_with_active_deposit,
         }
 
         if resource.group_id:
