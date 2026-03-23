@@ -410,6 +410,19 @@ def detalhe(reserva_id: int):
     )
     pending_balance = round(max(0.0, total_amount - total_paid) + pending_deposits, 2)
 
+    # Ativos físicos do source para o select de "Adicionar Caução"
+    ativos_disponiveis = []
+    if reserva.source_id:
+        ativos_disponiveis = (
+            db.session.query(PhysicalAsset)
+            .filter(
+                PhysicalAsset.source_id == reserva.source_id,
+                PhysicalAsset.deleted_at.is_(None),
+            )
+            .order_by(PhysicalAsset.name)
+            .all()
+        )
+
     return render_template(
         "reservas/detalhe.html",
         reserva=reserva,
@@ -418,6 +431,7 @@ def detalhe(reserva_id: int):
         pending_balance=pending_balance,
         pending_deposits=pending_deposits,
         transactions=transactions,
+        ativos_disponiveis=ativos_disponiveis,
     )
 
 
@@ -440,6 +454,112 @@ def salvar_notas(reserva_id: int):
     except ValueError as exc:
         return jsonify({"erro": str(exc)}), 400
     return jsonify({"ok": True})
+
+
+# ---------------------------------------------------------------------------
+# Cauções (Security Deposits)
+# ---------------------------------------------------------------------------
+
+
+@bp.route("/<int:reserva_id>/caucoes/adicionar", methods=["POST"])
+@login_required
+@require_permission("reservas", "edit")
+def caucao_adicionar(reserva_id: int):
+    """Adiciona uma nova caução a uma reserva.
+
+    Form fields:
+        amount (str): Valor da caução em Reais (obrigatório, positivo).
+        description (str): Descrição livre (opcional).
+        linked_asset_id (int): ID do PhysicalAsset vinculado (opcional).
+
+    Returns:
+        Redirect para detalhe da reserva em caso de sucesso.
+        Redirect com flash de erro em caso de falha.
+    """
+    try:
+        amount = float(request.form.get("amount", 0) or 0)
+        description = request.form.get("description", "").strip() or None
+        linked_asset_id = request.form.get("linked_asset_id") or None
+        if linked_asset_id:
+            linked_asset_id = int(linked_asset_id)
+
+        SecurityDepositService.criar(
+            reserva_id=reserva_id,
+            amount=amount,
+            description=description,
+            linked_asset_id=linked_asset_id,
+            ator_id=_get_ator_id(),
+        )
+        flash("Caução adicionada com sucesso.", "success")
+    except ValueError as exc:
+        flash(str(exc), "error")
+    return redirect(url_for("reservas.detalhe", reserva_id=reserva_id))
+
+
+@bp.route("/caucoes/<int:deposit_id>/pagar", methods=["POST"])
+@login_required
+@require_permission("reservas", "edit")
+def caucao_pagar(deposit_id: int):
+    """Registra o recebimento do valor de caução do cliente.
+
+    Path args:
+        deposit_id: ID da SecurityDeposit a marcar como paga.
+
+    Returns:
+        Redirect para detalhe da reserva em caso de sucesso.
+        Redirect com flash de erro em caso de falha.
+    """
+    reserva_id = request.form.get("reserva_id", type=int)
+    try:
+        SecurityDepositService.pagar(deposit_id=deposit_id, ator_id=_get_ator_id())
+        flash("Caução registrada como paga.", "success")
+    except ValueError as exc:
+        flash(str(exc), "error")
+    return redirect(url_for("reservas.detalhe", reserva_id=reserva_id))
+
+
+@bp.route("/caucoes/<int:deposit_id>/devolver", methods=["POST"])
+@login_required
+@require_permission("reservas", "edit")
+def caucao_devolver(deposit_id: int):
+    """Registra a devolução da caução ao cliente.
+
+    Path args:
+        deposit_id: ID da SecurityDeposit a marcar como devolvida.
+
+    Returns:
+        Redirect para detalhe da reserva em caso de sucesso.
+        Redirect com flash de erro em caso de falha.
+    """
+    reserva_id = request.form.get("reserva_id", type=int)
+    try:
+        SecurityDepositService.devolver(deposit_id=deposit_id, ator_id=_get_ator_id())
+        flash("Caução devolvida ao cliente.", "success")
+    except ValueError as exc:
+        flash(str(exc), "error")
+    return redirect(url_for("reservas.detalhe", reserva_id=reserva_id))
+
+
+@bp.route("/caucoes/<int:deposit_id>/deletar", methods=["POST"])
+@login_required
+@require_permission("reservas", "edit")
+def caucao_deletar(deposit_id: int):
+    """Remove logicamente uma caução não-paga.
+
+    Path args:
+        deposit_id: ID da SecurityDeposit a deletar.
+
+    Returns:
+        Redirect para detalhe da reserva em caso de sucesso.
+        Redirect com flash de erro em caso de falha.
+    """
+    reserva_id = request.form.get("reserva_id", type=int)
+    try:
+        SecurityDepositService.deletar(deposit_id=deposit_id, ator_id=_get_ator_id())
+        flash("Caução removida.", "success")
+    except ValueError as exc:
+        flash(str(exc), "error")
+    return redirect(url_for("reservas.detalhe", reserva_id=reserva_id))
 
 
 # ---------------------------------------------------------------------------
