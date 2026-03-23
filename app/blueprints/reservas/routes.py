@@ -4020,39 +4020,41 @@ def mapa_ativos():
     else:
         raw_links = []
 
-    # ── Recursos com caução ativa (PhysicalAsset com SecurityDeposit pago) ──
-    # Consulta única: resource_ids que possuem ao menos um ativo com caução paga
-    # e ainda não devolvida na data selecionada.
+    # ── Cauções ativas por (reserva_id, resource_id) ──────────────────────
+    # Inclui qualquer caução não-devolvida e não-deletada (pendente ou paga).
+    # Usado para colorir slots individuais no mapa com a cor DEPOSIT.
+    reserva_resource_deposit: set[tuple[int, int]] = set()
     resources_with_active_deposit: set[int] = set()
-    if resources:
-        deposit_rows = (
-            db.session.query(PhysicalAsset.resource_id)
-            .join(
-                SecurityDeposit,
-                SecurityDeposit.linked_asset_id == PhysicalAsset.id,
-            )
+    if resources and raw_links:
+        reserva_ids_no_mapa = list({r.id for _, r, _ in raw_links})
+        deposit_pairs = (
+            db.session.query(SecurityDeposit.reserva_id, PhysicalAsset.resource_id)
+            .join(PhysicalAsset, SecurityDeposit.linked_asset_id == PhysicalAsset.id)
             .filter(
-                PhysicalAsset.resource_id.in_(resource_ids),
-                PhysicalAsset.deleted_at.is_(None),
-                SecurityDeposit.is_paid.is_(True),
+                SecurityDeposit.reserva_id.in_(reserva_ids_no_mapa),
                 SecurityDeposit.is_refunded.is_(False),
                 SecurityDeposit.deleted_at.is_(None),
+                PhysicalAsset.resource_id.isnot(None),
+                PhysicalAsset.deleted_at.is_(None),
             )
             .distinct()
             .all()
         )
-        resources_with_active_deposit = {row[0] for row in deposit_rows}
+        for reserva_id, resource_id in deposit_pairs:
+            reserva_resource_deposit.add((reserva_id, resource_id))
+            resources_with_active_deposit.add(resource_id)
 
     # ── Group occupation entries by resource_id ────────────────────────────
     # Each booking with quantity=N occupies N sequential slots.
     occupations_by_resource = defaultdict(list)
     for link, reserva, item in raw_links:
         qty = max(link.quantity or 1, 1)
+        has_dep = (reserva.id, link.resource_id) in reserva_resource_deposit
         for _ in range(qty):
             occupations_by_resource[link.resource_id].append(
                 {
                     "customer_name": reserva.customer_name or "Sem nome",
-                    "has_deposit": bool(item.requires_deposit) if item else False,
+                    "has_deposit": has_dep,
                     "reserva_id": reserva.id,
                     "status": reserva.status.value,
                 }
