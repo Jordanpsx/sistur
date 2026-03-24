@@ -19,6 +19,7 @@ from app.models.reservas import (
     ReservaSource,
     ReservaStatus,
 )
+from app.extensions import db as _db
 from app.services.reserva_service import ReservaService
 from app.core.audit import AuditLog
 
@@ -484,3 +485,257 @@ def test_resource_atual_nome_construido_corretamente(db, churrasqueiras):
     assert resource_atual_nome == {g["item"].id: "Churrasqueira B2"}, (
         "resource_atual_nome deve mapear item_id → nome do recurso para exibição no accordion."
     )
+
+
+# ---------------------------------------------------------------------------
+# timeline_mensal
+# ---------------------------------------------------------------------------
+
+def _setup_timeline_source(db):
+    """Cria fonte, categoria, recurso e item básicos para testes de timeline."""
+    source = ReservaSource(name="Camping Teste")
+    cat = ReservaCategory(name="Camping", source=source)
+    resource = ReservaResource(name="Site A1", stock_quantity=1, source=source)
+    item = ReservaItem(
+        name="Site Camping",
+        billing_type=BillingType.PER_DAY,
+        price=80.00,
+        requires_deposit=False,
+        category=cat,
+    )
+    db.session.add_all([source, cat, resource, item])
+    db.session.commit()
+    return {"source": source, "category": cat, "resource": resource, "item": item}
+
+
+def _criar_reserva_timeline(db, source, category, resource, item, ci, co,
+                              status=ReservaStatus.PAID, customer="Cliente Teste"):
+    """Cria uma Reserva com ReservaItemLink para uso nos testes de timeline."""
+    import uuid as _uuid
+    reserva = Reserva(
+        group_id=str(_uuid.uuid4()),
+        version=1,
+        source_id=source.id,
+        category_id=category.id,
+        customer_name=customer,
+        origin="BALCAO",
+        status=status,
+        check_in_date=datetime(ci.year, ci.month, ci.day),
+        check_out_date=datetime(co.year, co.month, co.day) if co else None,
+        expires_at=None,
+    )
+    db.session.add(reserva)
+    db.session.flush()
+
+    link = ReservaItemLink(
+        reserva_id=reserva.id,
+        item_id=item.id,
+        resource_id=resource.id,
+        quantity=1,
+        locked_price=80.00,
+    )
+    db.session.add(link)
+    db.session.commit()
+    return reserva
+
+
+class TestTimelineMensal:
+
+    def test_fonte_inexistente_levanta_value_error(self, app, db):
+        """source_id inválido deve levantar ValueError."""
+        with app.app_context():
+            with pytest.raises(ValueError, match="não encontrada"):
+                ReservaService.timeline_mensal(source_id=9999, year=2026, month=4)
+
+    def test_estrutura_basica_retornada(self, app, db):
+        """Resultado deve conter source_id, source_name, year, month, num_days, resources."""
+        with app.app_context():
+            g = _setup_timeline_source(db)
+            resultado = ReservaService.timeline_mensal(
+                source_id=g["source"].id, year=2026, month=4
+            )
+
+            assert resultado["source_id"] == g["source"].id
+            assert resultado["source_name"] == "Camping Teste"
+            assert resultado["year"] == 2026
+            assert resultado["month"] == 4
+            assert resultado["num_days"] == 30
+            assert isinstance(resultado["resources"], list)
+
+    def test_recurso_sem_reservas_aparece_com_lista_vazia(self, app, db):
+        """Recurso existente sem reservas no mês deve aparecer com reservations=[]."""
+        with app.app_context():
+            g = _setup_timeline_source(db)
+            resultado = ReservaService.timeline_mensal(
+                source_id=g["source"].id, year=2026, month=4
+            )
+
+            assert len(resultado["resources"]) == 1
+            assert resultado["resources"][0]["reservations"] == []
+
+    def test_reserva_single_day_marcada_como_check_in(self, app, db):
+        """Reserva com check_in == check_out deve ter o dia marcado como CHECK_IN."""
+        with app.app_context():
+            g = _setup_timeline_source(db)
+            _criar_reserva_timeline(
+                db, g["source"], g["category"], g["resource"], g["item"],
+                ci=date(2026, 4, 10), co=date(2026, 4, 10),
+            )
+
+            resultado = ReservaService.timeline_mensal(
+                source_id=g["source"].id, year=2026, month=4
+            )
+
+            reservations = resultado["resources"][0]["reservations"]
+            assert len(reservations) == 1
+            assert reservations[0]["days"] == {10: "CHECK_IN"}
+
+    def test_reserva_multi_dia_check_in_stay_check_out(self, app, db):
+        """Reserva de 3 dias deve ter CHECK_IN no primeiro, STAY no meio, CHECK_OUT no último."""
+        with app.app_context():
+            g = _setup_timeline_source(db)
+            _criar_reserva_timeline(
+                db, g["source"], g["category"], g["resource"], g["item"],
+                ci=date(2026, 4, 5), co=date(2026, 4, 7),
+            )
+
+            resultado = ReservaService.timeline_mensal(
+                source_id=g["source"].id, year=2026, month=4
+            )
+
+            days = resultado["resources"][0]["reservations"][0]["days"]
+            assert days[5] == "CHECK_IN"
+            assert days[6] == "STAY"
+            assert days[7] == "CHECK_OUT"
+
+    def test_reserva_que_comeca_antes_do_mes(self, app, db):
+        """Reserva que começa em março e termina em abril deve mostrar STAY/CHECK_OUT em abril."""
+        with app.app_context():
+            g = _setup_timeline_source(db)
+            _criar_reserva_timeline(
+                db, g["source"], g["category"], g["resource"], g["item"],
+                ci=date(2026, 3, 29), co=date(2026, 4, 2),
+            )
+
+            resultado = ReservaService.timeline_mensal(
+                source_id=g["source"].id, year=2026, month=4
+            )
+
+            days = resultado["resources"][0]["reservations"][0]["days"]
+            # Dias 1 e 2 de abril visíveis; 3 e 4 de abril são dentro do mes mas > check_out
+            assert days[1] == "STAY"
+            assert days[2] == "CHECK_OUT"
+            assert 3 not in days
+            assert 5 not in days  # reserva não chega até abril 5
+
+    def test_reserva_que_termina_apos_o_mes(self, app, db):
+        """Reserva que começa em abril e termina em maio deve mostrar CHECK_IN/STAY até dia 30."""
+        with app.app_context():
+            g = _setup_timeline_source(db)
+            _criar_reserva_timeline(
+                db, g["source"], g["category"], g["resource"], g["item"],
+                ci=date(2026, 4, 28), co=date(2026, 5, 3),
+            )
+
+            resultado = ReservaService.timeline_mensal(
+                source_id=g["source"].id, year=2026, month=4
+            )
+
+            days = resultado["resources"][0]["reservations"][0]["days"]
+            assert days[28] == "CHECK_IN"
+            assert days[29] == "STAY"
+            assert days[30] == "STAY"  # ainda em andamento — não chegou ao check_out
+            assert 31 not in days  # abril tem 30 dias
+
+    def test_reserva_cancelada_excluida_do_timeline(self, app, db):
+        """Reservas com status CANCELED não devem aparecer no timeline."""
+        with app.app_context():
+            g = _setup_timeline_source(db)
+            _criar_reserva_timeline(
+                db, g["source"], g["category"], g["resource"], g["item"],
+                ci=date(2026, 4, 5), co=date(2026, 4, 7),
+                status=ReservaStatus.CANCELED,
+            )
+
+            resultado = ReservaService.timeline_mensal(
+                source_id=g["source"].id, year=2026, month=4
+            )
+
+            assert resultado["resources"][0]["reservations"] == []
+
+    def test_reserva_archived_excluida_do_timeline(self, app, db):
+        """Reservas ARCHIVED_VERSION não devem aparecer no timeline."""
+        with app.app_context():
+            g = _setup_timeline_source(db)
+            _criar_reserva_timeline(
+                db, g["source"], g["category"], g["resource"], g["item"],
+                ci=date(2026, 4, 5), co=date(2026, 4, 7),
+                status=ReservaStatus.ARCHIVED_VERSION,
+            )
+
+            resultado = ReservaService.timeline_mensal(
+                source_id=g["source"].id, year=2026, month=4
+            )
+
+            assert resultado["resources"][0]["reservations"] == []
+
+    def test_reserva_fora_do_mes_nao_incluida(self, app, db):
+        """Reserva em outro mês não deve aparecer no timeline do mês consultado."""
+        with app.app_context():
+            g = _setup_timeline_source(db)
+            _criar_reserva_timeline(
+                db, g["source"], g["category"], g["resource"], g["item"],
+                ci=date(2026, 5, 10), co=date(2026, 5, 12),
+            )
+
+            resultado = ReservaService.timeline_mensal(
+                source_id=g["source"].id, year=2026, month=4
+            )
+
+            assert resultado["resources"][0]["reservations"] == []
+
+    def test_multiplas_reservas_no_mesmo_recurso(self, app, db):
+        """Múltiplas reservas no mesmo recurso devem aparecer como entradas distintas."""
+        with app.app_context():
+            g = _setup_timeline_source(db)
+            _criar_reserva_timeline(
+                db, g["source"], g["category"], g["resource"], g["item"],
+                ci=date(2026, 4, 1), co=date(2026, 4, 3), customer="Cliente A",
+            )
+            _criar_reserva_timeline(
+                db, g["source"], g["category"], g["resource"], g["item"],
+                ci=date(2026, 4, 10), co=date(2026, 4, 12), customer="Cliente B",
+            )
+
+            resultado = ReservaService.timeline_mensal(
+                source_id=g["source"].id, year=2026, month=4
+            )
+
+            reservations = resultado["resources"][0]["reservations"]
+            assert len(reservations) == 2
+            nomes = {r["customer_name"] for r in reservations}
+            assert nomes == {"Cliente A", "Cliente B"}
+
+    def test_campos_obrigatorios_na_reserva(self, app, db):
+        """Cada entrada de reserva deve conter os campos essenciais para o Gantt."""
+        with app.app_context():
+            g = _setup_timeline_source(db)
+            _criar_reserva_timeline(
+                db, g["source"], g["category"], g["resource"], g["item"],
+                ci=date(2026, 4, 5), co=date(2026, 4, 7),
+            )
+
+            resultado = ReservaService.timeline_mensal(
+                source_id=g["source"].id, year=2026, month=4
+            )
+
+            r = resultado["resources"][0]["reservations"][0]
+            assert "reserva_id" in r
+            assert "reserva_group_id" in r
+            assert "customer_name" in r
+            assert "status" in r
+            assert "check_in_date" in r
+            assert "check_out_date" in r
+            assert "quantity" in r
+            assert "days" in r
+            assert isinstance(r["days"], dict)
