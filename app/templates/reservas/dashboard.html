@@ -438,31 +438,40 @@
           {# Indicadores visuais por tipo de dia para reservas multi-dia #}
           {% set dt = entry.day_type %}
           {% if dt == 'checkin' %}
-            {% set _border_style = 'border-l-[3px] rounded-l-none' %}
-            {% set _day_badge = '→' %}
+            {% set _badge_text = 'Check-in' %}
+            {% set _badge_bg = '#dcfce7' %}
+            {% set _badge_color = '#15803d' %}
+            {% set _card_extra = 'border-l-[3px] rounded-l-none' %}
           {% elif dt == 'checkout' %}
-            {% set _border_style = 'border-r-[3px] rounded-r-none' %}
-            {% set _day_badge = '←' %}
+            {% set _badge_text = 'Check-out' %}
+            {% set _badge_bg = '#fef3c7' %}
+            {% set _badge_color = '#b45309' %}
+            {% set _card_extra = 'border-r-[3px] rounded-r-none' %}
           {% elif dt == 'estadia' %}
-            {% set _border_style = 'border-x-[3px] rounded-none opacity-70' %}
-            {% set _day_badge = '—' %}
+            {% set _badge_text = 'Estadia' %}
+            {% set _badge_bg = '#f1f5f9' %}
+            {% set _badge_color = '#64748b' %}
+            {% set _card_extra = 'border-x-[3px] rounded-none opacity-75' %}
           {% else %}
-            {% set _border_style = '' %}
-            {% set _day_badge = '' %}
+            {% set _badge_text = '' %}
+            {% set _badge_bg = '' %}
+            {% set _badge_color = '' %}
+            {% set _card_extra = '' %}
           {% endif %}
           <a href="{{ url_for('reservas.detalhe', reserva_id=r.id) }}"
-             class="block rounded-lg px-2 py-1.5 text-left transition-opacity hover:opacity-80 {{ _border_style }}"
+             class="block rounded-lg px-2 py-1.5 text-left transition-opacity hover:opacity-80 {{ _card_extra }}"
              style="background-color: {{ card_color }}22; border-color: {{ card_color }}55; border-top: 1px solid {{ card_color }}55; border-bottom: 1px solid {{ card_color }}55;">
-            <div class="flex items-center gap-1">
-              {% if _day_badge %}
-              <span class="text-[9px] font-bold shrink-0 leading-none"
-                    style="color: {{ card_color }};">{{ _day_badge }}</span>
-              {% endif %}
-              <div class="text-[11px] font-semibold text-slate-800 truncate leading-tight">
-                {{ r.customer_name | truncate(18, true, '…') }}
-              </div>
+            {% if _badge_text %}
+            <div class="inline-flex items-center rounded px-1 py-0.5 mb-1"
+                 style="background-color: {{ _badge_bg }};">
+              <span class="text-[9px] font-bold leading-none"
+                    style="color: {{ _badge_color }};">{{ _badge_text }}</span>
             </div>
-            {% if dt not in ('estadia',) %}
+            {% endif %}
+            <div class="text-[11px] font-semibold text-slate-800 truncate leading-tight">
+              {{ r.customer_name | truncate(20, true, '…') }}
+            </div>
+            {% if dt != 'estadia' %}
             {% if r.customer_document %}
             <div class="text-[9px] text-slate-500 font-mono leading-none mt-0.5 truncate">
               {{ r.customer_document }}

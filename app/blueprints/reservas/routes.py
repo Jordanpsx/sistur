@@ -260,14 +260,19 @@ def index():
     ] or [ReservaStatus.PAID, ReservaStatus.COMPLETED]  # fallback de seguranca
 
     if view == "semanal":
-        # Busca reservas que se sobreponham à semana:
-        # check_in <= domingo E (check_out >= segunda OU check_out IS NULL)
+        # Busca reservas que se sobreponham à semana.
+        # Reservas sem check_out (day use, etc.) existem apenas no dia do check_in —
+        # portanto só entram se check_in estiver dentro da semana.
+        # Reservas com check_out entram se cobrirem qualquer dia da semana.
         weekly_reservas = db.session.query(Reserva).filter(
             Reserva.deleted_at.is_(None),
             Reserva.status.in_(semanal_statuses),
             Reserva.check_in_date <= sunday,
             db.or_(
-                Reserva.check_out_date.is_(None),
+                db.and_(
+                    Reserva.check_out_date.is_(None),
+                    Reserva.check_in_date >= monday,
+                ),
                 Reserva.check_out_date >= monday,
             ),
         ).order_by(Reserva.check_in_date, Reserva.criado_em).all()
@@ -315,10 +320,11 @@ def index():
                 checkout = r.check_out_date.date() if r.check_out_date else None
                 if checkin is None:
                     continue
-                # Determina se esta reserva cobre o dia atual
+                # Determina se esta reserva cobre o dia atual.
+                # Sem check_out (day use, etc.) = apenas o dia do check_in.
                 spans_day = (
-                    checkin == day_date  # check-in neste dia
-                    or (checkin < day_date and (checkout is None or checkout >= day_date))
+                    checkin == day_date
+                    or (checkout is not None and checkin < day_date and checkout >= day_date)
                 )
                 if not spans_day:
                     continue
