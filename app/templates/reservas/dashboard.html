@@ -431,7 +431,10 @@
           {% set r = entry.reserva %}
           {% set sv = r.status.value %}
           {% set scfg = status_config_map.get(sv) %}
-          {% set card_color = scfg.color_hex if scfg else '#f59e0b' %}
+          {% set _base_color = scfg.color_hex if scfg else '#f59e0b' %}
+          {% set _dep_cfg = status_config_map.get('DEPOSIT') if status_config_map is defined else none %}
+          {% set _dep_color = _dep_cfg.color_hex if _dep_cfg else '#7C3AED' %}
+          {% set card_color = _dep_color if entry.has_active_deposit else _base_color %}
           <a href="{{ url_for('reservas.detalhe', reserva_id=r.id) }}"
              class="block rounded-lg px-2 py-1.5 text-left transition-opacity hover:opacity-80"
              style="background-color: {{ card_color }}22; border: 1px solid {{ card_color }}55;">

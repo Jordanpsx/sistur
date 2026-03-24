@@ -200,6 +200,24 @@ class ReservaStatus(str, enum.Enum):
     ARCHIVED_VERSION = "ARCHIVED_VERSION"
 
 
+class AssetStatus(str, enum.Enum):
+    """Estado operacional de um ativo físico rastreável.
+
+    Valores:
+        AVAILABLE:     Disponível para uso ou caução.
+        IN_USE:        Em uso por uma reserva ativa.
+        UNDER_DEPOSIT: Com caução ativa e paga — aguarda devolução ao cliente.
+        MAINTENANCE:   Fora de serviço para manutenção.
+        LOST:          Extraviado ou irrecuperável.
+    """
+
+    AVAILABLE = "AVAILABLE"
+    IN_USE = "IN_USE"
+    UNDER_DEPOSIT = "UNDER_DEPOSIT"
+    MAINTENANCE = "MAINTENANCE"
+    LOST = "LOST"
+
+
 # ---------------------------------------------------------------------------
 # Models
 # ---------------------------------------------------------------------------
@@ -688,6 +706,15 @@ class Reserva(db.Model):
         cascade="all, delete-orphan",
         lazy="select",
     )
+    deposits = db.relationship(
+        "SecurityDeposit",
+        back_populates="reserva",
+        lazy="select",
+        primaryjoin=(
+            "and_(SecurityDeposit.reserva_id == Reserva.id,"
+            " SecurityDeposit.deleted_at.is_(None))"
+        ),
+    )
 
     def __repr__(self) -> str:
         return (
@@ -1053,4 +1080,175 @@ def _criar_permissoes_source(mapper, connection, target):
         print(
             f"Warning: Falha ao criar permissoes automaticas para ReservaSource: {e}",
             file=sys.stderr,
+        )
+
+
+# ---------------------------------------------------------------------------
+# PhysicalAsset — Ativo Físico Rastreável
+# ---------------------------------------------------------------------------
+
+
+class PhysicalAsset(db.Model):
+    """Ativo físico individual rastreável — item que pode exigir caução.
+
+    Complementa o ReservaResource (controle de estoque/pool) com rastreamento
+    individual de itens específicos: churrasqueiras, câmeras, chaves, equipamentos.
+
+    Diferença conceitual:
+      - ReservaResource: pool de estoque (ex: 'Capacidade Day Use' = 50 vagas).
+      - PhysicalAsset: item único e identificável (ex: 'Churrasqueira A1 — grelhador inox').
+
+    Um PhysicalAsset pode opcionalmente referenciar um ReservaResource quando o
+    ativo é também reservável. Se resource_id for NULL, o ativo existe apenas para
+    fins de caução (ex: chave do cofre, câmera de segurança emprestada).
+
+    Attributes:
+        source_id: Fonte de reserva à qual o ativo pertence (nullable).
+        resource_id: Recurso físico relacionado para mapa de ocupação (nullable).
+        name: Nome descritivo do ativo (ex: 'Churrasqueira A1 — Coberta').
+        asset_type: Categoria livre do ativo (ex: 'Churrasqueira', 'Câmera', 'Chave').
+        current_status: Estado operacional atual do ativo (enum AssetStatus).
+        serial_number: Número de série ou identificador externo (opcional).
+        deleted_at: soft-delete — ativo = deleted_at IS NULL.
+    """
+
+    __tablename__ = "sistur_physical_assets"
+
+    id = db.Column(db.Integer, primary_key=True)
+    source_id = db.Column(
+        db.Integer,
+        db.ForeignKey("sistur_reserva_sources.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    resource_id = db.Column(
+        db.Integer,
+        db.ForeignKey("sistur_reserva_resources.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    name = db.Column(db.String(200), nullable=False)
+    asset_type = db.Column(db.String(100), nullable=True)
+    current_status = db.Column(
+        db.Enum(AssetStatus),
+        nullable=False,
+        default=AssetStatus.AVAILABLE,
+        index=True,
+    )
+    serial_number = db.Column(db.String(100), nullable=True)
+    deleted_at = db.Column(db.DateTime, nullable=True, default=None)
+    criado_em = db.Column(
+        db.DateTime,
+        default=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
+    atualizado_em = db.Column(
+        db.DateTime,
+        default=lambda: datetime.now(timezone.utc),
+        onupdate=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
+
+    # Relationships
+    source = db.relationship("ReservaSource", lazy="select")
+    resource = db.relationship("ReservaResource", lazy="select")
+    deposits = db.relationship(
+        "SecurityDeposit",
+        back_populates="asset",
+        lazy="select",
+        primaryjoin=(
+            "and_(SecurityDeposit.linked_asset_id == PhysicalAsset.id,"
+            " SecurityDeposit.deleted_at.is_(None))"
+        ),
+    )
+
+    def __repr__(self) -> str:
+        return (
+            f"<PhysicalAsset id={self.id} name={self.name!r} "
+            f"type={self.asset_type!r} status={self.current_status.value}>"
+        )
+
+
+# ---------------------------------------------------------------------------
+# SecurityDeposit — Caução de Reserva
+# ---------------------------------------------------------------------------
+
+
+class SecurityDeposit(db.Model):
+    """Caução de reserva — depósito de segurança independente dos itens.
+
+    Representa um valor caução cobrado do cliente, opcionalmente vinculado a um
+    PhysicalAsset específico (ex: R$ 200 de caução pela Churrasqueira A1).
+
+    A caução é um componente financeiro *separado* do total_amount da Reserva.
+    Cauções não-pagas incrementam o pending_balance sem alterar total_amount
+    ou subtotal, e aparecem separadas nos logs financeiros para rastreabilidade.
+
+    Ciclo de vida:
+      1. Criada: is_paid=False, is_refunded=False.
+      2. Paga (cliente entregou o valor): is_paid=True.
+         → PhysicalAsset.current_status → UNDER_DEPOSIT (se vinculado).
+      3. Devolvida (ativo retornado em bom estado): is_refunded=True.
+         → PhysicalAsset.current_status → AVAILABLE (se vinculado).
+
+    Attributes:
+        reserva_id: Versão específica da reserva à qual esta caução pertence.
+        reserva_group_id: UUID do grupo de versões — permite queries cross-version.
+        amount: Valor da caução em Reais.
+        description: Descrição livre (ex: 'Caução Churrasqueira A1').
+        is_paid: True quando o valor foi recebido do cliente.
+        is_refunded: True quando a caução foi devolvida ao cliente.
+        linked_asset_id: Ativo físico vinculado (opcional).
+        deleted_at: soft-delete — ativo = deleted_at IS NULL.
+    """
+
+    __tablename__ = "sistur_security_deposits"
+
+    id = db.Column(db.Integer, primary_key=True)
+    reserva_id = db.Column(
+        db.Integer,
+        db.ForeignKey("sistur_reservas.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    reserva_group_id = db.Column(db.String(36), nullable=False, index=True)
+    amount = db.Column(db.Numeric(10, 2), nullable=False)
+    description = db.Column(db.Text, nullable=True)
+    is_paid = db.Column(db.Boolean, nullable=False, default=False)
+    is_refunded = db.Column(db.Boolean, nullable=False, default=False)
+    linked_asset_id = db.Column(
+        db.Integer,
+        db.ForeignKey("sistur_physical_assets.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    deleted_at = db.Column(db.DateTime, nullable=True, default=None)
+    criado_em = db.Column(
+        db.DateTime,
+        default=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
+    atualizado_em = db.Column(
+        db.DateTime,
+        default=lambda: datetime.now(timezone.utc),
+        onupdate=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
+
+    # Relationships
+    reserva = db.relationship(
+        "Reserva",
+        back_populates="deposits",
+        foreign_keys=[reserva_id],
+    )
+    asset = db.relationship(
+        "PhysicalAsset",
+        back_populates="deposits",
+        foreign_keys=[linked_asset_id],
+    )
+
+    def __repr__(self) -> str:
+        return (
+            f"<SecurityDeposit id={self.id} reserva_id={self.reserva_id} "
+            f"amount={self.amount} paid={self.is_paid} refunded={self.is_refunded}>"
         )

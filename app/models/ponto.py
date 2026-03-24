@@ -73,6 +73,11 @@ class TimeEntry(db.Model):
         Rule #5: número ímpar de batidas no dia → TimeDay.needs_review = True.
     """
     __tablename__ = "sistur_time_entries"
+    __table_args__ = (
+        db.UniqueConstraint(
+            "funcionario_id", "punch_time", "punch_type", name="unique_punch_idx"
+        ),
+    )
 
     id = db.Column(db.Integer, primary_key=True)
 

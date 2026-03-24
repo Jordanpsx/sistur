@@ -50,13 +50,24 @@ from app.core.permissions import require_permission
 from app.extensions import db
 from app.models.funcionario import Funcionario
 from app.models.reservas import (
-    Reserva, ReservaSource, ReservaCategory, ReservaResource,
-    ReservaItem, ReservaItemLink, ReservaGroup, BillingType, ReservaStatus,
-    ReservaStatusConfig, ResourceImage, AdvanceDiscountRule,
+    AdvanceDiscountRule,
+    BillingType,
+    PhysicalAsset,
+    Reserva,
+    ReservaCategory,
+    ReservaGroup,
+    ReservaItem,
+    ReservaItemLink,
+    ReservaResource,
+    ReservaSource,
+    ReservaStatus,
+    ReservaStatusConfig,
+    ResourceImage,
+    SecurityDeposit,
 )
 from app.services.configuracao_service import ConfiguracaoService
 from app.services.reserva_pricing_service import ReservaPricingService
-from app.services.reserva_service import ReservaService
+from app.services.reserva_service import ReservaService, SecurityDepositService
 
 bp = Blueprint("reservas", __name__)
 
@@ -263,6 +274,22 @@ def index():
                 cat = db.session.get(ReservaCategory, r.category_id)
                 _cat_cache[r.category_id] = cat.name if cat else "—"
 
+        # Set de reserva_ids com caução ativa (qualquer estado, exceto devolvida/deletada)
+        _weekly_ids = [r.id for r in weekly_reservas]
+        _deposit_reserva_ids: set[int] = set()
+        if _weekly_ids:
+            _dep_rows = (
+                db.session.query(SecurityDeposit.reserva_id)
+                .filter(
+                    SecurityDeposit.reserva_id.in_(_weekly_ids),
+                    SecurityDeposit.is_refunded.is_(False),
+                    SecurityDeposit.deleted_at.is_(None),
+                )
+                .distinct()
+                .all()
+            )
+            _deposit_reserva_ids = {row[0] for row in _dep_rows}
+
         # Agrega por dia da semana (0=Seg … 6=Dom)
         for i in range(7):
             day_date = monday + timedelta(days=i)
@@ -281,6 +308,7 @@ def index():
                     "reserva": r,
                     "total": total,
                     "category_name": _cat_cache.get(r.category_id, "—") if r.category_id else "—",
+                    "has_active_deposit": r.id in _deposit_reserva_ids,
                 })
             week_total_count += len(day_reservas)
             week_total_revenue += day_revenue
@@ -391,7 +419,59 @@ def detalhe(reserva_id: int):
         else:
             total_paid = float(payment_data.get("amount_paid", 0) or 0)
 
-    pending_balance = round(max(0.0, total_amount - total_paid), 2)
+    # Cauções não-pagas incrementam o saldo devedor separadamente do total_amount
+    pending_deposits = sum(
+        float(d.amount)
+        for d in reserva.deposits
+        if not d.is_paid and not d.is_refunded
+    )
+    pending_balance = round(max(0.0, total_amount - total_paid) + pending_deposits, 2)
+
+    # Ativos físicos do source para o select de "Adicionar Caução".
+    # Garante que todo ReservaResource dos itens desta reserva tenha um
+    # PhysicalAsset correspondente (criação automática idempotente).
+    ativos_disponiveis = []
+    if reserva.source_id:
+        from app.models.reservas import AssetStatus
+
+        # Coleta recursos físicos escolhidos nos itens desta reserva
+        recursos_da_reserva = {
+            link.resource_id: link.resource
+            for link in reserva.items
+            if link.resource_id and not link.deleted_at and link.resource
+        }
+
+        # Cria PhysicalAsset para cada recurso que ainda não tiver um
+        for resource_id, resource in recursos_da_reserva.items():
+            existe = (
+                db.session.query(PhysicalAsset)
+                .filter(
+                    PhysicalAsset.resource_id == resource_id,
+                    PhysicalAsset.deleted_at.is_(None),
+                )
+                .first()
+            )
+            if not existe:
+                novo_ativo = PhysicalAsset(
+                    source_id=reserva.source_id,
+                    resource_id=resource_id,
+                    name=resource.name,
+                    asset_type=resource.group.name if resource.group and not resource.group.deleted_at else None,
+                    current_status=AssetStatus.AVAILABLE,
+                )
+                db.session.add(novo_ativo)
+
+        db.session.commit()
+
+        ativos_disponiveis = (
+            db.session.query(PhysicalAsset)
+            .filter(
+                PhysicalAsset.source_id == reserva.source_id,
+                PhysicalAsset.deleted_at.is_(None),
+            )
+            .order_by(PhysicalAsset.name)
+            .all()
+        )
 
     return render_template(
         "reservas/detalhe.html",
@@ -399,7 +479,9 @@ def detalhe(reserva_id: int):
         total_amount=total_amount,
         total_paid=total_paid,
         pending_balance=pending_balance,
+        pending_deposits=pending_deposits,
         transactions=transactions,
+        ativos_disponiveis=ativos_disponiveis,
     )
 
 
@@ -422,6 +504,112 @@ def salvar_notas(reserva_id: int):
     except ValueError as exc:
         return jsonify({"erro": str(exc)}), 400
     return jsonify({"ok": True})
+
+
+# ---------------------------------------------------------------------------
+# Cauções (Security Deposits)
+# ---------------------------------------------------------------------------
+
+
+@bp.route("/<int:reserva_id>/caucoes/adicionar", methods=["POST"])
+@login_required
+@require_permission("reservas", "edit")
+def caucao_adicionar(reserva_id: int):
+    """Adiciona uma nova caução a uma reserva.
+
+    Form fields:
+        amount (str): Valor da caução em Reais (obrigatório, positivo).
+        description (str): Descrição livre (opcional).
+        linked_asset_id (int): ID do PhysicalAsset vinculado (opcional).
+
+    Returns:
+        Redirect para detalhe da reserva em caso de sucesso.
+        Redirect com flash de erro em caso de falha.
+    """
+    try:
+        amount = float(request.form.get("amount", 0) or 0)
+        description = request.form.get("description", "").strip() or None
+        linked_asset_id = request.form.get("linked_asset_id") or None
+        if linked_asset_id:
+            linked_asset_id = int(linked_asset_id)
+
+        SecurityDepositService.criar(
+            reserva_id=reserva_id,
+            amount=amount,
+            description=description,
+            linked_asset_id=linked_asset_id,
+            ator_id=_get_ator_id(),
+        )
+        flash("Caução adicionada com sucesso.", "success")
+    except ValueError as exc:
+        flash(str(exc), "error")
+    return redirect(url_for("reservas.detalhe", reserva_id=reserva_id))
+
+
+@bp.route("/caucoes/<int:deposit_id>/pagar", methods=["POST"])
+@login_required
+@require_permission("reservas", "edit")
+def caucao_pagar(deposit_id: int):
+    """Registra o recebimento do valor de caução do cliente.
+
+    Path args:
+        deposit_id: ID da SecurityDeposit a marcar como paga.
+
+    Returns:
+        Redirect para detalhe da reserva em caso de sucesso.
+        Redirect com flash de erro em caso de falha.
+    """
+    reserva_id = request.form.get("reserva_id", type=int)
+    try:
+        SecurityDepositService.pagar(deposit_id=deposit_id, ator_id=_get_ator_id())
+        flash("Caução registrada como paga.", "success")
+    except ValueError as exc:
+        flash(str(exc), "error")
+    return redirect(url_for("reservas.detalhe", reserva_id=reserva_id))
+
+
+@bp.route("/caucoes/<int:deposit_id>/devolver", methods=["POST"])
+@login_required
+@require_permission("reservas", "edit")
+def caucao_devolver(deposit_id: int):
+    """Registra a devolução da caução ao cliente.
+
+    Path args:
+        deposit_id: ID da SecurityDeposit a marcar como devolvida.
+
+    Returns:
+        Redirect para detalhe da reserva em caso de sucesso.
+        Redirect com flash de erro em caso de falha.
+    """
+    reserva_id = request.form.get("reserva_id", type=int)
+    try:
+        SecurityDepositService.devolver(deposit_id=deposit_id, ator_id=_get_ator_id())
+        flash("Caução devolvida ao cliente.", "success")
+    except ValueError as exc:
+        flash(str(exc), "error")
+    return redirect(url_for("reservas.detalhe", reserva_id=reserva_id))
+
+
+@bp.route("/caucoes/<int:deposit_id>/deletar", methods=["POST"])
+@login_required
+@require_permission("reservas", "edit")
+def caucao_deletar(deposit_id: int):
+    """Remove logicamente uma caução não-paga.
+
+    Path args:
+        deposit_id: ID da SecurityDeposit a deletar.
+
+    Returns:
+        Redirect para detalhe da reserva em caso de sucesso.
+        Redirect com flash de erro em caso de falha.
+    """
+    reserva_id = request.form.get("reserva_id", type=int)
+    try:
+        SecurityDepositService.deletar(deposit_id=deposit_id, ator_id=_get_ator_id())
+        flash("Caução removida.", "success")
+    except ValueError as exc:
+        flash(str(exc), "error")
+    return redirect(url_for("reservas.detalhe", reserva_id=reserva_id))
 
 
 # ---------------------------------------------------------------------------
@@ -3822,6 +4010,11 @@ def mapa_ativos():
     ]
 
     # ── Single query: all active links for all resources on selected_date ──
+    # Usa func.date() para ignorar o componente de hora em check_in/check_out
+    # (campos são DateTime mas a comparação deve ser apenas por data).
+    # check_out_date NULL é tratado como reserva de dia único (sem saída definida).
+    from sqlalchemy import func, or_
+
     if resources:
         resource_ids = [r.id for r in resources]
         raw_links = (
@@ -3833,24 +4026,52 @@ def mapa_ativos():
                 ReservaItemLink.deleted_at.is_(None),
                 Reserva.deleted_at.is_(None),
                 Reserva.status.in_(blocking_statuses),
-                Reserva.check_in_date <= selected_date,
-                Reserva.check_out_date >= selected_date,
+                func.date(Reserva.check_in_date) <= selected_date,
+                or_(
+                    Reserva.check_out_date.is_(None),
+                    func.date(Reserva.check_out_date) >= selected_date,
+                ),
             )
             .all()
         )
     else:
         raw_links = []
 
+    # ── Cauções ativas por (reserva_id, resource_id) ──────────────────────
+    # Inclui qualquer caução não-devolvida e não-deletada (pendente ou paga).
+    # Usado para colorir slots individuais no mapa com a cor DEPOSIT.
+    reserva_resource_deposit: set[tuple[int, int]] = set()
+    resources_with_active_deposit: set[int] = set()
+    if resources and raw_links:
+        reserva_ids_no_mapa = list({r.id for _, r, _ in raw_links})
+        deposit_pairs = (
+            db.session.query(SecurityDeposit.reserva_id, PhysicalAsset.resource_id)
+            .join(PhysicalAsset, SecurityDeposit.linked_asset_id == PhysicalAsset.id)
+            .filter(
+                SecurityDeposit.reserva_id.in_(reserva_ids_no_mapa),
+                SecurityDeposit.is_refunded.is_(False),
+                SecurityDeposit.deleted_at.is_(None),
+                PhysicalAsset.resource_id.isnot(None),
+                PhysicalAsset.deleted_at.is_(None),
+            )
+            .distinct()
+            .all()
+        )
+        for reserva_id, resource_id in deposit_pairs:
+            reserva_resource_deposit.add((reserva_id, resource_id))
+            resources_with_active_deposit.add(resource_id)
+
     # ── Group occupation entries by resource_id ────────────────────────────
     # Each booking with quantity=N occupies N sequential slots.
     occupations_by_resource = defaultdict(list)
     for link, reserva, item in raw_links:
         qty = max(link.quantity or 1, 1)
+        has_dep = (reserva.id, link.resource_id) in reserva_resource_deposit
         for _ in range(qty):
             occupations_by_resource[link.resource_id].append(
                 {
                     "customer_name": reserva.customer_name or "Sem nome",
-                    "has_deposit": bool(item.requires_deposit) if item else False,
+                    "has_deposit": has_dep,
                     "reserva_id": reserva.id,
                     "status": reserva.status.value,
                 }
@@ -3909,6 +4130,8 @@ def mapa_ativos():
             "occupied": occupied_count,
             "available": total - occupied_count,
             "occ_level": occ_level,
+            # Flag para frontend colorir o recurso quando há caução ativa vinculada
+            "has_active_deposit": resource.id in resources_with_active_deposit,
         }
 
         if resource.group_id:

@@ -23,6 +23,8 @@ from sqlalchemy.orm import contains_eager, selectinload
 from app.core.audit import AuditService
 from app.extensions import db
 from app.models.reservas import (
+    AssetStatus,
+    PhysicalAsset,
     Reserva,
     ReservaCategory,
     ReservaItem,
@@ -33,6 +35,7 @@ from app.models.reservas import (
     ReservaStatus,
     ReservaStatusConfig,
     ReservaTemplate,
+    SecurityDeposit,
 )
 from app.services.base import BaseService
 from app.services.reserva_pricing_service import ReservaPricingService
@@ -1438,3 +1441,331 @@ class ReservaService(BaseService):
                 f"Estoque insuficiente para o recurso '{resource.name}'. "
                 f"Disponível: {available}, solicitado: {requested_qty}."
             )
+
+
+# ---------------------------------------------------------------------------
+# SecurityDepositService — Cauções de Reserva
+# ---------------------------------------------------------------------------
+
+
+class SecurityDepositService(BaseService):
+    """Gerencia cauções (security deposits) vinculadas a reservas.
+
+    Uma caução é um valor cobrado do cliente como garantia para uso de um
+    ativo físico (churrasqueira, equipamento, etc.). Ela é tratada como
+    componente financeiro *separado* do total_amount da Reserva: incrementa
+    o pending_balance sem alterar o subtotal/desconto/taxa da reserva.
+
+    Ciclo de vida:
+        criar()   → is_paid=False, is_refunded=False
+        pagar()   → is_paid=True  (PhysicalAsset → UNDER_DEPOSIT se vinculado)
+        devolver() → is_refunded=True (PhysicalAsset → AVAILABLE se vinculado)
+        deletar() → soft-delete (only allowed before is_paid=True)
+    """
+
+    _CAMPOS_SNAPSHOT: list[str] = [
+        "id",
+        "reserva_id",
+        "reserva_group_id",
+        "amount",
+        "description",
+        "is_paid",
+        "is_refunded",
+        "linked_asset_id",
+    ]
+
+    # ------------------------------------------------------------------
+    # Queries (sem mutação)
+    # ------------------------------------------------------------------
+
+    @classmethod
+    def is_asset_under_deposit(cls, asset_id: int) -> bool:
+        """Verifica se um ativo possui caução ativa paga e ainda não devolvida.
+
+        Retorna True quando existe pelo menos uma SecurityDeposit com is_paid=True,
+        is_refunded=False e deleted_at IS NULL vinculada ao ativo.
+
+        Args:
+            asset_id: ID do PhysicalAsset a verificar.
+
+        Returns:
+            True se o ativo tiver caução ativa não-devolvida; False caso contrário.
+        """
+        return db.session.query(
+            db.session.query(SecurityDeposit)
+            .filter(
+                SecurityDeposit.linked_asset_id == asset_id,
+                SecurityDeposit.is_paid.is_(True),
+                SecurityDeposit.is_refunded.is_(False),
+                SecurityDeposit.deleted_at.is_(None),
+            )
+            .exists()
+        ).scalar()
+
+    @classmethod
+    def listar_por_reserva(cls, reserva_id: int) -> list[SecurityDeposit]:
+        """Retorna todas as cauções ativas de uma reserva, ordenadas por criação.
+
+        Args:
+            reserva_id: ID da Reserva.
+
+        Returns:
+            Lista de SecurityDeposit com deleted_at IS NULL, ordem crescente de criação.
+        """
+        return (
+            db.session.query(SecurityDeposit)
+            .filter(
+                SecurityDeposit.reserva_id == reserva_id,
+                SecurityDeposit.deleted_at.is_(None),
+            )
+            .order_by(SecurityDeposit.criado_em.asc())
+            .all()
+        )
+
+    @classmethod
+    def pendente_total(cls, reserva_group_id: str) -> float:
+        """Calcula o total de cauções não-pagas para o grupo de reservas.
+
+        Considera todas as versões do grupo (mesmo group_id). Útil para calcular
+        o pending_balance total incluindo cauções.
+
+        Args:
+            reserva_group_id: UUID do grupo de versões da Reserva.
+
+        Returns:
+            Soma (float) das cauções com is_paid=False e deleted_at IS NULL.
+            Retorna 0.0 se não houver cauções pendentes.
+        """
+        row = (
+            db.session.query(func.sum(SecurityDeposit.amount).label("total"))
+            .filter(
+                SecurityDeposit.reserva_group_id == reserva_group_id,
+                SecurityDeposit.is_paid.is_(False),
+                SecurityDeposit.is_refunded.is_(False),
+                SecurityDeposit.deleted_at.is_(None),
+            )
+            .first()
+        )
+        return float(row.total or 0)
+
+    # ------------------------------------------------------------------
+    # Mutations
+    # ------------------------------------------------------------------
+
+    @classmethod
+    def criar(
+        cls,
+        reserva_id: int,
+        amount: float,
+        description: str | None = None,
+        linked_asset_id: int | None = None,
+        ator_id: int | None = None,
+    ) -> SecurityDeposit:
+        """Cria uma nova caução vinculada a uma reserva.
+
+        A caução é criada com is_paid=False e is_refunded=False. O ator deve
+        chamar pagar() quando o cliente entregar o valor.
+
+        Args:
+            reserva_id: ID da Reserva à qual a caução pertence.
+            amount: Valor da caução em Reais. Deve ser positivo.
+            description: Descrição livre (ex: 'Caução Churrasqueira A1'). Opcional.
+            linked_asset_id: ID do PhysicalAsset vinculado. Opcional.
+            ator_id: ID do Funcionario que está criando a caução.
+
+        Returns:
+            Instância de SecurityDeposit persistida.
+
+        Raises:
+            ValueError: Se a reserva não for encontrada ou já estiver deletada.
+            ValueError: Se amount não for positivo.
+            ValueError: Se linked_asset_id referenciar ativo inexistente ou deletado.
+        """
+        reserva = (
+            db.session.query(Reserva)
+            .filter(Reserva.id == reserva_id, Reserva.deleted_at.is_(None))
+            .first()
+        )
+        if not reserva:
+            raise ValueError(f"Reserva {reserva_id} não encontrada.")
+
+        if float(amount) <= 0:
+            raise ValueError("O valor da caução deve ser positivo.")
+
+        if linked_asset_id is not None:
+            asset = (
+                db.session.query(PhysicalAsset)
+                .filter(
+                    PhysicalAsset.id == linked_asset_id,
+                    PhysicalAsset.deleted_at.is_(None),
+                )
+                .first()
+            )
+            if not asset:
+                raise ValueError(f"Ativo físico {linked_asset_id} não encontrado.")
+
+        deposit = SecurityDeposit(
+            reserva_id=reserva_id,
+            reserva_group_id=reserva.group_id,
+            amount=amount,
+            description=description,
+            is_paid=False,
+            is_refunded=False,
+            linked_asset_id=linked_asset_id,
+        )
+        db.session.add(deposit)
+        db.session.flush()
+
+        AuditService.log_create(
+            "reservas",
+            entity_id=deposit.id,
+            new_state=cls._snapshot(deposit, cls._CAMPOS_SNAPSHOT),
+            actor_id=ator_id,
+        )
+        db.session.commit()
+        return deposit
+
+    @classmethod
+    def pagar(cls, deposit_id: int, ator_id: int | None = None) -> SecurityDeposit:
+        """Registra o recebimento do valor de caução do cliente.
+
+        Marca is_paid=True e, se houver ativo vinculado, atualiza
+        PhysicalAsset.current_status → UNDER_DEPOSIT.
+
+        Args:
+            deposit_id: ID da SecurityDeposit a marcar como paga.
+            ator_id: ID do Funcionario que está registrando o pagamento.
+
+        Returns:
+            Instância de SecurityDeposit atualizada.
+
+        Raises:
+            ValueError: Se a caução não for encontrada ou já estiver deletada.
+            ValueError: Se a caução já tiver sido marcada como paga anteriormente.
+        """
+        deposit = (
+            db.session.query(SecurityDeposit)
+            .filter(
+                SecurityDeposit.id == deposit_id,
+                SecurityDeposit.deleted_at.is_(None),
+            )
+            .first()
+        )
+        if not deposit:
+            raise ValueError(f"Caução {deposit_id} não encontrada.")
+        if deposit.is_paid:
+            raise ValueError(f"Caução {deposit_id} já foi registrada como paga.")
+
+        snapshot_antes = cls._snapshot(deposit, cls._CAMPOS_SNAPSHOT)
+        deposit.is_paid = True
+
+        if deposit.linked_asset_id:
+            asset = db.session.get(PhysicalAsset, deposit.linked_asset_id)
+            if asset and asset.deleted_at is None:
+                asset.current_status = AssetStatus.UNDER_DEPOSIT
+
+        AuditService.log_update(
+            "reservas",
+            entity_id=deposit.id,
+            previous_state=snapshot_antes,
+            new_state=cls._snapshot(deposit, cls._CAMPOS_SNAPSHOT),
+            actor_id=ator_id,
+        )
+        db.session.commit()
+        return deposit
+
+    @classmethod
+    def devolver(cls, deposit_id: int, ator_id: int | None = None) -> SecurityDeposit:
+        """Registra a devolução da caução ao cliente após retorno do ativo.
+
+        Marca is_refunded=True e, se houver ativo vinculado, atualiza
+        PhysicalAsset.current_status → AVAILABLE.
+
+        Args:
+            deposit_id: ID da SecurityDeposit a marcar como devolvida.
+            ator_id: ID do Funcionario que está registrando a devolução.
+
+        Returns:
+            Instância de SecurityDeposit atualizada.
+
+        Raises:
+            ValueError: Se a caução não for encontrada ou já estiver deletada.
+            ValueError: Se a caução ainda não tiver sido paga (não faz sentido devolver).
+            ValueError: Se a caução já tiver sido devolvida anteriormente.
+        """
+        deposit = (
+            db.session.query(SecurityDeposit)
+            .filter(
+                SecurityDeposit.id == deposit_id,
+                SecurityDeposit.deleted_at.is_(None),
+            )
+            .first()
+        )
+        if not deposit:
+            raise ValueError(f"Caução {deposit_id} não encontrada.")
+        if not deposit.is_paid:
+            raise ValueError(
+                f"Caução {deposit_id} ainda não foi paga — não é possível devolver."
+            )
+        if deposit.is_refunded:
+            raise ValueError(f"Caução {deposit_id} já foi devolvida anteriormente.")
+
+        snapshot_antes = cls._snapshot(deposit, cls._CAMPOS_SNAPSHOT)
+        deposit.is_refunded = True
+
+        if deposit.linked_asset_id:
+            asset = db.session.get(PhysicalAsset, deposit.linked_asset_id)
+            if asset and asset.deleted_at is None:
+                asset.current_status = AssetStatus.AVAILABLE
+
+        AuditService.log_update(
+            "reservas",
+            entity_id=deposit.id,
+            previous_state=snapshot_antes,
+            new_state=cls._snapshot(deposit, cls._CAMPOS_SNAPSHOT),
+            actor_id=ator_id,
+        )
+        db.session.commit()
+        return deposit
+
+    @classmethod
+    def deletar(cls, deposit_id: int, ator_id: int | None = None) -> None:
+        """Remove logicamente uma caução ainda não paga.
+
+        Apenas cauções com is_paid=False podem ser deletadas. Se o pagamento
+        já foi registrado, a caução deve ser devolvida via devolver().
+
+        Args:
+            deposit_id: ID da SecurityDeposit a deletar.
+            ator_id: ID do Funcionario que está deletando.
+
+        Raises:
+            ValueError: Se a caução não for encontrada.
+            ValueError: Se a caução já tiver sido paga (use devolver() em vez disso).
+        """
+        deposit = (
+            db.session.query(SecurityDeposit)
+            .filter(
+                SecurityDeposit.id == deposit_id,
+                SecurityDeposit.deleted_at.is_(None),
+            )
+            .first()
+        )
+        if not deposit:
+            raise ValueError(f"Caução {deposit_id} não encontrada.")
+        if deposit.is_paid:
+            raise ValueError(
+                f"Caução {deposit_id} já foi paga. "
+                "Para encerrar, use devolver() após o retorno do ativo."
+            )
+
+        snapshot_antes = cls._snapshot(deposit, cls._CAMPOS_SNAPSHOT)
+        deposit.deleted_at = datetime.now(timezone.utc)
+
+        AuditService.log_delete(
+            "reservas",
+            entity_id=deposit_id,
+            previous_state=snapshot_antes,
+            actor_id=ator_id,
+        )
+        db.session.commit()
