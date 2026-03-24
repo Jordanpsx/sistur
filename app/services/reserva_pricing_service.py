@@ -108,7 +108,11 @@ class ReservaPricingService:
         # ------------------------------------------------------------------ #
         # 2. Pré-carrega feriados do range (uma única query)                  #
         # ------------------------------------------------------------------ #
-        holiday_set = ReservaPricingService._load_holidays(ci_date, co_date)
+        # Garante ao menos 1 dia de range para cobrir reservas de dia único
+        # (FIXED/check-in == check-out). Sem isso, a query usa < check_out e
+        # o loop while current < co_date não executa, retornando set vazio.
+        _holiday_end = co_date if co_date > ci_date else ci_date + timedelta(days=1)
+        holiday_set = ReservaPricingService._load_holidays(ci_date, _holiday_end)
 
         # ------------------------------------------------------------------ #
         # 3. Calcular base de cada item                                       #
@@ -394,6 +398,10 @@ class ReservaPricingService:
         Obedece ao mandato do CLAUDE.md: toda consulta de feriados deve usar
         CalendarService/GlobalEvent — nunca tabelas próprias de feriado por módulo.
 
+        Somente eventos com `afeta_precificacao=True` são incluídos. Feriados
+        cadastrados apenas para fins de folha de ponto (afeta_precificacao=False)
+        não afetam o cálculo de preços.
+
         Args:
             check_in:  Primeira diária cobrada (inclusive).
             check_out: Último dia do booking (exclusive — checkout não é cobrado).
@@ -407,6 +415,7 @@ class ReservaPricingService:
             db.session.query(GlobalEvent.data_evento, GlobalEvent.recorrente_anual)
             .filter(
                 GlobalEvent.tipo.in_(_HOLIDAY_TYPES),
+                GlobalEvent.afeta_precificacao.is_(True),
                 or_(
                     db.and_(
                         GlobalEvent.data_evento >= check_in,

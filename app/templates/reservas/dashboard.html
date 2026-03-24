@@ -210,8 +210,8 @@
           <th class="px-3 py-3 text-center w-12" title="Visualização e anotações">🙈</th>
           <th class="px-5 py-3">{{ sort_link('Data Check-in', 'check_in_date') }}</th>
           <th class="px-5 py-3">{{ sort_link('Cliente', 'customer_name') }}</th>
-          <th class="px-5 py-3">CPF</th>
           <th class="px-5 py-3">Telefone</th>
+          <th class="px-5 py-3">{{ sort_link('Publicado em', 'criado_em') }}</th>
           <th class="px-5 py-3">Categoria</th>
           <th class="px-5 py-3">{{ sort_link('Status', 'status') }}</th>
           <th class="px-5 py-3 text-right">{{ sort_link('Total', 'total_amount') }}</th>
@@ -233,10 +233,10 @@
               {{ r.customer_name }}
             </a>
           </td>
-          <td class="px-5 py-3 font-mono text-slate-500 text-xs">
-            {{ r.customer_document or '—' }}
-          </td>
           <td class="px-5 py-3 text-slate-500 text-xs">{{ tel }}</td>
+          <td class="px-5 py-3 font-mono text-slate-500 text-xs whitespace-nowrap">
+            {{ r.criado_em.strftime('%d/%m/%Y %H:%M') if r.criado_em else '—' }}
+          </td>
           <td class="px-5 py-3 text-slate-600 text-xs">
             {{ r.category.name if r.category else '—' }}
           </td>
@@ -276,9 +276,6 @@
           <span class="text-base leading-none">{{ '🙉' if r.visualizada_em else '🙈' }}{% if r.notas_operador %} 📘{% endif %}</span>
           <span class="font-semibold text-slate-800 text-sm truncate">{{ r.customer_name }}</span>
         </div>
-        {% if r.customer_document %}
-        <div class="text-xs text-slate-500 font-mono mt-0.5">{{ r.customer_document }}</div>
-        {% endif %}
         {% if tel %}
         <div class="text-xs text-slate-400 mt-0.5">📞 {{ tel }}</div>
         {% endif %}
@@ -286,6 +283,11 @@
           {{ r.check_in_date.strftime('%d/%m/%Y %H:%M') if r.check_in_date else '—' }}
           {% if r.category %} · {{ r.category.name }}{% endif %}
         </div>
+        {% if r.criado_em %}
+        <div class="text-[10px] text-slate-400 mt-0.5 font-mono">
+          Publicado {{ r.criado_em.strftime('%d/%m/%Y %H:%M') }}
+        </div>
+        {% endif %}
       </div>
       <div class="ml-3 text-right shrink-0">
         {% set sv = r.status.value %}
@@ -435,12 +437,43 @@
           {% set _dep_cfg = status_config_map.get('DEPOSIT') if status_config_map is defined else none %}
           {% set _dep_color = _dep_cfg.color_hex if _dep_cfg else '#7C3AED' %}
           {% set card_color = _dep_color if entry.has_active_deposit else _base_color %}
+          {# Indicadores visuais por tipo de dia para reservas multi-dia #}
+          {% set dt = entry.day_type %}
+          {% if dt == 'checkin' %}
+            {% set _badge_text = 'Check-in' %}
+            {% set _badge_bg = '#dcfce7' %}
+            {% set _badge_color = '#15803d' %}
+            {% set _card_extra = 'border-l-[3px] rounded-l-none' %}
+          {% elif dt == 'checkout' %}
+            {% set _badge_text = 'Check-out' %}
+            {% set _badge_bg = '#fef3c7' %}
+            {% set _badge_color = '#b45309' %}
+            {% set _card_extra = 'border-r-[3px] rounded-r-none' %}
+          {% elif dt == 'estadia' %}
+            {% set _badge_text = 'Estadia' %}
+            {% set _badge_bg = '#f1f5f9' %}
+            {% set _badge_color = '#64748b' %}
+            {% set _card_extra = 'border-x-[3px] rounded-none opacity-75' %}
+          {% else %}
+            {% set _badge_text = '' %}
+            {% set _badge_bg = '' %}
+            {% set _badge_color = '' %}
+            {% set _card_extra = '' %}
+          {% endif %}
           <a href="{{ url_for('reservas.detalhe', reserva_id=r.id) }}"
-             class="block rounded-lg px-2 py-1.5 text-left transition-opacity hover:opacity-80"
-             style="background-color: {{ card_color }}22; border: 1px solid {{ card_color }}55;">
+             class="block rounded-lg px-2 py-1.5 text-left transition-opacity hover:opacity-80 {{ _card_extra }}"
+             style="background-color: {{ card_color }}22; border-color: {{ card_color }}55; border-top: 1px solid {{ card_color }}55; border-bottom: 1px solid {{ card_color }}55;">
+            {% if _badge_text %}
+            <div class="inline-flex items-center rounded px-1 py-0.5 mb-1"
+                 style="background-color: {{ _badge_bg }};">
+              <span class="text-[9px] font-bold leading-none"
+                    style="color: {{ _badge_color }};">{{ _badge_text }}</span>
+            </div>
+            {% endif %}
             <div class="text-[11px] font-semibold text-slate-800 truncate leading-tight">
               {{ r.customer_name | truncate(20, true, '…') }}
             </div>
+            {% if dt != 'estadia' %}
             {% if r.customer_document %}
             <div class="text-[9px] text-slate-500 font-mono leading-none mt-0.5 truncate">
               {{ r.customer_document }}
@@ -451,6 +484,7 @@
             <div class="text-[9px] text-slate-400 leading-none mt-0.5 truncate">
               📞 {{ tel }}
             </div>
+            {% endif %}
             {% endif %}
             {% if entry.category_name != '—' %}
             <div class="text-[9px] font-bold uppercase tracking-wide mt-0.5"
