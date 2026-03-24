@@ -210,8 +210,8 @@
           <th class="px-3 py-3 text-center w-12" title="Visualização e anotações">🙈</th>
           <th class="px-5 py-3">{{ sort_link('Data Check-in', 'check_in_date') }}</th>
           <th class="px-5 py-3">{{ sort_link('Cliente', 'customer_name') }}</th>
-          <th class="px-5 py-3">CPF</th>
           <th class="px-5 py-3">Telefone</th>
+          <th class="px-5 py-3">{{ sort_link('Publicado em', 'criado_em') }}</th>
           <th class="px-5 py-3">Categoria</th>
           <th class="px-5 py-3">{{ sort_link('Status', 'status') }}</th>
           <th class="px-5 py-3 text-right">{{ sort_link('Total', 'total_amount') }}</th>
@@ -233,10 +233,10 @@
               {{ r.customer_name }}
             </a>
           </td>
-          <td class="px-5 py-3 font-mono text-slate-500 text-xs">
-            {{ r.customer_document or '—' }}
-          </td>
           <td class="px-5 py-3 text-slate-500 text-xs">{{ tel }}</td>
+          <td class="px-5 py-3 font-mono text-slate-500 text-xs whitespace-nowrap">
+            {{ r.criado_em.strftime('%d/%m/%Y %H:%M') if r.criado_em else '—' }}
+          </td>
           <td class="px-5 py-3 text-slate-600 text-xs">
             {{ r.category.name if r.category else '—' }}
           </td>
@@ -276,9 +276,6 @@
           <span class="text-base leading-none">{{ '🙉' if r.visualizada_em else '🙈' }}{% if r.notas_operador %} 📘{% endif %}</span>
           <span class="font-semibold text-slate-800 text-sm truncate">{{ r.customer_name }}</span>
         </div>
-        {% if r.customer_document %}
-        <div class="text-xs text-slate-500 font-mono mt-0.5">{{ r.customer_document }}</div>
-        {% endif %}
         {% if tel %}
         <div class="text-xs text-slate-400 mt-0.5">📞 {{ tel }}</div>
         {% endif %}
@@ -286,6 +283,11 @@
           {{ r.check_in_date.strftime('%d/%m/%Y %H:%M') if r.check_in_date else '—' }}
           {% if r.category %} · {{ r.category.name }}{% endif %}
         </div>
+        {% if r.criado_em %}
+        <div class="text-[10px] text-slate-400 mt-0.5 font-mono">
+          Publicado {{ r.criado_em.strftime('%d/%m/%Y %H:%M') }}
+        </div>
+        {% endif %}
       </div>
       <div class="ml-3 text-right shrink-0">
         {% set sv = r.status.value %}
