@@ -260,11 +260,16 @@ def index():
     ] or [ReservaStatus.PAID, ReservaStatus.COMPLETED]  # fallback de seguranca
 
     if view == "semanal":
+        # Busca reservas que se sobreponham à semana:
+        # check_in <= domingo E (check_out >= segunda OU check_out IS NULL)
         weekly_reservas = db.session.query(Reserva).filter(
             Reserva.deleted_at.is_(None),
             Reserva.status.in_(semanal_statuses),
-            Reserva.check_in_date >= monday,
             Reserva.check_in_date <= sunday,
+            db.or_(
+                Reserva.check_out_date.is_(None),
+                Reserva.check_out_date >= monday,
+            ),
         ).order_by(Reserva.check_in_date, Reserva.criado_em).all()
 
         # Pré-carrega category name para evitar N+1 nos mini-cards
@@ -290,33 +295,64 @@ def index():
             )
             _deposit_reserva_ids = {row[0] for row in _dep_rows}
 
+        # Pré-calcula totais por reserva para evitar recálculo por dia
+        _reserva_totals: dict[int, Decimal] = {}
+        for r in weekly_reservas:
+            _reserva_totals[r.id] = sum(
+                Decimal(str(link.locked_price or 0)) * (link.quantity or 1)
+                for link in r.items
+                if link.deleted_at is None
+            )
+
         # Agrega por dia da semana (0=Seg … 6=Dom)
+        # Reservas multi-dia aparecem em cada dia que cobrem, com indicador visual
         for i in range(7):
             day_date = monday + timedelta(days=i)
-            day_reservas = [r for r in weekly_reservas if r.check_in_date.date() == day_date]
             day_revenue = Decimal("0")
             enriched = []
-            for r in day_reservas:
-                # Soma locked_price × quantity dos items ativos da reserva
-                total = sum(
-                    Decimal(str(link.locked_price or 0)) * (link.quantity or 1)
-                    for link in r.items
-                    if link.deleted_at is None
+            for r in weekly_reservas:
+                checkin = r.check_in_date.date() if r.check_in_date else None
+                checkout = r.check_out_date.date() if r.check_out_date else None
+                if checkin is None:
+                    continue
+                # Determina se esta reserva cobre o dia atual
+                spans_day = (
+                    checkin == day_date  # check-in neste dia
+                    or (checkin < day_date and (checkout is None or checkout >= day_date))
                 )
-                day_revenue += total
+                if not spans_day:
+                    continue
+                # Classifica o tipo do dia para indicador visual
+                if checkin == day_date and (checkout is None or checkout == day_date):
+                    day_type = "unico"      # entrada e saída no mesmo dia
+                elif checkin == day_date:
+                    day_type = "checkin"
+                elif checkout is not None and checkout == day_date:
+                    day_type = "checkout"
+                else:
+                    day_type = "estadia"    # dia intermediário
+                total = _reserva_totals[r.id]
+                # Soma receita apenas no dia de check-in para evitar dupla contagem
+                if day_type in ("checkin", "unico"):
+                    day_revenue += total
                 enriched.append({
                     "reserva": r,
                     "total": total,
                     "category_name": _cat_cache.get(r.category_id, "—") if r.category_id else "—",
                     "has_active_deposit": r.id in _deposit_reserva_ids,
+                    "day_type": day_type,
                 })
-            week_total_count += len(day_reservas)
+            # Conta apenas check-ins do dia (não repete estadias no contador)
+            day_checkins = sum(
+                1 for e in enriched if e["day_type"] in ("checkin", "unico")
+            )
+            week_total_count += day_checkins
             week_total_revenue += day_revenue
             days_data.append({
                 "date": day_date,
                 "is_today": day_date == today,
                 "reservas": enriched,
-                "count": len(day_reservas),
+                "count": day_checkins,
                 "revenue": day_revenue,
             })
     return render_template(

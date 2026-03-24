@@ -435,12 +435,34 @@
           {% set _dep_cfg = status_config_map.get('DEPOSIT') if status_config_map is defined else none %}
           {% set _dep_color = _dep_cfg.color_hex if _dep_cfg else '#7C3AED' %}
           {% set card_color = _dep_color if entry.has_active_deposit else _base_color %}
+          {# Indicadores visuais por tipo de dia para reservas multi-dia #}
+          {% set dt = entry.day_type %}
+          {% if dt == 'checkin' %}
+            {% set _border_style = 'border-l-[3px] rounded-l-none' %}
+            {% set _day_badge = '→' %}
+          {% elif dt == 'checkout' %}
+            {% set _border_style = 'border-r-[3px] rounded-r-none' %}
+            {% set _day_badge = '←' %}
+          {% elif dt == 'estadia' %}
+            {% set _border_style = 'border-x-[3px] rounded-none opacity-70' %}
+            {% set _day_badge = '—' %}
+          {% else %}
+            {% set _border_style = '' %}
+            {% set _day_badge = '' %}
+          {% endif %}
           <a href="{{ url_for('reservas.detalhe', reserva_id=r.id) }}"
-             class="block rounded-lg px-2 py-1.5 text-left transition-opacity hover:opacity-80"
-             style="background-color: {{ card_color }}22; border: 1px solid {{ card_color }}55;">
-            <div class="text-[11px] font-semibold text-slate-800 truncate leading-tight">
-              {{ r.customer_name | truncate(20, true, '…') }}
+             class="block rounded-lg px-2 py-1.5 text-left transition-opacity hover:opacity-80 {{ _border_style }}"
+             style="background-color: {{ card_color }}22; border-color: {{ card_color }}55; border-top: 1px solid {{ card_color }}55; border-bottom: 1px solid {{ card_color }}55;">
+            <div class="flex items-center gap-1">
+              {% if _day_badge %}
+              <span class="text-[9px] font-bold shrink-0 leading-none"
+                    style="color: {{ card_color }};">{{ _day_badge }}</span>
+              {% endif %}
+              <div class="text-[11px] font-semibold text-slate-800 truncate leading-tight">
+                {{ r.customer_name | truncate(18, true, '…') }}
+              </div>
             </div>
+            {% if dt not in ('estadia',) %}
             {% if r.customer_document %}
             <div class="text-[9px] text-slate-500 font-mono leading-none mt-0.5 truncate">
               {{ r.customer_document }}
@@ -451,6 +473,7 @@
             <div class="text-[9px] text-slate-400 leading-none mt-0.5 truncate">
               📞 {{ tel }}
             </div>
+            {% endif %}
             {% endif %}
             {% if entry.category_name != '—' %}
             <div class="text-[9px] font-bold uppercase tracking-wide mt-0.5"
