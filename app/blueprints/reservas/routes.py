@@ -4184,6 +4184,72 @@ def mapa_ativos():
 
 
 # ---------------------------------------------------------------------------
+# Timeline / Gantt API
+# ---------------------------------------------------------------------------
+
+
+@bp.route("/api/timeline", methods=["GET"])
+@login_required
+@require_permission("reservas", "view")
+def api_timeline():
+    """Retorna o timeline mensal de ocupação por recurso físico (visão Gantt).
+
+    Usado pelo frontend para renderizar o calendário Gantt de camping e
+    estadias multi-dia. Cada recurso retorna suas reservas ativas para o mês
+    com o papel de cada dia: CHECK_IN, STAY ou CHECK_OUT.
+
+    Query params:
+        source_id (int): ID da fonte/venue. Obrigatório.
+        year  (int): Ano. Default: ano atual.
+        month (int): Mês (1–12). Default: mês atual.
+
+    Returns:
+        200 JSON: {
+            source_id, source_name, year, month, num_days,
+            resources: [{
+                resource_id, resource_name, group_id, group_name,
+                group_path, stock_quantity,
+                reservations: [{
+                    reserva_id, reserva_group_id, customer_name,
+                    status, check_in_date, check_out_date, quantity,
+                    subtotal, total,
+                    days: { day_number: "CHECK_IN"|"STAY"|"CHECK_OUT" }
+                }]
+            }]
+        }
+        400 JSON: {"erro": "..."}
+    """
+    from datetime import date as _date
+
+    raw_source = request.args.get("source_id", "").strip()
+    if not raw_source or not raw_source.isdigit():
+        return jsonify({"erro": "source_id é obrigatório e deve ser inteiro."}), 400
+
+    source_id = int(raw_source)
+
+    today = _date.today()
+    try:
+        year = int(request.args.get("year", today.year))
+        month = int(request.args.get("month", today.month))
+    except (ValueError, TypeError):
+        return jsonify({"erro": "year e month devem ser inteiros válidos."}), 400
+
+    if not (1 <= month <= 12):
+        return jsonify({"erro": "month deve estar entre 1 e 12."}), 400
+
+    try:
+        data = ReservaService.timeline_mensal(
+            source_id=source_id,
+            year=year,
+            month=month,
+        )
+    except ValueError as exc:
+        return jsonify({"erro": str(exc)}), 400
+
+    return jsonify(data), 200
+
+
+# ---------------------------------------------------------------------------
 # Internal Ingestion API Routes (Require Internal API Key or Admin Auth)
 # ---------------------------------------------------------------------------
 

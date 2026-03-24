@@ -13,6 +13,7 @@ No Flask imports — pure Python, Cython-ready for future compilation.
 from __future__ import annotations
 
 import uuid
+from calendar import monthrange
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 
@@ -27,6 +28,7 @@ from app.models.reservas import (
     PhysicalAsset,
     Reserva,
     ReservaCategory,
+    ReservaGroup,
     ReservaItem,
     ReservaItemLink,
     ReservaOrigin,
@@ -1274,6 +1276,188 @@ class ReservaService(BaseService):
         # Ordenar por group_path (None por último), depois name
         result.sort(key=lambda r: (r["group_path"] or "\xff", r["name"]))
         return result
+
+    @classmethod
+    def timeline_mensal(
+        cls,
+        source_id: int,
+        year: int,
+        month: int,
+    ) -> dict:
+        """Retorna o timeline mensal de ocupação por recurso físico (visão Gantt).
+
+        Para cada recurso da fonte, lista as reservas ativas que se sobrepõem
+        ao mês solicitado, identificando o papel de cada dia: CHECK_IN, STAY
+        ou CHECK_OUT. Usado pelo frontend para renderizar o calendário Gantt
+        de camping e estadias multi-dia.
+
+        Regras de negócio:
+        - Statuses incluídos: PENDING, PARTIALLY_PAID, PAID, COMPLETED.
+        - CANCELED e ARCHIVED_VERSION são excluídos.
+        - check_out_date NULL → reserva de dia único; o dia é marcado como CHECK_IN.
+        - Quando check_in == check_out, o dia é marcado como CHECK_IN.
+        - Somente recursos com ReservaItemLink na reserva são incluídos.
+
+        Args:
+            source_id: ID da ReservaSource (venue).
+            year:  Ano do mês a exibir.
+            month: Mês (1–12) a exibir.
+
+        Returns:
+            Dict com source_id, source_name, year, month, num_days e lista
+            de resources, cada um com suas reservations e mapa days {day: label}.
+
+        Raises:
+            ValueError: Se source_id não existir.
+        """
+        source = db.session.get(ReservaSource, source_id)
+        if not source or source.deleted_at is not None:
+            raise ValueError(f"Fonte {source_id} não encontrada.")
+
+        _, last_day = monthrange(year, month)
+        month_start = date(year, month, 1)
+        month_end = date(year, month, last_day)
+
+        # Statuses ativos que aparecem no timeline
+        active_statuses = [
+            ReservaStatus.PENDING,
+            ReservaStatus.PARTIALLY_PAID,
+            ReservaStatus.PAID,
+            ReservaStatus.COMPLETED,
+        ]
+
+        # Reservas que se sobrepõem ao mês: check_in <= fim_do_mês AND check_out >= início_do_mês
+        reservas = (
+            db.session.query(Reserva)
+            .filter(
+                Reserva.source_id == source_id,
+                Reserva.deleted_at.is_(None),
+                Reserva.status.in_(active_statuses),
+                func.date(Reserva.check_in_date) <= month_end,
+                or_(
+                    Reserva.check_out_date.is_(None),
+                    func.date(Reserva.check_out_date) >= month_start,
+                ),
+            )
+            .order_by(Reserva.check_in_date)
+            .all()
+        )
+
+        reserva_ids = [r.id for r in reservas]
+        reserva_map = {r.id: r for r in reservas}
+
+        # Links com resource_id — cada link é uma linha no Gantt
+        links: list[ReservaItemLink] = []
+        if reserva_ids:
+            links = (
+                db.session.query(ReservaItemLink)
+                .filter(
+                    ReservaItemLink.reserva_id.in_(reserva_ids),
+                    ReservaItemLink.resource_id.isnot(None),
+                    ReservaItemLink.deleted_at.is_(None),
+                )
+                .all()
+            )
+
+        # Agrupar entradas por resource_id
+        # Para recursos com stock_quantity > 1, cada unidade de quantity gera
+        # uma entrada separada (row) no Gantt.
+        resource_rows: dict[int, list[dict]] = {}
+        for link in links:
+            reserva = reserva_map[link.reserva_id]
+
+            # Normalizar datas para date puro
+            ci: date = (
+                reserva.check_in_date.date()
+                if isinstance(reserva.check_in_date, datetime)
+                else reserva.check_in_date
+            )
+            co: date = (
+                reserva.check_out_date.date()
+                if reserva.check_out_date and isinstance(reserva.check_out_date, datetime)
+                else (reserva.check_out_date or ci)
+            )
+
+            # Calcular dias visíveis neste mês
+            visible_start = max(ci, month_start)
+            visible_end = min(co, month_end)
+
+            days: dict[int, str] = {}
+            current = visible_start
+            while current <= visible_end:
+                if ci == co:
+                    # Reserva de dia único
+                    days[current.day] = "CHECK_IN"
+                elif current == ci:
+                    days[current.day] = "CHECK_IN"
+                elif current == co:
+                    days[current.day] = "CHECK_OUT"
+                else:
+                    days[current.day] = "STAY"
+                current += timedelta(days=1)
+
+            if not days:
+                continue
+
+            entry = {
+                "reserva_id": reserva.id,
+                "reserva_group_id": reserva.group_id,
+                "customer_name": reserva.customer_name or "Sem nome",
+                "status": reserva.status.value,
+                "check_in_date": ci.isoformat(),
+                "check_out_date": co.isoformat(),
+                "quantity": link.quantity,
+                "subtotal": float(reserva.subtotal_amount) if reserva.subtotal_amount is not None else None,
+                "total": float(reserva.total_amount) if reserva.total_amount is not None else None,
+                "days": days,
+            }
+
+            rid = link.resource_id
+            if rid not in resource_rows:
+                resource_rows[rid] = []
+            resource_rows[rid].append(entry)
+
+        # Carregar todos os recursos da fonte, ordenados por grupo → nome
+        resources = (
+            db.session.query(ReservaResource)
+            .filter(
+                ReservaResource.source_id == source_id,
+                ReservaResource.deleted_at.is_(None),
+            )
+            .order_by(ReservaResource.name)
+            .all()
+        )
+
+        resources_data = []
+        for resource in resources:
+            group_id = resource.group_id
+            group_name = None
+            group_path = None
+            if resource.group and resource.group.deleted_at is None:
+                group_name = resource.group.name
+                group_path = resource.group.display_path
+
+            resources_data.append({
+                "resource_id": resource.id,
+                "resource_name": resource.name,
+                "group_id": group_id,
+                "group_name": group_name,
+                "group_path": group_path,
+                "stock_quantity": resource.stock_quantity,
+                "reservations": resource_rows.get(resource.id, []),
+            })
+
+        # Ordenar por group_path → name (sem grupo por último)
+        resources_data.sort(key=lambda r: (r["group_path"] or "\xff", r["resource_name"]))
+
+        return {
+            "source_id": source_id,
+            "source_name": source.name,
+            "year": year,
+            "month": month,
+            "num_days": last_day,
+            "resources": resources_data,
+        }
 
     @classmethod
     def _auto_selecionar_recurso(
