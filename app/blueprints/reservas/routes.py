@@ -1580,6 +1580,7 @@ def admin_editar_reserva_submit(reserva_id: int):
             check_in_date=check_in,
             check_out_date=check_out or check_in,
             items=itens_form,
+            category_id=reserva.category_id,
         )
     except ValueError as exc:
         return _render_edit_form_error(reserva, f"Erro no cálculo de preço: {exc}")
