@@ -4066,6 +4066,82 @@ def admin_deletar_item(item_id):
     return redirect(url_for("reservas.admin_listar_itens"))
 
 
+
+@bp.route("/admin/itens/todos", methods=["GET"])
+@login_required
+@require_permission("reservas", "create")
+def admin_todos_itens():
+    """Lista todos os ReservaItem, incluindo os soft-deletados.
+
+    Permite visualizar, restaurar ou excluir definitivamente itens que não
+    aparecem na listagem principal por estarem marcados com deleted_at.
+
+    Returns:
+        Renderização do template items_all.html com todos os itens.
+    """
+    all_items = (
+        db.session.query(ReservaItem)
+        .order_by(ReservaItem.deleted_at.is_(None).desc(), ReservaItem.name)
+        .all()
+    )
+    return render_template(
+        "reservas/admin/items_all.html",
+        all_items=all_items,
+    )
+
+
+@bp.route("/admin/itens/<int:item_id>/restaurar", methods=["POST"])
+@login_required
+@require_permission("reservas", "create")
+def admin_restaurar_item(item_id):
+    """Restaura um ReservaItem soft-deletado (limpa deleted_at).
+
+    Args:
+        item_id: ID do item a ser restaurado.
+
+    Returns:
+        Redirect para admin_todos_itens().
+    """
+    item = db.session.get(ReservaItem, item_id)
+
+    if not item or item.deleted_at is None:
+        abort(404)
+
+    item.deleted_at = None
+    db.session.commit()
+
+    flash(f"Item '{item.name}' restaurado com sucesso.", "success")
+    return redirect(url_for("reservas.admin_todos_itens"))
+
+
+@bp.route("/admin/itens/<int:item_id>/excluir-definitivo", methods=["POST"])
+@login_required
+@require_permission("reservas", "create")
+def admin_excluir_definitivo_item(item_id):
+    """Exclui permanentemente um ReservaItem já soft-deletado.
+
+    Só é permitido para itens já marcados com deleted_at. Libera o nome
+    para reutilização dentro da categoria (desfaz a constraint unique category_id + name).
+
+    Args:
+        item_id: ID do item a ser excluído permanentemente.
+
+    Returns:
+        Redirect para admin_todos_itens().
+    """
+    item = db.session.get(ReservaItem, item_id)
+
+    if not item or item.deleted_at is None:
+        abort(404)
+
+    nome = item.name
+    db.session.delete(item)
+    db.session.commit()
+
+    flash(f"Item '{nome}' excluído permanentemente.", "success")
+    return redirect(url_for("reservas.admin_todos_itens"))
+
+
 # ---------------------------------------------------------------------------
 # Mapa de Ativos — Visual Slot-Based Occupancy Radar
 # ---------------------------------------------------------------------------
