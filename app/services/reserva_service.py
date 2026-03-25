@@ -673,14 +673,18 @@ class ReservaService(BaseService):
                 check_in_date=efetivo_check_in,
                 check_out_date=efetivo_check_out,
                 items=items_payload,
+                category_id=reserva_anterior.category_id,
             )
             frontend_total = sum(
                 float(it.get("price_override", 0)) for it in items_payload
             )
-            server_total = pricing["total"]
-            if abs(frontend_total - server_total) > 0.01:
+            # Valida contra o subtotal (soma dos itens sem desconto), não contra o
+            # total final. O desconto antecipado é aplicado server-side — o editor
+            # envia preços de tabela por item; o servidor aplica as regras de desconto.
+            server_subtotal = pricing["subtotal"]
+            if abs(frontend_total - server_subtotal) > 0.01:
                 raise ValueError(
-                    f"Divergência de preço: calculado R$ {server_total:.2f}, "
+                    f"Divergência de preço: subtotal calculado R$ {server_subtotal:.2f}, "
                     f"enviado R$ {frontend_total:.2f}."
                 )
         else:
