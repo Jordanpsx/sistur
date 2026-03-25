@@ -3274,7 +3274,7 @@ def admin_todos_recursos():
     """
     all_resources = (
         db.session.query(ReservaResource)
-        .order_by(ReservaResource.deleted_at.asc().nullsfirst(), ReservaResource.name)
+        .order_by(ReservaResource.deleted_at.is_(None).desc(), ReservaResource.name)
         .all()
     )
     return render_template(
