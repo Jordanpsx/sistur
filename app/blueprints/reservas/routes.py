@@ -3259,6 +3259,83 @@ def admin_deletar_recurso(resource_id):
     return __import__('flask').redirect(__import__('flask').url_for("reservas.admin_listar_recursos"))
 
 
+
+@bp.route("/admin/recursos/todos", methods=["GET"])
+@login_required
+@require_permission("reservas", "create")
+def admin_todos_recursos():
+    """Lista todos os ReservaResource, incluindo os soft-deletados.
+
+    Permite visualizar, restaurar ou excluir definitivamente recursos que não
+    aparecem na listagem principal por estarem marcados com deleted_at.
+
+    Returns:
+        Renderização do template resources_all.html com todos os recursos.
+    """
+    all_resources = (
+        db.session.query(ReservaResource)
+        .order_by(ReservaResource.deleted_at.is_(None).desc(), ReservaResource.name)
+        .all()
+    )
+    return render_template(
+        "reservas/admin/resources_all.html",
+        all_resources=all_resources,
+    )
+
+
+@bp.route("/admin/recursos/<int:resource_id>/restaurar", methods=["POST"])
+@login_required
+@require_permission("reservas", "create")
+def admin_restaurar_recurso(resource_id):
+    """Restaura um ReservaResource soft-deletado (limpa deleted_at).
+
+    Args:
+        resource_id: ID do recurso a ser restaurado.
+
+    Returns:
+        Redirect para admin_todos_recursos().
+    """
+    resource = db.session.get(ReservaResource, resource_id)
+
+    if not resource or resource.deleted_at is None:
+        abort(404)
+
+    resource.deleted_at = None
+    db.session.commit()
+
+    flash(f"Recurso '{resource.name}' restaurado com sucesso.", "success")
+    return __import__('flask').redirect(__import__('flask').url_for("reservas.admin_todos_recursos"))
+
+
+@bp.route("/admin/recursos/<int:resource_id>/excluir-definitivo", methods=["POST"])
+@login_required
+@require_permission("reservas", "create")
+def admin_excluir_definitivo_recurso(resource_id):
+    """Exclui permanentemente um ReservaResource já soft-deletado.
+
+    Só é permitido para recursos já marcados com deleted_at. Libera o nome
+    para reutilização (desfaz a constraint unique source_id + name).
+    Links de reserva com este recurso são automaticamente nulificados (SET NULL).
+
+    Args:
+        resource_id: ID do recurso a ser excluído permanentemente.
+
+    Returns:
+        Redirect para admin_todos_recursos().
+    """
+    resource = db.session.get(ReservaResource, resource_id)
+
+    if not resource or resource.deleted_at is None:
+        abort(404)
+
+    nome = resource.name
+    db.session.delete(resource)
+    db.session.commit()
+
+    flash(f"Recurso '{nome}' excluído permanentemente.", "success")
+    return __import__('flask').redirect(__import__('flask').url_for("reservas.admin_todos_recursos"))
+
+
 # ---------------------------------------------------------------------------
 # ReservaGroup Admin Routes (Hierarchical Grouping)
 # ---------------------------------------------------------------------------
