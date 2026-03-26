@@ -67,6 +67,7 @@ from app.models.reservas import (
     ResourceImage,
     SecurityDeposit,
 )
+from app.services.resource_notice_service import ResourceNoticeService
 from app.services.analytics_service import AnalyticsService
 from app.services.configuracao_service import ConfiguracaoService
 from app.services.reserva_pricing_service import ReservaPricingService
@@ -4327,6 +4328,15 @@ def mapa_ativos():
         else:
             occ_level = "high"
 
+        # Verifica se há aviso de bloqueio (source ou items) ativo na data selecionada
+        _src_id = resource.source_id
+        _has_blocking_notice = False
+        if _src_id is not None:
+            _has_blocking_notice = (
+                ResourceNoticeService.tem_bloqueio_source(_src_id, selected_date)
+                or ResourceNoticeService.tem_bloqueio_items(_src_id, selected_date)
+            )
+
         res_data = {
             "resource": resource,
             "source_name": resource.source.name if resource.source else "—",
@@ -4337,6 +4347,8 @@ def mapa_ativos():
             "occ_level": occ_level,
             # Flag para frontend colorir o recurso quando há caução ativa vinculada
             "has_active_deposit": resource.id in resources_with_active_deposit,
+            # Flag para frontend exibir badge de aviso de bloqueio ativo
+            "has_blocking_notice": _has_blocking_notice,
         }
 
         if resource.group_id:
