@@ -103,16 +103,15 @@
             <div class="flex items-center gap-2">
               <button type="button"
                 class="px-3 py-1.5 bg-slate-50 hover:bg-slate-100 text-slate-600 text-xs font-semibold rounded-lg border border-slate-200 transition-colors"
-                onclick="abrirEdicao(
-                  {{ notice.id }},
-                  {{ notice.event_name | tojson }},
-                  '{{ notice.start_date.strftime('%Y-%m-%d') }}',
-                  '{{ notice.end_date.strftime('%Y-%m-%d') }}',
-                  {{ notice.source_id if notice.source_id else 'null' }},
-                  {{ 'true' if notice.blocks_source else 'false' }},
-                  {{ 'true' if notice.blocks_items else 'false' }},
-                  {{ notice.blocked_item_ids | tojson if notice.blocked_item_ids else 'null' }}
-                )">
+                data-id="{{ notice.id }}"
+                data-name="{{ notice.event_name | e }}"
+                data-start="{{ notice.start_date.strftime('%Y-%m-%d') }}"
+                data-end="{{ notice.end_date.strftime('%Y-%m-%d') }}"
+                data-source="{{ notice.source_id or '' }}"
+                data-blocks-source="{{ 'true' if notice.blocks_source else 'false' }}"
+                data-blocks-items="{{ 'true' if notice.blocks_items else 'false' }}"
+                data-blocked-ids="{{ notice.blocked_item_ids | tojson if notice.blocked_item_ids else '' }}"
+                onclick="abrirEdicaoBtn(this)">
                 Editar
               </button>
               <form method="POST"
@@ -347,6 +346,20 @@
         wrap.classList.add('hidden');
       }
     }, 0);
+  }
+
+  function abrirEdicaoBtn(btn) {
+    const d = btn.dataset;
+    abrirEdicao(
+      parseInt(d.id),
+      d.name,
+      d.start,
+      d.end,
+      d.source ? parseInt(d.source) : null,
+      d.blocksSource === 'true',
+      d.blocksItems === 'true',
+      d.blockedIds ? JSON.parse(d.blockedIds) : null
+    );
   }
 
   function abrirEdicao(id, eventName, startDate, endDate, sourceId, blocksSource, blocksItems, blockedItemIds) {
