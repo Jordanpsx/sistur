@@ -24,7 +24,7 @@ from app.services.base import BaseService
 _AUDIT_MODULE = "resource_notices"
 _SNAPSHOT_FIELDS = [
     "id", "source_id", "event_name", "start_date", "end_date",
-    "blocks_source", "blocks_items",
+    "blocks_source", "blocks_items", "blocked_item_ids",
 ]
 
 
@@ -229,20 +229,27 @@ class ResourceNoticeService:
         return count > 0
 
     @staticmethod
-    def tem_bloqueio_items(source_id: int, check_date: date) -> bool:
+    def tem_bloqueio_items(
+        source_id: int,
+        check_date: date,
+        item_id: int | None = None,
+    ) -> bool:
         """Verifica se há aviso com bloqueio de itens ativo na data informada.
 
-        Retorna True se qualquer aviso com blocks_items=True (global ou local
-        para o source) cobrir check_date.
+        Quando item_id é fornecido, verifica se o item específico está bloqueado:
+          - Aviso com blocked_item_ids=NULL bloqueia TODOS os itens.
+          - Aviso com blocked_item_ids=[...] bloqueia apenas os IDs listados.
+        Quando item_id não é fornecido, retorna True se qualquer bloqueio existir.
 
         Args:
             source_id: ID do source a verificar.
             check_date: Data de verificação.
+            item_id: ID do item específico. None = qualquer bloqueio de itens.
 
         Returns:
-            True se houver bloqueio de itens; False caso contrário.
+            True se houver bloqueio de itens aplicável; False caso contrário.
         """
-        count = (
+        notices = (
             db.session.query(ResourceNotice)
             .filter(
                 ResourceNotice.deleted_at.is_(None),
@@ -254,9 +261,16 @@ class ResourceNoticeService:
                     ResourceNotice.source_id == source_id,
                 ),
             )
-            .count()
+            .all()
         )
-        return count > 0
+
+        for notice in notices:
+            if notice.blocked_item_ids is None:
+                # bloqueia todos os itens
+                return True
+            if item_id is not None and item_id in notice.blocked_item_ids:
+                return True
+        return False
 
     # ------------------------------------------------------------------
     # Mutações — CRUD com auditoria (Antigravity Rule #1)
@@ -269,6 +283,7 @@ class ResourceNoticeService:
         end_date: date,
         blocks_source: bool = False,
         blocks_items: bool = False,
+        blocked_item_ids: list[int] | None = None,
         source_id: int | None = None,
         ator_id: int | None = None,
     ) -> ResourceNotice:
@@ -280,6 +295,7 @@ class ResourceNoticeService:
             end_date: Data de fim do aviso (deve ser >= start_date).
             blocks_source: Se True, bloqueia toda a reserva do source no período.
             blocks_items: Se True, torna itens indisponíveis no picker.
+            blocked_item_ids: IDs dos itens específicos a bloquear. None = bloqueia todos.
             source_id: ID do source afetado. None = aviso global.
             ator_id: ID do funcionário que realiza a ação.
 
@@ -299,6 +315,7 @@ class ResourceNoticeService:
             end_date=end_date,
             blocks_source=blocks_source,
             blocks_items=blocks_items,
+            blocked_item_ids=blocked_item_ids if blocks_items else None,
             source_id=source_id,
             criado_em=datetime.now(timezone.utc),
         )
@@ -322,6 +339,8 @@ class ResourceNoticeService:
         end_date: date | None = None,
         blocks_source: bool | None = None,
         blocks_items: bool | None = None,
+        blocked_item_ids: list[int] | None = None,
+        clear_blocked_items: bool = False,
         source_id: int | None = None,
         clear_source: bool = False,
         ator_id: int | None = None,
@@ -330,6 +349,7 @@ class ResourceNoticeService:
 
         Apenas os campos fornecidos (não None) são atualizados.
         Para limpar o source_id (tornar global), use clear_source=True.
+        Para limpar blocked_item_ids (bloquear todos), use clear_blocked_items=True.
 
         Args:
             notice_id: PK do aviso a atualizar.
@@ -338,6 +358,8 @@ class ResourceNoticeService:
             end_date: Nova data de fim (opcional).
             blocks_source: Novo valor do flag de bloqueio de source (opcional).
             blocks_items: Novo valor do flag de bloqueio de itens (opcional).
+            blocked_item_ids: IDs dos itens específicos a bloquear. None mantém o atual.
+            clear_blocked_items: Se True, define blocked_item_ids como NULL (bloqueia todos).
             source_id: Novo source_id (opcional).
             clear_source: Se True, define source_id como NULL (aviso global).
             ator_id: ID do funcionário que realiza a ação.
@@ -366,6 +388,12 @@ class ResourceNoticeService:
             notice.blocks_source = blocks_source
         if blocks_items is not None:
             notice.blocks_items = blocks_items
+            if not blocks_items:
+                notice.blocked_item_ids = None
+        if clear_blocked_items:
+            notice.blocked_item_ids = None
+        elif blocked_item_ids is not None:
+            notice.blocked_item_ids = blocked_item_ids
         if clear_source:
             notice.source_id = None
         elif source_id is not None:

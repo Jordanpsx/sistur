@@ -19,18 +19,27 @@
   Avisos <em>globais</em> (sem local específico) afetam todos os locais.
   Avisos <em>locais</em> afetam apenas o local escolhido.<br>
   <strong>Bloqueia reserva</strong> — impede qualquer nova reserva no período.
-  <strong>Bloqueia itens</strong> — torna os itens indisponíveis no seletor (estoque virtual = 0).
+  <strong>Bloqueia itens</strong> — torna itens indisponíveis no seletor. Selecione itens
+  específicos ou deixe em branco para bloquear todos.
 </div>
+
+{# ══════════════════════════════════════════════════════════════════════
+   Constrói lookup source_id → name e items_by_source para JS
+══════════════════════════════════════════════════════════════════════ #}
+{% set source_map = {} %}
+{% for s in sources %}{% if source_map.update({s.id: s.name}) %}{% endif %}{% endfor %}
+
+{# JSON de itens por source para o JS filtrar o multi-select #}
+{% set items_json = {} %}
+{% for item in items %}
+  {% set src = item.category.source_id %}
+  {% if src not in items_json %}{% if items_json.update({src: []}) %}{% endif %}{% endif %}
+  {% if items_json[src].append({'id': item.id, 'label': item.category.name ~ ' › ' ~ item.name}) %}{% endif %}
+{% endfor %}
 
 {# ══════════════════════════════════════════════════════════════════════
    Tabela de avisos cadastrados
 ══════════════════════════════════════════════════════════════════════ #}
-
-{# Monta dicionário source_id → name para lookup na tabela #}
-{% set source_map = {} %}
-{% for s in sources %}
-  {% if source_map.update({s.id: s.name}) %}{% endif %}
-{% endfor %}
 
 <div class="flex items-center gap-3 mb-4">
   <h2 class="text-sm font-bold text-slate-700 whitespace-nowrap">Avisos cadastrados</h2>
@@ -58,24 +67,16 @@
         {% for notice in notices %}
         <tr>
           <td><span class="font-mono text-xs text-slate-400">{{ notice.id }}</span></td>
-          <td>
-            <span class="font-semibold text-slate-700">{{ notice.event_name }}</span>
-          </td>
-          <td>
-            <span class="font-mono text-xs text-slate-600">{{ notice.start_date.strftime('%d/%m/%Y') }}</span>
-          </td>
-          <td>
-            <span class="font-mono text-xs text-slate-600">{{ notice.end_date.strftime('%d/%m/%Y') }}</span>
-          </td>
+          <td><span class="font-semibold text-slate-700">{{ notice.event_name }}</span></td>
+          <td><span class="font-mono text-xs text-slate-600">{{ notice.start_date.strftime('%d/%m/%Y') }}</span></td>
+          <td><span class="font-mono text-xs text-slate-600">{{ notice.end_date.strftime('%d/%m/%Y') }}</span></td>
           <td>
             {% if notice.source_id %}
               <span class="inline-block px-2 py-0.5 rounded-full text-xs font-semibold bg-teal-100 text-teal-700">
                 {{ source_map.get(notice.source_id, 'ID ' ~ notice.source_id) }}
               </span>
             {% else %}
-              <span class="inline-block px-2 py-0.5 rounded-full text-xs font-semibold bg-slate-100 text-slate-500">
-                Global
-              </span>
+              <span class="inline-block px-2 py-0.5 rounded-full text-xs font-semibold bg-slate-100 text-slate-500">Global</span>
             {% endif %}
           </td>
           <td class="text-center">
@@ -85,9 +86,15 @@
               <span class="text-slate-300 text-xs">—</span>
             {% endif %}
           </td>
-          <td class="text-center">
+          <td>
             {% if notice.blocks_items %}
-              <span class="inline-block px-2 py-0.5 rounded-full text-xs font-semibold bg-orange-100 text-orange-700">Sim</span>
+              {% if notice.blocked_item_ids %}
+                <span class="inline-block px-2 py-0.5 rounded-full text-xs font-semibold bg-orange-100 text-orange-700">
+                  {{ notice.blocked_item_ids | length }} item(s)
+                </span>
+              {% else %}
+                <span class="inline-block px-2 py-0.5 rounded-full text-xs font-semibold bg-orange-100 text-orange-700">Todos</span>
+              {% endif %}
             {% else %}
               <span class="text-slate-300 text-xs">—</span>
             {% endif %}
@@ -103,7 +110,8 @@
                   '{{ notice.end_date.strftime('%Y-%m-%d') }}',
                   {{ notice.source_id if notice.source_id else 'null' }},
                   {{ 'true' if notice.blocks_source else 'false' }},
-                  {{ 'true' if notice.blocks_items else 'false' }}
+                  {{ 'true' if notice.blocks_items else 'false' }},
+                  {{ notice.blocked_item_ids | tojson if notice.blocked_item_ids else 'null' }}
                 )">
                 Editar
               </button>
@@ -144,23 +152,21 @@
 
 <div class="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
   <form method="POST" action="{{ url_for('reservas.admin_avisos_criar') }}"
-        class="px-5 py-5">
+        id="createForm" class="px-5 py-5">
 
     <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
 
-      {# Evento / Motivo #}
       <div class="lg:col-span-2">
         <label class="r-label r-label-req" for="new_event_name">Evento / Motivo</label>
         <input type="text" id="new_event_name" name="event_name" required
-               maxlength="200" placeholder="Ex: Manutenção da piscina"
-               class="r-input">
+               maxlength="200" placeholder="Ex: Manutenção da piscina" class="r-input">
         <p class="r-hint">Texto exibido ao cliente durante a reserva.</p>
       </div>
 
-      {# Local #}
       <div>
         <label class="r-label" for="new_source_id">Local (vazio = global)</label>
-        <select id="new_source_id" name="source_id" class="r-select">
+        <select id="new_source_id" name="source_id" class="r-select"
+                onchange="filtrarItens('new')">
           <option value="">— Global (todos os locais) —</option>
           {% for s in sources %}
             <option value="{{ s.id }}">{{ s.name }}</option>
@@ -169,13 +175,11 @@
         <p class="r-hint">Global afeta todos os locais do sistema.</p>
       </div>
 
-      {# Data início #}
       <div>
         <label class="r-label r-label-req" for="new_start_date">Data de início</label>
         <input type="date" id="new_start_date" name="start_date" required class="r-input">
       </div>
 
-      {# Data fim #}
       <div>
         <label class="r-label r-label-req" for="new_end_date">Data de fim</label>
         <input type="date" id="new_end_date" name="end_date" required class="r-input">
@@ -188,16 +192,25 @@
     <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 mt-4">
       <label class="r-check-wrap" style="border-color: #fca5a5; background: #fff5f5;">
         <input type="checkbox" name="blocks_source" value="1">
-        <span style="color: #b91c1c;">
-          Bloqueia a reserva inteiramente no período
-        </span>
+        <span style="color: #b91c1c;">Bloqueia a reserva inteiramente no período</span>
       </label>
-      <label class="r-check-wrap" style="border-color: #fed7aa; background: #fff8f0;">
-        <input type="checkbox" name="blocks_items" value="1">
-        <span style="color: #c2410c;">
-          Bloqueia os itens no seletor (estoque virtual = 0)
-        </span>
+      <label class="r-check-wrap" style="border-color: #fed7aa; background: #fff8f0;"
+             onclick="toggleItemSelect(event, 'new')">
+        <input type="checkbox" id="new_blocks_items" name="blocks_items" value="1">
+        <span style="color: #c2410c;">Bloqueia itens no seletor</span>
       </label>
+    </div>
+
+    {# Multi-select de itens (oculto até marcar "Bloqueia itens") #}
+    <div id="new_item_select_wrap" class="hidden mt-3">
+      <label class="r-label" for="new_blocked_items">
+        Itens bloqueados
+        <span class="text-slate-400 font-normal">(deixe vazio para bloquear todos)</span>
+      </label>
+      <select id="new_blocked_items" name="blocked_item_ids" multiple
+              class="r-select" style="min-height: 120px;">
+      </select>
+      <p class="r-hint">Ctrl+Clique para selecionar múltiplos. Nenhum selecionado = bloqueia todos.</p>
     </div>
 
     <div class="mt-5">
@@ -217,7 +230,7 @@
 <div id="editModal"
      class="hidden fixed inset-0 z-50 bg-black/40 flex items-center justify-center"
      onclick="fecharEdicaoFora(event)">
-  <div class="bg-white rounded-2xl shadow-2xl p-7 w-full max-w-lg mx-4">
+  <div class="bg-white rounded-2xl shadow-2xl p-7 w-full max-w-lg mx-4 max-h-[90vh] overflow-y-auto">
     <h3 class="font-bold text-slate-800 mb-5">Editar aviso</h3>
     <form method="POST" id="editForm">
 
@@ -231,7 +244,8 @@
 
         <div>
           <label class="r-label" for="edit_source_id">Local</label>
-          <select id="edit_source_id" name="source_id" class="r-select">
+          <select id="edit_source_id" name="source_id" class="r-select"
+                  onchange="filtrarItens('edit')">
             <option value="">— Global (todos os locais) —</option>
             {% for s in sources %}
               <option value="{{ s.id }}">{{ s.name }}</option>
@@ -255,10 +269,23 @@
             <input type="checkbox" id="edit_blocks_source" name="blocks_source" value="1">
             <span style="color: #b91c1c; font-size: 0.8125rem;">Bloqueia a reserva no período</span>
           </label>
-          <label class="r-check-wrap" style="border-color: #fed7aa; background: #fff8f0;">
+          <label class="r-check-wrap" style="border-color: #fed7aa; background: #fff8f0;"
+                 onclick="toggleItemSelect(event, 'edit')">
             <input type="checkbox" id="edit_blocks_items" name="blocks_items" value="1">
             <span style="color: #c2410c; font-size: 0.8125rem;">Bloqueia itens no seletor</span>
           </label>
+        </div>
+
+        {# Multi-select de itens (modal) #}
+        <div id="edit_item_select_wrap" class="hidden">
+          <label class="r-label" for="edit_blocked_items">
+            Itens bloqueados
+            <span class="text-slate-400 font-normal">(vazio = todos)</span>
+          </label>
+          <select id="edit_blocked_items" name="blocked_item_ids" multiple
+                  class="r-select" style="min-height: 100px;">
+          </select>
+          <p class="r-hint">Ctrl+Clique para selecionar múltiplos.</p>
         </div>
 
       </div>
@@ -279,7 +306,50 @@
 </div>
 
 <script>
-  function abrirEdicao(id, eventName, startDate, endDate, sourceId, blocksSource, blocksItems) {
+  // Mapa de itens por source gerado pelo Jinja2
+  const ITEMS_BY_SOURCE = {{ items_json | tojson }};
+
+  // Popula o <select> múltiplo filtrando por source selecionado
+  function filtrarItens(prefix) {
+    const sourceEl = document.getElementById(prefix + '_source_id');
+    const selectEl = document.getElementById(prefix + '_blocked_items');
+    if (!selectEl) return;
+
+    const sourceId = sourceEl ? parseInt(sourceEl.value) || null : null;
+    const prevSelected = Array.from(selectEl.selectedOptions).map(o => parseInt(o.value));
+
+    selectEl.innerHTML = '';
+
+    const lista = sourceId
+      ? (ITEMS_BY_SOURCE[sourceId] || [])
+      : Object.values(ITEMS_BY_SOURCE).flat();
+
+    lista.forEach(item => {
+      const opt = document.createElement('option');
+      opt.value = item.id;
+      opt.textContent = item.label;
+      opt.selected = prevSelected.includes(item.id);
+      selectEl.appendChild(opt);
+    });
+  }
+
+  // Mostra/oculta o multi-select ao clicar no checkbox "Bloqueia itens"
+  function toggleItemSelect(event, prefix) {
+    // Deixa o clique propagar para o checkbox
+    setTimeout(() => {
+      const checkbox = document.getElementById(prefix + '_blocks_items');
+      const wrap = document.getElementById(prefix + '_item_select_wrap');
+      if (!checkbox || !wrap) return;
+      if (checkbox.checked) {
+        wrap.classList.remove('hidden');
+        filtrarItens(prefix);
+      } else {
+        wrap.classList.add('hidden');
+      }
+    }, 0);
+  }
+
+  function abrirEdicao(id, eventName, startDate, endDate, sourceId, blocksSource, blocksItems, blockedItemIds) {
     const modal = document.getElementById('editModal');
     document.getElementById('editForm').action = `/reservas/admin/config/avisos/${id}/editar`;
     document.getElementById('edit_event_name').value = eventName;
@@ -287,7 +357,26 @@
     document.getElementById('edit_end_date').value = endDate;
     document.getElementById('edit_source_id').value = sourceId !== null ? String(sourceId) : '';
     document.getElementById('edit_blocks_source').checked = blocksSource;
-    document.getElementById('edit_blocks_items').checked = blocksItems;
+
+    const blocksItemsEl = document.getElementById('edit_blocks_items');
+    blocksItemsEl.checked = blocksItems;
+
+    const itemWrap = document.getElementById('edit_item_select_wrap');
+    if (blocksItems) {
+      itemWrap.classList.remove('hidden');
+      filtrarItens('edit');
+
+      // Pré-seleciona os itens já bloqueados
+      if (blockedItemIds && blockedItemIds.length) {
+        const selectEl = document.getElementById('edit_blocked_items');
+        Array.from(selectEl.options).forEach(opt => {
+          opt.selected = blockedItemIds.includes(parseInt(opt.value));
+        });
+      }
+    } else {
+      itemWrap.classList.add('hidden');
+    }
+
     modal.classList.remove('hidden');
   }
 

@@ -4708,7 +4708,8 @@ def admin_avisos_lista():
     """Exibe a lista de avisos de recursos e o formulário de criação.
 
     Returns:
-        Renderização de reservas/admin/resource_notices.html.
+        Renderização de reservas/admin/resource_notices.html com notices,
+        sources e items (agrupados por source_id para o multi-select do formulário).
     """
     from app.models.reservas import ResourceNotice as RN
     notices = (
@@ -4723,10 +4724,21 @@ def admin_avisos_lista():
         .order_by(ReservaSource.name)
         .all()
     )
+    items = (
+        db.session.query(ReservaItem)
+        .join(ReservaCategory, ReservaItem.category_id == ReservaCategory.id)
+        .filter(
+            ReservaItem.deleted_at.is_(None),
+            ReservaCategory.deleted_at.is_(None),
+        )
+        .order_by(ReservaCategory.source_id, ReservaCategory.name, ReservaItem.name)
+        .all()
+    )
     return render_template(
         "reservas/admin/resource_notices.html",
         notices=notices,
         sources=sources,
+        items=items,
     )
 
 
@@ -4743,6 +4755,7 @@ def admin_avisos_criar():
         source_id (int|''): ID do source afetado. Vazio = aviso global.
         blocks_source (checkbox): Se presente, bloqueia reservas do source.
         blocks_items (checkbox): Se presente, bloqueia itens no picker.
+        blocked_item_ids (list[int]): IDs de itens a bloquear. Vazio = bloqueia todos.
 
     Returns:
         Redirect para admin_avisos_lista com flash de resultado.
@@ -4753,6 +4766,11 @@ def admin_avisos_criar():
     source_id_str = request.form.get("source_id", "").strip()
     blocks_source = request.form.get("blocks_source") == "1"
     blocks_items = request.form.get("blocks_items") == "1"
+
+    raw_ids = request.form.getlist("blocked_item_ids")
+    blocked_item_ids: list[int] | None = (
+        [int(x) for x in raw_ids if x.isdigit()] or None
+    ) if blocks_items else None
 
     try:
         start_date = date.fromisoformat(start_str)
@@ -4770,6 +4788,7 @@ def admin_avisos_criar():
             end_date=end_date,
             blocks_source=blocks_source,
             blocks_items=blocks_items,
+            blocked_item_ids=blocked_item_ids,
             source_id=source_id,
             ator_id=_get_ator_id(),
         )
@@ -4790,7 +4809,8 @@ def admin_avisos_editar(notice_id: int):
         notice_id: ID do aviso a atualizar.
 
     Form fields:
-        event_name, start_date, end_date, source_id, blocks_source, blocks_items.
+        event_name, start_date, end_date, source_id, blocks_source,
+        blocks_items, blocked_item_ids (list).
 
     Returns:
         Redirect para admin_avisos_lista com flash de resultado.
@@ -4801,6 +4821,12 @@ def admin_avisos_editar(notice_id: int):
     source_id_str = request.form.get("source_id", "").strip()
     blocks_source = request.form.get("blocks_source") == "1"
     blocks_items = request.form.get("blocks_items") == "1"
+
+    raw_ids = request.form.getlist("blocked_item_ids")
+    blocked_item_ids: list[int] | None = (
+        [int(x) for x in raw_ids if x.isdigit()] or None
+    ) if blocks_items else None
+    clear_blocked_items = blocks_items and not blocked_item_ids
 
     try:
         start_date = date.fromisoformat(start_str)
@@ -4820,11 +4846,13 @@ def admin_avisos_editar(notice_id: int):
             end_date=end_date,
             blocks_source=blocks_source,
             blocks_items=blocks_items,
+            blocked_item_ids=blocked_item_ids,
+            clear_blocked_items=clear_blocked_items,
             source_id=source_id,
             clear_source=clear_source,
             ator_id=_get_ator_id(),
         )
-        flash(f"Aviso atualizado com sucesso.", "sucesso")
+        flash("Aviso atualizado com sucesso.", "sucesso")
     except ValueError as exc:
         flash(str(exc), "erro")
 

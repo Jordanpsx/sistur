@@ -1270,7 +1270,9 @@ class ResourceNotice(db.Model):
 
     Níveis de bloqueio (não mutuamente exclusivos):
         blocks_source: bloqueia criação de qualquer reserva no source durante o período.
-        blocks_items:  torna todos os itens do source indisponíveis no picker de reserva.
+        blocks_items:  torna itens do source indisponíveis no picker de reserva.
+            - blocked_item_ids = NULL → bloqueia TODOS os itens do source.
+            - blocked_item_ids = [1,2,3] → bloqueia apenas os itens listados.
 
     Quando ambos False, o aviso é apenas informativo e exige aceite (checkbox) do cliente.
     deleted_at: soft-delete — ativo = deleted_at IS NULL.
@@ -1290,6 +1292,7 @@ class ResourceNotice(db.Model):
     end_date = db.Column(db.Date, nullable=False, index=True)
     blocks_source = db.Column(db.Boolean, default=False, nullable=False)
     blocks_items = db.Column(db.Boolean, default=False, nullable=False)
+    blocked_item_ids = db.Column(db.JSON, nullable=True, default=None)
     deleted_at = db.Column(db.DateTime, nullable=True, default=None)
     criado_em = db.Column(
         db.DateTime,
