@@ -20,6 +20,8 @@ POST /reservas/admin/config/ajustes-preco/criar                → admin_ajustes
 POST /reservas/admin/config/ajustes-preco/<id>/editar          → admin_ajustes_preco_editar()  # edita AdvanceDiscountRule
 POST /reservas/admin/config/ajustes-preco/<id>/deletar         → admin_ajustes_preco_deletar() # remove AdvanceDiscountRule
 GET  /reservas/api/public/desconto-antecipado                  → api_public_desconto_antecipado() # desconto early bird para uma data (público)
+GET  /reservas/analytics/              → analytics_dashboard()     # dashboard de análise
+GET  /reservas/analytics/api/dados     → analytics_api_dados()     # API JSON dos dados
 
 Rotas JSON API (Headless)
 -------------------------
@@ -65,6 +67,7 @@ from app.models.reservas import (
     ResourceImage,
     SecurityDeposit,
 )
+from app.services.analytics_service import AnalyticsService
 from app.services.configuracao_service import ConfiguracaoService
 from app.services.reserva_pricing_service import ReservaPricingService
 from app.services.reserva_service import ReservaService, SecurityDepositService
@@ -4540,6 +4543,123 @@ def api_internal_ingest():
             "total": float(reserva.total_amount),
         }
     }), 201
+
+
+# ========================================================================
+# ANÁLISE DE DADOS
+# ========================================================================
+
+
+@bp.route("/analytics/", methods=["GET"])
+@login_required
+@require_permission("reservas", "view")
+def analytics_dashboard():
+    """Renderiza o dashboard de análise de dados de reservas.
+
+    Exibe KPIs, gráfico de origem (WEB vs BALCAO), receita por categoria
+    e os itens mais vendidos no período selecionado.
+
+    Query params:
+        data_inicio (str): Data inicial no formato YYYY-MM-DD.
+                           Default: hoje − 30 dias.
+        data_fim    (str): Data final no formato YYYY-MM-DD.
+                           Default: hoje.
+        source_id   (int): Filtro opcional por venue/source.
+
+    Returns:
+        200 HTML: Página analytics.html com todos os dados de análise.
+    """
+    hoje = date.today()
+    default_inicio = hoje - timedelta(days=30)
+
+    try:
+        data_inicio = date.fromisoformat(request.args.get("data_inicio", ""))
+    except ValueError:
+        data_inicio = default_inicio
+
+    try:
+        data_fim = date.fromisoformat(request.args.get("data_fim", ""))
+    except ValueError:
+        data_fim = hoje
+
+    raw_source = request.args.get("source_id", "")
+    source_id: int | None = None
+    if raw_source and raw_source.isdigit():
+        source_id = int(raw_source)
+
+    resumo = AnalyticsService.resumo_periodo(data_inicio, data_fim)
+    por_origem = AnalyticsService.por_origem(data_inicio, data_fim)
+    por_categoria = AnalyticsService.por_categoria(data_inicio, data_fim, source_id)
+    top_itens = AnalyticsService.itens_mais_vendidos(data_inicio, data_fim)
+
+    sources = (
+        db.session.query(ReservaSource)
+        .filter(ReservaSource.deleted_at.is_(None))
+        .order_by(ReservaSource.name)
+        .all()
+    )
+
+    return render_template(
+        "reservas/analytics.html",
+        resumo=resumo,
+        por_origem=por_origem,
+        por_categoria=por_categoria,
+        top_itens=top_itens,
+        sources=sources,
+        data_inicio=data_inicio.isoformat(),
+        data_fim=data_fim.isoformat(),
+        source_id=source_id,
+    )
+
+
+@bp.route("/analytics/api/dados", methods=["GET"])
+@login_required
+@require_permission("reservas", "view")
+def analytics_api_dados():
+    """Retorna os dados analíticos do período em formato JSON.
+
+    Mesmos parâmetros e filtros do dashboard HTML, mas retorna JSON
+    para consumo via AJAX ou integração com outros clientes.
+
+    Query params:
+        data_inicio (str): Data inicial no formato YYYY-MM-DD.
+                           Default: hoje − 30 dias.
+        data_fim    (str): Data final no formato YYYY-MM-DD.
+                           Default: hoje.
+        source_id   (int): Filtro opcional por venue/source.
+
+    Returns:
+        200 JSON: {
+            "resumo": {"total_reservas": int, "receita_total": float, "ticket_medio": float},
+            "por_origem": [{"origem": str, "count": int, "receita": float}, ...],
+            "por_categoria": [{"categoria": str, "count": int, "receita": float}, ...],
+            "top_itens": [{"item": str, "categoria": str, "quantidade": int, "receita": float}, ...]
+        }
+    """
+    hoje = date.today()
+    default_inicio = hoje - timedelta(days=30)
+
+    try:
+        data_inicio = date.fromisoformat(request.args.get("data_inicio", ""))
+    except ValueError:
+        data_inicio = default_inicio
+
+    try:
+        data_fim = date.fromisoformat(request.args.get("data_fim", ""))
+    except ValueError:
+        data_fim = hoje
+
+    raw_source = request.args.get("source_id", "")
+    source_id: int | None = None
+    if raw_source and raw_source.isdigit():
+        source_id = int(raw_source)
+
+    return jsonify({
+        "resumo": AnalyticsService.resumo_periodo(data_inicio, data_fim),
+        "por_origem": AnalyticsService.por_origem(data_inicio, data_fim),
+        "por_categoria": AnalyticsService.por_categoria(data_inicio, data_fim, source_id),
+        "top_itens": AnalyticsService.itens_mais_vendidos(data_inicio, data_fim),
+    })
 
 
 # ========================================================================
