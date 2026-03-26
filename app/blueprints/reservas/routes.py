@@ -4697,6 +4697,161 @@ def api_public_catalogo_alias():
     return _api_public_catalogo()
 
 
+# ---------------------------------------------------------------------------
+# Gerenciamento de Avisos de Recursos (Resource Notices) — CRUD admin
+# ---------------------------------------------------------------------------
+
+@bp.route("/admin/config/avisos", methods=["GET"])
+@login_required
+@require_permission("reservas", "edit")
+def admin_avisos_lista():
+    """Exibe a lista de avisos de recursos e o formulário de criação.
+
+    Returns:
+        Renderização de reservas/admin/resource_notices.html.
+    """
+    from app.models.reservas import ResourceNotice as RN
+    notices = (
+        db.session.query(RN)
+        .filter(RN.deleted_at.is_(None))
+        .order_by(RN.start_date.desc())
+        .all()
+    )
+    sources = (
+        db.session.query(ReservaSource)
+        .filter(ReservaSource.deleted_at.is_(None))
+        .order_by(ReservaSource.name)
+        .all()
+    )
+    return render_template(
+        "reservas/admin/resource_notices.html",
+        notices=notices,
+        sources=sources,
+    )
+
+
+@bp.route("/admin/config/avisos/criar", methods=["POST"])
+@login_required
+@require_permission("reservas", "edit")
+def admin_avisos_criar():
+    """Cria um novo aviso de recurso.
+
+    Form fields:
+        event_name (str): Nome do evento ou motivo do aviso.
+        start_date (str): Data de início no formato YYYY-MM-DD.
+        end_date (str): Data de fim no formato YYYY-MM-DD.
+        source_id (int|''): ID do source afetado. Vazio = aviso global.
+        blocks_source (checkbox): Se presente, bloqueia reservas do source.
+        blocks_items (checkbox): Se presente, bloqueia itens no picker.
+
+    Returns:
+        Redirect para admin_avisos_lista com flash de resultado.
+    """
+    event_name = request.form.get("event_name", "").strip()
+    start_str = request.form.get("start_date", "").strip()
+    end_str = request.form.get("end_date", "").strip()
+    source_id_str = request.form.get("source_id", "").strip()
+    blocks_source = request.form.get("blocks_source") == "1"
+    blocks_items = request.form.get("blocks_items") == "1"
+
+    try:
+        start_date = date.fromisoformat(start_str)
+        end_date = date.fromisoformat(end_str)
+    except ValueError:
+        flash("Datas inválidas. Use o formato AAAA-MM-DD.", "erro")
+        return redirect(url_for("reservas.admin_avisos_lista"))
+
+    source_id = int(source_id_str) if source_id_str else None
+
+    try:
+        ResourceNoticeService.criar(
+            event_name=event_name,
+            start_date=start_date,
+            end_date=end_date,
+            blocks_source=blocks_source,
+            blocks_items=blocks_items,
+            source_id=source_id,
+            ator_id=_get_ator_id(),
+        )
+        flash(f"Aviso '{event_name}' criado com sucesso.", "sucesso")
+    except ValueError as exc:
+        flash(str(exc), "erro")
+
+    return redirect(url_for("reservas.admin_avisos_lista"))
+
+
+@bp.route("/admin/config/avisos/<int:notice_id>/editar", methods=["POST"])
+@login_required
+@require_permission("reservas", "edit")
+def admin_avisos_editar(notice_id: int):
+    """Atualiza um aviso de recurso existente.
+
+    Args:
+        notice_id: ID do aviso a atualizar.
+
+    Form fields:
+        event_name, start_date, end_date, source_id, blocks_source, blocks_items.
+
+    Returns:
+        Redirect para admin_avisos_lista com flash de resultado.
+    """
+    event_name = request.form.get("event_name", "").strip()
+    start_str = request.form.get("start_date", "").strip()
+    end_str = request.form.get("end_date", "").strip()
+    source_id_str = request.form.get("source_id", "").strip()
+    blocks_source = request.form.get("blocks_source") == "1"
+    blocks_items = request.form.get("blocks_items") == "1"
+
+    try:
+        start_date = date.fromisoformat(start_str)
+        end_date = date.fromisoformat(end_str)
+    except ValueError:
+        flash("Datas inválidas.", "erro")
+        return redirect(url_for("reservas.admin_avisos_lista"))
+
+    source_id = int(source_id_str) if source_id_str else None
+    clear_source = not bool(source_id_str)
+
+    try:
+        ResourceNoticeService.atualizar(
+            notice_id=notice_id,
+            event_name=event_name,
+            start_date=start_date,
+            end_date=end_date,
+            blocks_source=blocks_source,
+            blocks_items=blocks_items,
+            source_id=source_id,
+            clear_source=clear_source,
+            ator_id=_get_ator_id(),
+        )
+        flash(f"Aviso atualizado com sucesso.", "sucesso")
+    except ValueError as exc:
+        flash(str(exc), "erro")
+
+    return redirect(url_for("reservas.admin_avisos_lista"))
+
+
+@bp.route("/admin/config/avisos/<int:notice_id>/deletar", methods=["POST"])
+@login_required
+@require_permission("reservas", "edit")
+def admin_avisos_deletar(notice_id: int):
+    """Remove um aviso de recurso via soft-delete.
+
+    Args:
+        notice_id: ID do aviso a remover.
+
+    Returns:
+        Redirect para admin_avisos_lista com flash de resultado.
+    """
+    try:
+        ResourceNoticeService.deletar(notice_id=notice_id, ator_id=_get_ator_id())
+        flash("Aviso removido.", "sucesso")
+    except ValueError as exc:
+        flash(str(exc), "erro")
+
+    return redirect(url_for("reservas.admin_avisos_lista"))
+
+
 @bp.route("/api/public/simular", methods=["POST"])
 def api_public_simular_alias():
     """Alias: POST /reservas/api/public/simular → /api/public/reservas/simular

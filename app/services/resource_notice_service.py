@@ -16,8 +16,16 @@ from datetime import date, datetime, timezone
 
 from sqlalchemy import or_
 
+from app.core.audit import AuditService
 from app.extensions import db
 from app.models.reservas import ResourceNotice
+from app.services.base import BaseService
+
+_AUDIT_MODULE = "resource_notices"
+_SNAPSHOT_FIELDS = [
+    "id", "source_id", "event_name", "start_date", "end_date",
+    "blocks_source", "blocks_items",
+]
 
 
 class ResourceNoticeService:
@@ -249,6 +257,183 @@ class ResourceNoticeService:
             .count()
         )
         return count > 0
+
+    # ------------------------------------------------------------------
+    # Mutações — CRUD com auditoria (Antigravity Rule #1)
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def criar(
+        event_name: str,
+        start_date: date,
+        end_date: date,
+        blocks_source: bool = False,
+        blocks_items: bool = False,
+        source_id: int | None = None,
+        ator_id: int | None = None,
+    ) -> ResourceNotice:
+        """Cria um novo aviso de recurso e registra no log de auditoria.
+
+        Args:
+            event_name: Nome do evento ou motivo do aviso.
+            start_date: Data de início do aviso.
+            end_date: Data de fim do aviso (deve ser >= start_date).
+            blocks_source: Se True, bloqueia toda a reserva do source no período.
+            blocks_items: Se True, torna itens indisponíveis no picker.
+            source_id: ID do source afetado. None = aviso global.
+            ator_id: ID do funcionário que realiza a ação.
+
+        Returns:
+            Instância de ResourceNotice persistida.
+
+        Raises:
+            ValueError: Se event_name estiver vazio ou end_date < start_date.
+        """
+        BaseService._require(event_name, "event_name")
+        if end_date < start_date:
+            raise ValueError("end_date não pode ser anterior a start_date.")
+
+        notice = ResourceNotice(
+            event_name=event_name.strip(),
+            start_date=start_date,
+            end_date=end_date,
+            blocks_source=blocks_source,
+            blocks_items=blocks_items,
+            source_id=source_id,
+            criado_em=datetime.now(timezone.utc),
+        )
+        db.session.add(notice)
+        db.session.flush()
+
+        AuditService.log_create(
+            module=_AUDIT_MODULE,
+            entity_id=notice.id,
+            new_state=BaseService._snapshot(notice, _SNAPSHOT_FIELDS),
+            actor_id=ator_id,
+        )
+        db.session.commit()
+        return notice
+
+    @staticmethod
+    def atualizar(
+        notice_id: int,
+        event_name: str | None = None,
+        start_date: date | None = None,
+        end_date: date | None = None,
+        blocks_source: bool | None = None,
+        blocks_items: bool | None = None,
+        source_id: int | None = None,
+        clear_source: bool = False,
+        ator_id: int | None = None,
+    ) -> ResourceNotice:
+        """Atualiza um aviso existente e registra no log de auditoria.
+
+        Apenas os campos fornecidos (não None) são atualizados.
+        Para limpar o source_id (tornar global), use clear_source=True.
+
+        Args:
+            notice_id: PK do aviso a atualizar.
+            event_name: Novo nome do evento (opcional).
+            start_date: Nova data de início (opcional).
+            end_date: Nova data de fim (opcional).
+            blocks_source: Novo valor do flag de bloqueio de source (opcional).
+            blocks_items: Novo valor do flag de bloqueio de itens (opcional).
+            source_id: Novo source_id (opcional).
+            clear_source: Se True, define source_id como NULL (aviso global).
+            ator_id: ID do funcionário que realiza a ação.
+
+        Returns:
+            Instância de ResourceNotice atualizada.
+
+        Raises:
+            ValueError: Se o aviso não for encontrado, event_name vazio,
+                        ou end_date < start_date após a atualização.
+        """
+        notice = db.session.get(ResourceNotice, notice_id)
+        if not notice or notice.deleted_at is not None:
+            raise ValueError(f"Aviso {notice_id} não encontrado.")
+
+        snapshot_antes = BaseService._snapshot(notice, _SNAPSHOT_FIELDS)
+
+        if event_name is not None:
+            BaseService._require(event_name, "event_name")
+            notice.event_name = event_name.strip()
+        if start_date is not None:
+            notice.start_date = start_date
+        if end_date is not None:
+            notice.end_date = end_date
+        if blocks_source is not None:
+            notice.blocks_source = blocks_source
+        if blocks_items is not None:
+            notice.blocks_items = blocks_items
+        if clear_source:
+            notice.source_id = None
+        elif source_id is not None:
+            notice.source_id = source_id
+
+        if notice.end_date < notice.start_date:
+            raise ValueError("end_date não pode ser anterior a start_date.")
+
+        db.session.flush()
+
+        AuditService.log_update(
+            module=_AUDIT_MODULE,
+            entity_id=notice.id,
+            previous_state=snapshot_antes,
+            new_state=BaseService._snapshot(notice, _SNAPSHOT_FIELDS),
+            actor_id=ator_id,
+        )
+        db.session.commit()
+        return notice
+
+    @staticmethod
+    def deletar(notice_id: int, ator_id: int | None = None) -> None:
+        """Remove um aviso via soft-delete e registra no log de auditoria.
+
+        Args:
+            notice_id: PK do aviso a remover.
+            ator_id: ID do funcionário que realiza a ação.
+
+        Raises:
+            ValueError: Se o aviso não for encontrado.
+        """
+        notice = db.session.get(ResourceNotice, notice_id)
+        if not notice or notice.deleted_at is not None:
+            raise ValueError(f"Aviso {notice_id} não encontrado.")
+
+        snapshot = BaseService._snapshot(notice, _SNAPSHOT_FIELDS)
+        notice.deleted_at = datetime.now(timezone.utc)
+        db.session.flush()
+
+        AuditService.log_delete(
+            module=_AUDIT_MODULE,
+            entity_id=notice_id,
+            previous_state=snapshot,
+            actor_id=ator_id,
+        )
+        db.session.commit()
+
+    @staticmethod
+    def listar_todos(source_id: int | None = None) -> list[ResourceNotice]:
+        """Retorna todos os avisos ativos, opcionalmente filtrados por source.
+
+        Args:
+            source_id: Se fornecido, retorna apenas avisos deste source + globais.
+
+        Returns:
+            Lista de ResourceNotice ordenada por start_date descendente.
+        """
+        query = db.session.query(ResourceNotice).filter(
+            ResourceNotice.deleted_at.is_(None)
+        )
+        if source_id is not None:
+            query = query.filter(
+                or_(
+                    ResourceNotice.source_id.is_(None),
+                    ResourceNotice.source_id == source_id,
+                )
+            )
+        return query.order_by(ResourceNotice.start_date.desc()).all()
 
     @staticmethod
     def avisos_ativos_hoje(source_id: int) -> list[ResourceNotice]:
