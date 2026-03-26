@@ -300,14 +300,20 @@ def index():
             )
             _deposit_reserva_ids = {row[0] for row in _dep_rows}
 
-        # Pré-calcula totais por reserva para evitar recálculo por dia
+        # Pré-calcula totais por reserva para evitar recálculo por dia.
+        # Usa total_amount (snapshot server-side com descontos e taxa de serviço).
+        # Fallback para soma de locked_price (sem multiplicar por quantity, pois
+        # locked_price já é o total proporcional do item, não o preço unitário).
         _reserva_totals: dict[int, Decimal] = {}
         for r in weekly_reservas:
-            _reserva_totals[r.id] = sum(
-                Decimal(str(link.locked_price or 0)) * (link.quantity or 1)
-                for link in r.items
-                if link.deleted_at is None
-            )
+            if r.total_amount is not None:
+                _reserva_totals[r.id] = Decimal(str(r.total_amount))
+            else:
+                _reserva_totals[r.id] = sum(
+                    Decimal(str(link.locked_price or 0))
+                    for link in r.items
+                    if link.deleted_at is None
+                )
 
         # Agrega por dia da semana (0=Seg … 6=Dom)
         # Reservas multi-dia aparecem em cada dia que cobrem, com indicador visual
