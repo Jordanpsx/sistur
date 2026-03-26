@@ -415,43 +415,123 @@
     {% if reserva.items %}
     <div class="card" style="margin-bottom: 1.5rem;">
       <h2 class="section-title">🛏️ Itens</h2>
-      <table style="width: 100%; border-collapse: collapse;">
-        <thead>
-          <tr style="border-bottom: 2px solid #e2e8f0;">
-            <th style="padding: 0.75rem; text-align: left; font-weight: 600; color: #64748b;">Item</th>
-            <th style="padding: 0.75rem; text-align: center; font-weight: 600; color: #64748b;">Quantidade</th>
-            <th style="padding: 0.75rem; text-align: right; font-weight: 600; color: #64748b;">Preço</th>
-          </tr>
-        </thead>
-        <tbody>
-          {% for link in reserva.items %}
-          {% if not link.deleted_at %}
-          <tr style="border-bottom: 1px solid #e2e8f0;">
-            <td style="padding: 0.75rem;">
-              {% if link.item %}
-              {% if link.item.group and not link.item.group.deleted_at %}
-              <span style="color: #0f766e; font-size: 0.75rem; font-weight: 700;
-                           background: #ccfbf1; padding: 0.1rem 0.45rem;
-                           border-radius: 4px; margin-right: 0.35rem;">
-                {{ link.item.group.display_path }}
-              </span>
-              {% endif %}
-              {{ link.item.name }}
-              {% if link.resource and not link.resource.deleted_at %}
-              <br><span style="color: #64748b; font-size: 0.75rem;">📌 {{ link.resource.name }}</span>
-              {% endif %}
-              {% else %}
-              (Item removido)
-              {% endif %}
-            </td>
-            <td style="padding: 0.75rem; text-align: center;">{{ link.quantity }}</td>
-            <td style="padding: 0.75rem; text-align: right;">R$ {{ "%.2f"|format(link.locked_price|float) }}</td>
-          </tr>
+
+      {% set num_dias = ((reserva.check_out_date - reserva.check_in_date).days) if reserva.check_out_date else 0 %}
+
+      <div style="overflow-x: auto; -webkit-overflow-scrolling: touch;">
+        <table style="width: 100%; border-collapse: collapse; min-width: 420px;">
+          <thead>
+            <tr style="border-bottom: 2px solid #e2e8f0;">
+              <th style="padding: 0.75rem; text-align: left; font-weight: 600; color: #64748b;">Item</th>
+              <th style="padding: 0.75rem; text-align: center; font-weight: 600; color: #64748b;">Qtd</th>
+              <th style="padding: 0.75rem; text-align: right; font-weight: 600; color: #64748b;">Preço Unit.</th>
+              <th style="padding: 0.75rem; text-align: right; font-weight: 600; color: #64748b;">Subtotal</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for link in reserva.items %}
+            {% if not link.deleted_at %}
+            <tr style="border-bottom: 1px solid #f1f5f9;">
+              <td style="padding: 0.75rem;">
+                {% if link.item %}
+                {% if link.item.group and not link.item.group.deleted_at %}
+                <span style="color: #0f766e; font-size: 0.75rem; font-weight: 700;
+                             background: #ccfbf1; padding: 0.1rem 0.45rem;
+                             border-radius: 4px; margin-right: 0.35rem;">
+                  {{ link.item.group.display_path }}
+                </span>
+                {% endif %}
+                {{ link.item.name }}
+                {% if link.item.billing_type.value == 'PER_DAY' and num_dias > 0 %}
+                <br><span style="color: #94a3b8; font-size: 0.7rem;">
+                  por dia × {{ num_dias }} dia{{ 's' if num_dias != 1 }}
+                </span>
+                {% elif link.item.billing_type.value == 'PER_HOUR' %}
+                <br><span style="color: #94a3b8; font-size: 0.7rem;">por hora</span>
+                {% endif %}
+                {% if link.resource and not link.resource.deleted_at %}
+                <br><span style="color: #64748b; font-size: 0.75rem;">📌 {{ link.resource.name }}</span>
+                {% endif %}
+                {% else %}
+                <span style="color: #94a3b8;">(Item removido)</span>
+                {% endif %}
+              </td>
+              <td style="padding: 0.75rem; text-align: center; color: #475569;">
+                {{ link.quantity }}
+              </td>
+              <td style="padding: 0.75rem; text-align: right; color: #64748b; font-size: 0.875rem;">
+                {% if link.unit_price %}
+                R$ {{ "%.2f"|format(link.unit_price|float) }}
+                {% else %}
+                —
+                {% endif %}
+              </td>
+              <td style="padding: 0.75rem; text-align: right; font-weight: 600; color: #1e293b;">
+                {% if link.item_total %}
+                R$ {{ "%.2f"|format(link.item_total|float) }}
+                {% else %}
+                R$ {{ "%.2f"|format(link.locked_price|float) }}
+                {% endif %}
+              </td>
+            </tr>
+            {% endif %}
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+
+      <!-- Prévia de Precificação -->
+      {% set _sub  = reserva.subtotal_amount|float      if reserva.subtotal_amount      is not none else none %}
+      {% set _disc = reserva.discount_amount|float      if reserva.discount_amount      is not none else 0.0  %}
+      {% set _fee  = reserva.service_fee_amount|float   if reserva.service_fee_amount   is not none else 0.0  %}
+      {% set _tot  = reserva.total_amount|float         if reserva.total_amount         is not none else 0.0  %}
+
+      {% if _tot > 0 %}
+      <div style="margin-top: 1.25rem; padding-top: 1rem; border-top: 1px solid #e2e8f0;">
+        <div style="max-width: 320px; margin-left: auto;">
+
+          {% if _sub is not none %}
+          <!-- Subtotal dos itens -->
+          <div style="display: flex; justify-content: space-between; align-items: center;
+                      padding: 0.3rem 0; font-size: 0.875rem; color: #64748b;">
+            <span>Subtotal dos itens</span>
+            <span>R$ {{ "%.2f"|format(_sub) }}</span>
+          </div>
+
+          <!-- Desconto -->
+          {% if _disc > 0 %}
+          <div style="display: flex; justify-content: space-between; align-items: center;
+                      padding: 0.3rem 0; font-size: 0.875rem; color: #059669; font-weight: 500;">
+            <span>Desconto aplicado</span>
+            <span>− R$ {{ "%.2f"|format(_disc) }}</span>
+          </div>
           {% endif %}
-          {% endfor %}
-        </tbody>
-      </table>
+
+          <!-- Taxa de serviço -->
+          {% if _fee > 0 %}
+          <div style="display: flex; justify-content: space-between; align-items: center;
+                      padding: 0.3rem 0; font-size: 0.875rem; color: #64748b;">
+            <span>Taxa de serviço</span>
+            <span>+ R$ {{ "%.2f"|format(_fee) }}</span>
+          </div>
+          {% endif %}
+          {% endif %}
+
+          <!-- Total -->
+          <div style="display: flex; justify-content: space-between; align-items: center;
+                      padding: 0.625rem 0; margin-top: 0.5rem;
+                      border-top: 2px solid #1e293b;
+                      font-weight: 700; font-size: 1.05rem; color: #1e293b;">
+            <span>Total</span>
+            <span>R$ {{ "%.2f"|format(_tot) }}</span>
+          </div>
+
+        </div>
+      </div>
+      {% endif %}
+
     </div>
+    {% endif %}
     {% endif %}
 
     <!-- Cauções (Security Deposits) -->
