@@ -1,0 +1,349 @@
+{% extends "reservas/reservas_base.html" %}
+{#
+  Copyright (c) 2026 Jordan Barbosa Machado — All Rights Reserved
+  Análise de Dados — Dashboard analítico do módulo de Reservas
+#}
+
+{% block html_title %}Análise de Dados{% endblock %}
+{% block page_title %}Análise de Dados{% endblock %}
+{% block page_subtitle %}
+  <p class="text-xs text-slate-500 leading-tight mt-0.5 hidden sm:block">
+    {{ data_inicio }} → {{ data_fim }}
+  </p>
+{% endblock %}
+
+{% block reservas_content %}
+
+{# ── Barra de seleção rápida de período ── #}
+<div class="flex flex-wrap gap-2 mb-5">
+  <button onclick="setPeriod(7)"
+          class="px-3 py-1.5 rounded-lg text-xs font-medium bg-slate-100 text-slate-600
+                 hover:bg-teal-50 hover:text-teal-700 transition-colors">
+    Últimos 7 dias
+  </button>
+  <button onclick="setPeriod(30)"
+          class="px-3 py-1.5 rounded-lg text-xs font-medium bg-slate-100 text-slate-600
+                 hover:bg-teal-50 hover:text-teal-700 transition-colors">
+    Últimos 30 dias
+  </button>
+  <button onclick="setPeriodThisMonth()"
+          class="px-3 py-1.5 rounded-lg text-xs font-medium bg-slate-100 text-slate-600
+                 hover:bg-teal-50 hover:text-teal-700 transition-colors">
+    Este mês
+  </button>
+  <button onclick="setPeriodThisYear()"
+          class="px-3 py-1.5 rounded-lg text-xs font-medium bg-slate-100 text-slate-600
+                 hover:bg-teal-50 hover:text-teal-700 transition-colors">
+    Este ano
+  </button>
+</div>
+
+{# ── Formulário de filtros ── #}
+<form method="get" action="{{ url_for('reservas.analytics_dashboard') }}"
+      class="bg-white rounded-xl border border-slate-200 p-4 mb-6 shadow-sm">
+  <div class="flex flex-col sm:flex-row gap-3 items-end">
+
+    <div class="flex-1 min-w-0">
+      <label class="block text-xs font-semibold text-slate-600 mb-1">Data Início</label>
+      <input type="date" name="data_inicio" id="data_inicio"
+             value="{{ data_inicio }}"
+             class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm
+                    text-slate-800 focus:outline-none focus:ring-2 focus:ring-teal-500" />
+    </div>
+
+    <div class="flex-1 min-w-0">
+      <label class="block text-xs font-semibold text-slate-600 mb-1">Data Fim</label>
+      <input type="date" name="data_fim" id="data_fim"
+             value="{{ data_fim }}"
+             class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm
+                    text-slate-800 focus:outline-none focus:ring-2 focus:ring-teal-500" />
+    </div>
+
+    <div class="flex-1 min-w-0">
+      <label class="block text-xs font-semibold text-slate-600 mb-1">Local / Venue</label>
+      <select name="source_id"
+              class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm
+                     text-slate-800 focus:outline-none focus:ring-2 focus:ring-teal-500">
+        <option value="">Todos os locais</option>
+        {% for src in sources %}
+          <option value="{{ src.id }}" {{ 'selected' if source_id == src.id else '' }}>
+            {{ src.name }}
+          </option>
+        {% endfor %}
+      </select>
+    </div>
+
+    <div class="shrink-0">
+      <button type="submit"
+              class="w-full sm:w-auto px-5 py-2 bg-teal-600 text-white text-sm font-semibold
+                     rounded-lg hover:bg-teal-700 transition-colors" style="min-height:42px">
+        Filtrar
+      </button>
+    </div>
+
+  </div>
+</form>
+
+{# ── KPI Cards ── #}
+<div class="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-6">
+
+  {# Card: Total de Reservas #}
+  <div class="bg-white rounded-xl border border-slate-200 p-5 shadow-sm flex items-center gap-4">
+    <div class="ico-teal w-11 h-11 rounded-xl flex items-center justify-center shrink-0 text-xl">
+      🎫
+    </div>
+    <div class="min-w-0">
+      <p class="text-xs font-semibold text-slate-500 uppercase tracking-wide">Total de Reservas</p>
+      <p class="text-2xl font-bold text-slate-800 leading-tight mt-0.5">
+        {{ resumo.total_reservas }}
+      </p>
+    </div>
+  </div>
+
+  {# Card: Receita Total #}
+  <div class="bg-white rounded-xl border border-slate-200 p-5 shadow-sm flex items-center gap-4">
+    <div class="ico-green w-11 h-11 rounded-xl flex items-center justify-center shrink-0 text-xl">
+      💰
+    </div>
+    <div class="min-w-0">
+      <p class="text-xs font-semibold text-slate-500 uppercase tracking-wide">Receita Total</p>
+      <p class="text-2xl font-bold text-slate-800 leading-tight mt-0.5">
+        R$ {{ "%.2f"|format(resumo.receita_total) | replace(".", ",") }}
+      </p>
+    </div>
+  </div>
+
+  {# Card: Ticket Médio #}
+  <div class="bg-white rounded-xl border border-slate-200 p-5 shadow-sm flex items-center gap-4">
+    <div class="ico-blue w-11 h-11 rounded-xl flex items-center justify-center shrink-0 text-xl">
+      📊
+    </div>
+    <div class="min-w-0">
+      <p class="text-xs font-semibold text-slate-500 uppercase tracking-wide">Ticket Médio</p>
+      <p class="text-2xl font-bold text-slate-800 leading-tight mt-0.5">
+        R$ {{ "%.2f"|format(resumo.ticket_medio) | replace(".", ",") }}
+      </p>
+    </div>
+  </div>
+
+</div>
+
+{# ── Gráficos — grid 2 colunas em desktop ── #}
+<div class="grid grid-cols-1 lg:grid-cols-2 gap-5 mb-5">
+
+  {# Gráfico 1: Origem (Doughnut) #}
+  <div class="bg-white rounded-xl border border-slate-200 p-5 shadow-sm">
+    <h2 class="text-sm font-bold text-slate-700 mb-4">Reservas por Origem</h2>
+    {% if por_origem %}
+      <div class="flex justify-center" style="max-height: 280px;">
+        <canvas id="chartOrigem" style="max-height: 280px;"></canvas>
+      </div>
+    {% else %}
+      <p class="text-sm text-slate-400 text-center py-10">Nenhum dado no período.</p>
+    {% endif %}
+  </div>
+
+  {# Gráfico 2: Receita por Categoria (Horizontal bar) #}
+  <div class="bg-white rounded-xl border border-slate-200 p-5 shadow-sm">
+    <h2 class="text-sm font-bold text-slate-700 mb-4">Receita por Categoria</h2>
+    {% if por_categoria %}
+      <div style="max-height: 280px; overflow: hidden;">
+        <canvas id="chartCategoria" style="max-height: 280px;"></canvas>
+      </div>
+    {% else %}
+      <p class="text-sm text-slate-400 text-center py-10">Nenhum dado no período.</p>
+    {% endif %}
+  </div>
+
+</div>
+
+{# Gráfico 3: Top Itens (largura total em mobile, também largura total em desktop) #}
+<div class="bg-white rounded-xl border border-slate-200 p-5 shadow-sm mb-5">
+  <h2 class="text-sm font-bold text-slate-700 mb-4">Top Itens por Receita</h2>
+  {% if top_itens %}
+    <div style="max-height: 340px; overflow: hidden;">
+      <canvas id="chartTopItens" style="max-height: 340px;"></canvas>
+    </div>
+  {% else %}
+    <p class="text-sm text-slate-400 text-center py-10">Nenhum dado no período.</p>
+  {% endif %}
+</div>
+
+{% endblock %}
+
+
+{% block extra_js %}
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4/dist/chart.umd.min.js"></script>
+<script>
+  // ── Dados passados pelo servidor via Jinja2 ──────────────────────────────
+  const dadosOrigem     = {{ por_origem | tojson }};
+  const dadosCategoria  = {{ por_categoria | tojson }};
+  const dadosTopItens   = {{ top_itens | tojson }};
+
+  // ── Paleta de cores para categorias e itens ──────────────────────────────
+  const PALETTE = [
+    '#0d9488', '#4f46e5', '#f59e0b', '#10b981', '#ef4444',
+    '#8b5cf6', '#ec4899', '#06b6d4', '#84cc16', '#f97316',
+  ];
+
+  // ── Gráfico 1: Origem (Doughnut) ─────────────────────────────────────────
+  (function () {
+    const el = document.getElementById('chartOrigem');
+    if (!el || dadosOrigem.length === 0) return;
+
+    const CORES_ORIGEM = { WEB: '#0d9488', BALCAO: '#4f46e5' };
+    const labels  = dadosOrigem.map(d => d.origem === 'BALCAO' ? 'BALCÃO' : d.origem);
+    const data    = dadosOrigem.map(d => d.count);
+    const colors  = dadosOrigem.map(d => CORES_ORIGEM[d.origem] || '#94a3b8');
+
+    new Chart(el, {
+      type: 'doughnut',
+      data: {
+        labels,
+        datasets: [{
+          data,
+          backgroundColor: colors,
+          borderWidth: 2,
+          borderColor: '#ffffff',
+          hoverOffset: 6,
+        }],
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: true,
+        plugins: {
+          legend: { position: 'bottom' },
+          tooltip: {
+            callbacks: {
+              label: (ctx) => {
+                const item = dadosOrigem[ctx.dataIndex];
+                const receitaFmt = item.receita.toLocaleString('pt-BR', {
+                  style: 'currency', currency: 'BRL'
+                });
+                return ` ${ctx.label}: ${ctx.raw} reservas · ${receitaFmt}`;
+              },
+            },
+          },
+        },
+      },
+    });
+  })();
+
+  // ── Gráfico 2: Receita por Categoria (Horizontal bar) ────────────────────
+  (function () {
+    const el = document.getElementById('chartCategoria');
+    if (!el || dadosCategoria.length === 0) return;
+
+    const labels  = dadosCategoria.map(d => d.categoria);
+    const receita = dadosCategoria.map(d => d.receita);
+
+    new Chart(el, {
+      type: 'bar',
+      data: {
+        labels,
+        datasets: [{
+          label: 'Receita (R$)',
+          data: receita,
+          backgroundColor: dadosCategoria.map((_, i) => PALETTE[i % PALETTE.length]),
+          borderRadius: 5,
+        }],
+      },
+      options: {
+        indexAxis: 'y',
+        responsive: true,
+        maintainAspectRatio: true,
+        plugins: {
+          legend: { display: false },
+          tooltip: {
+            callbacks: {
+              label: (ctx) => {
+                return ' ' + ctx.raw.toLocaleString('pt-BR', {
+                  style: 'currency', currency: 'BRL'
+                });
+              },
+            },
+          },
+        },
+        scales: {
+          x: {
+            ticks: {
+              callback: (v) => 'R$ ' + Number(v).toLocaleString('pt-BR'),
+            },
+          },
+        },
+      },
+    });
+  })();
+
+  // ── Gráfico 3: Top Itens (Horizontal bar) ────────────────────────────────
+  (function () {
+    const el = document.getElementById('chartTopItens');
+    if (!el || dadosTopItens.length === 0) return;
+
+    const labels  = dadosTopItens.map(d => d.item + ' (' + d.categoria + ')');
+    const receita = dadosTopItens.map(d => d.receita);
+
+    new Chart(el, {
+      type: 'bar',
+      data: {
+        labels,
+        datasets: [{
+          label: 'Receita (R$)',
+          data: receita,
+          backgroundColor: '#0d9488',
+          borderRadius: 5,
+        }],
+      },
+      options: {
+        indexAxis: 'y',
+        responsive: true,
+        maintainAspectRatio: true,
+        plugins: {
+          legend: { display: false },
+          tooltip: {
+            callbacks: {
+              label: (ctx) => {
+                const item = dadosTopItens[ctx.dataIndex];
+                const receitaFmt = item.receita.toLocaleString('pt-BR', {
+                  style: 'currency', currency: 'BRL'
+                });
+                return ` Qtd: ${item.quantidade} · Receita: ${receitaFmt}`;
+              },
+            },
+          },
+        },
+        scales: {
+          x: {
+            ticks: {
+              callback: (v) => 'R$ ' + Number(v).toLocaleString('pt-BR'),
+            },
+          },
+        },
+      },
+    });
+  })();
+
+  // ── Seleção rápida de período ─────────────────────────────────────────────
+  function setPeriod(days) {
+    const fim   = new Date();
+    const ini   = new Date();
+    ini.setDate(ini.getDate() - days);
+    document.getElementById('data_inicio').value = ini.toISOString().slice(0, 10);
+    document.getElementById('data_fim').value    = fim.toISOString().slice(0, 10);
+  }
+
+  function setPeriodThisMonth() {
+    const now = new Date();
+    const ini = new Date(now.getFullYear(), now.getMonth(), 1);
+    document.getElementById('data_inicio').value = ini.toISOString().slice(0, 10);
+    document.getElementById('data_fim').value    = now.toISOString().slice(0, 10);
+  }
+
+  function setPeriodThisYear() {
+    const now = new Date();
+    const ini = new Date(now.getFullYear(), 0, 1);
+    document.getElementById('data_inicio').value = ini.toISOString().slice(0, 10);
+    document.getElementById('data_fim').value    = now.toISOString().slice(0, 10);
+  }
+</script>
+{% endblock %}
