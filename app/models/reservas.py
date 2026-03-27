@@ -678,6 +678,7 @@ class Reserva(db.Model):
     visualizada_em = db.Column(db.DateTime, nullable=True, default=None)
     # Anotações internas do operador (copiadas entre versões)
     notas_operador = db.Column(db.Text, nullable=True)
+    agreed_notices_json = db.Column(db.JSON, nullable=True, default=None)
     deleted_at = db.Column(db.DateTime, nullable=True, default=None)
     criado_em = db.Column(
         db.DateTime,
@@ -1251,4 +1252,60 @@ class SecurityDeposit(db.Model):
         return (
             f"<SecurityDeposit id={self.id} reserva_id={self.reserva_id} "
             f"amount={self.amount} paid={self.is_paid} refunded={self.is_refunded}>"
+        )
+
+
+# ---------------------------------------------------------------------------
+# ResourceNotice — Aviso de Recurso
+# ---------------------------------------------------------------------------
+
+
+class ResourceNotice(db.Model):
+    """
+    Aviso de recurso — notificação associada a um período e opcionalmente a um source.
+
+    scope:
+        source_id = NULL  → aviso GLOBAL (afeta todos os sources)
+        source_id = int   → aviso LOCAL  (afeta apenas o source especificado)
+
+    Níveis de bloqueio (não mutuamente exclusivos):
+        blocks_source: bloqueia criação de qualquer reserva no source durante o período.
+        blocks_items:  torna itens do source indisponíveis no picker de reserva.
+            - blocked_item_ids = NULL → bloqueia TODOS os itens do source.
+            - blocked_item_ids = [1,2,3] → bloqueia apenas os itens listados.
+
+    Quando ambos False, o aviso é apenas informativo e exige aceite (checkbox) do cliente.
+    deleted_at: soft-delete — ativo = deleted_at IS NULL.
+    """
+
+    __tablename__ = "sistur_resource_notices"
+
+    id = db.Column(db.Integer, primary_key=True)
+    source_id = db.Column(
+        db.Integer,
+        db.ForeignKey("sistur_reserva_sources.id", ondelete="CASCADE"),
+        nullable=True,
+        index=True,
+    )
+    event_name = db.Column(db.String(200), nullable=False)
+    start_date = db.Column(db.Date, nullable=False, index=True)
+    end_date = db.Column(db.Date, nullable=False, index=True)
+    blocks_source = db.Column(db.Boolean, default=False, nullable=False)
+    blocks_items = db.Column(db.Boolean, default=False, nullable=False)
+    blocked_item_ids = db.Column(db.JSON, nullable=True, default=None)
+    deleted_at = db.Column(db.DateTime, nullable=True, default=None)
+    criado_em = db.Column(
+        db.DateTime,
+        default=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
+
+    # Relationship
+    source = db.relationship("ReservaSource", lazy="select")
+
+    def __repr__(self) -> str:
+        scope = f"source={self.source_id}" if self.source_id else "GLOBAL"
+        return (
+            f"<ResourceNotice id={self.id} {scope!r} "
+            f"event={self.event_name!r} {self.start_date}→{self.end_date}>"
         )
