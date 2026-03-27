@@ -243,8 +243,8 @@ class ReservaService(BaseService):
             if not item:
                 raise ValueError(f"Item com ID {item_id} não encontrado.")
 
-            # price_override is required
-            if not price_override:
+            # price_override é obrigatório; 0 é válido para itens gratuitos
+            if price_override is None:
                 raise ValueError(
                     f"Item {item_id}: campo 'price_override' é obrigatório."
                 )
@@ -720,18 +720,23 @@ class ReservaService(BaseService):
         )
         # Determinar status: usar override manual ou herdar anterior
         if status:
-            # Status fornecido explicitamente (override manual)
+            # Status fornecido explicitamente (override manual).
+            # Tenta resolver como membro do enum; aceita status customizado como string.
+            status_upper = status.upper()
             try:
-                nova.status = ReservaStatus[status.upper()]
+                nova.status = ReservaStatus[status_upper]
             except KeyError:
-                raise ValueError(f"Status inválido: {status}")
+                # Status customizado criado via ReservaStatusConfig — aceitar como string.
+                # A validação contra ReservaStatusConfig é responsabilidade do chamador (blueprint).
+                nova.status = status_upper
         else:
             # Herdar status anterior; rebaixar PAID→PENDING se total aumentou
             status_anterior = snapshot_anterior.get("status")
             try:
                 status_herdado = ReservaStatus[status_anterior] if status_anterior else ReservaStatus.PENDING
             except KeyError:
-                status_herdado = ReservaStatus.PENDING
+                # Status customizado herdado — preservar como string
+                status_herdado = status_anterior or ReservaStatus.PENDING
 
             if (
                 status_herdado == ReservaStatus.PAID

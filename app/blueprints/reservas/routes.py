@@ -1476,6 +1476,13 @@ def admin_editar_reserva_form(reserva_id: int):
     if reserva.metadata_info:
         telefone_atual = reserva.metadata_info.get("telefone", "")
 
+    status_configs = (
+        db.session.query(ReservaStatusConfig)
+        .filter(ReservaStatusConfig.internal_name != "ARCHIVED_VERSION")
+        .order_by(ReservaStatusConfig.id)
+        .all()
+    )
+
     return render_template(
         "reservas/admin/reserva_edit.html",
         reserva=reserva,
@@ -1488,6 +1495,7 @@ def admin_editar_reserva_form(reserva_id: int):
         recursos_sem_grupo=recursos_sem_grupo,
         open_group_ids=open_group_ids,
         telefone_atual=telefone_atual,
+        status_configs=status_configs,
     )
 
 
@@ -2530,12 +2538,20 @@ def _render_edit_form_error(reserva: "Reserva", error: str):
     if reserva.metadata_info:
         telefone_atual = reserva.metadata_info.get("telefone", "")
 
+    status_configs = (
+        db.session.query(ReservaStatusConfig)
+        .filter(ReservaStatusConfig.internal_name != "ARCHIVED_VERSION")
+        .order_by(ReservaStatusConfig.id)
+        .all()
+    )
+
     return render_template(
         "reservas/admin/reserva_edit.html",
         reserva=reserva,
         itens_disponiveis=itens_disponiveis,
         qtd_atual=qtd_atual,
         telefone_atual=telefone_atual,
+        status_configs=status_configs,
         error=error,
     ), 400
 
