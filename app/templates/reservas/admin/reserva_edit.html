@@ -57,18 +57,12 @@
 
       <label class="r-label" for="status">Status</label>
       <select id="status" name="status" class="r-input mb-3">
-        <option value="PENDING" {% if reserva.status.value == 'PENDING' %}selected{% endif %}>
-          ⏳ PENDING — Aguardando pagamento
+        {% for cfg in status_configs %}
+        <option value="{{ cfg.internal_name }}"
+          {% if reserva.status.value == cfg.internal_name %}selected{% endif %}>
+          {{ cfg.label }}
         </option>
-        <option value="PAID" {% if reserva.status.value == 'PAID' %}selected{% endif %}>
-          ✅ PAID — Pagamento confirmado
-        </option>
-        <option value="COMPLETED" {% if reserva.status.value == 'COMPLETED' %}selected{% endif %}>
-          ✓ COMPLETED — Reserva finalizada
-        </option>
-        <option value="CANCELED" {% if reserva.status.value == 'CANCELED' %}selected{% endif %}>
-          ❌ CANCELED — Cancelada
-        </option>
+        {% endfor %}
       </select>
 
       <p class="r-hint">

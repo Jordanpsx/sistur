@@ -1,0 +1,1038 @@
+<!DOCTYPE html>
+<!--
+  Copyright (c) 2026 Jordan Barbosa Machado — All Rights Reserved
+  Admin — Integration Error Log Viewer
+-->
+<html lang="pt-BR">
+
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>{{ company_name }} | Logs de Integração</title>
+
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+        href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=DM+Mono:wght@400;500&display=swap"
+        rel="stylesheet" />
+
+    <style>
+        /* ─── Variáveis ─────────────────────────────────────────────────────── */
+        :root {
+            --primary: #0d9488;
+            --primary-dark: #0f766e;
+            --primary-hero: #134e4a;
+            --bg-page: #f0fdfa;
+
+            --source-mp: #d97706;
+            --source-mp-bg: #fef3c7;
+            --source-wp: #0284c7;
+            --source-wp-bg: #e0f2fe;
+            --source-sync: #7c3aed;
+            --source-sync-bg: #ede9fe;
+        }
+
+        * {
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+            background-color: var(--bg-page);
+            margin: 0;
+            color: #1e293b;
+        }
+
+        /* ─── Topbar ─────────────────────────────────────────────────────────── */
+        .topbar {
+            position: sticky;
+            top: 0;
+            z-index: 50;
+            background: rgba(255, 255, 255, 0.88);
+            backdrop-filter: blur(16px);
+            -webkit-backdrop-filter: blur(16px);
+            border-bottom: 1px solid rgba(0, 0, 0, 0.06);
+        }
+
+        .topbar-inner {
+            max-width: 1280px;
+            margin: 0 auto;
+            padding: 0 1.5rem;
+            height: 60px;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 1rem;
+        }
+
+        .topbar-brand {
+            display: flex;
+            align-items: center;
+            gap: 0.75rem;
+        }
+
+        .topbar-logo {
+            height: 30px;
+            width: auto;
+            object-fit: contain;
+        }
+
+        .topbar-title {
+            font-size: 0.9rem;
+            font-weight: 700;
+            color: #1e293b;
+        }
+
+        .topbar-sub {
+            color: #94a3b8;
+            font-weight: 400;
+        }
+
+        .topbar-back {
+            display: flex;
+            align-items: center;
+            gap: 0.375rem;
+            font-size: 0.8rem;
+            font-weight: 600;
+            color: #64748b;
+            text-decoration: none;
+            padding: 0.375rem 0.875rem;
+            border-radius: 8px;
+            border: 1px solid #e2e8f0;
+            transition: all 0.15s;
+        }
+
+        .topbar-back:hover {
+            background: var(--bg-page);
+            border-color: var(--primary);
+            color: var(--primary);
+        }
+
+        /* ─── Page header ────────────────────────────────────────────────────── */
+        .page-header {
+            background: linear-gradient(135deg, var(--primary-hero) 0%, var(--primary-dark) 100%);
+            padding: 1.75rem 1.5rem;
+        }
+
+        .page-header-inner {
+            max-width: 1280px;
+            margin: 0 auto;
+        }
+
+        .page-header h1 {
+            font-size: 1.4rem;
+            font-weight: 800;
+            color: #fff;
+            margin: 0 0 0.2rem;
+            letter-spacing: -0.02em;
+        }
+
+        .page-header p {
+            font-size: 0.78rem;
+            color: rgba(255, 255, 255, 0.55);
+            margin: 0;
+        }
+
+        .access-badge {
+            display: inline-block;
+            margin-top: 0.625rem;
+            font-size: 0.6rem;
+            font-weight: 700;
+            letter-spacing: 0.08em;
+            text-transform: uppercase;
+            padding: 0.2rem 0.6rem;
+            border-radius: 99px;
+            background: rgba(255, 255, 255, 0.15);
+            color: rgba(255, 255, 255, 0.85);
+            border: 1px solid rgba(255, 255, 255, 0.25);
+        }
+
+        /* ─── Main layout ────────────────────────────────────────────────────── */
+        .main {
+            max-width: 1280px;
+            margin: 0 auto;
+            padding: 1.5rem 1.5rem 3rem;
+            display: grid;
+            grid-template-columns: 220px 1fr;
+            gap: 1.25rem;
+            align-items: start;
+        }
+
+        /* ─── Sidebar (day selector) ─────────────────────────────────────────── */
+        .sidebar {
+            background: #fff;
+            border: 1px solid #e2e8f0;
+            border-radius: 14px;
+            overflow: hidden;
+            position: sticky;
+            top: 76px;
+        }
+
+        .sidebar-header {
+            padding: 0.875rem 1rem;
+            border-bottom: 1px solid #f1f5f9;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+        }
+
+        .sidebar-header-label {
+            font-size: 0.65rem;
+            font-weight: 700;
+            letter-spacing: 0.08em;
+            text-transform: uppercase;
+            color: #94a3b8;
+        }
+
+        .sidebar-days {
+            list-style: none;
+            margin: 0;
+            padding: 0.375rem 0;
+            max-height: calc(100vh - 220px);
+            overflow-y: auto;
+        }
+
+        .sidebar-day-item {
+            display: block;
+        }
+
+        .sidebar-day-link {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            padding: 0.5rem 1rem;
+            font-size: 0.8rem;
+            font-weight: 500;
+            color: #475569;
+            text-decoration: none;
+            transition: background 0.1s;
+            font-family: 'DM Mono', monospace;
+        }
+
+        .sidebar-day-link:hover {
+            background: var(--bg-page);
+            color: var(--primary);
+        }
+
+        .sidebar-day-link.active {
+            background: var(--bg-page);
+            color: var(--primary);
+            font-weight: 700;
+            border-right: 3px solid var(--primary);
+        }
+
+        .sidebar-day-badge {
+            font-size: 0.68rem;
+            font-weight: 700;
+            padding: 0.1rem 0.45rem;
+            border-radius: 99px;
+            background: #fee2e2;
+            color: #dc2626;
+            min-width: 22px;
+            text-align: center;
+        }
+
+        .sidebar-empty {
+            padding: 1.5rem 1rem;
+            text-align: center;
+            font-size: 0.78rem;
+            color: #94a3b8;
+        }
+
+        /* ─── Content area ───────────────────────────────────────────────────── */
+        .content {
+            min-width: 0;
+        }
+
+        /* ─── Filter bar ─────────────────────────────────────────────────────── */
+        .filter-bar {
+            background: #fff;
+            border: 1px solid #e2e8f0;
+            border-radius: 14px;
+            padding: 1rem 1.25rem;
+            margin-bottom: 1rem;
+            display: flex;
+            flex-wrap: wrap;
+            gap: 0.75rem;
+            align-items: flex-end;
+        }
+
+        .filter-group {
+            display: flex;
+            flex-direction: column;
+            gap: 0.3rem;
+            flex: 1 1 180px;
+            min-width: 140px;
+        }
+
+        .filter-group label {
+            font-size: 0.65rem;
+            font-weight: 700;
+            letter-spacing: 0.08em;
+            text-transform: uppercase;
+            color: #94a3b8;
+        }
+
+        .filter-select {
+            height: 40px;
+            padding: 0 0.875rem;
+            border: 1px solid #e2e8f0;
+            border-radius: 8px;
+            font-size: 0.85rem;
+            font-family: inherit;
+            color: #1e293b;
+            background-color: #f8fafc;
+            cursor: pointer;
+            transition: border-color 0.15s;
+            -webkit-appearance: none;
+            appearance: none;
+            background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%2394a3b8' stroke-width='2.5'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
+            background-repeat: no-repeat;
+            background-position: right 0.75rem center;
+            padding-right: 2.25rem;
+        }
+
+        .filter-select:focus {
+            outline: none;
+            border-color: var(--primary);
+            background-color: #fff;
+        }
+
+        .btn-filter {
+            height: 40px;
+            padding: 0 1.25rem;
+            background: var(--primary);
+            color: #fff;
+            border: none;
+            border-radius: 8px;
+            font-size: 0.85rem;
+            font-weight: 600;
+            font-family: inherit;
+            cursor: pointer;
+            transition: background 0.15s;
+            flex-shrink: 0;
+            display: flex;
+            align-items: center;
+            gap: 0.4rem;
+        }
+
+        .btn-filter:hover {
+            background: var(--primary-dark);
+        }
+
+        .btn-clear {
+            height: 40px;
+            padding: 0 1rem;
+            background: transparent;
+            color: #64748b;
+            border: 1px solid #e2e8f0;
+            border-radius: 8px;
+            font-size: 0.8rem;
+            font-weight: 600;
+            font-family: inherit;
+            cursor: pointer;
+            text-decoration: none;
+            display: flex;
+            align-items: center;
+            gap: 0.3rem;
+            transition: all 0.15s;
+            flex-shrink: 0;
+        }
+
+        .btn-clear:hover {
+            background: #fef2f2;
+            color: #dc2626;
+            border-color: #fecaca;
+        }
+
+        /* ─── Day title bar ──────────────────────────────────────────────────── */
+        .day-title-bar {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            margin-bottom: 0.75rem;
+            flex-wrap: wrap;
+            gap: 0.5rem;
+        }
+
+        .day-title {
+            font-size: 0.95rem;
+            font-weight: 700;
+            color: #1e293b;
+            display: flex;
+            align-items: center;
+            gap: 0.5rem;
+        }
+
+        .results-count {
+            font-size: 0.78rem;
+            color: #94a3b8;
+            font-weight: 500;
+        }
+
+        /* ─── Table wrapper ──────────────────────────────────────────────────── */
+        .table-card {
+            background: #fff;
+            border-radius: 14px;
+            border: 1px solid #e2e8f0;
+            overflow: hidden;
+        }
+
+        .table-scroll {
+            overflow-x: auto;
+            -webkit-overflow-scrolling: touch;
+        }
+
+        table {
+            width: 100%;
+            border-collapse: collapse;
+            font-size: 0.83rem;
+            min-width: 680px;
+        }
+
+        thead {
+            background: #f8fafc;
+            border-bottom: 1px solid #e2e8f0;
+        }
+
+        thead th {
+            text-align: left;
+            padding: 0.75rem 1rem;
+            font-size: 0.65rem;
+            font-weight: 700;
+            letter-spacing: 0.08em;
+            text-transform: uppercase;
+            color: #94a3b8;
+            white-space: nowrap;
+        }
+
+        tbody tr {
+            border-bottom: 1px solid #f1f5f9;
+            transition: background 0.1s;
+        }
+
+        tbody tr:last-child {
+            border-bottom: none;
+        }
+
+        tbody tr:hover {
+            background: #f8fafc;
+        }
+
+        tbody td {
+            padding: 0.75rem 1rem;
+            vertical-align: middle;
+            color: #334155;
+        }
+
+        .td-timestamp {
+            font-family: 'DM Mono', monospace;
+            font-size: 0.75rem;
+            color: #64748b;
+            white-space: nowrap;
+        }
+
+        .td-code {
+            font-family: 'DM Mono', monospace;
+            font-size: 0.72rem;
+            color: #64748b;
+        }
+
+        .td-message {
+            max-width: 280px;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+            font-size: 0.8rem;
+            color: #334155;
+        }
+
+        .td-reserva {
+            font-family: 'DM Mono', monospace;
+            font-size: 0.72rem;
+            color: #64748b;
+        }
+
+        .td-ip {
+            font-family: 'DM Mono', monospace;
+            font-size: 0.72rem;
+            color: #94a3b8;
+        }
+
+        /* ─── Source badges ──────────────────────────────────────────────────── */
+        .badge-source {
+            display: inline-block;
+            font-size: 0.6rem;
+            font-weight: 700;
+            letter-spacing: 0.06em;
+            text-transform: uppercase;
+            padding: 0.2rem 0.55rem;
+            border-radius: 99px;
+            white-space: nowrap;
+        }
+
+        .badge-mp_bricks {
+            background: var(--source-mp-bg);
+            color: var(--source-mp);
+        }
+
+        .badge-wp_internal {
+            background: var(--source-wp-bg);
+            color: var(--source-wp);
+        }
+
+        .badge-sistur_sync {
+            background: var(--source-sync-bg);
+            color: var(--source-sync);
+        }
+
+        /* ─── Payload button ─────────────────────────────────────────────────── */
+        .btn-details {
+            display: inline-flex;
+            align-items: center;
+            gap: 0.25rem;
+            font-size: 0.72rem;
+            font-weight: 600;
+            color: var(--primary);
+            background: none;
+            border: none;
+            cursor: pointer;
+            padding: 0.25rem 0.5rem;
+            border-radius: 6px;
+            transition: background 0.1s;
+            font-family: inherit;
+        }
+
+        .btn-details:hover {
+            background: var(--bg-page);
+        }
+
+        /* ─── Empty state ────────────────────────────────────────────────────── */
+        .empty-state {
+            padding: 3.5rem 1.5rem;
+            text-align: center;
+        }
+
+        .empty-state-icon {
+            width: 48px;
+            height: 48px;
+            border-radius: 14px;
+            background: #f1f5f9;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            color: #94a3b8;
+            margin-bottom: 1rem;
+        }
+
+        .empty-state h3 {
+            font-size: 0.95rem;
+            font-weight: 700;
+            color: #475569;
+            margin: 0 0 0.375rem;
+        }
+
+        .empty-state p {
+            font-size: 0.8rem;
+            color: #94a3b8;
+            margin: 0;
+        }
+
+        /* ─── Pagination ─────────────────────────────────────────────────────── */
+        .pagination {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 0.5rem;
+            padding: 1.25rem 1rem;
+            border-top: 1px solid #f1f5f9;
+            flex-wrap: wrap;
+        }
+
+        .page-info {
+            font-size: 0.78rem;
+            color: #64748b;
+            font-weight: 500;
+            padding: 0 0.5rem;
+        }
+
+        .page-btn {
+            display: inline-flex;
+            align-items: center;
+            gap: 0.3rem;
+            height: 36px;
+            padding: 0 0.875rem;
+            border-radius: 8px;
+            font-size: 0.8rem;
+            font-weight: 600;
+            font-family: inherit;
+            text-decoration: none;
+            border: 1px solid #e2e8f0;
+            color: #475569;
+            background: #fff;
+            transition: all 0.15s;
+            cursor: pointer;
+        }
+
+        .page-btn:hover {
+            background: var(--bg-page);
+            border-color: var(--primary);
+            color: var(--primary);
+        }
+
+        .page-btn.disabled {
+            opacity: 0.4;
+            cursor: not-allowed;
+            pointer-events: none;
+        }
+
+        /* ─── Modal ──────────────────────────────────────────────────────────── */
+        .modal-overlay {
+            display: none;
+            position: fixed;
+            inset: 0;
+            background: rgba(15, 23, 42, 0.45);
+            z-index: 200;
+            align-items: center;
+            justify-content: center;
+            padding: 1rem;
+        }
+
+        .modal-overlay.is-open {
+            display: flex;
+        }
+
+        .modal-box {
+            background: #fff;
+            border-radius: 16px;
+            max-width: 640px;
+            width: 100%;
+            max-height: 80vh;
+            overflow-y: auto;
+            box-shadow: 0 24px 64px rgba(0, 0, 0, 0.18);
+        }
+
+        .modal-header {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            padding: 1.25rem 1.5rem;
+            border-bottom: 1px solid #f1f5f9;
+        }
+
+        .modal-header h3 {
+            font-size: 0.95rem;
+            font-weight: 700;
+            margin: 0;
+            color: #1e293b;
+        }
+
+        .modal-close {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            width: 32px;
+            height: 32px;
+            border-radius: 8px;
+            border: none;
+            background: #f1f5f9;
+            cursor: pointer;
+            color: #64748b;
+            transition: all 0.1s;
+        }
+
+        .modal-close:hover {
+            background: #fee2e2;
+            color: #dc2626;
+        }
+
+        .modal-body {
+            padding: 1.25rem 1.5rem;
+        }
+
+        .modal-field {
+            margin-bottom: 1rem;
+        }
+
+        .modal-field:last-child {
+            margin-bottom: 0;
+        }
+
+        .modal-section-label {
+            font-size: 0.65rem;
+            font-weight: 700;
+            letter-spacing: 0.08em;
+            text-transform: uppercase;
+            color: #94a3b8;
+            margin: 0 0 0.4rem;
+        }
+
+        .modal-value {
+            font-size: 0.83rem;
+            color: #334155;
+            word-break: break-word;
+        }
+
+        .modal-json {
+            font-family: 'DM Mono', monospace;
+            font-size: 0.78rem;
+            background: #f8fafc;
+            border: 1px solid #e2e8f0;
+            border-radius: 8px;
+            padding: 0.875rem 1rem;
+            white-space: pre-wrap;
+            word-break: break-all;
+            color: #334155;
+            margin: 0;
+            max-height: 260px;
+            overflow-y: auto;
+        }
+
+        /* ─── Mobile ─────────────────────────────────────────────────────────── */
+        @media (max-width: 768px) {
+            .main {
+                grid-template-columns: 1fr;
+                padding: 1rem 1rem 2.5rem;
+            }
+
+            .sidebar {
+                position: static;
+            }
+
+            .sidebar-days {
+                max-height: 200px;
+            }
+
+            .topbar-inner {
+                padding: 0 1rem;
+            }
+
+            .page-header {
+                padding: 1.25rem 1rem;
+            }
+
+            .page-header h1 {
+                font-size: 1.15rem;
+            }
+
+            .filter-group {
+                flex: 1 1 100%;
+            }
+
+            .btn-filter,
+            .btn-clear {
+                flex: 1 1 auto;
+                justify-content: center;
+            }
+        }
+    </style>
+</head>
+
+<body>
+
+    <!-- ── Topbar ──────────────────────────────────────────────────────────── -->
+    <header class="topbar">
+        <div class="topbar-inner">
+            <div class="topbar-brand">
+                {% if company_logo %}
+                <img src="{{ company_logo | e }}" alt="{{ company_name | e }}" class="topbar-logo" />
+                {% endif %}
+                <span class="topbar-title">
+                    {{ company_name | e }}
+                    <span class="topbar-sub">| Logs de Integração</span>
+                </span>
+            </div>
+            <a href="{{ url_for('portal.dashboard') }}" class="topbar-back">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none">
+                    <path d="M19 12H5M12 5l-7 7 7 7" stroke="currentColor" stroke-width="2" stroke-linecap="round"
+                        stroke-linejoin="round" />
+                </svg>
+                Dashboard
+            </a>
+        </div>
+    </header>
+
+    <!-- ── Page header ─────────────────────────────────────────────────────── -->
+    <div class="page-header">
+        <div class="page-header-inner">
+            <h1>
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none"
+                    style="vertical-align:-3px;margin-right:6px;">
+                    <path d="M13 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z" stroke="currentColor"
+                        stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+                    <polyline points="13 2 13 9 20 9" stroke="currentColor" stroke-width="2" stroke-linecap="round"
+                        stroke-linejoin="round" />
+                    <line x1="9" y1="13" x2="15" y2="13" stroke="currentColor" stroke-width="2"
+                        stroke-linecap="round" />
+                    <line x1="9" y1="17" x2="12" y2="17" stroke="currentColor" stroke-width="2"
+                        stroke-linecap="round" />
+                </svg>
+                Logs de Integração
+            </h1>
+            <p>Erros de pagamento recebidos do WordPress, MP Bricks e sincronizações externas.</p>
+            <span class="access-badge">🔒 Acesso restrito — super admin / gerente</span>
+        </div>
+    </div>
+
+    <!-- ── Main (sidebar + content) ───────────────────────────────────────── -->
+    <main class="main">
+
+        <!-- ── Sidebar: seletor de dias ─────────────────────────────────────── -->
+        <aside class="sidebar">
+            <div class="sidebar-header">
+                <span class="sidebar-header-label">Histórico</span>
+            </div>
+            {% if dias_com_erros %}
+            <ul class="sidebar-days">
+                {% for row in dias_com_erros %}
+                {% set dia_iso = row.dia.isoformat() if row.dia is not string else row.dia %}
+                {% set is_active = (data_selecionada.isoformat() == dia_iso) %}
+                <li class="sidebar-day-item">
+                    <a href="{{ url_for('admin.integration_logs', data=dia_iso, source=filtro_source or '') }}"
+                        class="sidebar-day-link {% if is_active %}active{% endif %}">
+                        <span>{{ row.dia.strftime('%d/%m/%Y') if row.dia is not string else row.dia }}</span>
+                        <span class="sidebar-day-badge">{{ row.total }}</span>
+                    </a>
+                </li>
+                {% endfor %}
+            </ul>
+            {% else %}
+            <div class="sidebar-empty">Nenhum log ainda</div>
+            {% endif %}
+        </aside>
+
+        <!-- ── Conteúdo: filtros + tabela ───────────────────────────────────── -->
+        <div class="content">
+
+            <!-- ── Filtro de fonte ──────────────────────────────────────────── -->
+            <form class="filter-bar" method="GET" action="{{ url_for('admin.integration_logs') }}">
+                <input type="hidden" name="data" value="{{ data_selecionada.isoformat() }}" />
+
+                <div class="filter-group">
+                    <label for="f-source">Fonte</label>
+                    <select id="f-source" name="source" class="filter-select">
+                        <option value="">Todas as fontes</option>
+                        <option value="MP_BRICKS" {% if filtro_source == 'MP_BRICKS' %}selected{% endif %}>MP Bricks</option>
+                        <option value="WP_INTERNAL" {% if filtro_source == 'WP_INTERNAL' %}selected{% endif %}>WP Internal</option>
+                        <option value="SISTUR_SYNC" {% if filtro_source == 'SISTUR_SYNC' %}selected{% endif %}>Sistur Sync</option>
+                    </select>
+                </div>
+
+                <button type="submit" class="btn-filter">
+                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none">
+                        <circle cx="11" cy="11" r="8" stroke="currentColor" stroke-width="2" />
+                        <path d="M21 21l-4.35-4.35" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
+                    </svg>
+                    Filtrar
+                </button>
+
+                {% if filtro_source %}
+                <a href="{{ url_for('admin.integration_logs', data=data_selecionada.isoformat()) }}"
+                    class="btn-clear">
+                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none">
+                        <path d="M18 6L6 18M6 6l12 12" stroke="currentColor" stroke-width="2.5"
+                            stroke-linecap="round" />
+                    </svg>
+                    Limpar
+                </a>
+                {% endif %}
+            </form>
+
+            <!-- ── Título do dia + contador ─────────────────────────────────── -->
+            <div class="day-title-bar">
+                <span class="day-title">
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none">
+                        <rect x="3" y="4" width="18" height="18" rx="2" ry="2" stroke="currentColor"
+                            stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+                        <line x1="16" y1="2" x2="16" y2="6" stroke="currentColor" stroke-width="2"
+                            stroke-linecap="round" />
+                        <line x1="8" y1="2" x2="8" y2="6" stroke="currentColor" stroke-width="2"
+                            stroke-linecap="round" />
+                        <line x1="3" y1="10" x2="21" y2="10" stroke="currentColor" stroke-width="2"
+                            stroke-linecap="round" />
+                    </svg>
+                    {{ data_selecionada.strftime('%d de %B de %Y') }}
+                </span>
+                <span class="results-count">
+                    {{ pagination.total }} erro{{ 's' if pagination.total != 1 else '' }}
+                    — página {{ pagination.page }} de {{ pagination.pages or 1 }}
+                </span>
+            </div>
+
+            <!-- ── Tabela ────────────────────────────────────────────────────── -->
+            <div class="table-card">
+                {% if logs %}
+                <div class="table-scroll">
+                    <table>
+                        <thead>
+                            <tr>
+                                <th>Hora</th>
+                                <th>Fonte</th>
+                                <th>Código</th>
+                                <th>Mensagem</th>
+                                <th>Reserva</th>
+                                <th>IP</th>
+                                <th></th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for log in logs %}
+                            <tr>
+                                <!-- Hora -->
+                                <td class="td-timestamp">
+                                    {{ log.created_at.strftime('%H:%M:%S') }}<br>
+                                    <span style="color:#cbd5e1;font-size:0.68rem;">#{{ log.id }}</span>
+                                </td>
+
+                                <!-- Fonte (badge) -->
+                                <td>
+                                    <span class="badge-source badge-{{ log.error_source | lower }}">
+                                        {{ log.error_source }}
+                                    </span>
+                                </td>
+
+                                <!-- Código -->
+                                <td class="td-code">{{ log.error_code or '—' }}</td>
+
+                                <!-- Mensagem (truncada) -->
+                                <td class="td-message" title="{{ log.error_message | e }}">
+                                    {{ log.error_message or '—' }}
+                                </td>
+
+                                <!-- Reserva ID -->
+                                <td class="td-reserva">
+                                    {% if log.reserva_id %}
+                                    #{{ log.reserva_id }}
+                                    {% else %}
+                                    <span style="color:#e2e8f0;">—</span>
+                                    {% endif %}
+                                </td>
+
+                                <!-- IP -->
+                                <td class="td-ip">{{ log.ip_address or '—' }}</td>
+
+                                <!-- Payload -->
+                                <td>
+                                    {% if log.raw_payload %}
+                                    <button type="button" class="btn-details"
+                                        onclick="openModal({{ log.id }}, {{ log.raw_payload | tojson }}, {{ log.error_message | tojson }}, {{ log.user_agent | tojson if log.user_agent else 'null' }})">
+                                        <svg width="12" height="12" viewBox="0 0 24 24" fill="none">
+                                            <circle cx="11" cy="11" r="8" stroke="currentColor" stroke-width="2" />
+                                            <path d="M21 21l-4.35-4.35" stroke="currentColor" stroke-width="2"
+                                                stroke-linecap="round" />
+                                        </svg>
+                                        Ver
+                                    </button>
+                                    {% endif %}
+                                </td>
+                            </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+
+                <!-- ── Paginação ────────────────────────────────────────────── -->
+                {% if pagination.pages > 1 %}
+                <div class="pagination">
+                    {% set base_args = {'data': data_selecionada.isoformat()} %}
+                    {% if filtro_source %}{% set base_args = dict(base_args, source=filtro_source) %}{% endif %}
+
+                    <a href="{{ url_for('admin.integration_logs', page=pagination.prev_num, **base_args) if pagination.has_prev else '#' }}"
+                        class="page-btn {% if not pagination.has_prev %}disabled{% endif %}">
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none">
+                            <path d="M15 18l-6-6 6-6" stroke="currentColor" stroke-width="2"
+                                stroke-linecap="round" />
+                        </svg>
+                        Anterior
+                    </a>
+
+                    <span class="page-info">Página {{ pagination.page }} de {{ pagination.pages }}</span>
+
+                    <a href="{{ url_for('admin.integration_logs', page=pagination.next_num, **base_args) if pagination.has_next else '#' }}"
+                        class="page-btn {% if not pagination.has_next %}disabled{% endif %}">
+                        Próxima
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none">
+                            <path d="M9 18l6-6-6-6" stroke="currentColor" stroke-width="2"
+                                stroke-linecap="round" />
+                        </svg>
+                    </a>
+                </div>
+                {% endif %}
+
+                {% else %}
+                <!-- ── Estado vazio ───────────────────────────────────────────── -->
+                <div class="empty-state">
+                    <div class="empty-state-icon">
+                        <svg width="22" height="22" viewBox="0 0 24 24" fill="none">
+                            <path d="M13 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"
+                                stroke="currentColor" stroke-width="2" stroke-linecap="round" />
+                            <polyline points="13 2 13 9 20 9" stroke="currentColor" stroke-width="2"
+                                stroke-linecap="round" />
+                        </svg>
+                    </div>
+                    <h3>Nenhum erro registrado</h3>
+                    <p>Nenhum erro de integração foi recebido em {{ data_selecionada.strftime('%d/%m/%Y') }}.</p>
+                </div>
+                {% endif %}
+            </div>
+
+        </div><!-- /content -->
+    </main>
+
+    <!-- ── Modal de payload ────────────────────────────────────────────────── -->
+    <div class="modal-overlay" id="details-modal" onclick="if(event.target===this)closeModal()">
+        <div class="modal-box" role="dialog" aria-modal="true" aria-label="Detalhes do log">
+            <div class="modal-header">
+                <h3 id="modal-title">Detalhes do erro</h3>
+                <button class="modal-close" onclick="closeModal()" aria-label="Fechar">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none">
+                        <path d="M18 6L6 18M6 6l12 12" stroke="currentColor" stroke-width="2.5"
+                            stroke-linecap="round" />
+                    </svg>
+                </button>
+            </div>
+            <div class="modal-body">
+                <div class="modal-field" id="modal-message-section">
+                    <p class="modal-section-label">Mensagem de erro</p>
+                    <p class="modal-value" id="modal-message">—</p>
+                </div>
+                <div class="modal-field" id="modal-ua-section">
+                    <p class="modal-section-label">User-Agent</p>
+                    <p class="modal-value" id="modal-ua" style="font-size:0.75rem;color:#64748b;"></p>
+                </div>
+                <div class="modal-field">
+                    <p class="modal-section-label">Raw Payload</p>
+                    <pre class="modal-json" id="modal-json">—</pre>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        function openModal(id, payload, message, userAgent) {
+            document.getElementById('modal-title').textContent = 'Log #' + id;
+            document.getElementById('modal-message').textContent = message || '—';
+            var uaSection = document.getElementById('modal-ua-section');
+            if (userAgent) {
+                document.getElementById('modal-ua').textContent = userAgent;
+                uaSection.style.display = '';
+            } else {
+                uaSection.style.display = 'none';
+            }
+            document.getElementById('modal-json').textContent =
+                payload ? JSON.stringify(payload, null, 2) : '—';
+            document.getElementById('details-modal').classList.add('is-open');
+        }
+
+        function closeModal() {
+            document.getElementById('details-modal').classList.remove('is-open');
+        }
+
+        document.addEventListener('keydown', function (e) {
+            if (e.key === 'Escape') closeModal();
+        });
+    </script>
+
+</body>
+
+</html>

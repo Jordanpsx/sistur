@@ -17,6 +17,7 @@ Controle de Acesso (3 níveis)
 from __future__ import annotations
 
 import functools
+from datetime import date, datetime, timedelta, timezone
 
 from flask import (
     Blueprint,
@@ -27,11 +28,13 @@ from flask import (
     session,
     url_for,
 )
+from sqlalchemy import func, cast, Date as SADate
 
 from app.core.models import AuditLog
 from app.core.permissions import has_permission
 from app.extensions import db
 from app.models.funcionario import Funcionario
+from app.models.integration_log import IntegrationLog
 
 bp = Blueprint("admin", __name__)
 
@@ -192,5 +195,90 @@ def audit_logs():
         filtro_user_id=filtro_user_id,
         filtro_module=filtro_module,
         acesso_total=acesso_total,
+        ator=ator,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Logs de Integração — Módulo de monitoramento de erros de pagamento
+# ---------------------------------------------------------------------------
+
+_LOGS_PER_PAGE = 25
+_DIAS_HISTORICO = 60  # Quantos dias mostrar na barra lateral
+
+
+@bp.route("/logs", methods=["GET"])
+@_login_required
+def integration_logs():
+    """Visualizador de logs de erros de integração (MP Bricks, WordPress, Sistur Sync).
+
+    Exibe logs por dia: a barra lateral lista os últimos 60 dias com contagem
+    de erros. O operador clica num dia para ver os logs daquele dia na tabela.
+
+    Acesso restrito a super_admin e gerente (audit.view_all) — os logs contêm
+    dados sensíveis de pagamento.
+
+    Query params:
+        data (str, opcional): Data no formato YYYY-MM-DD. Default: hoje.
+        source (str, opcional): Filtra por error_source (MP_BRICKS, WP_INTERNAL, SISTUR_SYNC).
+        page (int, opcional): Página (default=1).
+
+    Returns:
+        Renderização de admin/integration_logs.html.
+    """
+    ator = _get_ator_sessao()
+
+    if not _can_view_all(ator.id):
+        abort(403)
+
+    # ── Barra lateral: últimos N dias com contagem de erros ─────────────────
+    dias_com_erros = (
+        db.session.query(
+            cast(IntegrationLog.created_at, SADate).label("dia"),
+            func.count(IntegrationLog.id).label("total"),
+        )
+        .group_by("dia")
+        .order_by(db.text("dia DESC"))
+        .limit(_DIAS_HISTORICO)
+        .all()
+    )
+
+    # ── Dia selecionado via query param ─────────────────────────────────────
+    data_param = request.args.get("data", "").strip()
+    try:
+        data_selecionada = date.fromisoformat(data_param)
+    except ValueError:
+        data_selecionada = date.today()
+
+    filtro_source = request.args.get("source", "").strip().upper() or None
+    page = request.args.get("page", 1, type=int)
+
+    # ── Query dos logs do dia selecionado ───────────────────────────────────
+    inicio = datetime(data_selecionada.year, data_selecionada.month,
+                      data_selecionada.day, 0, 0, 0)
+    fim    = datetime(data_selecionada.year, data_selecionada.month,
+                      data_selecionada.day, 23, 59, 59, 999999)
+
+    query = (
+        db.session.query(IntegrationLog)
+        .filter(
+            IntegrationLog.created_at >= inicio,
+            IntegrationLog.created_at <= fim,
+        )
+    )
+
+    if filtro_source:
+        query = query.filter(IntegrationLog.error_source == filtro_source)
+
+    query = query.order_by(IntegrationLog.created_at.desc())
+    pagination = query.paginate(page=page, per_page=_LOGS_PER_PAGE, error_out=False)
+
+    return render_template(
+        "admin/integration_logs.html",
+        pagination=pagination,
+        logs=pagination.items,
+        dias_com_erros=dias_com_erros,
+        data_selecionada=data_selecionada,
+        filtro_source=filtro_source,
         ator=ator,
     )
