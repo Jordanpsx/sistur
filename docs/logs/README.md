@@ -111,7 +111,7 @@ Persiste um erro de integração de pagamento enviado pelo frontend WordPress.
 
 ### `GET /admin/logs`
 
-Interface administrativa para visualizar os logs de integração por dia.
+Interface administrativa para visualizar os logs de integração por período.
 
 **Auth required:** Sessão ativa + (`Role.is_super_admin = True` ou permissão `audit.view_all`)
 
@@ -123,16 +123,21 @@ Interface administrativa para visualizar os logs de integração por dia.
 
 | Param | Tipo | Default | Descrição |
 |---|---|---|---|
-| `data` | string (ISO date) | data de hoje | Dia a visualizar (`YYYY-MM-DD`) |
+| `data` | string (ISO date) | data de hoje | Data de início do período (`YYYY-MM-DD`) |
+| `data_fim` | string (ISO date) | igual a `data` | Data de fim do período (`YYYY-MM-DD`) |
 | `source` | string | `` (todos) | Filtrar por `error_source` |
 | `page` | int | 1 | Paginação (25 por página) |
 
 **Layout:**
 
-- **Sidebar esquerdo:** Lista dos últimos 60 dias com erros, mostrando data e contagem total. Dias sem erros não aparecem. Clique no dia seleciona via `?data=YYYY-MM-DD`.
-- **Área principal:** Tabela paginada dos logs do dia selecionado com colunas: Hora, Fonte (badge colorido), Código, Mensagem (truncada), Reserva ID, IP.
+- **Sidebar esquerdo — Calendário interativo:**
+  - Exibe um calendário mensal navegável com botões `‹` / `›` para mudar de mês.
+  - Dias com erros registrados exibem um **ponto vermelho** na célula.
+  - **Seleção de intervalo:** primeiro clique define a data de início, segundo clique define a data de fim. O período fica destacado. Clique em "Aplicar" submete o formulário.
+  - O calendário carrega **todos** os dias com erros sem limite de histórico (`dias_com_erros_map: {ISO-date: count}`).
+- **Área principal:** Tabela paginada dos logs no período selecionado com colunas: Hora, Fonte (badge), Código, Mensagem (truncada), Reserva ID, IP.
 - **Modal de detalhe:** Botão "Ver" abre modal com `error_message` completo + `raw_payload` formatado como JSON + `user_agent`.
-- **Filtro de fonte:** Dropdown preserva o parâmetro `data` selecionado.
+- **Filtro de fonte:** Dropdown preserva o período selecionado via campos hidden `data` e `data_fim`.
 
 **Cores dos badges por fonte:**
 
