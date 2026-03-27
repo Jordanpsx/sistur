@@ -255,13 +255,13 @@ def index():
     status_configs = db.session.query(ReservaStatusConfig).all()
     status_config_map = {s.internal_name: s for s in status_configs}
 
-    # Statuses que devem aparecer na visao semanal (conforme show_on_dashboard do admin)
-    _enum_by_name = {s.name: s for s in ReservaStatus}
+    # Statuses que devem aparecer na visao semanal (conforme show_on_dashboard do admin).
+    # Usa strings diretamente para incluir status customizados criados via ReservaStatusConfig.
     semanal_statuses = [
-        _enum_by_name[cfg.internal_name]
+        cfg.internal_name
         for cfg in status_configs
-        if cfg.show_on_dashboard and cfg.internal_name in _enum_by_name
-    ] or [ReservaStatus.PAID, ReservaStatus.COMPLETED]  # fallback de seguranca
+        if cfg.show_on_dashboard
+    ] or ["PAID", "COMPLETED"]  # fallback de seguranca
 
     if view == "semanal":
         # Busca reservas que se sobreponham à semana.
@@ -377,6 +377,7 @@ def index():
         total_reservas=total_reservas,
         total_items=total_items,
         status_dict=status_dict,
+        status_configs=status_configs,
         status_config_map=status_config_map,
         # modo de visão
         view=view,
@@ -4219,17 +4220,12 @@ def mapa_ativos():
     status_configs = db.session.query(ReservaStatusConfig).all()
     status_config_map = {s.internal_name: s for s in status_configs}
 
-    # Statuses que bloqueiam recurso (para filtrar links visíveis no mapa)
-    blocking_status_names = {
-        name for name, cfg in status_config_map.items()
-        if cfg.blocks_resource and name != "DEPOSIT"
-    }
-    if not blocking_status_names:
-        blocking_status_names = {"PENDING", "PAID"}
+    # Statuses que bloqueiam recurso (para filtrar links visíveis no mapa).
+    # Usa strings diretamente para incluir status customizados criados via ReservaStatusConfig.
     blocking_statuses = [
-        ReservaStatus(n) for n in blocking_status_names
-        if n in ReservaStatus._value2member_map_
-    ]
+        name for name, cfg in status_config_map.items()
+        if cfg.blocks_resource
+    ] or ["PENDING", "PAID"]  # fallback de seguranca
 
     # ── Single query: all active links for all resources on selected_date ──
     # Usa func.date() para ignorar o componente de hora em check_in/check_out
