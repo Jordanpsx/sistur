@@ -958,6 +958,25 @@
       </a>
       {% endif %}
 
+      <!-- Logs de Integração — visível para super_admin / audit.view_all -->
+      {% if is_super_admin or perms.audit.view_all %}
+      <a href="{{ url_for('admin.integration_logs') }}" class="mod-card mod-active" style="border-left-color:#0ea5e9;">
+        <div class="mod-card-header">
+          <div class="mod-icon" style="background:#e0f2fe;color:#0284c7;">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
+              <path d="M4 6h16M4 10h16M4 14h10M4 18h7" stroke="currentColor" stroke-width="2"
+                stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+          </div>
+          <div class="mod-card-titles">
+            <h2 class="mod-card-title">Logs</h2>
+            <span class="mod-badge" style="background:#e0f2fe;color:#0284c7;">Admin</span>
+          </div>
+        </div>
+        <p class="mod-card-desc">Erros de integração do frontend WordPress e Mercado Pago.</p>
+      </a>
+      {% endif %}
+
       <!-- Avisos / Notificações — visível a quem tem avisos.view -->
       {% if perms.avisos.view %}
       <a href="{{ url_for('avisos.index') }}" class="mod-card mod-active" style="border-left-color: #f59e0b;">

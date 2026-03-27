@@ -1112,3 +1112,91 @@ Após cada transação aprovada, `_recalcular_saldo_reserva(group_id)` soma toda
 | `sum_approved == 0` | `PENDING` |
 
 **Compatibilidade retroativa:** Pagamentos gerados antes da refatoração multi-transação têm `external_reference` ausente ou não-UUID. O webhook os roteia pelo caminho legado (`Reserva.payment_id`) sem criar `PaymentTransaction`.
+
+---
+
+## Module: Reservas — Soft Delete
+
+### `POST /reservas/api/<int:id>/deletar`
+
+Soft-deleta uma reserva. Define `deleted_at` em **todas as versões** do mesmo `group_id` e registra `AuditLog` com snapshot da versão ativa.
+
+**Auth required:** Sessão ativa
+**Permission:** `reservas.delete`
+
+**Request body:** Nenhum.
+
+**Resposta de sucesso (HTTP 200):**
+
+```json
+{ "mensagem": "Reserva removida com sucesso." }
+```
+
+**Erros:**
+
+| Status | Situação |
+|---|---|
+| 404 | Reserva não encontrada ou já deletada |
+
+> Soft delete nunca remove linhas do banco. Registros com `deleted_at IS NOT NULL` são invisíveis para todas as queries de listagem e disponibilidade, mas preservados para auditoria.
+
+---
+
+## Module: Logs de Integração (`/api/logs`)
+
+> Captura erros originados em frontends externos (WordPress/JS, Mercado Pago Bricks).
+> Documentação completa: `docs/logs/README.md`
+
+### `POST /api/logs/payment-error`
+
+Persiste um erro de integração de pagamento vindo do frontend WordPress.
+
+**Auth required:** Nenhuma — endpoint público (write-only, CORS restrito ao domínio)
+
+**Request body (JSON):**
+
+| Campo | Tipo | Obrigatório | Descrição |
+|---|---|---|---|
+| `error_source` | string | Sim | `MP_BRICKS` \| `WP_INTERNAL` \| `SISTUR_SYNC` |
+| `error_message` | string | Sim | Descrição do erro (max 2000 chars) |
+| `reservation_id` | int | Não | ID da reserva no SISTUR, se disponível |
+| `error_code` | string | Não | Código de erro do MP ou sistema (max 100 chars) |
+| `raw_data` | object | Não | Objeto bruto do erro (ignorado se não for dict) |
+
+**Resposta de sucesso (HTTP 201):**
+
+```json
+{ "logged": true, "id": 17 }
+```
+
+**Erros:**
+
+| Status | Situação |
+|---|---|
+| 400 | Payload JSON ausente ou inválido |
+| 400 | `error_source` não é um dos valores aceitos |
+| 400 | `error_message` vazio ou ausente |
+
+---
+
+### `GET /admin/logs`
+
+Interface administrativa para visualizar logs de integração por dia.
+
+**Auth required:** Sessão ativa + `Role.is_super_admin = True` ou `audit.view_all`
+
+**Query parameters:**
+
+| Param | Tipo | Default | Descrição |
+|---|---|---|---|
+| `data` | string | hoje | Dia a visualizar (`YYYY-MM-DD`) |
+| `source` | string | `` | Filtrar por `error_source` |
+| `page` | int | 1 | Paginação (25 por página) |
+
+**Resposta:** `200 text/html` — `admin/integration_logs.html`
+
+**Erros:**
+
+| Status | Situação |
+|---|---|
+| 403 | Sem permissão `audit.view_all` e não é super admin |
