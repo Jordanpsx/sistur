@@ -4245,10 +4245,9 @@ def mapa_ativos():
                 Reserva.deleted_at.is_(None),
                 Reserva.status.in_(blocking_statuses),
                 func.date(Reserva.check_in_date) <= selected_date,
-                or_(
-                    Reserva.check_out_date.is_(None),
-                    func.date(Reserva.check_out_date) >= selected_date,
-                ),
+                func.date(
+                    func.coalesce(Reserva.check_out_date, Reserva.check_in_date)
+                ) >= selected_date,
             )
             .all()
         )
