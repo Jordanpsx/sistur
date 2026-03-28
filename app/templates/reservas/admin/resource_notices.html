@@ -37,6 +37,13 @@
   {% if items_json[src].append({'id': item.id, 'label': item.category.name ~ ' › ' ~ item.name}) %}{% endif %}
 {% endfor %}
 
+{% set resources_json = {} %}
+{% for res in resources_all %}
+  {% set src = res.source_id %}
+  {% if src not in resources_json %}{% if resources_json.update({src: []}) %}{% endif %}{% endif %}
+  {% if resources_json[src].append({'id': res.id, 'label': res.name}) %}{% endif %}
+{% endfor %}
+
 {# ══════════════════════════════════════════════════════════════════════
    Tabela de avisos cadastrados
 ══════════════════════════════════════════════════════════════════════ #}
@@ -60,6 +67,7 @@
           <th>Local</th>
           <th>Bloqueia reserva</th>
           <th>Bloqueia itens</th>
+          <th>Bloqueia recursos</th>
           <th style="width: 140px;">Ações</th>
         </tr>
       </thead>
@@ -100,6 +108,19 @@
             {% endif %}
           </td>
           <td>
+            {% if notice.blocks_resources %}
+              {% if notice.blocked_resource_ids %}
+                <span class="inline-block px-2 py-0.5 rounded-full text-xs font-semibold bg-red-100 text-red-700">
+                  {{ notice.blocked_resource_ids | length }} recurso(s)
+                </span>
+              {% else %}
+                <span class="inline-block px-2 py-0.5 rounded-full text-xs font-semibold bg-red-100 text-red-700">Todos</span>
+              {% endif %}
+            {% else %}
+              <span class="text-slate-300 text-xs">—</span>
+            {% endif %}
+          </td>
+          <td>
             <div class="flex items-center gap-2">
               <button type="button"
                 class="px-3 py-1.5 bg-slate-50 hover:bg-slate-100 text-slate-600 text-xs font-semibold rounded-lg border border-slate-200 transition-colors"
@@ -111,6 +132,8 @@
                 data-blocks-source="{{ 'true' if notice.blocks_source else 'false' }}"
                 data-blocks-items="{{ 'true' if notice.blocks_items else 'false' }}"
                 data-blocked-ids="{{ notice.blocked_item_ids | tojson if notice.blocked_item_ids else '' }}"
+                data-blocks-resources="{{ 'true' if notice.blocks_resources else 'false' }}"
+                data-blocked-res-ids="{{ notice.blocked_resource_ids | tojson if notice.blocked_resource_ids else '' }}"
                 onclick="abrirEdicaoBtn(this)">
                 Editar
               </button>
@@ -198,6 +221,11 @@
         <input type="checkbox" id="new_blocks_items" name="blocks_items" value="1">
         <span style="color: #c2410c;">Bloqueia itens no seletor</span>
       </label>
+      <label class="r-check-wrap" style="border-color: #fca5a5; background: #fff5f5;"
+             onclick="toggleResourceSelect(event, 'new')">
+        <input type="checkbox" id="new_blocks_resources" name="blocks_resources" value="1">
+        <span style="color: #b91c1c;">Bloqueia recursos físicos no mapa e na reserva</span>
+      </label>
     </div>
 
     {# Multi-select de itens (oculto até marcar "Bloqueia itens") #}
@@ -208,6 +236,17 @@
       </label>
       <select id="new_blocked_items" name="blocked_item_ids" multiple
               class="r-select" style="min-height: 120px;">
+      </select>
+      <p class="r-hint">Ctrl+Clique para selecionar múltiplos. Nenhum selecionado = bloqueia todos.</p>
+    </div>
+
+    <div id="new_resource_select_wrap" class="hidden mt-3">
+      <label class="r-label" for="new_blocked_resources">
+        Recursos bloqueados
+        <span class="text-slate-400 font-normal">(deixe vazio para bloquear todos)</span>
+      </label>
+      <select id="new_blocked_resources" name="blocked_resource_ids" multiple
+              class="r-select" style="min-height: 100px;">
       </select>
       <p class="r-hint">Ctrl+Clique para selecionar múltiplos. Nenhum selecionado = bloqueia todos.</p>
     </div>
@@ -287,6 +326,22 @@
           <p class="r-hint">Ctrl+Clique para selecionar múltiplos.</p>
         </div>
 
+        <label class="r-check-wrap" style="border-color: #fca5a5; background: #fff5f5;"
+               onclick="toggleResourceSelect(event, 'edit')">
+          <input type="checkbox" id="edit_blocks_resources" name="blocks_resources" value="1">
+          <span style="color: #b91c1c; font-size: 0.8125rem;">Bloqueia recursos físicos</span>
+        </label>
+
+        <div id="edit_resource_select_wrap" class="hidden">
+          <label class="r-label" for="edit_blocked_resources">
+            Recursos bloqueados
+            <span class="text-slate-400 font-normal">(vazio = todos)</span>
+          </label>
+          <select id="edit_blocked_resources" name="blocked_resource_ids" multiple
+                  class="r-select" style="min-height: 80px;">
+          </select>
+        </div>
+
       </div>
 
       <div class="flex gap-3 mt-6">
@@ -305,10 +360,11 @@
 </div>
 
 <script>
-  // Mapa de itens por source gerado pelo Jinja2
+  // Mapas de itens e recursos por source gerados pelo Jinja2
   const ITEMS_BY_SOURCE = {{ items_json | tojson }};
+  const RESOURCES_BY_SOURCE = {{ resources_json | tojson }};
 
-  // Popula o <select> múltiplo filtrando por source selecionado
+  // Popula o <select> múltiplo de itens filtrando por source selecionado
   function filtrarItens(prefix) {
     const sourceEl = document.getElementById(prefix + '_source_id');
     const selectEl = document.getElementById(prefix + '_blocked_items');
@@ -330,6 +386,28 @@
       opt.selected = prevSelected.includes(item.id);
       selectEl.appendChild(opt);
     });
+
+    filtrarRecursos(prefix);
+  }
+
+  // Popula o <select> múltiplo de recursos filtrando por source selecionado
+  function filtrarRecursos(prefix) {
+    const sourceEl = document.getElementById(prefix + '_source_id');
+    const selectEl = document.getElementById(prefix + '_blocked_resources');
+    if (!selectEl) return;
+    const sourceId = sourceEl ? parseInt(sourceEl.value) || null : null;
+    const prevSelected = Array.from(selectEl.selectedOptions).map(o => parseInt(o.value));
+    selectEl.innerHTML = '';
+    const lista = sourceId
+      ? (RESOURCES_BY_SOURCE[sourceId] || [])
+      : Object.values(RESOURCES_BY_SOURCE).flat();
+    lista.forEach(res => {
+      const opt = document.createElement('option');
+      opt.value = res.id;
+      opt.textContent = res.label;
+      opt.selected = prevSelected.includes(res.id);
+      selectEl.appendChild(opt);
+    });
   }
 
   // Mostra/oculta o multi-select ao clicar no checkbox "Bloqueia itens"
@@ -348,6 +426,21 @@
     }, 0);
   }
 
+  // Mostra/oculta o multi-select ao clicar no checkbox "Bloqueia recursos"
+  function toggleResourceSelect(event, prefix) {
+    setTimeout(() => {
+      const checkbox = document.getElementById(prefix + '_blocks_resources');
+      const wrap = document.getElementById(prefix + '_resource_select_wrap');
+      if (!checkbox || !wrap) return;
+      if (checkbox.checked) {
+        wrap.classList.remove('hidden');
+        filtrarRecursos(prefix);
+      } else {
+        wrap.classList.add('hidden');
+      }
+    }, 0);
+  }
+
   function abrirEdicaoBtn(btn) {
     const d = btn.dataset;
     abrirEdicao(
@@ -358,11 +451,13 @@
       d.source ? parseInt(d.source) : null,
       d.blocksSource === 'true',
       d.blocksItems === 'true',
-      d.blockedIds ? JSON.parse(d.blockedIds) : null
+      d.blockedIds ? JSON.parse(d.blockedIds) : null,
+      d.blocksResources === 'true',
+      d.blockedResIds ? JSON.parse(d.blockedResIds) : null
     );
   }
 
-  function abrirEdicao(id, eventName, startDate, endDate, sourceId, blocksSource, blocksItems, blockedItemIds) {
+  function abrirEdicao(id, eventName, startDate, endDate, sourceId, blocksSource, blocksItems, blockedItemIds, blocksResources, blockedResIds) {
     const modal = document.getElementById('editModal');
     document.getElementById('editForm').action = `/reservas/admin/config/avisos/${id}/editar`;
     document.getElementById('edit_event_name').value = eventName;
@@ -388,6 +483,22 @@
       }
     } else {
       itemWrap.classList.add('hidden');
+    }
+
+    const blocksResourcesEl = document.getElementById('edit_blocks_resources');
+    blocksResourcesEl.checked = blocksResources;
+    const resWrap = document.getElementById('edit_resource_select_wrap');
+    if (blocksResources) {
+      resWrap.classList.remove('hidden');
+      filtrarRecursos('edit');
+      if (blockedResIds && blockedResIds.length) {
+        const selectEl = document.getElementById('edit_blocked_resources');
+        Array.from(selectEl.options).forEach(opt => {
+          opt.selected = blockedResIds.includes(parseInt(opt.value));
+        });
+      }
+    } else {
+      resWrap.classList.add('hidden');
     }
 
     modal.classList.remove('hidden');

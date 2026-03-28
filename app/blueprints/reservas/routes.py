@@ -4328,13 +4328,17 @@ def mapa_ativos():
         else:
             occ_level = "high"
 
-        # Verifica se há aviso de bloqueio (source ou items) ativo na data selecionada
+        # Verifica se há aviso de bloqueio ativo na data selecionada
         _src_id = resource.source_id
         _has_blocking_notice = False
+        _is_blocked_resource = False
         if _src_id is not None:
             _has_blocking_notice = (
                 ResourceNoticeService.tem_bloqueio_source(_src_id, selected_date)
                 or ResourceNoticeService.tem_bloqueio_items(_src_id, selected_date)
+            )
+            _is_blocked_resource = ResourceNoticeService.tem_bloqueio_recurso(
+                _src_id, selected_date, resource.id
             )
 
         res_data = {
@@ -4349,6 +4353,7 @@ def mapa_ativos():
             "has_active_deposit": resource.id in resources_with_active_deposit,
             # Flag para frontend exibir badge de aviso de bloqueio ativo
             "has_blocking_notice": _has_blocking_notice,
+            "is_blocked_resource": _is_blocked_resource,
         }
 
         if resource.group_id:
@@ -4734,11 +4739,18 @@ def admin_avisos_lista():
         .order_by(ReservaCategory.source_id, ReservaCategory.name, ReservaItem.name)
         .all()
     )
+    resources_all = (
+        db.session.query(ReservaResource)
+        .filter(ReservaResource.deleted_at.is_(None))
+        .order_by(ReservaResource.source_id, ReservaResource.name)
+        .all()
+    )
     return render_template(
         "reservas/admin/resource_notices.html",
         notices=notices,
         sources=sources,
         items=items,
+        resources_all=resources_all,
     )
 
 
@@ -4756,6 +4768,8 @@ def admin_avisos_criar():
         blocks_source (checkbox): Se presente, bloqueia reservas do source.
         blocks_items (checkbox): Se presente, bloqueia itens no picker.
         blocked_item_ids (list[int]): IDs de itens a bloquear. Vazio = bloqueia todos.
+        blocks_resources (checkbox): Se presente, bloqueia recursos físicos no mapa e na reserva.
+        blocked_resource_ids (list[int]): IDs de recursos a bloquear. Vazio = bloqueia todos.
 
     Returns:
         Redirect para admin_avisos_lista com flash de resultado.
@@ -4771,6 +4785,12 @@ def admin_avisos_criar():
     blocked_item_ids: list[int] | None = (
         [int(x) for x in raw_ids if x.isdigit()] or None
     ) if blocks_items else None
+
+    blocks_resources = request.form.get("blocks_resources") == "1"
+    raw_res_ids = request.form.getlist("blocked_resource_ids")
+    blocked_resource_ids: list[int] | None = (
+        [int(x) for x in raw_res_ids if x.isdigit()] or None
+    ) if blocks_resources else None
 
     try:
         start_date = date.fromisoformat(start_str)
@@ -4789,6 +4809,8 @@ def admin_avisos_criar():
             blocks_source=blocks_source,
             blocks_items=blocks_items,
             blocked_item_ids=blocked_item_ids,
+            blocks_resources=blocks_resources,
+            blocked_resource_ids=blocked_resource_ids,
             source_id=source_id,
             ator_id=_get_ator_id(),
         )
@@ -4810,7 +4832,8 @@ def admin_avisos_editar(notice_id: int):
 
     Form fields:
         event_name, start_date, end_date, source_id, blocks_source,
-        blocks_items, blocked_item_ids (list).
+        blocks_items, blocked_item_ids (list), blocks_resources,
+        blocked_resource_ids (list).
 
     Returns:
         Redirect para admin_avisos_lista com flash de resultado.
@@ -4827,6 +4850,13 @@ def admin_avisos_editar(notice_id: int):
         [int(x) for x in raw_ids if x.isdigit()] or None
     ) if blocks_items else None
     clear_blocked_items = blocks_items and not blocked_item_ids
+
+    blocks_resources = request.form.get("blocks_resources") == "1"
+    raw_res_ids = request.form.getlist("blocked_resource_ids")
+    blocked_resource_ids: list[int] | None = (
+        [int(x) for x in raw_res_ids if x.isdigit()] or None
+    ) if blocks_resources else None
+    clear_blocked_resources = blocks_resources and not blocked_resource_ids
 
     try:
         start_date = date.fromisoformat(start_str)
@@ -4848,6 +4878,9 @@ def admin_avisos_editar(notice_id: int):
             blocks_items=blocks_items,
             blocked_item_ids=blocked_item_ids,
             clear_blocked_items=clear_blocked_items,
+            blocks_resources=blocks_resources,
+            blocked_resource_ids=blocked_resource_ids,
+            clear_blocked_resources=clear_blocked_resources,
             source_id=source_id,
             clear_source=clear_source,
             ator_id=_get_ator_id(),

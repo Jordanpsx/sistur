@@ -1273,6 +1273,10 @@ class ResourceNotice(db.Model):
         blocks_items:  torna itens do source indisponíveis no picker de reserva.
             - blocked_item_ids = NULL → bloqueia TODOS os itens do source.
             - blocked_item_ids = [1,2,3] → bloqueia apenas os itens listados.
+        blocks_resources: torna recursos físicos indisponíveis no mapa de ativos e
+            no accordion de seleção de ativos da reserva.
+            - blocked_resource_ids = NULL → bloqueia TODOS os recursos do source.
+            - blocked_resource_ids = [1,2,3] → bloqueia apenas os recursos listados.
 
     Quando ambos False, o aviso é apenas informativo e exige aceite (checkbox) do cliente.
     deleted_at: soft-delete — ativo = deleted_at IS NULL.
@@ -1293,6 +1297,8 @@ class ResourceNotice(db.Model):
     blocks_source = db.Column(db.Boolean, default=False, nullable=False)
     blocks_items = db.Column(db.Boolean, default=False, nullable=False)
     blocked_item_ids = db.Column(db.JSON, nullable=True, default=None)
+    blocks_resources = db.Column(db.Boolean, default=False, nullable=False)
+    blocked_resource_ids = db.Column(db.JSON, nullable=True, default=None)
     deleted_at = db.Column(db.DateTime, nullable=True, default=None)
     criado_em = db.Column(
         db.DateTime,

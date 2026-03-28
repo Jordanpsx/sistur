@@ -1244,6 +1244,15 @@ class ReservaService(BaseService):
                 available = max(0, stock - consumed)
                 is_available = available > 0
 
+            # Verifica bloqueio por ResourceNotice
+            from app.services.resource_notice_service import ResourceNoticeService
+            _is_blocked = ResourceNoticeService.tem_bloqueio_recurso(
+                source_id, check_in, resource.id
+            )
+            if _is_blocked:
+                is_available = False
+                available = 0 if available is not None else None
+
             group_id = resource.group_id
             group_name = None
             group_path = None
@@ -1270,6 +1279,7 @@ class ReservaService(BaseService):
                 "consumed": consumed,
                 "available": available,
                 "is_available": is_available,
+                "is_blocked_by_notice": _is_blocked,
                 "group_id": group_id,
                 "group_name": group_name,
                 "group_path": group_path,
@@ -1338,10 +1348,9 @@ class ReservaService(BaseService):
                 Reserva.deleted_at.is_(None),
                 Reserva.status.in_(active_statuses),
                 func.date(Reserva.check_in_date) <= month_end,
-                or_(
-                    Reserva.check_out_date.is_(None),
-                    func.date(Reserva.check_out_date) >= month_start,
-                ),
+                func.date(
+                    func.coalesce(Reserva.check_out_date, Reserva.check_in_date)
+                ) >= month_start,
             )
             .order_by(Reserva.check_in_date)
             .all()
