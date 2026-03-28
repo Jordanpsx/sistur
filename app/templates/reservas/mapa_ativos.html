@@ -217,13 +217,6 @@
                             ⚠️ Aviso ativo
                         </span>
                         {% endif %}
-                        {% if item.is_blocked_resource %}
-                        <span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-bold
-                                     bg-red-100 text-red-700 border border-red-400 shrink-0"
-                              title="Recurso bloqueado por aviso de bloqueio de recurso físico">
-                            🚫 Recurso bloqueado por aviso
-                        </span>
-                        {% endif %}
                     </div>
                     {% if item.source_name != '—' %}
                     <p class="text-[10px] text-slate-400 font-medium">{{ item.source_name }}</p>

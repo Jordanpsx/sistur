@@ -25,7 +25,6 @@ _AUDIT_MODULE = "resource_notices"
 _SNAPSHOT_FIELDS = [
     "id", "source_id", "event_name", "start_date", "end_date",
     "blocks_source", "blocks_items", "blocked_item_ids",
-    "blocks_resources", "blocked_resource_ids",
 ]
 
 
@@ -273,50 +272,6 @@ class ResourceNoticeService:
                 return True
         return False
 
-    @staticmethod
-    def tem_bloqueio_recurso(
-        source_id: int,
-        check_date: date,
-        resource_id: int | None = None,
-    ) -> bool:
-        """Verifica se há aviso com bloqueio de recurso físico ativo na data informada.
-
-        Quando resource_id é fornecido, verifica se o recurso específico está bloqueado:
-          - Aviso com blocked_resource_ids=NULL bloqueia TODOS os recursos do source.
-          - Aviso com blocked_resource_ids=[...] bloqueia apenas os IDs listados.
-        Quando resource_id não é fornecido, retorna True se qualquer bloqueio existir.
-
-        Args:
-            source_id: ID do source ao qual o recurso pertence.
-            check_date: Data de verificação.
-            resource_id: ID do recurso físico específico. None = qualquer bloqueio.
-
-        Returns:
-            True se houver bloqueio de recurso aplicável; False caso contrário.
-        """
-        notices = (
-            db.session.query(ResourceNotice)
-            .filter(
-                ResourceNotice.deleted_at.is_(None),
-                ResourceNotice.blocks_resources.is_(True),
-                ResourceNotice.start_date <= check_date,
-                ResourceNotice.end_date >= check_date,
-                or_(
-                    ResourceNotice.source_id.is_(None),
-                    ResourceNotice.source_id == source_id,
-                ),
-            )
-            .all()
-        )
-
-        for notice in notices:
-            if notice.blocked_resource_ids is None:
-                # bloqueia todos os recursos
-                return True
-            if resource_id is not None and resource_id in notice.blocked_resource_ids:
-                return True
-        return False
-
     # ------------------------------------------------------------------
     # Mutações — CRUD com auditoria (Antigravity Rule #1)
     # ------------------------------------------------------------------
@@ -329,8 +284,6 @@ class ResourceNoticeService:
         blocks_source: bool = False,
         blocks_items: bool = False,
         blocked_item_ids: list[int] | None = None,
-        blocks_resources: bool = False,
-        blocked_resource_ids: list[int] | None = None,
         source_id: int | None = None,
         ator_id: int | None = None,
     ) -> ResourceNotice:
@@ -343,8 +296,6 @@ class ResourceNoticeService:
             blocks_source: Se True, bloqueia toda a reserva do source no período.
             blocks_items: Se True, torna itens indisponíveis no picker.
             blocked_item_ids: IDs dos itens específicos a bloquear. None = bloqueia todos.
-            blocks_resources: Se True, torna recursos físicos indisponíveis no mapa e na reserva.
-            blocked_resource_ids: IDs dos recursos específicos a bloquear. None = bloqueia todos.
             source_id: ID do source afetado. None = aviso global.
             ator_id: ID do funcionário que realiza a ação.
 
@@ -365,8 +316,6 @@ class ResourceNoticeService:
             blocks_source=blocks_source,
             blocks_items=blocks_items,
             blocked_item_ids=blocked_item_ids if blocks_items else None,
-            blocks_resources=blocks_resources,
-            blocked_resource_ids=blocked_resource_ids if blocks_resources else None,
             source_id=source_id,
             criado_em=datetime.now(timezone.utc),
         )
@@ -392,9 +341,6 @@ class ResourceNoticeService:
         blocks_items: bool | None = None,
         blocked_item_ids: list[int] | None = None,
         clear_blocked_items: bool = False,
-        blocks_resources: bool | None = None,
-        blocked_resource_ids: list[int] | None = None,
-        clear_blocked_resources: bool = False,
         source_id: int | None = None,
         clear_source: bool = False,
         ator_id: int | None = None,
@@ -404,7 +350,6 @@ class ResourceNoticeService:
         Apenas os campos fornecidos (não None) são atualizados.
         Para limpar o source_id (tornar global), use clear_source=True.
         Para limpar blocked_item_ids (bloquear todos), use clear_blocked_items=True.
-        Para limpar blocked_resource_ids (bloquear todos), use clear_blocked_resources=True.
 
         Args:
             notice_id: PK do aviso a atualizar.
@@ -415,9 +360,6 @@ class ResourceNoticeService:
             blocks_items: Novo valor do flag de bloqueio de itens (opcional).
             blocked_item_ids: IDs dos itens específicos a bloquear. None mantém o atual.
             clear_blocked_items: Se True, define blocked_item_ids como NULL (bloqueia todos).
-            blocks_resources: Novo valor do flag de bloqueio de recursos físicos (opcional).
-            blocked_resource_ids: IDs dos recursos específicos a bloquear. None mantém o atual.
-            clear_blocked_resources: Se True, define blocked_resource_ids como NULL (bloqueia todos).
             source_id: Novo source_id (opcional).
             clear_source: Se True, define source_id como NULL (aviso global).
             ator_id: ID do funcionário que realiza a ação.
@@ -452,14 +394,6 @@ class ResourceNoticeService:
             notice.blocked_item_ids = None
         elif blocked_item_ids is not None:
             notice.blocked_item_ids = blocked_item_ids
-        if blocks_resources is not None:
-            notice.blocks_resources = blocks_resources
-            if not blocks_resources:
-                notice.blocked_resource_ids = None
-        if clear_blocked_resources:
-            notice.blocked_resource_ids = None
-        elif blocked_resource_ids is not None:
-            notice.blocked_resource_ids = blocked_resource_ids
         if clear_source:
             notice.source_id = None
         elif source_id is not None:
