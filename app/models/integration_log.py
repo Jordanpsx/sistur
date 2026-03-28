@@ -1,0 +1,55 @@
+# Copyright (c) 2026 Jordan Barbosa Machado — All Rights Reserved
+
+"""Modelo de log de erros de integração entre frontends externos e o SISTUR."""
+
+from datetime import datetime, timezone
+
+from app.extensions import db
+
+
+class IntegrationLog(db.Model):
+    """Registra falhas originadas em frontends externos (WordPress/JS, MP Bricks).
+
+    Diferente do AuditLog — que cobre ações de usuários autenticados — este
+    modelo captura erros que ocorrem fora do contexto de sessão do SISTUR,
+    dando visibilidade sobre falhas no fluxo de pagamento do cliente final.
+
+    Não possui FK para reserva_id intencionalmente: um dos principais cenários
+    de erro é exatamente quando o vínculo reserva→sistur está quebrado, portanto
+    a restrição impediria o log do erro que mais importa registrar.
+    """
+
+    __tablename__ = "sistur_integration_logs"
+
+    id = db.Column(db.Integer, primary_key=True)
+
+    # Contexto da reserva — sem FK para aceitar logs mesmo quando a reserva é inválida
+    reserva_id = db.Column(db.Integer, nullable=True, index=True)
+
+    # Classificação do erro
+    error_source = db.Column(db.String(50), nullable=False, index=True)
+    # Valores esperados: 'MP_BRICKS' | 'WP_INTERNAL' | 'SISTUR_SYNC'
+
+    error_code = db.Column(db.String(100), nullable=True)
+    error_message = db.Column(db.Text, nullable=True)
+
+    # Payload bruto do objeto de erro retornado pelo MP ou servidor
+    raw_payload = db.Column(db.JSON, nullable=True)
+
+    # Contexto da requisição HTTP
+    ip_address = db.Column(db.String(45), nullable=True)
+    user_agent = db.Column(db.String(255), nullable=True)
+
+    created_at = db.Column(
+        db.DateTime,
+        nullable=False,
+        default=lambda: datetime.now(timezone.utc),
+        index=True,
+    )
+
+    def __repr__(self) -> str:
+        """Representação legível para logs e depuração."""
+        return (
+            f"<IntegrationLog id={self.id} source={self.error_source!r}"
+            f" reserva_id={self.reserva_id}>"
+        )

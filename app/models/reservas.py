@@ -29,6 +29,7 @@ import enum
 from datetime import date, datetime, timezone
 
 from sqlalchemy import event
+from sqlalchemy.types import TypeDecorator, String as SAString
 
 from app.extensions import db
 
@@ -198,6 +199,62 @@ class ReservaStatus(str, enum.Enum):
     CANCELED = "CANCELED"
     COMPLETED = "COMPLETED"
     ARCHIVED_VERSION = "ARCHIVED_VERSION"
+
+
+class _StatusStr(str):
+    """Subclasse de str com propriedade .value para compatibilidade com templates Jinja2.
+
+    Usada por ReservaStatusType para status customizados (não presentes em
+    ReservaStatus enum). Permite que templates continuem usando
+    ``{{ reserva.status.value }}`` mesmo para status criados dinamicamente
+    via ReservaStatusConfig, sem qualquer alteração nos templates existentes.
+    """
+
+    @property
+    def value(self) -> str:
+        """Retorna o próprio valor da string — espelha a API de enum."""
+        return str(self)
+
+
+class ReservaStatusType(TypeDecorator):
+    """TypeDecorator que persiste ReservaStatus como VARCHAR(50).
+
+    Armazena o valor como string no banco de dados, retornando o membro do enum
+    ReservaStatus para os status do sistema (PENDING, PAID etc.) e um _StatusStr
+    para status customizados criados via ReservaStatusConfig.
+
+    Vantagem sobre db.Enum(ReservaStatus): aceita qualquer string, permitindo que
+    novos status criados em tempo de execução via painel admin sejam persistidos
+    sem alterar o enum Python ou gerar novas migrações de DB.
+
+    Compatibilidade retroativa: todo código que usa ``reserva.status.value``
+    ou ``reserva.status == ReservaStatus.X`` continua funcionando sem mudanças.
+    """
+
+    impl = SAString(50)
+    cache_ok = True
+
+    def process_bind_param(self, value, dialect):
+        """Converte para string ao persistir no banco."""
+        if value is None:
+            return None
+        if isinstance(value, ReservaStatus):
+            return value.value
+        return str(value)
+
+    def process_result_value(self, value, dialect):
+        """Converte de string ao ler do banco.
+
+        Returns:
+            Membro de ReservaStatus para valores do sistema;
+            _StatusStr para status customizados desconhecidos.
+        """
+        if value is None:
+            return None
+        try:
+            return ReservaStatus(value)
+        except ValueError:
+            return _StatusStr(value)
 
 
 class AssetStatus(str, enum.Enum):
@@ -654,7 +711,7 @@ class Reserva(db.Model):
     customer_name = db.Column(db.String(255), nullable=False)
     customer_document = db.Column(db.String(20), nullable=True)
     origin = db.Column(db.Enum(ReservaOrigin), nullable=False)
-    status = db.Column(db.Enum(ReservaStatus), default=ReservaStatus.PENDING, nullable=False, index=True)
+    status = db.Column(ReservaStatusType(), default=ReservaStatus.PENDING, nullable=False, index=True)
     check_in_date = db.Column(db.DateTime, nullable=False, index=True)
     check_out_date = db.Column(db.DateTime, nullable=True)
     expires_at = db.Column(db.DateTime, nullable=True)

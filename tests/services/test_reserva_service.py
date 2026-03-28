@@ -122,6 +122,70 @@ def test_detalhe_nao_encontrado(db):
         ReservaService.detalhe(9999)
 
 
+# ---------------------------------------------------------------------------
+# Testes: deletar()
+# ---------------------------------------------------------------------------
+
+import uuid as _uuid
+
+
+def _criar_reserva_simples(db):
+    """Cria uma Reserva mínima via ORM para uso nos testes de deletar."""
+    source = ReservaSource(name=f"Venue-{_uuid.uuid4().hex[:6]}")
+    cat = ReservaCategory(name="Day Use", source=source)
+    db.session.add_all([source, cat])
+    db.session.flush()
+
+    from app.models.reservas import ReservaOrigin
+    reserva = Reserva(
+        group_id=str(_uuid.uuid4()),
+        version=1,
+        source_id=source.id,
+        category_id=cat.id,
+        customer_name="João Silva",
+        customer_document="12345678901",
+        origin=ReservaOrigin.WEB,
+        status=ReservaStatus.PENDING,
+        check_in_date=date.today(),
+        check_out_date=date.today() + timedelta(days=1),
+    )
+    db.session.add(reserva)
+    db.session.commit()
+    return reserva
+
+
+def test_deletar_reserva_sucesso(db):
+    """Soft-delete define deleted_at em todas as versões e registra AuditLog."""
+    reserva = _criar_reserva_simples(db)
+    group_id = reserva.group_id
+
+    ReservaService.deletar(reserva.id, ator_id=None)
+
+    versoes = db.session.query(Reserva).filter(Reserva.group_id == group_id).all()
+    assert all(v.deleted_at is not None for v in versoes)
+
+    logs = db.session.query(AuditLog).filter_by(
+        action="delete", module="reservas", entity_id=reserva.id
+    ).count()
+    assert logs == 1
+
+
+def test_deletar_reserva_nao_encontrada(db):
+    """Deletar reserva inexistente deve levantar ValueError."""
+    with pytest.raises(ValueError, match="Reserva não encontrada."):
+        ReservaService.deletar(9999)
+
+
+def test_deletar_reserva_ja_deletada(db):
+    """Segunda chamada a deletar() para a mesma reserva deve levantar ValueError."""
+    reserva = _criar_reserva_simples(db)
+
+    ReservaService.deletar(reserva.id)
+
+    with pytest.raises(ValueError, match="Reserva não encontrada."):
+        ReservaService.deletar(reserva.id)
+
+
 def test_catalogo_inclui_internal_slug(db):
     """Verifica que catalogo() retorna internal_slug no JSON de itens, incluindo None para itens sem slug."""
     from app.models.reservas import BillingType

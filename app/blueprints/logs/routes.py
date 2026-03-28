@@ -1,0 +1,114 @@
+# Copyright (c) 2026 Jordan Barbosa Machado — All Rights Reserved
+
+"""
+Rotas de log de integração — recebe erros do frontend WordPress/JS.
+
+POST /api/logs/payment-error  → log_payment_error()
+"""
+
+from __future__ import annotations
+
+from flask import request, jsonify
+
+from app.blueprints.logs import bp
+from app.extensions import db
+from app.models.integration_log import IntegrationLog
+
+# Conjunto fechado de origens aceitas para evitar poluição de dados
+_VALID_SOURCES = frozenset({"MP_BRICKS", "WP_INTERNAL", "SISTUR_SYNC"})
+
+# Limites de tamanho para evitar payload abusivo
+_MAX_MESSAGE_LEN = 2000
+_MAX_CODE_LEN = 100
+_MAX_UA_LEN = 255
+_MAX_IP_LEN = 45
+
+
+@bp.route("/payment-error", methods=["POST"])
+def log_payment_error():
+    """Persiste um erro de integração de pagamento vindo do frontend WordPress.
+
+    Endpoint público — sem autenticação, pois é chamado diretamente pelo browser
+    do cliente (não há como incluir o Bearer token no JS sem expô-lo).
+    O CORS do Flask já restringe as origens permitidas a cachoeiradogirassol.com.br.
+    A rota é write-only e não expõe nenhum dado existente.
+
+    Request body (JSON):
+        error_source (str): Origem do erro. Um de: MP_BRICKS, WP_INTERNAL, SISTUR_SYNC.
+        error_message (str): Descrição legível do erro. Obrigatório.
+        reservation_id (int, opcional): ID da reserva no Sistur (se disponível).
+        error_code (str, opcional): Código de erro retornado pelo MP ou sistema.
+        raw_data (dict, opcional): Objeto de erro bruto para diagnóstico.
+
+    Returns:
+        201: {"logged": true, "id": <int>} — log persistido com sucesso.
+        400: {"erro": "<mensagem>"} — payload inválido.
+    """
+    data = request.get_json(silent=True)
+    if not data:
+        return jsonify({"erro": "Payload JSON inválido ou ausente."}), 400
+
+    # --- Validação de error_source ---
+    error_source = str(data.get("error_source", "")).strip().upper()
+    if error_source not in _VALID_SOURCES:
+        return jsonify({
+            "erro": f"error_source inválido. Valores aceitos: {', '.join(sorted(_VALID_SOURCES))}",
+        }), 400
+
+    # --- Validação de error_message ---
+    error_message = str(data.get("error_message", "")).strip()
+    if not error_message:
+        return jsonify({"erro": "error_message é obrigatório."}), 400
+    error_message = error_message[:_MAX_MESSAGE_LEN]
+
+    # --- reservation_id (opcional, coerce para int) ---
+    reservation_id: int | None = None
+    raw_id = data.get("reservation_id")
+    if raw_id is not None:
+        try:
+            reservation_id = int(raw_id)
+        except (ValueError, TypeError):
+            reservation_id = None
+
+    # --- error_code (opcional) ---
+    error_code: str | None = None
+    raw_code = data.get("error_code")
+    if raw_code is not None:
+        error_code = str(raw_code).strip()[:_MAX_CODE_LEN] or None
+
+    # --- raw_payload — aceita apenas dict para evitar tipos inesperados ---
+    raw_payload = data.get("raw_data")
+    if not isinstance(raw_payload, dict):
+        raw_payload = None
+
+    log = IntegrationLog(
+        reserva_id=reservation_id,
+        error_source=error_source,
+        error_code=error_code,
+        error_message=error_message,
+        raw_payload=raw_payload,
+        ip_address=_get_client_ip(),
+        user_agent=(request.headers.get("User-Agent", "")[:_MAX_UA_LEN] or None),
+    )
+
+    db.session.add(log)
+    db.session.commit()
+
+    return jsonify({"logged": True, "id": log.id}), 201
+
+
+# ---------------------------------------------------------------------------
+# Helpers
+# ---------------------------------------------------------------------------
+
+def _get_client_ip() -> str | None:
+    """Extrai o IP real do cliente considerando proxies reversos (Nginx/Cloudflare).
+
+    Returns:
+        String com o IP ou None se não disponível.
+    """
+    forwarded = request.headers.get("X-Forwarded-For", "")
+    if forwarded:
+        return forwarded.split(",")[0].strip()[:_MAX_IP_LEN]
+    addr = request.remote_addr or ""
+    return addr[:_MAX_IP_LEN] or None

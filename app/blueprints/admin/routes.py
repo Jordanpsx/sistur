@@ -17,6 +17,7 @@ Controle de Acesso (3 níveis)
 from __future__ import annotations
 
 import functools
+from datetime import date, datetime, timedelta, timezone
 
 from flask import (
     Blueprint,
@@ -27,11 +28,13 @@ from flask import (
     session,
     url_for,
 )
+from sqlalchemy import func, cast, Date as SADate
 
 from app.core.models import AuditLog
 from app.core.permissions import has_permission
 from app.extensions import db
 from app.models.funcionario import Funcionario
+from app.models.integration_log import IntegrationLog
 
 bp = Blueprint("admin", __name__)
 
@@ -192,5 +195,98 @@ def audit_logs():
         filtro_user_id=filtro_user_id,
         filtro_module=filtro_module,
         acesso_total=acesso_total,
+        ator=ator,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Logs de Integração — Módulo de monitoramento de erros de pagamento
+# ---------------------------------------------------------------------------
+
+_LOGS_PER_PAGE = 25
+
+
+@bp.route("/logs", methods=["GET"])
+@_login_required
+def integration_logs():
+    """Visualizador de logs de erros de integração (MP Bricks, WordPress, Sistur Sync).
+
+    Suporta seleção de um dia único ou intervalo de datas via calendário interativo.
+    A sidebar exibe um calendário com indicadores visuais nos dias que possuem erros.
+
+    Acesso restrito a super_admin e gerente (audit.view_all) — os logs contêm
+    dados sensíveis de pagamento.
+
+    Query params:
+        data (str, opcional): Data de início (YYYY-MM-DD). Default: hoje.
+        data_fim (str, opcional): Data de fim (YYYY-MM-DD). Default: igual a data.
+        source (str, opcional): Filtra por error_source (MP_BRICKS, WP_INTERNAL, SISTUR_SYNC).
+        page (int, opcional): Página (default=1).
+
+    Returns:
+        Renderização de admin/integration_logs.html.
+    """
+    ator = _get_ator_sessao()
+
+    if not _can_view_all(ator.id):
+        abort(403)
+
+    # ── Todos os dias com erros — sem limite, para o calendário ─────────────
+    dias_com_erros_rows = (
+        db.session.query(
+            cast(IntegrationLog.created_at, SADate).label("dia"),
+            func.count(IntegrationLog.id).label("total"),
+        )
+        .group_by("dia")
+        .all()
+    )
+    dias_com_erros_map = {
+        (row.dia.isoformat() if hasattr(row.dia, "isoformat") else str(row.dia)): row.total
+        for row in dias_com_erros_rows
+    }
+
+    # ── Período selecionado via query params ─────────────────────────────────
+    data_param = request.args.get("data", "").strip()
+    data_fim_param = request.args.get("data_fim", "").strip()
+    try:
+        data_inicio = date.fromisoformat(data_param) if data_param else date.today()
+    except ValueError:
+        data_inicio = date.today()
+    try:
+        data_fim = date.fromisoformat(data_fim_param) if data_fim_param else data_inicio
+    except ValueError:
+        data_fim = data_inicio
+    if data_fim < data_inicio:
+        data_inicio, data_fim = data_fim, data_inicio
+
+    filtro_source = request.args.get("source", "").strip().upper() or None
+    page = request.args.get("page", 1, type=int)
+
+    # ── Query dos logs no período selecionado ────────────────────────────────
+    inicio = datetime(data_inicio.year, data_inicio.month, data_inicio.day, 0, 0, 0)
+    fim    = datetime(data_fim.year,    data_fim.month,    data_fim.day,    23, 59, 59, 999999)
+
+    query = (
+        db.session.query(IntegrationLog)
+        .filter(
+            IntegrationLog.created_at >= inicio,
+            IntegrationLog.created_at <= fim,
+        )
+    )
+
+    if filtro_source:
+        query = query.filter(IntegrationLog.error_source == filtro_source)
+
+    query = query.order_by(IntegrationLog.created_at.desc())
+    pagination = query.paginate(page=page, per_page=_LOGS_PER_PAGE, error_out=False)
+
+    return render_template(
+        "admin/integration_logs.html",
+        pagination=pagination,
+        logs=pagination.items,
+        dias_com_erros_map=dias_com_erros_map,
+        data_inicio=data_inicio,
+        data_fim=data_fim,
+        filtro_source=filtro_source,
         ator=ator,
     )
