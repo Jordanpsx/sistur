@@ -123,6 +123,7 @@ major-version range (`WeasyPrint>=64.0,<65`).
 | **Aprovações** | Multi-step approval workflow |
 | **Permissões** | Role-based access control |
 | **Auditoria** | Full audit trail for all actions — viewer at `/admin/audit-logs` |
+| **Logs de Integração** | Error capture from external frontends (WP/MP Bricks) — `POST /api/logs/payment-error` (public) + viewer at `/admin/logs` |
 | **Configurações** | Global settings & feature control — master switches, RBAC UI, branding |
 | **Calendário Global** | Centralized holiday/event engine — single source of truth for all date queries |
 

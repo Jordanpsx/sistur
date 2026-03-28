@@ -1419,6 +1419,95 @@ If upgrading from a previous version where `ReservaItem.resource_id` was populat
 
 ---
 
+## Sistema de Status Dinâmico
+
+### Visão Geral
+
+O status de uma reserva é armazenado como `VARCHAR(50)` (não mais `ENUM` MySQL). Isso permite a criação de **status customizados** via painel admin sem alteração de código ou migrações.
+
+### Modelo: `ReservaStatusConfig`
+
+Tabela `sistur_reserva_status_config` — configuração em tempo de execução dos status.
+
+| Campo | Tipo | Descrição |
+|---|---|---|
+| `id` | int | PK |
+| `internal_name` | string(50), unique | Slug identificador (ex: `PENDING`, `NEW_CUSTOM`) |
+| `label` | string(100) | Rótulo exibido na interface (pt-BR) |
+| `color_hex` | string(7) | Cor hexadecimal para badges e calendário |
+| `blocks_resource` | bool | Se `True`, reservas neste status ocupam estoque físico |
+| `show_on_dashboard` | bool | Se `True`, aparece nos cards da visão semanal |
+| `is_system_reserved` | bool | Se `True`, impede exclusão/renomeação via admin |
+
+**Status pré-populados (seed automático na criação da tabela):**
+
+| `internal_name` | `label` | `blocks_resource` | `show_on_dashboard` | `is_system_reserved` |
+|---|---|---|---|---|
+| `PENDING` | Pendente | ✅ | ✅ | ✅ |
+| `PARTIALLY_PAID` | Parcialmente Pago | ✅ | ✅ | ✅ |
+| `PAID` | Pago | ✅ | ✅ | ✅ |
+| `COMPLETED` | Finalizada | ❌ | ✅ | ✅ |
+| `CANCELED` | Cancelada | ❌ | ✅ | ✅ |
+| `DEPOSIT` | Com Caução | ✅ | ❌ | ❌ |
+
+### TypeDecorator: `ReservaStatusType`
+
+A coluna `Reserva.status` usa um `TypeDecorator` personalizado (`app/models/reservas.py`) que:
+
+1. **Salva no banco:** `VARCHAR(50)` — qualquer string
+2. **Lê do banco:**
+   - Se o valor é um nome de `ReservaStatus` enum (ex: `"PENDING"`) → retorna o membro do enum
+   - Se o valor é um status customizado (ex: `"NEW"`) → retorna `_StatusStr(valor)`, uma subclasse de `str` com `.value` property
+3. **Compatibilidade:** Templates que fazem `{{ reserva.status.value }}` funcionam para ambos os casos, sem nenhuma mudança nos templates
+
+```python
+# Coluna Reserva.status definida como:
+status = db.Column(ReservaStatusType(), default=ReservaStatus.PENDING, nullable=False, index=True)
+
+# _StatusStr — compatibilidade Jinja2:
+class _StatusStr(str):
+    @property
+    def value(self) -> str:
+        return str(self)
+```
+
+### Como os status customizados afetam a UI
+
+| Componente | Como usa `ReservaStatusConfig` |
+|---|---|
+| **Dropdown de status** (`reserva_edit.html`) | Itera `status_configs` para gerar as opções `<select>` |
+| **Visão semanal** (`dashboard.html`) | Filtra reservas pelos `internal_name` onde `show_on_dashboard = True` |
+| **Mapa de ativos** | Considera como "ocupado" os `internal_name` onde `blocks_resource = True` |
+| **Modal de troca rápida** (`dashboard.html`) | Itera `status_configs` para gerar os botões de seleção |
+
+### Criando um Status Customizado
+
+1. Acesse `/reservas/admin/config/status/novo`
+2. Preencha `internal_name` (slug), `label`, cor e flags (`blocks_resource`, `show_on_dashboard`)
+3. Salve — o novo status aparece imediatamente nos dropdowns e modal de troca
+
+> **Importante:** `is_system_reserved = False` nos status customizados. Eles podem ser editados ou removidos a qualquer momento, desde que não haja reservas ativas com aquele status.
+
+### Migração Necessária (MySQL ENUM → VARCHAR)
+
+Ao implantar esta funcionalidade em um banco já existente (com `ENUM` na coluna), é necessário rodar a migração `reserva_status_varchar`:
+
+```bash
+# Dentro do container no VPS
+docker exec -it sistur-flask-app flask db upgrade
+```
+
+A migração executa:
+
+```sql
+ALTER TABLE sistur_reservas
+  MODIFY COLUMN status VARCHAR(50) NOT NULL DEFAULT 'PENDING';
+```
+
+> Se o deploy foi feito antes da migração, o MySQL retornará `Data truncated for column 'status'` ao tentar salvar um status customizado que não existe no ENUM original. Aplique `flask db upgrade` para resolver.
+
+---
+
 ## References
 
 - **Models:** `app/models/reservas.py`

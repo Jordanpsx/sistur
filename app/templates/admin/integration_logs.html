@@ -158,7 +158,7 @@
             align-items: start;
         }
 
-        /* ─── Sidebar (day selector) ─────────────────────────────────────────── */
+        /* ─── Sidebar + Calendário ───────────────────────────────────────────── */
         .sidebar {
             background: #fff;
             border: 1px solid #e2e8f0;
@@ -184,59 +184,198 @@
             color: #94a3b8;
         }
 
-        .sidebar-days {
-            list-style: none;
-            margin: 0;
-            padding: 0.375rem 0;
-            max-height: calc(100vh - 220px);
-            overflow-y: auto;
+        .cal-wrapper {
+            padding: 0.875rem;
         }
 
-        .sidebar-day-item {
-            display: block;
-        }
-
-        .sidebar-day-link {
+        .cal-nav {
             display: flex;
             align-items: center;
             justify-content: space-between;
-            padding: 0.5rem 1rem;
-            font-size: 0.8rem;
-            font-weight: 500;
+            margin-bottom: 0.625rem;
+        }
+
+        .cal-nav-btn {
+            width: 28px;
+            height: 28px;
+            border: 1px solid #e2e8f0;
+            border-radius: 6px;
+            background: #f8fafc;
+            cursor: pointer;
+            font-size: 1.1rem;
             color: #475569;
-            text-decoration: none;
-            transition: background 0.1s;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            transition: all 0.1s;
+            line-height: 1;
+            padding: 0;
+        }
+
+        .cal-nav-btn:hover {
+            background: var(--bg-page);
+            border-color: var(--primary);
+            color: var(--primary);
+        }
+
+        .cal-month-label {
+            font-size: 0.78rem;
+            font-weight: 700;
+            color: #1e293b;
+            text-align: center;
+        }
+
+        .cal-grid {
+            display: grid;
+            grid-template-columns: repeat(7, 1fr);
+            gap: 2px;
+        }
+
+        .cal-dow {
+            text-align: center;
+            font-size: 0.58rem;
+            font-weight: 700;
+            letter-spacing: 0.04em;
+            color: #94a3b8;
+            padding: 0.25rem 0;
+            text-transform: uppercase;
+        }
+
+        .cal-day {
+            position: relative;
+            aspect-ratio: 1;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 0.72rem;
+            font-weight: 500;
+            cursor: pointer;
+            border-radius: 5px;
+            color: #475569;
+            transition: background 0.1s, color 0.1s;
+            user-select: none;
+        }
+
+        .cal-day:hover:not(.cal-day-empty) {
+            background: #f1f5f9;
+            color: var(--primary);
+        }
+
+        .cal-day-empty { cursor: default; }
+
+        .cal-day-today {
+            font-weight: 800;
+            color: var(--primary);
+        }
+
+        /* Ponto vermelho embaixo de dias com erros */
+        .cal-day-has-errors::after {
+            content: '';
+            position: absolute;
+            bottom: 2px;
+            left: 50%;
+            transform: translateX(-50%);
+            width: 4px;
+            height: 4px;
+            border-radius: 50%;
+            background: #ef4444;
+        }
+
+        /* Dias dentro do intervalo selecionado */
+        .cal-day-in-range {
+            background: #ccfbf1;
+            color: var(--primary-dark);
+            border-radius: 0;
+        }
+
+        /* Extremidades do intervalo */
+        .cal-day-sel-start {
+            background: var(--primary) !important;
+            color: #fff !important;
+            border-radius: 5px 0 0 5px;
+        }
+
+        .cal-day-sel-end {
+            background: var(--primary) !important;
+            color: #fff !important;
+            border-radius: 0 5px 5px 0;
+        }
+
+        /* Seleção de dia único — ambas as classes no mesmo elemento */
+        .cal-day-sel-start.cal-day-sel-end {
+            border-radius: 5px;
+        }
+
+        .cal-day-sel-start::after,
+        .cal-day-sel-end::after {
+            background: rgba(255,255,255,0.7) !important;
+        }
+
+        .cal-footer {
+            margin-top: 0.75rem;
+            padding-top: 0.625rem;
+            border-top: 1px solid #f1f5f9;
+            display: flex;
+            flex-direction: column;
+            gap: 0.5rem;
+        }
+
+        .cal-selection-label {
+            font-size: 0.72rem;
+            color: #64748b;
+            text-align: center;
+            min-height: 1.2em;
             font-family: 'DM Mono', monospace;
         }
 
-        .sidebar-day-link:hover {
-            background: var(--bg-page);
-            color: var(--primary);
+        .cal-apply-btn {
+            width: 100%;
+            height: 36px;
+            background: var(--primary);
+            color: #fff;
+            border: none;
+            border-radius: 8px;
+            font-size: 0.8rem;
+            font-weight: 600;
+            font-family: inherit;
+            cursor: pointer;
+            transition: background 0.15s;
         }
 
-        .sidebar-day-link.active {
-            background: var(--bg-page);
-            color: var(--primary);
-            font-weight: 700;
-            border-right: 3px solid var(--primary);
+        .cal-apply-btn:hover { background: var(--primary-dark); }
+
+        .cal-apply-btn:disabled {
+            opacity: 0.5;
+            cursor: not-allowed;
         }
 
-        .sidebar-day-badge {
-            font-size: 0.68rem;
-            font-weight: 700;
-            padding: 0.1rem 0.45rem;
-            border-radius: 99px;
-            background: #fee2e2;
-            color: #dc2626;
-            min-width: 22px;
+        .cal-clear-link {
             text-align: center;
-        }
-
-        .sidebar-empty {
-            padding: 1.5rem 1rem;
-            text-align: center;
-            font-size: 0.78rem;
+            font-size: 0.72rem;
             color: #94a3b8;
+            text-decoration: none;
+            cursor: pointer;
+            display: block;
+        }
+
+        .cal-clear-link:hover { color: #dc2626; }
+
+        .cal-legend {
+            display: flex;
+            align-items: center;
+            gap: 0.3rem;
+            font-size: 0.65rem;
+            color: #94a3b8;
+            justify-content: center;
+            margin-top: 0.375rem;
+        }
+
+        .cal-legend-dot {
+            width: 5px;
+            height: 5px;
+            border-radius: 50%;
+            background: #ef4444;
+            flex-shrink: 0;
         }
 
         /* ─── Content area ───────────────────────────────────────────────────── */
@@ -777,36 +916,38 @@
     <!-- ── Main (sidebar + content) ───────────────────────────────────────── -->
     <main class="main">
 
-        <!-- ── Sidebar: seletor de dias ─────────────────────────────────────── -->
+        <!-- ── Sidebar: calendário picker ──────────────────────────────────── -->
         <aside class="sidebar">
             <div class="sidebar-header">
-                <span class="sidebar-header-label">Histórico</span>
+                <span class="sidebar-header-label">Período</span>
             </div>
-            {% if dias_com_erros %}
-            <ul class="sidebar-days">
-                {% for row in dias_com_erros %}
-                {% set dia_iso = row.dia.isoformat() if row.dia is not string else row.dia %}
-                {% set is_active = (data_selecionada.isoformat() == dia_iso) %}
-                <li class="sidebar-day-item">
-                    <a href="{{ url_for('admin.integration_logs', data=dia_iso, source=filtro_source or '') }}"
-                        class="sidebar-day-link {% if is_active %}active{% endif %}">
-                        <span>{{ row.dia.strftime('%d/%m/%Y') if row.dia is not string else row.dia }}</span>
-                        <span class="sidebar-day-badge">{{ row.total }}</span>
-                    </a>
-                </li>
-                {% endfor %}
-            </ul>
-            {% else %}
-            <div class="sidebar-empty">Nenhum log ainda</div>
-            {% endif %}
+            <div class="cal-wrapper">
+                <div class="cal-nav">
+                    <button type="button" class="cal-nav-btn" id="cal-prev" onclick="calPrev()">&#8249;</button>
+                    <span id="cal-month-label" class="cal-month-label"></span>
+                    <button type="button" class="cal-nav-btn" id="cal-next" onclick="calNext()">&#8250;</button>
+                </div>
+                <div class="cal-grid" id="cal-grid"></div>
+                <div class="cal-footer">
+                    <div id="cal-selection-label" class="cal-selection-label"></div>
+                    <button type="button" class="cal-apply-btn" id="cal-apply" onclick="calApply()">Aplicar</button>
+                    <a href="{{ url_for('admin.integration_logs', source=filtro_source or '') }}"
+                        class="cal-clear-link">Limpar — voltar para hoje</a>
+                </div>
+                <div class="cal-legend">
+                    <span class="cal-legend-dot"></span>
+                    dias com erros registrados
+                </div>
+            </div>
         </aside>
 
         <!-- ── Conteúdo: filtros + tabela ───────────────────────────────────── -->
         <div class="content">
 
             <!-- ── Filtro de fonte ──────────────────────────────────────────── -->
-            <form class="filter-bar" method="GET" action="{{ url_for('admin.integration_logs') }}">
-                <input type="hidden" name="data" value="{{ data_selecionada.isoformat() }}" />
+            <form class="filter-bar" method="GET" action="{{ url_for('admin.integration_logs') }}" id="logs-filter-form">
+                <input type="hidden" name="data"     id="f-data-inicio" value="{{ data_inicio.isoformat() }}" />
+                <input type="hidden" name="data_fim" id="f-data-fim"    value="{{ data_fim.isoformat() }}" />
 
                 <div class="filter-group">
                     <label for="f-source">Fonte</label>
@@ -827,7 +968,7 @@
                 </button>
 
                 {% if filtro_source %}
-                <a href="{{ url_for('admin.integration_logs', data=data_selecionada.isoformat()) }}"
+                <a href="{{ url_for('admin.integration_logs', data=data_inicio.isoformat(), data_fim=data_fim.isoformat()) }}"
                     class="btn-clear">
                     <svg width="12" height="12" viewBox="0 0 24 24" fill="none">
                         <path d="M18 6L6 18M6 6l12 12" stroke="currentColor" stroke-width="2.5"
@@ -851,7 +992,11 @@
                         <line x1="3" y1="10" x2="21" y2="10" stroke="currentColor" stroke-width="2"
                             stroke-linecap="round" />
                     </svg>
-                    {{ data_selecionada.strftime('%d de %B de %Y') }}
+                    {% if data_inicio == data_fim %}
+                    {{ data_inicio.strftime('%d de %B de %Y') }}
+                    {% else %}
+                    {{ data_inicio.strftime('%d/%m/%Y') }} → {{ data_fim.strftime('%d/%m/%Y') }}
+                    {% endif %}
                 </span>
                 <span class="results-count">
                     {{ pagination.total }} erro{{ 's' if pagination.total != 1 else '' }}
@@ -934,7 +1079,7 @@
                 <!-- ── Paginação ────────────────────────────────────────────── -->
                 {% if pagination.pages > 1 %}
                 <div class="pagination">
-                    {% set base_args = {'data': data_selecionada.isoformat()} %}
+                    {% set base_args = {'data': data_inicio.isoformat(), 'data_fim': data_fim.isoformat()} %}
                     {% if filtro_source %}{% set base_args = dict(base_args, source=filtro_source) %}{% endif %}
 
                     <a href="{{ url_for('admin.integration_logs', page=pagination.prev_num, **base_args) if pagination.has_prev else '#' }}"
@@ -971,7 +1116,11 @@
                         </svg>
                     </div>
                     <h3>Nenhum erro registrado</h3>
-                    <p>Nenhum erro de integração foi recebido em {{ data_selecionada.strftime('%d/%m/%Y') }}.</p>
+                    {% if data_inicio == data_fim %}
+                    <p>Nenhum erro de integração foi recebido em {{ data_inicio.strftime('%d/%m/%Y') }}.</p>
+                    {% else %}
+                    <p>Nenhum erro de integração foi recebido entre {{ data_inicio.strftime('%d/%m/%Y') }} e {{ data_fim.strftime('%d/%m/%Y') }}.</p>
+                    {% endif %}
                 </div>
                 {% endif %}
             </div>
@@ -1009,6 +1158,152 @@
     </div>
 
     <script>
+        // ── Calendário interativo ─────────────────────────────────────────────
+        var ERROR_DAYS = {{ dias_com_erros_map | tojson }};
+        var MONTHS_PT  = ['Janeiro','Fevereiro','Março','Abril','Maio','Junho',
+                          'Julho','Agosto','Setembro','Outubro','Novembro','Dezembro'];
+        var DOWS       = ['D','S','T','Q','Q','S','S'];
+
+        var selStart   = '{{ data_inicio.isoformat() }}';
+        var selEnd     = '{{ data_fim.isoformat() }}';
+        var clickPhase = 0; // 0=aguardando início, 1=aguardando fim
+
+        var today       = new Date();
+        var todayISO    = today.toISOString().slice(0, 10);
+        var viewYear    = parseInt(selStart.slice(0, 4));
+        var viewMonth   = parseInt(selStart.slice(5, 7)) - 1; // 0-based
+
+        function isoFromParts(y, m, d) {
+            return y + '-' + String(m + 1).padStart(2, '0') + '-' + String(d).padStart(2, '0');
+        }
+
+        function fmtDate(iso) {
+            if (!iso) return '';
+            var p = iso.split('-');
+            return p[2] + '/' + p[1] + '/' + p[0];
+        }
+
+        function renderCalendar() {
+            document.getElementById('cal-month-label').textContent =
+                MONTHS_PT[viewMonth] + ' ' + viewYear;
+
+            var grid = document.getElementById('cal-grid');
+            grid.innerHTML = '';
+
+            // Cabeçalho dos dias da semana
+            DOWS.forEach(function(d) {
+                var el = document.createElement('div');
+                el.className = 'cal-dow';
+                el.textContent = d;
+                grid.appendChild(el);
+            });
+
+            var firstDow    = new Date(viewYear, viewMonth, 1).getDay();
+            var daysInMonth = new Date(viewYear, viewMonth + 1, 0).getDate();
+
+            // Células vazias antes do dia 1
+            for (var i = 0; i < firstDow; i++) {
+                var blank = document.createElement('div');
+                blank.className = 'cal-day cal-day-empty';
+                grid.appendChild(blank);
+            }
+
+            // Células dos dias
+            for (var d = 1; d <= daysInMonth; d++) {
+                var iso = isoFromParts(viewYear, viewMonth, d);
+                var el  = document.createElement('div');
+                el.className  = 'cal-day';
+                el.textContent = d;
+                el.dataset.iso = iso;
+
+                if (iso === todayISO) el.classList.add('cal-day-today');
+
+                if (ERROR_DAYS[iso]) {
+                    el.classList.add('cal-day-has-errors');
+                    el.title = ERROR_DAYS[iso] + ' erro' + (ERROR_DAYS[iso] !== 1 ? 's' : '');
+                }
+
+                // Destaque de intervalo
+                var isStart  = (iso === selStart);
+                var isEnd    = (iso === selEnd);
+                var inRange  = selStart && selEnd && iso > selStart && iso < selEnd;
+
+                if (isStart)  el.classList.add('cal-day-sel-start');
+                if (isEnd)    el.classList.add('cal-day-sel-end');
+                if (inRange)  el.classList.add('cal-day-in-range');
+                // Extremidades também recebem fundo de range se for intervalo
+                if (selStart !== selEnd) {
+                    if (isStart || isEnd) el.classList.add('cal-day-in-range');
+                }
+
+                el.addEventListener('click', (function(i) {
+                    return function() { onDayClick(i); };
+                })(iso));
+
+                grid.appendChild(el);
+            }
+
+            updateSelectionLabel();
+        }
+
+        function onDayClick(iso) {
+            if (clickPhase === 0) {
+                selStart   = iso;
+                selEnd     = iso;
+                clickPhase = 1;
+            } else {
+                if (iso < selStart) {
+                    selEnd   = selStart;
+                    selStart = iso;
+                } else {
+                    selEnd = iso;
+                }
+                clickPhase = 0;
+            }
+            renderCalendar();
+        }
+
+        function updateSelectionLabel() {
+            var el = document.getElementById('cal-selection-label');
+            var btn = document.getElementById('cal-apply');
+
+            if (clickPhase === 1) {
+                el.textContent   = 'Clique no dia final…';
+                btn.disabled     = true;
+                return;
+            }
+            btn.disabled = false;
+            if (!selStart) {
+                el.textContent = 'Clique para selecionar';
+            } else if (selStart === selEnd) {
+                el.textContent = fmtDate(selStart);
+            } else {
+                el.textContent = fmtDate(selStart) + ' → ' + fmtDate(selEnd);
+            }
+        }
+
+        function calApply() {
+            if (clickPhase === 1) return;
+            document.getElementById('f-data-inicio').value = selStart || todayISO;
+            document.getElementById('f-data-fim').value    = selEnd   || selStart || todayISO;
+            document.getElementById('logs-filter-form').submit();
+        }
+
+        function calPrev() {
+            viewMonth--;
+            if (viewMonth < 0) { viewMonth = 11; viewYear--; }
+            renderCalendar();
+        }
+
+        function calNext() {
+            viewMonth++;
+            if (viewMonth > 11) { viewMonth = 0; viewYear++; }
+            renderCalendar();
+        }
+
+        renderCalendar();
+        // ─────────────────────────────────────────────────────────────────────
+
         function openModal(id, payload, message, userAgent) {
             document.getElementById('modal-title').textContent = 'Log #' + id;
             document.getElementById('modal-message').textContent = message || '—';

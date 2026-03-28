@@ -204,7 +204,6 @@ def audit_logs():
 # ---------------------------------------------------------------------------
 
 _LOGS_PER_PAGE = 25
-_DIAS_HISTORICO = 60  # Quantos dias mostrar na barra lateral
 
 
 @bp.route("/logs", methods=["GET"])
@@ -212,14 +211,15 @@ _DIAS_HISTORICO = 60  # Quantos dias mostrar na barra lateral
 def integration_logs():
     """Visualizador de logs de erros de integração (MP Bricks, WordPress, Sistur Sync).
 
-    Exibe logs por dia: a barra lateral lista os últimos 60 dias com contagem
-    de erros. O operador clica num dia para ver os logs daquele dia na tabela.
+    Suporta seleção de um dia único ou intervalo de datas via calendário interativo.
+    A sidebar exibe um calendário com indicadores visuais nos dias que possuem erros.
 
     Acesso restrito a super_admin e gerente (audit.view_all) — os logs contêm
     dados sensíveis de pagamento.
 
     Query params:
-        data (str, opcional): Data no formato YYYY-MM-DD. Default: hoje.
+        data (str, opcional): Data de início (YYYY-MM-DD). Default: hoje.
+        data_fim (str, opcional): Data de fim (YYYY-MM-DD). Default: igual a data.
         source (str, opcional): Filtra por error_source (MP_BRICKS, WP_INTERNAL, SISTUR_SYNC).
         page (int, opcional): Página (default=1).
 
@@ -231,33 +231,40 @@ def integration_logs():
     if not _can_view_all(ator.id):
         abort(403)
 
-    # ── Barra lateral: últimos N dias com contagem de erros ─────────────────
-    dias_com_erros = (
+    # ── Todos os dias com erros — sem limite, para o calendário ─────────────
+    dias_com_erros_rows = (
         db.session.query(
             cast(IntegrationLog.created_at, SADate).label("dia"),
             func.count(IntegrationLog.id).label("total"),
         )
         .group_by("dia")
-        .order_by(db.text("dia DESC"))
-        .limit(_DIAS_HISTORICO)
         .all()
     )
+    dias_com_erros_map = {
+        (row.dia.isoformat() if hasattr(row.dia, "isoformat") else str(row.dia)): row.total
+        for row in dias_com_erros_rows
+    }
 
-    # ── Dia selecionado via query param ─────────────────────────────────────
+    # ── Período selecionado via query params ─────────────────────────────────
     data_param = request.args.get("data", "").strip()
+    data_fim_param = request.args.get("data_fim", "").strip()
     try:
-        data_selecionada = date.fromisoformat(data_param)
+        data_inicio = date.fromisoformat(data_param) if data_param else date.today()
     except ValueError:
-        data_selecionada = date.today()
+        data_inicio = date.today()
+    try:
+        data_fim = date.fromisoformat(data_fim_param) if data_fim_param else data_inicio
+    except ValueError:
+        data_fim = data_inicio
+    if data_fim < data_inicio:
+        data_inicio, data_fim = data_fim, data_inicio
 
     filtro_source = request.args.get("source", "").strip().upper() or None
     page = request.args.get("page", 1, type=int)
 
-    # ── Query dos logs do dia selecionado ───────────────────────────────────
-    inicio = datetime(data_selecionada.year, data_selecionada.month,
-                      data_selecionada.day, 0, 0, 0)
-    fim    = datetime(data_selecionada.year, data_selecionada.month,
-                      data_selecionada.day, 23, 59, 59, 999999)
+    # ── Query dos logs no período selecionado ────────────────────────────────
+    inicio = datetime(data_inicio.year, data_inicio.month, data_inicio.day, 0, 0, 0)
+    fim    = datetime(data_fim.year,    data_fim.month,    data_fim.day,    23, 59, 59, 999999)
 
     query = (
         db.session.query(IntegrationLog)
@@ -277,8 +284,9 @@ def integration_logs():
         "admin/integration_logs.html",
         pagination=pagination,
         logs=pagination.items,
-        dias_com_erros=dias_com_erros,
-        data_selecionada=data_selecionada,
+        dias_com_erros_map=dias_com_erros_map,
+        data_inicio=data_inicio,
+        data_fim=data_fim,
         filtro_source=filtro_source,
         ator=ator,
     )
