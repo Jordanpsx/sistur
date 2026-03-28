@@ -1343,10 +1343,9 @@ class ReservaService(BaseService):
                 Reserva.deleted_at.is_(None),
                 Reserva.status.in_(active_statuses),
                 func.date(Reserva.check_in_date) <= month_end,
-                or_(
-                    Reserva.check_out_date.is_(None),
-                    func.date(Reserva.check_out_date) >= month_start,
-                ),
+                func.date(
+                    func.coalesce(Reserva.check_out_date, Reserva.check_in_date)
+                ) >= month_start,
             )
             .order_by(Reserva.check_in_date)
             .all()
