@@ -247,6 +247,11 @@ def index():
     today = date.today()
     monday = today - timedelta(days=today.weekday()) + timedelta(weeks=week_offset)
     sunday = monday + timedelta(days=6)
+    # Limites datetime para comparação correta com colunas check_in/check_out (DateTime).
+    # date comparado contra DateTime no MySQL é tratado como 00:00:00, o que exclui
+    # reservas com check-in após meia-noite no domingo (ex: 07:02 > 00:00 → fora do filtro).
+    monday_dt = datetime(monday.year, monday.month, monday.day, 0, 0, 0)
+    sunday_dt = datetime(sunday.year, sunday.month, sunday.day, 23, 59, 59)
 
     weekly_reservas = []
     days_data = []
@@ -273,13 +278,13 @@ def index():
         weekly_reservas = db.session.query(Reserva).filter(
             Reserva.deleted_at.is_(None),
             Reserva.status.in_(semanal_statuses),
-            Reserva.check_in_date <= sunday,
+            Reserva.check_in_date <= sunday_dt,
             db.or_(
                 db.and_(
                     Reserva.check_out_date.is_(None),
-                    Reserva.check_in_date >= monday,
+                    Reserva.check_in_date >= monday_dt,
                 ),
-                Reserva.check_out_date >= monday,
+                Reserva.check_out_date >= monday_dt,
             ),
         ).order_by(Reserva.check_in_date, Reserva.criado_em).all()
 
