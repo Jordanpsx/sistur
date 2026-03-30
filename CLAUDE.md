@@ -1182,7 +1182,7 @@ These rules prevent database corruption from ghost migration IDs and chain break
      docker exec -it sistur-flask-app flask db current
      ```
 
-**Current Production Head:** `d9e0f1a2b3c4` (add_pricing_snapshots_to_reservas)
+**Current Production Head:** `j4k5l6m7n8o9` (add_reserva_preferencias)
 
 ### Initial Setup (VPS after first deployment)
 

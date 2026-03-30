@@ -1,0 +1,218 @@
+{% extends 'reservas/reservas_base.html' %}
+{# Copyright (c) 2026 Jordan Barbosa Machado — All Rights Reserved #}
+
+{% block html_title %}Predefinições — PDV{% endblock %}
+
+{% block page_title %}Predefinições do Operador{% endblock %}
+
+{% block page_subtitle %}
+<p class="text-xs text-slate-400 mt-0.5 hidden sm:block">Valores padrão para Nova Reserva (Balcão)</p>
+{% endblock %}
+
+{% block page_actions %}
+<a href="{{ url_for('reservas.admin_nova_reserva_form') }}"
+   class="inline-flex items-center gap-1.5 px-3.5 py-2 text-sm font-semibold text-teal-700
+          bg-teal-50 hover:bg-teal-100 border border-teal-200 rounded-lg transition-colors">
+  🎫 Nova Reserva
+</a>
+{% endblock %}
+
+{% block reservas_content %}
+
+<div class="max-w-xl">
+
+  {# ── Introdução ── #}
+  <div class="flex items-start gap-3 px-4 py-3.5 bg-blue-50 border border-blue-200
+              rounded-xl mb-6 text-sm">
+    <span class="text-blue-500 text-lg shrink-0 mt-0.5">ℹ️</span>
+    <div class="text-blue-800">
+      <strong>Como funciona?</strong> Os valores abaixo serão pré-selecionados automaticamente
+      ao abrir a tela <em>Nova Reserva (Balcão)</em>. Você pode alterar qualquer campo
+      antes de confirmar a reserva.
+    </div>
+  </div>
+
+  <form method="POST"
+        action="{{ url_for('reservas.admin_predefinicoes') }}"
+        id="pref-form">
+
+    {# ── Local & Categoria ── #}
+    <div class="bg-white rounded-xl border border-slate-200 shadow-sm p-6 mb-5">
+      <h2 class="text-sm font-bold text-slate-700 mb-4">📍 Local &amp; Categoria Padrão</h2>
+
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        <div>
+          <label class="r-label" for="pref-source">Local / Venue</label>
+          <select id="pref-source" name="default_source_id" class="r-select">
+            <option value="">— Nenhum —</option>
+            {% for src in catalogo %}
+            <option value="{{ src.id }}"
+              {% if preferencia and preferencia.default_source_id == src.id %}selected{% endif %}>
+              {{ src.name }}
+            </option>
+            {% endfor %}
+          </select>
+          <p class="r-hint">Pré-seleciona o local ao abrir o PDV.</p>
+        </div>
+
+        <div>
+          <label class="r-label" for="pref-category">Categoria</label>
+          <select id="pref-category" name="default_category_id" class="r-select">
+            <option value="">— Selecione o local primeiro —</option>
+          </select>
+          <p class="r-hint">Populada automaticamente após escolher o local.</p>
+        </div>
+      </div>
+    </div>
+
+    {# ── Status inicial (Balcão) ── #}
+    <div class="bg-white rounded-xl border border-slate-200 shadow-sm p-6 mb-5">
+      <h2 class="text-sm font-bold text-slate-700 mb-4">🏷️ Status Inicial do Balcão</h2>
+      <p class="text-xs text-slate-500 mb-4">
+        Status aplicado automaticamente ao criar uma reserva em modo Balcão.
+        Deixe em branco para usar o padrão (<strong>PAGO</strong>).
+      </p>
+
+      <div>
+        <label class="r-label" for="pref-status">Status inicial</label>
+        <select id="pref-status" name="default_balcao_status" class="r-select">
+          <option value="">— Padrão (Pago) —</option>
+          {% for sc in status_configs %}
+          <option value="{{ sc.internal_name }}"
+            {% if preferencia and preferencia.default_balcao_status == sc.internal_name %}selected{% endif %}>
+            {{ sc.label }}
+            {% if sc.is_system_reserved %} (sistema){% endif %}
+          </option>
+          {% endfor %}
+        </select>
+      </div>
+    </div>
+
+    {# ── Ações ── #}
+    <div class="flex items-center gap-3">
+      <button type="submit"
+              class="inline-flex items-center gap-2 px-5 py-2.5
+                     bg-teal-600 hover:bg-teal-700 text-white text-sm font-semibold
+                     rounded-lg transition-colors min-h-[44px]">
+        💾 Salvar Predefinições
+      </button>
+      {% if preferencia and (preferencia.default_source_id or preferencia.default_category_id or preferencia.default_balcao_status) %}
+      <button type="button"
+              id="btn-limpar"
+              class="inline-flex items-center px-4 py-2.5 text-sm font-semibold text-red-600
+                     bg-red-50 hover:bg-red-100 border border-red-200 rounded-lg transition-colors
+                     min-h-[44px]">
+        🗑️ Limpar tudo
+      </button>
+      {% endif %}
+      <a href="{{ url_for('reservas.admin_nova_reserva_form') }}"
+         class="inline-flex items-center px-4 py-2.5 text-sm font-semibold text-slate-600
+                bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors min-h-[44px]">
+        Cancelar
+      </a>
+    </div>
+
+  </form>
+
+  {# ── Preview das configurações atuais ── #}
+  {% if preferencia and (preferencia.default_source_id or preferencia.default_category_id or preferencia.default_balcao_status) %}
+  <div class="mt-8 p-5 bg-slate-50 border border-slate-200 rounded-xl">
+    <h3 class="text-xs font-bold text-slate-500 uppercase tracking-wider mb-3">
+      Configuração Atual
+    </h3>
+    <dl class="space-y-2 text-sm">
+      <div class="flex gap-2">
+        <dt class="text-slate-500 font-medium w-28 shrink-0">Local:</dt>
+        <dd class="text-slate-800">
+          {% if preferencia.default_source %}
+            {{ preferencia.default_source.name }}
+          {% else %}
+            <span class="text-slate-400 italic">Nenhum</span>
+          {% endif %}
+        </dd>
+      </div>
+      <div class="flex gap-2">
+        <dt class="text-slate-500 font-medium w-28 shrink-0">Categoria:</dt>
+        <dd class="text-slate-800">
+          {% if preferencia.default_category %}
+            {{ preferencia.default_category.name }}
+          {% else %}
+            <span class="text-slate-400 italic">Nenhuma</span>
+          {% endif %}
+        </dd>
+      </div>
+      <div class="flex gap-2">
+        <dt class="text-slate-500 font-medium w-28 shrink-0">Status Balcão:</dt>
+        <dd class="text-slate-800">
+          {% if preferencia.default_balcao_status %}
+            <code class="text-xs bg-slate-200 px-1.5 py-0.5 rounded font-mono">
+              {{ preferencia.default_balcao_status }}
+            </code>
+          {% else %}
+            <span class="text-slate-400 italic">Padrão (Pago)</span>
+          {% endif %}
+        </dd>
+      </div>
+    </dl>
+  </div>
+  {% endif %}
+
+</div>
+
+{% endblock %}
+
+{% block extra_js %}
+<script>
+(function () {
+  "use strict";
+
+  // Catálogo embutido para cascade source → categorias
+  var CATALOGO = {{ catalogo | tojson | safe }};
+
+  var selSource   = document.getElementById('pref-source');
+  var selCategory = document.getElementById('pref-category');
+
+  // Valores salvos para restaurar a seleção de categoria
+  var SAVED_SOURCE   = {{ (preferencia.default_source_id if preferencia and preferencia.default_source_id else '') | tojson }};
+  var SAVED_CATEGORY = {{ (preferencia.default_category_id if preferencia and preferencia.default_category_id else '') | tojson }};
+
+  function populateCategories(sourceId, selectedCategoryId) {
+    selCategory.innerHTML = '<option value="">— Nenhuma —</option>';
+    if (!sourceId) return;
+
+    var src = CATALOGO.find(function (s) { return String(s.id) === String(sourceId); });
+    if (!src) return;
+
+    src.categories.forEach(function (cat) {
+      var opt = document.createElement('option');
+      opt.value = cat.id;
+      opt.textContent = cat.name;
+      if (selectedCategoryId && String(cat.id) === String(selectedCategoryId)) {
+        opt.selected = true;
+      }
+      selCategory.appendChild(opt);
+    });
+  }
+
+  // Inicializar cascade ao carregar
+  populateCategories(SAVED_SOURCE, SAVED_CATEGORY);
+
+  selSource.addEventListener('change', function () {
+    populateCategories(this.value, null);
+  });
+
+  // Botão "Limpar tudo" — zera todos os selects e submete
+  var btnLimpar = document.getElementById('btn-limpar');
+  if (btnLimpar) {
+    btnLimpar.addEventListener('click', function () {
+      if (!confirm('Remover todas as predefinições?')) return;
+      selSource.value   = '';
+      selCategory.innerHTML = '<option value="">— Nenhuma —</option>';
+      document.getElementById('pref-status').value = '';
+      document.getElementById('pref-form').submit();
+    });
+  }
+
+})();
+</script>
+{% endblock %}
