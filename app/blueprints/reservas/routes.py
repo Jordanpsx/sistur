@@ -1697,9 +1697,7 @@ def admin_nova_reserva_form():
     preferencia = db.session.query(ReservaPreferencia).filter_by(
         funcionario_id=_get_ator_id()
     ).first()
-    status_configs = db.session.query(ReservaStatusConfig).filter(
-        ReservaStatusConfig.deleted_at.is_(None)
-    ).order_by(ReservaStatusConfig.sort_order).all()
+    status_configs = db.session.query(ReservaStatusConfig).order_by(ReservaStatusConfig.id).all()
     # Pré-preencher form_values com preferências do operador (somente em carga inicial)
     pref_values: dict = {}
     if preferencia:
@@ -1773,9 +1771,7 @@ def admin_nova_reserva_submit():
         "balcao_status": request.form.get("balcao_status", ""),
     }
 
-    _status_configs_submit = db.session.query(ReservaStatusConfig).filter(
-        ReservaStatusConfig.deleted_at.is_(None)
-    ).order_by(ReservaStatusConfig.sort_order).all()
+    _status_configs_submit = db.session.query(ReservaStatusConfig).order_by(ReservaStatusConfig.id).all()
 
     def _erro(msg: str):
         cat = ReservaService.catalogo()
@@ -1936,7 +1932,7 @@ def admin_nova_reserva_submit():
         if balcao_status_str:
             status_valido = db.session.query(ReservaStatusConfig).filter_by(
                 internal_name=balcao_status_str,
-            ).filter(ReservaStatusConfig.deleted_at.is_(None)).first()
+            ).first()
         nova.status = balcao_status_str if status_valido else ReservaStatus.PAID
         db.session.commit()
 
@@ -1973,9 +1969,7 @@ def admin_predefinicoes():
     ).first()
 
     catalogo = ReservaService.catalogo()
-    status_configs = db.session.query(ReservaStatusConfig).filter(
-        ReservaStatusConfig.deleted_at.is_(None)
-    ).order_by(ReservaStatusConfig.sort_order).all()
+    status_configs = db.session.query(ReservaStatusConfig).order_by(ReservaStatusConfig.id).all()
 
     if request.method == "POST":
         src_raw = request.form.get("default_source_id", "").strip()
@@ -2002,7 +1996,7 @@ def admin_predefinicoes():
         if new_status:
             sc = db.session.query(ReservaStatusConfig).filter_by(
                 internal_name=new_status,
-            ).filter(ReservaStatusConfig.deleted_at.is_(None)).first()
+            ).first()
             if not sc:
                 new_status = None
 
