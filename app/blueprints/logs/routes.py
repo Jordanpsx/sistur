@@ -15,28 +15,32 @@ from app.extensions import db
 from app.models.integration_log import IntegrationLog
 
 # Conjunto fechado de origens aceitas para evitar poluição de dados
-_VALID_SOURCES = frozenset({"MP_BRICKS", "WP_INTERNAL", "SISTUR_SYNC"})
+_VALID_SOURCES = frozenset({"MP_BRICKS", "WP_INTERNAL", "SISTUR_SYNC", "SISTUR_QR"})
 
 # Limites de tamanho para evitar payload abusivo
 _MAX_MESSAGE_LEN = 2000
 _MAX_CODE_LEN = 100
 _MAX_UA_LEN = 255
 _MAX_IP_LEN = 45
+_MAX_NAME_LEN = 255
 
 
 @bp.route("/payment-error", methods=["POST"])
 def log_payment_error():
-    """Persiste um erro de integração de pagamento vindo do frontend WordPress.
+    """Persiste um erro de integração de pagamento vindo do frontend WordPress ou do próprio Sistur.
 
     Endpoint público — sem autenticação, pois é chamado diretamente pelo browser
     do cliente (não há como incluir o Bearer token no JS sem expô-lo).
     O CORS do Flask já restringe as origens permitidas a cachoeiradogirassol.com.br.
     A rota é write-only e não expõe nenhum dado existente.
+    Também pode ser chamada internamente pelo Sistur para registrar erros de
+    pagamento e geração de QR Code (source=SISTUR_QR).
 
     Request body (JSON):
-        error_source (str): Origem do erro. Um de: MP_BRICKS, WP_INTERNAL, SISTUR_SYNC.
+        error_source (str): Origem do erro. Um de: MP_BRICKS, WP_INTERNAL, SISTUR_SYNC, SISTUR_QR.
         error_message (str): Descrição legível do erro. Obrigatório.
         reservation_id (int, opcional): ID da reserva no Sistur (se disponível).
+        customer_name (str, opcional): Nome do cliente da reserva que apresentou erro.
         error_code (str, opcional): Código de erro retornado pelo MP ou sistema.
         raw_data (dict, opcional): Objeto de erro bruto para diagnóstico.
 
@@ -81,8 +85,15 @@ def log_payment_error():
     if not isinstance(raw_payload, dict):
         raw_payload = None
 
+    # --- customer_name (opcional) ---
+    customer_name: str | None = None
+    raw_name = data.get("customer_name")
+    if raw_name is not None:
+        customer_name = str(raw_name).strip()[:_MAX_NAME_LEN] or None
+
     log = IntegrationLog(
         reserva_id=reservation_id,
+        customer_name=customer_name,
         error_source=error_source,
         error_code=error_code,
         error_message=error_message,

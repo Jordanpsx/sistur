@@ -17,6 +17,12 @@ class IntegrationLog(db.Model):
     Não possui FK para reserva_id intencionalmente: um dos principais cenários
     de erro é exatamente quando o vínculo reserva→sistur está quebrado, portanto
     a restrição impediria o log do erro que mais importa registrar.
+
+    Campos de contexto obrigatórios para facilitar diagnóstico:
+      - reserva_id + customer_name: identificam univocamente a reserva afetada
+        mesmo que o registro da reserva tenha sido deletado.
+      - error_source: classifica a origem (MP_BRICKS, WP_INTERNAL, SISTUR_SYNC,
+        SISTUR_QR).
     """
 
     __tablename__ = "sistur_integration_logs"
@@ -26,9 +32,12 @@ class IntegrationLog(db.Model):
     # Contexto da reserva — sem FK para aceitar logs mesmo quando a reserva é inválida
     reserva_id = db.Column(db.Integer, nullable=True, index=True)
 
+    # Nome do cliente da reserva para facilitar diagnóstico sem precisar de JOIN
+    customer_name = db.Column(db.String(255), nullable=True)
+
     # Classificação do erro
     error_source = db.Column(db.String(50), nullable=False, index=True)
-    # Valores esperados: 'MP_BRICKS' | 'WP_INTERNAL' | 'SISTUR_SYNC'
+    # Valores esperados: 'MP_BRICKS' | 'WP_INTERNAL' | 'SISTUR_SYNC' | 'SISTUR_QR'
 
     error_code = db.Column(db.String(100), nullable=True)
     error_message = db.Column(db.Text, nullable=True)
@@ -51,5 +60,5 @@ class IntegrationLog(db.Model):
         """Representação legível para logs e depuração."""
         return (
             f"<IntegrationLog id={self.id} source={self.error_source!r}"
-            f" reserva_id={self.reserva_id}>"
+            f" reserva_id={self.reserva_id} customer={self.customer_name!r}>"
         )
