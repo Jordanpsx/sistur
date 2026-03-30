@@ -324,7 +324,7 @@ class MercadoPagoService:
 
         old_status = reserva.status
 
-        if total_paid >= total_amount - 0.01:
+        if total_paid >= total_amount - 0.005:
             novo_status = ReservaStatus.PAID
         elif total_paid > 0:
             novo_status = ReservaStatus.PARTIALLY_PAID
@@ -573,7 +573,11 @@ class MercadoPagoService:
             )
             return {"msg": f"Reserva com payment_id={payment_id} não encontrada."}
 
-        if mp_status == "approved" and reserva.status != ReservaStatus.PAID:
+        if mp_status == "approved" and reserva.status not in (
+            ReservaStatus.PAID,
+            ReservaStatus.CANCELED,
+            ReservaStatus.COMPLETED,
+        ):
             approval_date = (
                 mp_payment.get("date_approved")
                 or datetime.now(timezone.utc).isoformat()
@@ -586,7 +590,15 @@ class MercadoPagoService:
                 or mp_payment.get("payment_method_id")
                 or "pix"
             )
-            reserva.status = ReservaStatus.PAID
+            total_amount = float(reserva.total_amount or 0)
+            if total_amount > 0 and amount_paid >= total_amount - 0.005:
+                novo_status = ReservaStatus.PAID
+            elif amount_paid > 0:
+                novo_status = ReservaStatus.PARTIALLY_PAID
+            else:
+                novo_status = ReservaStatus.PAID  # fallback: sem total cadastrado, confia no MP
+
+            reserva.status = novo_status
             reserva.payment_data = {
                 "transaction_id": payment_id,
                 "amount_paid": amount_paid,
@@ -595,11 +607,14 @@ class MercadoPagoService:
             }
             db.session.commit()
             logger.info(
-                "Webhook legado: Reserva %d marcada como PAID (payment_id=%s).",
+                "Webhook legado: Reserva %d → %s (paid=%.2f total=%.2f, payment_id=%s).",
                 reserva.id,
+                novo_status.value,
+                amount_paid,
+                total_amount,
                 payment_id,
             )
-            return {"msg": f"Reserva {reserva.id} atualizada para PAID (legado)."}
+            return {"msg": f"Reserva {reserva.id} atualizada para {novo_status.value} (legado)."}
 
         if mp_status in ("cancelled", "rejected") and reserva.status not in (
             ReservaStatus.CANCELED,
