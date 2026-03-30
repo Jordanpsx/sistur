@@ -10,6 +10,7 @@ GET  /reservas/sources               → listar_fontes()  # listagem de venues
 GET  /reservas/<int:reserva_id>      → detalhe()        # detalhe de uma reserva
 GET  /reservas/nova                             → admin_nova_reserva_form()  # formulário nova reserva (balcão)
 POST /reservas/nova                             → admin_nova_reserva_submit() # processa nova reserva
+GET|POST /reservas/predefinicoes               → admin_predefinicoes()      # predefinições do operador (PDV)
 GET  /reservas/admin/reservas/<int:id>/historico → admin_historico_reserva() # histórico de versões
 GET  /reservas/admin/config/status               → admin_status_config()      # CRUD de ReservaStatusConfig
 POST /reservas/admin/config/status/<id>/editar   → admin_status_config_editar() # salva edição inline
@@ -60,6 +61,7 @@ from app.models.reservas import (
     ReservaGroup,
     ReservaItem,
     ReservaItemLink,
+    ReservaPreferencia,
     ReservaResource,
     ReservaSource,
     ReservaStatus,
@@ -1692,14 +1694,30 @@ def admin_nova_reserva_form():
     """
     catalogo = ReservaService.catalogo()
     recursos_por_source, grupos_json = _load_recursos_json()
+    preferencia = db.session.query(ReservaPreferencia).filter_by(
+        funcionario_id=_get_ator_id()
+    ).first()
+    status_configs = db.session.query(ReservaStatusConfig).filter(
+        ReservaStatusConfig.deleted_at.is_(None)
+    ).order_by(ReservaStatusConfig.sort_order).all()
+    # Pré-preencher form_values com preferências do operador (somente em carga inicial)
+    pref_values: dict = {}
+    if preferencia:
+        if preferencia.default_source_id:
+            pref_values["source_id"] = str(preferencia.default_source_id)
+        if preferencia.default_category_id:
+            pref_values["category_id"] = str(preferencia.default_category_id)
+        if preferencia.default_balcao_status:
+            pref_values["balcao_status"] = preferencia.default_balcao_status
     return render_template(
         "reservas/admin/reserva_nova.html",
         catalogo=catalogo,
         catalogo_json=json.dumps(catalogo, ensure_ascii=False),
         recursos_json=json.dumps(recursos_por_source, ensure_ascii=False),
         grupos_json=json.dumps(grupos_json, ensure_ascii=False),
+        status_configs=status_configs,
         error=None,
-        form_values={},
+        form_values=pref_values,
     )
 
 
@@ -1752,7 +1770,12 @@ def admin_nova_reserva_submit():
         "check_in_date": check_in_str,
         "check_out_date": check_out_str,
         "manual_discount_amount": request.form.get("manual_discount_amount", "0"),
+        "balcao_status": request.form.get("balcao_status", ""),
     }
+
+    _status_configs_submit = db.session.query(ReservaStatusConfig).filter(
+        ReservaStatusConfig.deleted_at.is_(None)
+    ).order_by(ReservaStatusConfig.sort_order).all()
 
     def _erro(msg: str):
         cat = ReservaService.catalogo()
@@ -1763,6 +1786,7 @@ def admin_nova_reserva_submit():
             catalogo_json=json.dumps(cat, ensure_ascii=False),
             recursos_json=json.dumps(recursos_por_source, ensure_ascii=False),
             grupos_json=json.dumps(grupos_json, ensure_ascii=False),
+            status_configs=_status_configs_submit,
             error=msg,
             form_values=form_values,
         ), 400
@@ -1904,13 +1928,129 @@ def admin_nova_reserva_submit():
     except ValueError as exc:
         return _erro(str(exc))
 
-    # Reservas de balcão são marcadas como pagas imediatamente
+    # Reservas de balcão recebem status selecionado pelo operador (padrão: PAID)
     if is_balcao_mode:
-        nova.status = ReservaStatus.PAID
+        balcao_status_str = request.form.get("balcao_status", "").strip()
+        # Validar se o status submetido é um ReservaStatusConfig ativo
+        status_valido = None
+        if balcao_status_str:
+            status_valido = db.session.query(ReservaStatusConfig).filter_by(
+                internal_name=balcao_status_str,
+            ).filter(ReservaStatusConfig.deleted_at.is_(None)).first()
+        nova.status = balcao_status_str if status_valido else ReservaStatus.PAID
         db.session.commit()
 
     flash(f"Reserva #{nova.id} criada com sucesso!", "sucesso")
     return redirect(url_for("reservas.detalhe", reserva_id=nova.id))
+
+
+@bp.route("/predefinicoes", methods=["GET", "POST"])
+@login_required
+@require_permission("reservas", "view")
+def admin_predefinicoes():
+    """Exibe e salva as predefinições do operador para o módulo de reservas.
+
+    GET:  Carrega as preferências atuais do funcionário logado e renderiza o
+          formulário de configuração.
+    POST: Salva (upsert) as preferências — Local padrão, Categoria padrão e
+          Status inicial para reservas de Balcão.
+
+    Form fields:
+        default_source_id (int, opcional): ID de ReservaSource preferido.
+        default_category_id (int, opcional): ID de ReservaCategory preferido.
+        default_balcao_status (str, opcional): internal_name de ReservaStatusConfig.
+
+    Returns:
+        GET: Renderização de reservas/admin/predefinicoes.html.
+        POST sucesso: Redirect para a própria página com flash de confirmação.
+        POST erro: Renderiza o formulário com mensagem de erro (HTTP 400).
+    """
+    from app.core.audit import AuditService
+
+    ator_id = _get_ator_id()
+    preferencia = db.session.query(ReservaPreferencia).filter_by(
+        funcionario_id=ator_id
+    ).first()
+
+    catalogo = ReservaService.catalogo()
+    status_configs = db.session.query(ReservaStatusConfig).filter(
+        ReservaStatusConfig.deleted_at.is_(None)
+    ).order_by(ReservaStatusConfig.sort_order).all()
+
+    if request.method == "POST":
+        src_raw = request.form.get("default_source_id", "").strip()
+        cat_raw = request.form.get("default_category_id", "").strip()
+        status_raw = request.form.get("default_balcao_status", "").strip()
+
+        new_source_id = int(src_raw) if src_raw.isdigit() else None
+        new_category_id = int(cat_raw) if cat_raw.isdigit() else None
+        new_status = status_raw or None
+
+        # Validar que category pertence ao source selecionado (se ambos fornecidos)
+        if new_source_id and new_category_id:
+            cat_obj = db.session.get(ReservaCategory, new_category_id)
+            if not cat_obj or cat_obj.source_id != new_source_id or cat_obj.deleted_at is not None:
+                flash("Categoria não pertence ao local selecionado.", "error")
+                return render_template(
+                    "reservas/admin/predefinicoes.html",
+                    catalogo=catalogo,
+                    status_configs=status_configs,
+                    preferencia=preferencia,
+                ), 400
+
+        # Validar status
+        if new_status:
+            sc = db.session.query(ReservaStatusConfig).filter_by(
+                internal_name=new_status,
+            ).filter(ReservaStatusConfig.deleted_at.is_(None)).first()
+            if not sc:
+                new_status = None
+
+        snapshot_anterior = None
+        if preferencia:
+            snapshot_anterior = {
+                "default_source_id": preferencia.default_source_id,
+                "default_category_id": preferencia.default_category_id,
+                "default_balcao_status": preferencia.default_balcao_status,
+            }
+            preferencia.default_source_id = new_source_id
+            preferencia.default_category_id = new_category_id
+            preferencia.default_balcao_status = new_status
+        else:
+            preferencia = ReservaPreferencia(
+                funcionario_id=ator_id,
+                default_source_id=new_source_id,
+                default_category_id=new_category_id,
+                default_balcao_status=new_status,
+            )
+            db.session.add(preferencia)
+
+        db.session.flush()
+
+        snapshot_novo = {
+            "default_source_id": preferencia.default_source_id,
+            "default_category_id": preferencia.default_category_id,
+            "default_balcao_status": preferencia.default_balcao_status,
+        }
+
+        AuditService.log_update(
+            "reservas",
+            entity_id=preferencia.id,
+            previous_state=snapshot_anterior or {},
+            new_state=snapshot_novo,
+            actor_id=ator_id,
+        )
+
+        db.session.commit()
+        flash("Predefinições salvas com sucesso.", "success")
+        return redirect(url_for("reservas.admin_predefinicoes"))
+
+    return render_template(
+        "reservas/admin/predefinicoes.html",
+        catalogo=catalogo,
+        status_configs=status_configs,
+        preferencia=preferencia,
+    )
 
 
 @bp.route("/admin/reservas/<int:reserva_id>/historico", methods=["GET"])

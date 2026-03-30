@@ -1366,3 +1366,72 @@ class ResourceNotice(db.Model):
             f"<ResourceNotice id={self.id} {scope!r} "
             f"event={self.event_name!r} {self.start_date}→{self.end_date}>"
         )
+
+
+class ReservaPreferencia(db.Model):
+    """Preferências do operador para o módulo de reservas (Balcão/PDV).
+
+    Armazena os valores padrão que serão pré-preenchidos no formulário
+    'Nova Reserva' para cada funcionário. O operador pode sobrescrever
+    qualquer valor antes de submeter o formulário.
+
+    Unique: um registro por funcionário (upsert na rota de predefinições).
+    """
+
+    __tablename__ = "sistur_reserva_preferencias"
+
+    id = db.Column(db.Integer, primary_key=True)
+    funcionario_id = db.Column(
+        db.Integer,
+        db.ForeignKey("sistur_funcionarios.id", ondelete="CASCADE"),
+        nullable=False,
+        unique=True,
+        index=True,
+    )
+    default_source_id = db.Column(
+        db.Integer,
+        db.ForeignKey("sistur_reserva_sources.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    default_category_id = db.Column(
+        db.Integer,
+        db.ForeignKey("sistur_reserva_categories.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    # internal_name de ReservaStatusConfig (ex: "PAID", "PENDING", ou slug customizado)
+    default_balcao_status = db.Column(db.String(50), nullable=True)
+
+    criado_em = db.Column(
+        db.DateTime,
+        default=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
+    atualizado_em = db.Column(
+        db.DateTime,
+        default=lambda: datetime.now(timezone.utc),
+        onupdate=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
+
+    funcionario = db.relationship(
+        "Funcionario",
+        foreign_keys=[funcionario_id],
+        lazy="select",
+    )
+    default_source = db.relationship(
+        "ReservaSource",
+        foreign_keys=[default_source_id],
+        lazy="select",
+    )
+    default_category = db.relationship(
+        "ReservaCategory",
+        foreign_keys=[default_category_id],
+        lazy="select",
+    )
+
+    def __repr__(self) -> str:
+        return (
+            f"<ReservaPreferencia funcionario={self.funcionario_id} "
+            f"source={self.default_source_id} cat={self.default_category_id} "
+            f"status={self.default_balcao_status!r}>"
+        )
