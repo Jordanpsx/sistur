@@ -2340,9 +2340,9 @@ def admin_verificar_pagamentos_em_massa():
         Reserva.deleted_at.is_(None),
         Reserva.payment_id.isnot(None),
         Reserva.status.in_(_statuses_pendentes),
-        Reserva.check_in_date >= date_from,
-        Reserva.check_in_date <= date_to,
-    ).order_by(Reserva.check_in_date).all()
+        Reserva.criado_em >= date_from,
+        Reserva.criado_em <= date_to,
+    ).order_by(Reserva.criado_em).all()
 
     verificadas = 0
     atualizadas = 0
