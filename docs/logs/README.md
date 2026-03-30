@@ -2,7 +2,7 @@
 
 # Módulo: Logs de Integração
 
-> Captura e visualização de erros originados em frontends externos (WordPress, Mercado Pago Bricks, integrações internas).
+> Captura e visualização de erros originados em frontends externos (WordPress, Mercado Pago Bricks, integrações internas) e do próprio Sistur durante operações de pagamento e geração de QR Code PIX.
 
 ---
 
@@ -15,6 +15,7 @@ Diferente do `AuditLog` (que cobre ações de usuários autenticados), este mód
 - Erros do Mercado Pago Bricks retornados ao browser do cliente
 - Falhas no código JavaScript interno do WordPress
 - Falhas de sincronização entre WordPress e SISTUR
+- **Erros internos do Sistur** ao processar pagamentos ou gerar QR Code PIX (source `SISTUR_QR`)
 
 ### Por que `reserva_id` não tem FK?
 
@@ -32,7 +33,8 @@ O campo `reserva_id` é armazenado como inteiro simples, sem restrição de chav
 CREATE TABLE sistur_integration_logs (
     id            INTEGER       PRIMARY KEY AUTO_INCREMENT,
     reserva_id    INTEGER       NULL,          -- sem FK intencional
-    error_source  VARCHAR(50)   NOT NULL,      -- MP_BRICKS | WP_INTERNAL | SISTUR_SYNC
+    customer_name VARCHAR(255)  NULL,          -- nome do cliente da reserva (diagnóstico sem JOIN)
+    error_source  VARCHAR(50)   NOT NULL,      -- MP_BRICKS | WP_INTERNAL | SISTUR_SYNC | SISTUR_QR
     error_code    VARCHAR(100)  NULL,
     error_message TEXT          NULL,
     raw_payload   JSON          NULL,          -- objeto bruto do erro (apenas dict)
@@ -52,6 +54,7 @@ CREATE TABLE sistur_integration_logs (
 | `MP_BRICKS` | Erro retornado diretamente pelo SDK do Mercado Pago Bricks no browser |
 | `WP_INTERNAL` | Erro no código JavaScript interno do plugin WordPress |
 | `SISTUR_SYNC` | Falha na sincronização do WordPress com o endpoint do SISTUR |
+| `SISTUR_QR` | Erro interno do Sistur ao processar pagamento ou gerar QR Code PIX (registrado automaticamente pelo backend) |
 
 ---
 
@@ -71,9 +74,10 @@ Persiste um erro de integração de pagamento enviado pelo frontend WordPress.
 
 | Campo | Tipo | Obrigatório | Descrição |
 |---|---|---|---|
-| `error_source` | string | Sim | Um de: `MP_BRICKS`, `WP_INTERNAL`, `SISTUR_SYNC` |
+| `error_source` | string | Sim | Um de: `MP_BRICKS`, `WP_INTERNAL`, `SISTUR_SYNC`, `SISTUR_QR` |
 | `error_message` | string | Sim | Descrição legível do erro (max 2000 chars) |
 | `reservation_id` | int | Não | ID da reserva no SISTUR, se disponível |
+| `customer_name` | string | Não | Nome do cliente da reserva para diagnóstico (max 255 chars) |
 | `error_code` | string | Não | Código de erro retornado pelo MP ou sistema (max 100 chars) |
 | `raw_data` | object | Não | Objeto bruto do erro para diagnóstico. Ignorado se não for dict |
 
@@ -146,6 +150,33 @@ Interface administrativa para visualizar os logs de integração por período.
 | `MP_BRICKS` | Azul |
 | `WP_INTERNAL` | Laranja |
 | `SISTUR_SYNC` | Roxo |
+| `SISTUR_QR` | Vermelho |
+
+---
+
+## Auto-logging pelo Sistur (SISTUR_QR)
+
+Desde a atualização de 2026-03-30, o próprio backend do Sistur persiste automaticamente `IntegrationLog` ao detectar erros nos endpoints de pagamento.
+
+### Quando é gerado um log `SISTUR_QR`?
+
+| Código do erro | Descrição | Endpoint |
+|---|---|---|
+| `PAYMENT_VALIDATION_ERROR` | Reserva inválida ou dados inconsistentes | `POST /api/v1/payments/process` |
+| `PAYMENT_CONFIG_ERROR` | `MP_ACCESS_TOKEN` não configurado | `POST /api/v1/payments/process` |
+| `PAYMENT_UNEXPECTED_ERROR` | Exceção não esperada no processamento | `POST /api/v1/payments/process` |
+| `PIX_VALIDATION_ERROR` | Reserva inválida na geração de PIX manual | `POST /api/v1/payments/generate-manual-pix` |
+| `PIX_CONFIG_ERROR` | `MP_ACCESS_TOKEN` não configurado | `POST /api/v1/payments/generate-manual-pix` |
+| `PIX_UNEXPECTED_ERROR` | Exceção não esperada na geração de PIX | `POST /api/v1/payments/generate-manual-pix` |
+| `PIX_NO_QR_CODE` | MP processou mas não retornou QR Code | `POST /api/v1/payments/generate-manual-pix` |
+
+### Dados registrados em cada log `SISTUR_QR`
+
+- **`reserva_id`**: ID da reserva afetada
+- **`customer_name`**: Nome do cliente da reserva (extraído automaticamente do banco)
+- **`error_message`**: Descrição human-readable incluindo ID e nome do cliente
+- **`error_code`**: Código do tipo de erro (tabela acima)
+- **`raw_payload`** (quando aplicável): status MP e detalhes do erro bruto
 
 ---
 

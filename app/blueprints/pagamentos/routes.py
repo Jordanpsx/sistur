@@ -19,6 +19,93 @@ from app.blueprints.pagamentos import bp
 logger = logging.getLogger(__name__)
 
 
+# ---------------------------------------------------------------------------
+# Helpers internos de logging de erros
+# ---------------------------------------------------------------------------
+
+
+def _obter_customer_name(reserva_id) -> str | None:
+    """Busca o nome do cliente da reserva de forma segura, sem propagar exceções.
+
+    Usado nos handlers de erro para enriquecer o IntegrationLog mesmo quando
+    o contexto da reserva pode estar parcialmente inválido.
+
+    Args:
+        reserva_id: ID da reserva (int ou string). None retorna None.
+
+    Returns:
+        Nome do cliente ou None se não encontrado.
+    """
+    if not reserva_id:
+        return None
+    try:
+        from app.extensions import db
+        from app.models.reservas import Reserva
+
+        reserva = db.session.get(Reserva, int(reserva_id))
+        return reserva.customer_name if reserva else None
+    except Exception:
+        return None
+
+
+def _registrar_log_erro(
+    reserva_id,
+    customer_name: str | None,
+    error_source: str,
+    error_code: str,
+    error_message: str,
+    raw_payload: dict | None = None,
+) -> None:
+    """Persiste um IntegrationLog de erro de pagamento/QR code no banco de dados.
+
+    Falhas nesta função são silenciadas via logger para não mascarar o erro
+    original que disparou o log (o caller já retorna a resposta de erro ao cliente).
+
+    Args:
+        reserva_id:    ID da reserva afetada (pode ser None).
+        customer_name: Nome do cliente da reserva para diagnóstico sem JOIN.
+        error_source:  Origem do erro (SISTUR_QR, MP_BRICKS, etc.).
+        error_code:    Código curto identificador do tipo de erro.
+        error_message: Descrição legível do problema ocorrido.
+        raw_payload:   Dict com dados brutos para diagnóstico (opcional).
+    """
+    try:
+        from app.extensions import db
+        from app.models.integration_log import IntegrationLog
+
+        rid: int | None = None
+        if reserva_id is not None:
+            try:
+                rid = int(reserva_id)
+            except (ValueError, TypeError):
+                rid = None
+
+        log = IntegrationLog(
+            reserva_id=rid,
+            customer_name=(customer_name[:255] if customer_name else None),
+            error_source=error_source,
+            error_code=error_code,
+            error_message=error_message[:2000] if error_message else None,
+            raw_payload=raw_payload,
+        )
+        db.session.add(log)
+        db.session.commit()
+        logger.debug(
+            "IntegrationLog criado: id=%s source=%s reserva_id=%s customer=%r",
+            log.id,
+            error_source,
+            rid,
+            customer_name,
+        )
+    except Exception as exc:
+        logger.error(
+            "Falha ao persistir IntegrationLog (source=%s reserva_id=%s): %s",
+            error_source,
+            reserva_id,
+            exc,
+        )
+
+
 @bp.route("/process", methods=["POST"])
 @require_internal_token
 def process_payment():
@@ -65,12 +152,34 @@ def process_payment():
     try:
         mp_response = MercadoPagoService.processar_pagamento(int(reserva_id), data)
     except ValueError as exc:
+        _registrar_log_erro(
+            reserva_id=reserva_id,
+            customer_name=_obter_customer_name(reserva_id),
+            error_source="SISTUR_QR",
+            error_code="PAYMENT_VALIDATION_ERROR",
+            error_message=str(exc),
+        )
         return jsonify({"erro": str(exc)}), 400
     except RuntimeError as exc:
         logger.error("Erro de configuração ao processar pagamento: %s", exc)
+        _registrar_log_erro(
+            reserva_id=reserva_id,
+            customer_name=_obter_customer_name(reserva_id),
+            error_source="SISTUR_QR",
+            error_code="PAYMENT_CONFIG_ERROR",
+            error_message=str(exc),
+        )
         return jsonify({"erro": str(exc)}), 500
     except Exception as exc:
         logger.exception("Erro inesperado ao processar pagamento para reserva_id=%s", reserva_id)
+        _registrar_log_erro(
+            reserva_id=reserva_id,
+            customer_name=_obter_customer_name(reserva_id),
+            error_source="SISTUR_QR",
+            error_code="PAYMENT_UNEXPECTED_ERROR",
+            error_message=f"Erro interno ao processar pagamento: {exc}",
+            raw_payload={"exception": str(exc)},
+        )
         return jsonify({"erro": "Erro interno ao processar pagamento.", "detalhe": str(exc)}), 500
 
     # _transaction_id é campo interno; não expor ao WordPress
@@ -98,6 +207,19 @@ def process_payment():
     # Pagamentos aprovados ou pendentes são retornados com sucesso
     if mp_status in ("approved", "pending", "in_process"):
         return jsonify({"success": True, **response_body}), 200
+
+    # Registra o erro no log para garantir rastreabilidade, mesmo que o frontend falhe em enviar.
+    # Pode ser cartão rejeitado (status="rejected") ou erro de API 400 (ex: formato de CPF).
+    msg = mp_response.get("message") or response_body.get("message") or f"Pagamento não aprovado. Status: {mp_status}"
+    
+    _registrar_log_erro(
+        reserva_id=reserva_id,
+        customer_name=_obter_customer_name(reserva_id),
+        error_source="SISTUR_QR",
+        error_code=str(mp_response.get("error", "PAYMENT_REJECTED_OR_FAILED"))[:100],
+        error_message=str(msg)[:2000],
+        raw_payload=mp_response
+    )
 
     # Rejeitado ou cancelado
     return jsonify({"success": False, **response_body}), 422
@@ -164,12 +286,34 @@ def generate_manual_pix():
     try:
         mp_response = MercadoPagoService.processar_pagamento(int(reserva_id), payment_dados)
     except ValueError as exc:
+        _registrar_log_erro(
+            reserva_id=reserva_id,
+            customer_name=reserva.customer_name,
+            error_source="SISTUR_QR",
+            error_code="PIX_VALIDATION_ERROR",
+            error_message=str(exc),
+        )
         return jsonify({"erro": str(exc)}), 400
     except RuntimeError as exc:
         logger.error("Erro de configuração ao gerar PIX manual: %s", exc)
+        _registrar_log_erro(
+            reserva_id=reserva_id,
+            customer_name=reserva.customer_name,
+            error_source="SISTUR_QR",
+            error_code="PIX_CONFIG_ERROR",
+            error_message=str(exc),
+        )
         return jsonify({"erro": str(exc)}), 500
     except Exception as exc:
         logger.exception("Erro inesperado ao gerar PIX manual para reserva_id=%s", reserva_id)
+        _registrar_log_erro(
+            reserva_id=reserva_id,
+            customer_name=reserva.customer_name,
+            error_source="SISTUR_QR",
+            error_code="PIX_UNEXPECTED_ERROR",
+            error_message=f"Erro interno ao gerar PIX: {exc}",
+            raw_payload={"exception": str(exc)},
+        )
         return jsonify({"erro": "Erro interno ao gerar PIX.", "detalhe": str(exc)}), 500
 
     mp_response.pop("_transaction_id", None)  # campo interno, não expor
@@ -179,6 +323,21 @@ def generate_manual_pix():
     qr_code_base64 = transaction_data.get("qr_code_base64", "")
 
     if not qr_code:
+        _registrar_log_erro(
+            reserva_id=reserva_id,
+            customer_name=reserva.customer_name,
+            error_source="SISTUR_QR",
+            error_code="PIX_NO_QR_CODE",
+            error_message=(
+                f"Mercado Pago não retornou QR Code para a reserva #{reserva_id} "
+                f"(cliente: {reserva.customer_name or 'desconhecido'}). "
+                f"MP status: {mp_response.get('status')} / {mp_response.get('status_detail')}"
+            ),
+            raw_payload={
+                "mp_status": mp_response.get("status"),
+                "mp_detail": mp_response.get("status_detail"),
+            },
+        )
         return jsonify({
             "erro": "Mercado Pago não retornou QR Code.",
             "mp_status": mp_response.get("status"),
