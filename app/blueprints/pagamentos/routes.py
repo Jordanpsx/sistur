@@ -208,6 +208,19 @@ def process_payment():
     if mp_status in ("approved", "pending", "in_process"):
         return jsonify({"success": True, **response_body}), 200
 
+    # Registra o erro no log para garantir rastreabilidade, mesmo que o frontend falhe em enviar.
+    # Pode ser cartão rejeitado (status="rejected") ou erro de API 400 (ex: formato de CPF).
+    msg = mp_response.get("message") or response_body.get("message") or f"Pagamento não aprovado. Status: {mp_status}"
+    
+    _registrar_log_erro(
+        reserva_id=reserva_id,
+        customer_name=_obter_customer_name(reserva_id),
+        error_source="SISTUR_QR",
+        error_code=str(mp_response.get("error", "PAYMENT_REJECTED_OR_FAILED"))[:100],
+        error_message=str(msg)[:2000],
+        raw_payload=mp_response
+    )
+
     # Rejeitado ou cancelado
     return jsonify({"success": False, **response_body}), 422
 

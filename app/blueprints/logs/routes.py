@@ -9,6 +9,7 @@ POST /api/logs/payment-error  → log_payment_error()
 from __future__ import annotations
 
 from flask import request, jsonify
+from flask_cors import cross_origin
 
 from app.blueprints.logs import bp
 from app.extensions import db
@@ -25,7 +26,8 @@ _MAX_IP_LEN = 45
 _MAX_NAME_LEN = 255
 
 
-@bp.route("/payment-error", methods=["POST"])
+@bp.route("/payment-error", methods=["POST", "OPTIONS"])
+@cross_origin(origins="*", methods=["POST", "OPTIONS"], allow_headers=["Content-Type"])
 def log_payment_error():
     """Persiste um erro de integração de pagamento vindo do frontend WordPress ou do próprio Sistur.
 
