@@ -324,7 +324,7 @@ class MercadoPagoService:
 
         old_status = reserva.status
 
-        if total_paid >= total_amount - 0.01:
+        if total_paid >= total_amount - 0.005:
             novo_status = ReservaStatus.PAID
         elif total_paid > 0:
             novo_status = ReservaStatus.PARTIALLY_PAID
@@ -591,7 +591,7 @@ class MercadoPagoService:
                 or "pix"
             )
             total_amount = float(reserva.total_amount or 0)
-            if total_amount > 0 and amount_paid >= total_amount - 0.01:
+            if total_amount > 0 and amount_paid >= total_amount - 0.005:
                 novo_status = ReservaStatus.PAID
             elif amount_paid > 0:
                 novo_status = ReservaStatus.PARTIALLY_PAID
