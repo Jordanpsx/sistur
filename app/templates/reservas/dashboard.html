@@ -177,12 +177,163 @@
     {% endif %}
   </form>
 
+  {# Barra de verificação em massa #}
+  <div class="flex flex-wrap items-center gap-2 px-5 py-3 border-b border-slate-100 bg-slate-50">
+    <button type="button"
+            id="btn-verificar-massa"
+            class="inline-flex items-center gap-1.5 px-3.5 py-2 text-sm font-semibold
+                   bg-teal-600 hover:bg-teal-700 text-white rounded-lg transition-colors
+                   disabled:opacity-50 disabled:cursor-not-allowed min-h-[36px]">
+      <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+        <path stroke-linecap="round" stroke-linejoin="round"
+              d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"/>
+      </svg>
+      Verificar Pagamentos em Massa
+    </button>
+    <button type="button"
+            id="btn-config-massa"
+            class="inline-flex items-center gap-1.5 px-3.5 py-2 text-sm font-semibold
+                   bg-white hover:bg-slate-100 text-slate-700 border border-slate-200
+                   rounded-lg transition-colors min-h-[36px]">
+      <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+        <path stroke-linecap="round" stroke-linejoin="round"
+              d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0
+                 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0
+                 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0
+                 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0
+                 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0
+                 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0
+                 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0
+                 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"/>
+        <path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/>
+      </svg>
+      Configurar Verificação
+    </button>
+    <span id="massa-status-text" class="text-xs text-slate-400 ml-1 hidden"></span>
+  </div>
+
   {# Resultado #}
   <div class="px-5 py-3 border-b border-slate-100">
     <span class="text-xs text-slate-500">
       {{ lista_total }} reserva{{ 's' if lista_total != 1 else '' }} encontrada{{ 's' if lista_total != 1 else '' }}
     </span>
   </div>
+
+{# ── Modal — Configurar Verificação em Massa ── #}
+<div id="modal-config-massa"
+     class="hidden fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+  <div class="bg-white rounded-2xl shadow-2xl w-full max-w-md">
+
+    <div class="flex items-center justify-between px-6 py-4 border-b border-slate-100">
+      <h2 class="text-base font-bold text-slate-800">⚙️ Configurar Verificação em Massa</h2>
+      <button type="button" id="btn-fechar-config-massa"
+              class="text-slate-400 hover:text-slate-600 transition-colors text-xl leading-none">&times;</button>
+    </div>
+
+    <div class="px-6 py-5 space-y-5">
+
+      {# Modo — últimos N dias #}
+      <div>
+        <label class="block text-sm font-semibold text-slate-700 mb-2">
+          Verificar nos últimos <span id="lbl-dias-rapido" class="text-teal-600">1</span> dia(s)
+        </label>
+        <input type="range" id="range-dias-rapido"
+               min="1" max="7" value="1" step="1"
+               class="w-full accent-teal-600 cursor-pointer">
+        <div class="flex justify-between text-xs text-slate-400 mt-1">
+          <span>1 dia</span><span>2</span><span>3</span><span>4</span><span>5</span><span>6</span><span>7 dias</span>
+        </div>
+      </div>
+
+      <div class="flex items-center gap-3">
+        <div class="flex-1 border-t border-slate-200"></div>
+        <span class="text-xs font-semibold text-slate-400 uppercase tracking-wide">ou</span>
+        <div class="flex-1 border-t border-slate-200"></div>
+      </div>
+
+      {# Modo — intervalo personalizado #}
+      <div>
+        <label class="block text-sm font-semibold text-slate-700 mb-2">Intervalo personalizado</label>
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="block text-xs text-slate-500 mb-1">De</label>
+            <input type="date" id="data-de"
+                   class="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm
+                          focus:outline-none focus:ring-2 focus:ring-teal-400">
+          </div>
+          <div>
+            <label class="block text-xs text-slate-500 mb-1">Até</label>
+            <input type="date" id="data-ate"
+                   class="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm
+                          focus:outline-none focus:ring-2 focus:ring-teal-400">
+          </div>
+        </div>
+        <p id="aviso-intervalo"
+           class="text-xs text-red-500 mt-1 hidden">Intervalo máximo de 7 dias.</p>
+      </div>
+
+      <p class="text-xs text-slate-400">
+        💡 Após cada verificação o intervalo volta automaticamente para <strong>1 dia</strong>.
+      </p>
+    </div>
+
+    <div class="flex items-center justify-end gap-3 px-6 py-4 border-t border-slate-100">
+      <button type="button" id="btn-cancelar-config-massa"
+              class="px-4 py-2 text-sm font-semibold text-slate-600 bg-slate-100
+                     hover:bg-slate-200 rounded-lg transition-colors">
+        Cancelar
+      </button>
+      <button type="button" id="btn-salvar-config-massa"
+              class="px-4 py-2 text-sm font-semibold bg-teal-600 hover:bg-teal-700
+                     text-white rounded-lg transition-colors">
+        Salvar configuração
+      </button>
+    </div>
+  </div>
+</div>
+
+{# ── Modal — Resultado da Verificação em Massa ── #}
+<div id="modal-resultado-massa"
+     class="hidden fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+  <div class="bg-white rounded-2xl shadow-2xl w-full max-w-lg max-h-[80vh] flex flex-col">
+
+    <div class="flex items-center justify-between px-6 py-4 border-b border-slate-100 shrink-0">
+      <h2 class="text-base font-bold text-slate-800">✅ Resultado da Verificação</h2>
+      <button type="button" id="btn-fechar-resultado-massa"
+              class="text-slate-400 hover:text-slate-600 transition-colors text-xl leading-none">&times;</button>
+    </div>
+
+    <div class="px-6 py-4 shrink-0">
+      <div class="grid grid-cols-3 gap-3 text-center">
+        <div class="bg-slate-50 rounded-xl p-3">
+          <div id="res-verificadas" class="text-2xl font-extrabold text-slate-700">—</div>
+          <div class="text-xs text-slate-500 mt-0.5">Verificadas</div>
+        </div>
+        <div class="bg-green-50 rounded-xl p-3">
+          <div id="res-atualizadas" class="text-2xl font-extrabold text-green-600">—</div>
+          <div class="text-xs text-slate-500 mt-0.5">Atualizadas</div>
+        </div>
+        <div class="bg-red-50 rounded-xl p-3">
+          <div id="res-erros" class="text-2xl font-extrabold text-red-500">—</div>
+          <div class="text-xs text-slate-500 mt-0.5">Erros</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="flex-1 overflow-y-auto px-6 pb-4 min-h-0">
+      <div id="res-detalhes" class="space-y-2 text-sm"></div>
+    </div>
+
+    <div class="px-6 py-4 border-t border-slate-100 shrink-0">
+      <button type="button" id="btn-fechar-resultado-massa-2"
+              onclick="location.reload()"
+              class="w-full px-4 py-2.5 text-sm font-semibold bg-teal-600 hover:bg-teal-700
+                     text-white rounded-lg transition-colors">
+        Fechar e Atualizar Página
+      </button>
+    </div>
+  </div>
+</div>
 
   {# Macro para link de ordenação #}
   {% macro sort_link(label, col) %}
@@ -673,6 +824,203 @@
         });
       });
     });
+  })();
+
+  // ── Verificação em Massa ─────────────────────────────────────────────────
+  (function () {
+    // Chave localStorage para persistir configuração entre sessões
+    const LS_KEY = 'rcg_massa_config';
+
+    // Estado atual (carregado do localStorage ou padrão)
+    function loadConfig() {
+      try {
+        const raw = localStorage.getItem(LS_KEY);
+        if (raw) return JSON.parse(raw);
+      } catch (_) {}
+      return { mode: 'dias', dias: 1, date_from: '', date_to: '' };
+    }
+    function saveConfig(cfg) {
+      localStorage.setItem(LS_KEY, JSON.stringify(cfg));
+    }
+    function resetConfig() {
+      saveConfig({ mode: 'dias', dias: 1, date_from: '', date_to: '' });
+    }
+
+    // Helpers de data
+    function toISO(d) {
+      // d é Date
+      return d.toISOString().split('T')[0];
+    }
+    function todayISO() { return toISO(new Date()); }
+    function addDays(iso, n) {
+      const d = new Date(iso + 'T00:00:00');
+      d.setDate(d.getDate() + n);
+      return toISO(d);
+    }
+    function diffDays(from, to) {
+      const a = new Date(from + 'T00:00:00');
+      const b = new Date(to  + 'T00:00:00');
+      return Math.round((b - a) / 86400000);
+    }
+
+    // DOM refs
+    const btnVerificar  = document.getElementById('btn-verificar-massa');
+    const btnConfig     = document.getElementById('btn-config-massa');
+    const statusText    = document.getElementById('massa-status-text');
+
+    const modalConfig   = document.getElementById('modal-config-massa');
+    const rangeDias     = document.getElementById('range-dias-rapido');
+    const lblDias       = document.getElementById('lbl-dias-rapido');
+    const dataDeInput   = document.getElementById('data-de');
+    const dataAteInput  = document.getElementById('data-ate');
+    const avisoIntervalo= document.getElementById('aviso-intervalo');
+    const btnSalvar     = document.getElementById('btn-salvar-config-massa');
+    const btnCancelarCfg= document.getElementById('btn-cancelar-config-massa');
+    const btnFecharCfg  = document.getElementById('btn-fechar-config-massa');
+
+    const modalRes      = document.getElementById('modal-resultado-massa');
+    const resVerificadas= document.getElementById('res-verificadas');
+    const resAtualizadas= document.getElementById('res-atualizadas');
+    const resErros      = document.getElementById('res-erros');
+    const resDetalhes   = document.getElementById('res-detalhes');
+    const btnFecharRes  = document.getElementById('btn-fechar-resultado-massa');
+
+    // ── Modal config: abrir / fechar ────────────────────────────────────────
+    function abrirConfig() {
+      const cfg = loadConfig();
+      rangeDias.value = cfg.dias || 1;
+      lblDias.textContent = rangeDias.value;
+      dataDeInput.value  = cfg.date_from || '';
+      dataAteInput.value = cfg.date_to   || '';
+      avisoIntervalo.classList.add('hidden');
+      modalConfig.classList.remove('hidden');
+    }
+    function fecharConfig() { modalConfig.classList.add('hidden'); }
+
+    btnConfig.addEventListener('click', abrirConfig);
+    btnFecharCfg.addEventListener('click', fecharConfig);
+    btnCancelarCfg.addEventListener('click', fecharConfig);
+    modalConfig.addEventListener('click', e => { if (e.target === modalConfig) fecharConfig(); });
+
+    // Range slider — atualiza label e limpa datas personalizadas
+    rangeDias.addEventListener('input', function () {
+      lblDias.textContent = this.value;
+      dataDeInput.value = '';
+      dataAteInput.value = '';
+      avisoIntervalo.classList.add('hidden');
+    });
+
+    // Datas personalizadas — limpa o range e valida 7 dias
+    function validarIntervaloCustom() {
+      const from = dataDeInput.value;
+      const to   = dataAteInput.value;
+      if (!from || !to) { avisoIntervalo.classList.add('hidden'); return; }
+      const diff = diffDays(from, to);
+      if (diff < 0 || diff > 6) {
+        avisoIntervalo.classList.remove('hidden');
+        btnSalvar.disabled = true;
+      } else {
+        avisoIntervalo.classList.add('hidden');
+        btnSalvar.disabled = false;
+        // Limpar range quando usa datas customizadas
+        rangeDias.value = 1;
+        lblDias.textContent = '1';
+      }
+    }
+    dataDeInput.addEventListener('change', validarIntervaloCustom);
+    dataAteInput.addEventListener('change', validarIntervaloCustom);
+
+    // Salvar configuração
+    btnSalvar.addEventListener('click', function () {
+      const from = dataDeInput.value;
+      const to   = dataAteInput.value;
+      let cfg;
+      if (from && to) {
+        cfg = { mode: 'custom', dias: 1, date_from: from, date_to: to };
+      } else {
+        cfg = { mode: 'dias', dias: parseInt(rangeDias.value, 10), date_from: '', date_to: '' };
+      }
+      saveConfig(cfg);
+      fecharConfig();
+    });
+
+    // ── Executar verificação ────────────────────────────────────────────────
+    btnVerificar.addEventListener('click', function () {
+      const cfg = loadConfig();
+      let date_from, date_to;
+
+      if (cfg.mode === 'custom' && cfg.date_from && cfg.date_to) {
+        date_from = cfg.date_from;
+        date_to   = cfg.date_to;
+      } else {
+        const dias = cfg.dias || 1;
+        date_to   = todayISO();
+        date_from = addDays(date_to, -(dias - 1));
+      }
+
+      btnVerificar.disabled = true;
+      statusText.textContent = '⏳ Verificando…';
+      statusText.classList.remove('hidden');
+
+      fetch('{{ url_for("reservas.admin_verificar_pagamentos_em_massa") }}', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
+        body: JSON.stringify({ date_from, date_to }),
+      })
+      .then(r => r.json().then(data => ({ ok: r.ok, data })))
+      .then(({ ok, data }) => {
+        btnVerificar.disabled = false;
+        statusText.classList.add('hidden');
+
+        if (!ok) {
+          alert('Erro: ' + (data.erro || 'Falha na verificação.'));
+          return;
+        }
+
+        // Exibir resultado
+        resVerificadas.textContent = data.verificadas ?? 0;
+        resAtualizadas.textContent = data.atualizadas ?? 0;
+        resErros.textContent       = data.erros       ?? 0;
+
+        resDetalhes.innerHTML = (data.detalhes || []).map(d => {
+          if (d.erro) {
+            return `<div class="flex items-start gap-2 py-2 border-b border-slate-100">
+              <span class="text-red-500 shrink-0">✗</span>
+              <div><span class="font-medium text-slate-700">#${d.reserva_id}</span>
+              <span class="text-slate-500">${d.customer_name || ''}</span>
+              <span class="text-xs text-red-500 block">${d.erro}</span></div>
+            </div>`;
+          }
+          const mudou = d.atualizada;
+          return `<div class="flex items-start gap-2 py-2 border-b border-slate-100">
+            <span class="${mudou ? 'text-green-500' : 'text-slate-400'} shrink-0">${mudou ? '✓' : '–'}</span>
+            <div><span class="font-medium text-slate-700">#${d.reserva_id}</span>
+            <span class="text-slate-500 text-xs ml-1">${d.customer_name || ''}</span>
+            ${mudou
+              ? `<span class="text-xs block text-slate-500">${d.status_anterior} → <strong class="text-green-600">${d.status_novo}</strong></span>`
+              : `<span class="text-xs block text-slate-400">sem alteração (${d.status_novo})</span>`}
+            </div>
+          </div>`;
+        }).join('') || '<p class="text-sm text-slate-400 py-4 text-center">Nenhuma reserva com PIX pendente no período.</p>';
+
+        modalRes.classList.remove('hidden');
+
+        // Reset intervalo para 1 dia (conforme reset_interval da resposta)
+        if (data.reset_interval) {
+          resetConfig();
+        }
+      })
+      .catch(err => {
+        btnVerificar.disabled = false;
+        statusText.classList.add('hidden');
+        alert('Erro de rede: ' + err.message);
+      });
+    });
+
+    // Fechar modal de resultado
+    btnFecharRes.addEventListener('click', () => modalRes.classList.add('hidden'));
+    modalRes.addEventListener('click', e => { if (e.target === modalRes) modalRes.classList.add('hidden'); });
+
   })();
 </script>
 {% endblock %}

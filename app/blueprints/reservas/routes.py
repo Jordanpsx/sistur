@@ -2272,6 +2272,124 @@ def admin_verificar_pagamento(reserva_id: int):
 
 
 # ---------------------------------------------------------------------------
+# Admin — Verificação de Pagamento em Massa
+# ---------------------------------------------------------------------------
+
+
+@bp.route("/admin/verificar-pagamentos-em-massa", methods=["POST"])
+@login_required
+@require_permission("reservas", "edit")
+def admin_verificar_pagamentos_em_massa():
+    """Verifica o status de pagamento de todas as reservas com PIX pendente em um intervalo.
+
+    Recebe um intervalo de datas via JSON e consulta o Mercado Pago para cada
+    reserva que possua payment_id e status não finalizado (não PAID, não CANCELED).
+    Limitado a no máximo 7 dias para evitar sobrecarga.
+
+    Após a execução, a preferência de intervalo é resetada para 1 dia no frontend
+    (comportamento imposto via campo reset_interval na resposta).
+
+    JSON body:
+        date_from (str): Data início no formato YYYY-MM-DD.
+        date_to   (str): Data fim no formato YYYY-MM-DD (inclusive).
+
+    Returns:
+        200: {
+            "verificadas": int,    — reservas consultadas no MP
+            "atualizadas": int,    — reservas que mudaram de status
+            "erros": int,          — reservas com falha na consulta
+            "detalhes": list[dict] — [{reserva_id, status_anterior, status_novo, erro}]
+            "reset_interval": 1    — sinaliza ao frontend para resetar o intervalo para 1 dia
+        }
+        400: Intervalo inválido ou maior que 7 dias.
+        500: Erro interno.
+    """
+    import logging as _logging
+    from app.services.payment_service import MercadoPagoService
+
+    _log = _logging.getLogger(__name__)
+
+    body = request.get_json(silent=True) or {}
+    date_from_str = (body.get("date_from") or "").strip()
+    date_to_str   = (body.get("date_to")   or "").strip()
+
+    if not date_from_str or not date_to_str:
+        return jsonify({"erro": "Parâmetros date_from e date_to são obrigatórios."}), 400
+
+    try:
+        date_from = datetime.strptime(date_from_str, "%Y-%m-%d").replace(hour=0,  minute=0,  second=0)
+        date_to   = datetime.strptime(date_to_str,   "%Y-%m-%d").replace(hour=23, minute=59, second=59)
+    except ValueError:
+        return jsonify({"erro": "Formato de data inválido. Use YYYY-MM-DD."}), 400
+
+    if date_to < date_from:
+        return jsonify({"erro": "date_to não pode ser anterior a date_from."}), 400
+
+    delta_days = (date_to.date() - date_from.date()).days + 1
+    if delta_days > 7:
+        return jsonify({"erro": f"Intervalo máximo é de 7 dias. Intervalo solicitado: {delta_days} dias."}), 400
+
+    # Status que ainda podem ter pagamento pendente no MP
+    _statuses_pendentes = [
+        s.internal_name
+        for s in db.session.query(ReservaStatusConfig).all()
+        if s.internal_name not in ("PAID", "CANCELED", "ARCHIVED_VERSION", "COMPLETED")
+    ] or ["PENDING", "PARTIALLY_PAID", "EM_USO", "DEPOSIT"]
+
+    candidatas = db.session.query(Reserva).filter(
+        Reserva.deleted_at.is_(None),
+        Reserva.payment_id.isnot(None),
+        Reserva.status.in_(_statuses_pendentes),
+        Reserva.check_in_date >= date_from,
+        Reserva.check_in_date <= date_to,
+    ).order_by(Reserva.check_in_date).all()
+
+    verificadas = 0
+    atualizadas = 0
+    erros = 0
+    detalhes: list[dict] = []
+
+    for reserva in candidatas:
+        status_anterior = str(reserva.status)
+        try:
+            MercadoPagoService.processar_webhook({
+                "type": "payment",
+                "data": {"id": reserva.payment_id},
+            })
+            db.session.refresh(reserva)
+            status_novo = str(reserva.status)
+            verificadas += 1
+            mudou = status_novo != status_anterior
+            if mudou:
+                atualizadas += 1
+            detalhes.append({
+                "reserva_id": reserva.id,
+                "customer_name": reserva.customer_name,
+                "status_anterior": status_anterior,
+                "status_novo": status_novo,
+                "atualizada": mudou,
+            })
+        except Exception as exc:
+            erros += 1
+            _log.error("Erro ao verificar pagamento em massa reserva=%s: %s", reserva.id, exc)
+            detalhes.append({
+                "reserva_id": reserva.id,
+                "customer_name": reserva.customer_name,
+                "status_anterior": status_anterior,
+                "status_novo": None,
+                "erro": str(exc),
+            })
+
+    return jsonify({
+        "verificadas": verificadas,
+        "atualizadas": atualizadas,
+        "erros": erros,
+        "detalhes": detalhes,
+        "reset_interval": 1,
+    }), 200
+
+
+# ---------------------------------------------------------------------------
 # Admin — Status Config
 # ---------------------------------------------------------------------------
 
