@@ -21,6 +21,10 @@ class Config:
     # Token de autenticação para o serviço QR scanner (kiosk → API interna).
     QR_SERVICE_TOKEN = os.environ.get("QR_SERVICE_TOKEN", "")
 
+    # Timezone padrão da aplicação (para exibição de horários)
+    # Formato: "UTC-3" ou "America/Sao_Paulo" (IANA timezone)
+    TIMEZONE = os.environ.get("TIMEZONE", "America/Sao_Paulo")  # GMT-3 (Brasília)
+
 
 class DevelopmentConfig(Config):
     DEBUG = True

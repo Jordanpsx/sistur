@@ -97,8 +97,15 @@ def qr_scan():
         return jsonify({"erro": str(exc)}), 422
 
     # 4. Resposta com dados para exibição/impressão no totem
-    hora_local = entrada.punch_time.strftime("%H:%M:%S")
-    data_completa = entrada.punch_time.strftime("%d/%m/%Y %H:%M:%S")
+    # Converte UTC para timezone local (Brasília)
+    from datetime import datetime as dt
+    import pytz
+
+    tz = pytz.timezone(current_app.config.get("TIMEZONE", "America/Sao_Paulo"))
+    hora_local_tz = entrada.punch_time.astimezone(tz)
+
+    hora_local = hora_local_tz.strftime("%H:%M:%S")
+    data_completa = hora_local_tz.strftime("%d/%m/%Y %H:%M:%S")
 
     return jsonify({
         "sucesso": True,

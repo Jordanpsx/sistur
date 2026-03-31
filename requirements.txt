@@ -5,6 +5,7 @@ Flask-Migrate==4.0.5
 mysql-connector-python==8.2.0
 gunicorn==21.2.0
 python-dotenv==1.0.0
+pytz>=2024.1
 
 # PDF generation — do NOT manually pin pydyf; WeasyPrint manages it.
 # WeasyPrint 64+ requires pydyf>=0.10.0. Let pip resolve sub-dependencies.
