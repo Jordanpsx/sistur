@@ -88,7 +88,7 @@ def qr_scan():
     try:
         entrada = PontoService.registrar_batida(
             funcionario_id=funcionario_id,
-            source="QR",
+            source="KIOSK",
             ator_id=funcionario_id,
         )
     except ValueError as exc:
