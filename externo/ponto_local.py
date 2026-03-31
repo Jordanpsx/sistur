@@ -14,7 +14,7 @@ Variáveis de ambiente:
 from __future__ import annotations
 
 import asyncio
-import hashlib
+import io
 import logging
 import os
 import random
@@ -69,9 +69,8 @@ TIMEZONE_BRASILIA = timezone(timedelta(hours=-3))
 
 # --- WebSocket / Saudação de voz ---
 SOCKETIO_SERVER_URL = "https://administrativo.cachoeiradogirassol.com.br"
-AUDIO_CACHE_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "audio_cache")
-os.makedirs(AUDIO_CACHE_DIR, exist_ok=True)
 TTS_VOICE = "pt-BR-AntonioNeural"
+# Áudio gerado em memória — nenhum arquivo é salvo no disco
 
 # Mapeamento de punch_type (vindo da API) para categoria de variações
 PUNCH_TYPE_MAP: dict[str, str] = {
@@ -172,21 +171,22 @@ def _inicializar_pygame() -> None:
         logger.warning("Falha ao inicializar pygame.mixer: %s", exc)
 
 
-def _reproduzir_mp3(caminho: str) -> None:
-    """Carrega e reproduz um arquivo MP3 sem bloquear o loop principal.
+def _reproduzir_buffer(buffer: io.BytesIO) -> None:
+    """Carrega e reproduz MP3 de um buffer em memória sem bloquear.
 
     Args:
-        caminho: Caminho absoluto para o arquivo MP3.
+        buffer: Buffer BytesIO com dados MP3 gerados pelo edge-tts.
     """
     try:
-        pygame.mixer.music.load(caminho)
+        buffer.seek(0)
+        pygame.mixer.music.load(buffer, "mp3")
         pygame.mixer.music.play()
     except Exception as exc:
-        logger.warning("Erro ao reproduzir áudio '%s': %s", caminho, exc)
+        logger.warning("Erro ao reproduzir áudio da memória: %s", exc)
 
 
 # ---------------------------------------------------------------------------
-# TTS — edge-tts com cache em disco
+# TTS — edge-tts em memória (sem disco)
 # ---------------------------------------------------------------------------
 
 def _selecionar_frase(primeiro_nome: str, punch_type: str) -> str:
@@ -204,36 +204,30 @@ def _selecionar_frase(primeiro_nome: str, punch_type: str) -> str:
     return template.format(nome=primeiro_nome)
 
 
-def _caminho_cache(frase: str) -> str:
-    """Retorna o caminho de cache baseado no hash MD5 da frase.
+async def _gerar_tts_memoria(texto: str) -> io.BytesIO:
+    """Gera áudio TTS em memória via edge-tts — nenhum arquivo é salvo em disco.
 
-    Usar hash garante que cada frase única tem seu próprio arquivo,
-    aproveitando cache mesmo com variações aleatórias.
-
-    Args:
-        frase: Texto exato que será sintetizado.
-
-    Returns:
-        Caminho absoluto do arquivo MP3 de cache.
-    """
-    hash_frase = hashlib.md5(frase.encode("utf-8")).hexdigest()[:12]
-    return os.path.join(AUDIO_CACHE_DIR, f"{hash_frase}.mp3")
-
-
-async def _gerar_tts(texto: str, caminho: str) -> None:
-    """Gera áudio TTS com edge-tts e salva em disco.
+    Coleta os chunks de áudio do stream do edge-tts e retorna um BytesIO pronto
+    para ser carregado diretamente pelo pygame.mixer.
 
     Args:
         texto: Texto a ser sintetizado.
-        caminho: Caminho onde o MP3 será salvo.
+
+    Returns:
+        BytesIO com os bytes MP3 gerados.
     """
     import edge_tts
+    buffer = io.BytesIO()
     communicate = edge_tts.Communicate(texto, voice=TTS_VOICE)
-    await communicate.save(caminho)
+    async for chunk in communicate.stream():
+        if chunk["type"] == "audio":
+            buffer.write(chunk["data"])
+    buffer.seek(0)
+    return buffer
 
 
 def _processar_saudacao(primeiro_nome: str, punch_type: str) -> None:
-    """Seleciona variação, verifica cache, gera TTS se necessário e reproduz.
+    """Seleciona variação, gera TTS em memória e reproduz sem salvar nada em disco.
 
     Roda em thread separada para não bloquear o loop principal.
 
@@ -242,15 +236,10 @@ def _processar_saudacao(primeiro_nome: str, punch_type: str) -> None:
         punch_type: Tipo da batida (clock_in, lunch_start, lunch_end, clock_out).
     """
     frase = _selecionar_frase(primeiro_nome, punch_type)
-    caminho = _caminho_cache(frase)
     try:
-        if not os.path.exists(caminho):
-            logger.info("TTS: gerando '%s'...", frase)
-            asyncio.run(_gerar_tts(frase, caminho))
-            logger.info("TTS: áudio salvo em cache (%s).", os.path.basename(caminho))
-        else:
-            logger.info("TTS: cache encontrado para '%s'.", frase)
-        _reproduzir_mp3(caminho)
+        logger.info("TTS: gerando em memória — '%s'", frase)
+        buffer = asyncio.run(_gerar_tts_memoria(frase))
+        _reproduzir_buffer(buffer)
     except Exception as exc:
         logger.warning("Erro na saudação TTS para '%s': %s", primeiro_nome, exc)
 

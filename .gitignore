@@ -44,9 +44,6 @@ debug.log
 *.bak
 *.cache
 
-# TTS audio cache — gerado localmente pelo totem
-externo/audio_cache/
-
 # Database (Local development)
 *.sqlite3
 *.db
