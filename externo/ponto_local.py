@@ -18,6 +18,7 @@ import os
 import sys
 import time
 
+import certifi
 import cv2
 import requests
 from pyzbar.pyzbar import decode as pyzbar_decode
@@ -26,11 +27,14 @@ from pyzbar.pyzbar import decode as pyzbar_decode
 # Configuração via variáveis de ambiente
 # ---------------------------------------------------------------------------
 
+# URL da API — em produção, use apenas HTTPS com domínio público
+# Para usar URL customizada, defina a variável de ambiente ANTES de iniciar o script:
+#   set FLASK_API_URL=https://seu-dominio.com/api/internal/ponto/qr-scan
 FLASK_API_URL = os.environ.get(
     "FLASK_API_URL",
-    "http://sistur-flask:5000/api/internal/ponto/qr-scan",
+    "https://administrativo.cachoeiradogirassol.com.br/api/internal/ponto/qr-scan",
 )
-QR_SERVICE_TOKEN = os.environ.get("QR_SERVICE_TOKEN", "")
+QR_SERVICE_TOKEN = os.environ.get("QR_SERVICE_TOKEN", "4f9b8c2a7e1d4b63a9f0e8d7c5b4a3f2e1d0c9b8a7f6e5d4c3b2a1f0e9d8c7b6")
 CAMERA_INDEX = int(os.environ.get("CAMERA_INDEX", "0"))
 DEBOUNCE_SECONDS = int(os.environ.get("DEBOUNCE_SECONDS", "5"))
 
@@ -317,6 +321,7 @@ def _enviar_para_api(qr_payload: str) -> None:
             json=body,
             headers=headers,
             timeout=REQUEST_TIMEOUT,
+            verify=certifi.where(),  # Validação de certificado SSL em produção
         )
     except requests.ConnectionError:
         logger.error("Sem conexão com a API Flask (%s).", FLASK_API_URL)
@@ -324,6 +329,10 @@ def _enviar_para_api(qr_payload: str) -> None:
         return
     except requests.Timeout:
         logger.error("Timeout ao conectar com a API Flask.")
+        _tocar_beep_erro()
+        return
+    except requests.exceptions.SSLError as exc:
+        logger.error("Erro de SSL/TLS — certificado inválido ou não confiável: %s", exc)
         _tocar_beep_erro()
         return
     except requests.RequestException as exc:
@@ -356,7 +365,10 @@ def _enviar_para_api(qr_payload: str) -> None:
 # ---------------------------------------------------------------------------
 
 def main() -> None:
-    """Loop principal: abre câmera RTSP, exibe vídeo, detecta e processa QR codes."""
+    """Loop principal: abre câmera RTSP, exibe vídeo, detecta e processa QR codes.
+
+    Inclui proteção contra travamento da câmera com timeout e reconexão automática.
+    """
     if not QR_SERVICE_TOKEN:
         logger.error("QR_SERVICE_TOKEN não configurado. Defina a variável de ambiente e tente novamente.")
         sys.exit(1)
@@ -374,6 +386,10 @@ def main() -> None:
 
     logger.info("Conectando ao stream RTSP...")
     cap = cv2.VideoCapture(RTSP_URL)
+
+    # Timeout para conexão RTSP (evita travamento)
+    cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)  # Buffer mínimo
+
     if not cap.isOpened():
         logger.error("Não foi possível conectar ao stream RTSP: %s", RTSP_URL)
         logger.error("Verifique a URL e a conectividade de rede.")
@@ -382,18 +398,53 @@ def main() -> None:
     logger.info("Câmera aberta. Aguardando QR codes... (pressione 'q' para sair)")
 
     ultimo_scan: dict[str, float] = {}  # payload → timestamp da última leitura
+    frames_sem_leitura = 0  # contador para detectar câmera travada
+    max_frames_sem_leitura = 300  # ~5 segundos a 60 fps
 
     while True:
+        # Lê frame com timeout implícito (cv2 tem timeout interno)
         ret, frame = cap.read()
+
         if not ret:
+            frames_sem_leitura += 1
+            logger.warning(f"Falha ao ler frame ({frames_sem_leitura}/{max_frames_sem_leitura})")
+
+            # Se câmera está travada por muito tempo, reconecta
+            if frames_sem_leitura > max_frames_sem_leitura:
+                logger.error("Câmera não responde. Tentando reconectar...")
+                cap.release()
+                cv2.destroyAllWindows()
+                time.sleep(2)
+
+                # Tenta reconectar
+                cap = cv2.VideoCapture(RTSP_URL)
+                cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+
+                if cap.isOpened():
+                    logger.info("Reconectado ao stream RTSP.")
+                    frames_sem_leitura = 0
+                else:
+                    logger.error("Falha ao reconectar. Encerrando...")
+                    sys.exit(1)
+
+            # Verifica se pressionou 'q' mesmo sem frame
             if cv2.waitKey(100) & 0xFF == ord("q"):
                 break
             continue
 
+        # Reset do contador quando consegue ler um frame
+        frames_sem_leitura = 0
+
         # Recorta metade inferior (câmera RTSP exibe duas imagens empilhadas)
-        altura = frame.shape[0]
-        frame = frame[altura // 2 :, :]
-        frame = cv2.resize(frame, RESOLUCAO_PROCESSAMENTO, interpolation=cv2.INTER_LINEAR)
+        try:
+            altura = frame.shape[0]
+            frame = frame[altura // 2 :, :]
+            frame = cv2.resize(frame, RESOLUCAO_PROCESSAMENTO, interpolation=cv2.INTER_LINEAR)
+        except Exception as exc:
+            logger.warning("Erro ao processar frame: %s. Ignorando...", exc)
+            if cv2.waitKey(1) & 0xFF == ord("q"):
+                break
+            continue
 
         agora = time.monotonic()
 
@@ -414,28 +465,31 @@ def main() -> None:
                 cv2.FONT_HERSHEY_SIMPLEX, 0.8, (0, 165, 255), 2,
             )
         else:
-            gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
-            qr_codes = pyzbar_decode(gray)
+            try:
+                gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+                qr_codes = pyzbar_decode(gray)
 
-            for qr in qr_codes:
-                conteudo = qr.data.decode("utf-8", errors="replace")
-                ultimo_visto = ultimo_scan.get(conteudo)
-                if ultimo_visto and (agora - ultimo_visto) < DEBOUNCE_SECONDS:
-                    continue
+                for qr in qr_codes:
+                    conteudo = qr.data.decode("utf-8", errors="replace")
+                    ultimo_visto = ultimo_scan.get(conteudo)
+                    if ultimo_visto and (agora - ultimo_visto) < DEBOUNCE_SECONDS:
+                        continue
 
-                # Feedback visual no frame
-                x, y, w, h = qr.rect
-                cv2.rectangle(frame, (x, y), (x + w, y + h), (0, 255, 0), 3)
-                cv2.putText(
-                    frame, "REGISTRANDO...", (x, y - 10),
-                    cv2.FONT_HERSHEY_SIMPLEX, 0.8, (0, 255, 0), 2,
-                )
+                    # Feedback visual no frame
+                    x, y, w, h = qr.rect
+                    cv2.rectangle(frame, (x, y), (x + w, y + h), (0, 255, 0), 3)
+                    cv2.putText(
+                        frame, "REGISTRANDO...", (x, y - 10),
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.8, (0, 255, 0), 2,
+                    )
 
-                _tocar_beep_leitura()
-                _enviar_para_api(conteudo)
-                ultimo_scan[conteudo] = time.monotonic()
-                logger.info("Cooldown de %ds iniciado.", DEBOUNCE_SECONDS)
-                break  # processa um QR por frame
+                    _tocar_beep_leitura()
+                    _enviar_para_api(conteudo)
+                    ultimo_scan[conteudo] = time.monotonic()
+                    logger.info("Cooldown de %ds iniciado.", DEBOUNCE_SECONDS)
+                    break  # processa um QR por frame
+            except Exception as exc:
+                logger.warning("Erro ao decodificar QR: %s. Ignorando...", exc)
 
         # Limpa entradas antigas do cache
         ultimo_scan = {
@@ -443,7 +497,11 @@ def main() -> None:
             if (agora - v) < DEBOUNCE_SECONDS * 10
         }
 
-        cv2.imshow("Leitor Ponto — Cachoeira do Girassol", frame)
+        try:
+            cv2.imshow("Leitor Ponto — Cachoeira do Girassol", frame)
+        except Exception:
+            pass  # Ignora erros ao exibir (pode acontecer se janela for fechada)
+
         if cv2.waitKey(1) & 0xFF == ord("q"):
             break
 

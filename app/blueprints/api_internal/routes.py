@@ -14,7 +14,7 @@ import hmac
 import os
 import logging
 from functools import wraps
-from flask import Blueprint, abort, jsonify, request
+from flask import Blueprint, abort, current_app, jsonify, request
 
 bp = Blueprint("api_internal", __name__)
 

@@ -4,6 +4,7 @@
 opencv-python>=4.9.0
 pyzbar>=0.1.9
 requests>=2.31.0
+certifi>=2024.0.0
 
 # Impressão térmica e sons (Windows apenas — ignorar no Linux)
 # pip install pywin32 pillow
