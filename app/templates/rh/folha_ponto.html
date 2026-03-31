@@ -840,7 +840,7 @@
                             <!-- Entrada -->
                             <td class="col-time">
                                 {% if linha.clock_in %}
-                                {{ linha.clock_in.punch_time.strftime('%H:%M') }}
+                                {{ (linha.clock_in.punch_time|to_brasilia_time)[:5] }}
                                 {% if pode_editar %}
                                 <button class="row-btn row-btn--edit" title="Editar"
                                     onclick="openEditModal({{ linha.clock_in.id }}, '{{ linha.clock_in.punch_time.strftime('%Y-%m-%dT%H:%M') }}', {{ mes }}, {{ ano }})">✏</button>
@@ -852,7 +852,7 @@
                             <!-- Saída Almoço -->
                             <td class="col-time">
                                 {% if linha.lunch_start %}
-                                {{ linha.lunch_start.punch_time.strftime('%H:%M') }}
+                                {{ (linha.lunch_start.punch_time|to_brasilia_time)[:5] }}
                                 {% if pode_editar %}
                                 <button class="row-btn row-btn--edit"
                                     onclick="openEditModal({{ linha.lunch_start.id }}, '{{ linha.lunch_start.punch_time.strftime('%Y-%m-%dT%H:%M') }}', {{ mes }}, {{ ano }})">✏</button>
@@ -864,7 +864,7 @@
                             <!-- Volta Almoço -->
                             <td class="col-time">
                                 {% if linha.lunch_end %}
-                                {{ linha.lunch_end.punch_time.strftime('%H:%M') }}
+                                {{ (linha.lunch_end.punch_time|to_brasilia_time)[:5] }}
                                 {% if pode_editar %}
                                 <button class="row-btn row-btn--edit"
                                     onclick="openEditModal({{ linha.lunch_end.id }}, '{{ linha.lunch_end.punch_time.strftime('%Y-%m-%dT%H:%M') }}', {{ mes }}, {{ ano }})">✏</button>
@@ -876,7 +876,7 @@
                             <!-- Saída -->
                             <td class="col-time">
                                 {% if linha.clock_out %}
-                                {{ linha.clock_out.punch_time.strftime('%H:%M') }}
+                                {{ (linha.clock_out.punch_time|to_brasilia_time)[:5] }}
                                 {% if pode_editar %}
                                 <button class="row-btn row-btn--edit"
                                     onclick="openEditModal({{ linha.clock_out.id }}, '{{ linha.clock_out.punch_time.strftime('%Y-%m-%dT%H:%M') }}', {{ mes }}, {{ ano }})">✏</button>

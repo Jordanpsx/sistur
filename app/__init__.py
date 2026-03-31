@@ -77,6 +77,60 @@ def create_app(config_name: str = "default") -> Flask:
             pass
         return {"avisos_nao_lidos": 0, "ajustes_pendentes_count": 0}
 
+    # Timezone filter — converte datetime UTC para GMT-3 (Brasília) nos templates
+    @app.template_filter("to_brasilia_time")
+    def to_brasilia_time(dt_value):
+        """Converte datetime UTC para GMT-3 (Brasília) para exibição no template.
+
+        Args:
+            dt_value: datetime object (esperado em UTC).
+
+        Returns:
+            String formatada em GMT-3 (HH:MM:SS) ou string original se inválida.
+        """
+        from datetime import datetime, timezone, timedelta
+        if not dt_value:
+            return ""
+        try:
+            # Se for string, tenta fazer parse
+            if isinstance(dt_value, str):
+                dt_value = datetime.fromisoformat(dt_value)
+            # Garante que tem timezone (assume UTC se não tiver)
+            if dt_value.tzinfo is None:
+                dt_value = dt_value.replace(tzinfo=timezone.utc)
+            # Converte para GMT-3
+            tz_brasilia = timezone(timedelta(hours=-3))
+            dt_brasilia = dt_value.astimezone(tz_brasilia)
+            return dt_brasilia.strftime("%H:%M:%S")
+        except Exception:
+            return str(dt_value)
+
+    @app.template_filter("to_brasilia_datetime")
+    def to_brasilia_datetime(dt_value):
+        """Converte datetime UTC para GMT-3 (Brasília) com data e hora.
+
+        Args:
+            dt_value: datetime object (esperado em UTC).
+
+        Returns:
+            String formatada em GMT-3 (DD/MM/YYYY HH:MM:SS) ou string original se inválida.
+        """
+        from datetime import datetime, timezone, timedelta
+        if not dt_value:
+            return ""
+        try:
+            # Se for string, tenta fazer parse
+            if isinstance(dt_value, str):
+                dt_value = datetime.fromisoformat(dt_value)
+            # Garante que tem timezone (assume UTC se não tiver)
+            if dt_value.tzinfo is None:
+                dt_value = dt_value.replace(tzinfo=timezone.utc)
+            # Converte para GMT-3
+            tz_brasilia = timezone(timedelta(hours=-3))
+            dt_brasilia = dt_value.astimezone(tz_brasilia)
+            return dt_brasilia.strftime("%d/%m/%Y %H:%M:%S")
+        except Exception:
+            return str(dt_value)
 
     # Root route — serve the login page at /
     @app.route("/")

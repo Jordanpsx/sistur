@@ -1057,7 +1057,7 @@
                   <div class="entry-row__source">Editado pelo admin</div>
                   {% endif %}
                 </div>
-                <div class="entry-row__time">{{ entry.punch_time.strftime('%H:%M:%S') }}</div>
+                <div class="entry-row__time">{{ entry.punch_time|to_brasilia_time }}</div>
               </div>
               {% endfor %}
               {% else %}
@@ -1145,7 +1145,7 @@
                       <div class="punches-cell">
                         {% if batidas %}
                         {% for entry in batidas %}
-                        <span class="punch-chip">{{ entry.punch_time.strftime('%H:%M') }}</span>
+                        <span class="punch-chip">{{ (entry.punch_time|to_brasilia_time)[:5] }}</span>
                         {% endfor %}
                         {% else %}
                         <span style="color:var(--slate-300)">—</span>
