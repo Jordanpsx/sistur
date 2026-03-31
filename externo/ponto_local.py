@@ -17,6 +17,7 @@ import logging
 import os
 import sys
 import time
+from datetime import datetime, timezone, timedelta
 
 import certifi
 import cv2
@@ -56,6 +57,35 @@ THERMAL_PRINTER_KEYWORDS = [
 ]
 
 REQUEST_TIMEOUT = 10  # segundos
+
+# Timezone padrão: Brasília (GMT-3)
+TIMEZONE_BRASILIA = timezone(timedelta(hours=-3))
+
+# ---------------------------------------------------------------------------
+# Utilitários
+# ---------------------------------------------------------------------------
+
+def _converter_para_brasilia(hora_str: str) -> str:
+    """Converte hora de UTC para GMT-3 (Brasília).
+
+    Args:
+        hora_str: String com hora em formato HH:MM:SS (assumindo UTC da API).
+
+    Returns:
+        String com hora convertida para GMT-3 (Brasília).
+    """
+    try:
+        # Parse da hora em UTC
+        hora_utc = datetime.strptime(hora_str, "%H:%M:%S").replace(tzinfo=timezone.utc)
+
+        # Converte para GMT-3 (Brasília)
+        hora_brasilia = hora_utc.astimezone(timezone(timedelta(hours=-3)))
+
+        # Retorna no mesmo formato
+        return hora_brasilia.strftime("%H:%M:%S")
+    except Exception as exc:
+        logger.warning("Erro ao converter timezone: %s. Usando hora original.", exc)
+        return hora_str
 
 # ---------------------------------------------------------------------------
 # Logging
@@ -342,6 +372,21 @@ def _enviar_para_api(qr_payload: str) -> None:
 
     if resp.status_code == 201:
         data = resp.json()
+
+        # Converte hora da API (UTC) para GMT-3 (Brasília)
+        if "hora" in data:
+            data["hora"] = _converter_para_brasilia(data["hora"])
+        if "impressao" in data and "data_completa" in data["impressao"]:
+            # Tenta converter data_completa também (formato DD/MM/YYYY HH:MM:SS)
+            try:
+                parts = data["impressao"]["data_completa"].split()
+                if len(parts) == 2:
+                    data_parte, hora_parte = parts
+                    hora_convertida = _converter_para_brasilia(hora_parte)
+                    data["impressao"]["data_completa"] = f"{data_parte} {hora_convertida}"
+            except Exception:
+                pass  # Se falhar, mantém original
+
         logger.info(
             "SUCESSO — %s | %s | %s",
             data.get("nome", "?"),
@@ -349,8 +394,9 @@ def _enviar_para_api(qr_payload: str) -> None:
             data.get("tipo_batida", "?"),
         )
         _tocar_beep_sucesso()
-        if "impressao" in data:
-            _imprimir_comprovante(data["impressao"])
+        # Impressão desativada por enquanto (sem impressora real)
+        # if "impressao" in data:
+        #     _imprimir_comprovante(data["impressao"])
     else:
         try:
             erro = resp.json().get("erro", resp.text)
@@ -377,18 +423,22 @@ def main() -> None:
     logger.info("API: %s", FLASK_API_URL)
     logger.info("Stream RTSP: %s", RTSP_URL)
 
-    # Detectar impressora na inicialização
-    impressora = _detectar_impressora()
-    if impressora:
-        logger.info("Impressora selecionada: %s", impressora)
-    else:
-        logger.warning("Nenhuma impressora detectada. Comprovantes não serão impressos.")
+    # Detectar impressora na inicialização (DESATIVADO POR ENQUANTO)
+    # impressora = _detectar_impressora()
+    # if impressora:
+    #     logger.info("Impressora selecionada: %s", impressora)
+    # else:
+    #     logger.warning("Nenhuma impressora detectada. Comprovantes não serão impressos.")
+    logger.info("Detecção de impressora desativada. Comprovantes não serão impressos.")
 
     logger.info("Conectando ao stream RTSP...")
     cap = cv2.VideoCapture(RTSP_URL)
 
-    # Timeout para conexão RTSP (evita travamento)
-    cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)  # Buffer mínimo
+    # Configuração agressiva para evitar travamento
+    cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)  # Buffer mínimo — evita acúmulo de frames
+    cap.set(cv2.CAP_PROP_OPEN_TIMEOUT_MSEC, 5000)  # Timeout de conexão: 5s
+    cap.set(cv2.CAP_PROP_READ_TIMEOUT_MSEC, 5000)  # Timeout de leitura: 5s
+    cap.set(cv2.CAP_PROP_AUTOFOCUS, 0)  # Desabilita autofocus (pode causar lag)
 
     if not cap.isOpened():
         logger.error("Não foi possível conectar ao stream RTSP: %s", RTSP_URL)
@@ -399,7 +449,7 @@ def main() -> None:
 
     ultimo_scan: dict[str, float] = {}  # payload → timestamp da última leitura
     frames_sem_leitura = 0  # contador para detectar câmera travada
-    max_frames_sem_leitura = 300  # ~5 segundos a 60 fps
+    max_frames_sem_leitura = 30  # ~0.5 segundos a 60 fps — reconecta rápido se câmera travar
 
     while True:
         # Lê frame com timeout implícito (cv2 tem timeout interno)
@@ -414,18 +464,22 @@ def main() -> None:
                 logger.error("Câmera não responde. Tentando reconectar...")
                 cap.release()
                 cv2.destroyAllWindows()
-                time.sleep(2)
+                time.sleep(1)  # Aguarda 1s antes de reconectar
 
-                # Tenta reconectar
+                # Tenta reconectar com mesmas configurações
                 cap = cv2.VideoCapture(RTSP_URL)
                 cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+                cap.set(cv2.CAP_PROP_OPEN_TIMEOUT_MSEC, 5000)
+                cap.set(cv2.CAP_PROP_READ_TIMEOUT_MSEC, 5000)
+                cap.set(cv2.CAP_PROP_AUTOFOCUS, 0)
 
                 if cap.isOpened():
                     logger.info("Reconectado ao stream RTSP.")
                     frames_sem_leitura = 0
                 else:
-                    logger.error("Falha ao reconectar. Encerrando...")
-                    sys.exit(1)
+                    logger.error("Falha ao reconectar. Tentando novamente em 3s...")
+                    time.sleep(3)
+                    frames_sem_leitura = 0  # Reset para tentar novamente
 
             # Verifica se pressionou 'q' mesmo sem frame
             if cv2.waitKey(100) & 0xFF == ord("q"):
