@@ -13,15 +13,19 @@ Variáveis de ambiente:
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 import sys
+import threading
 import time
 from datetime import datetime, timezone, timedelta
 
 import certifi
 import cv2
+import pygame
 import requests
+import socketio as sio_lib
 from pyzbar.pyzbar import decode as pyzbar_decode
 
 # ---------------------------------------------------------------------------
@@ -61,6 +65,12 @@ REQUEST_TIMEOUT = 10  # segundos
 # Timezone padrão: Brasília (GMT-3)
 TIMEZONE_BRASILIA = timezone(timedelta(hours=-3))
 
+# --- WebSocket / Saudação de voz ---
+SOCKETIO_SERVER_URL = "https://administrativo.cachoeiradogirassol.com.br"
+AUDIO_CACHE_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "audio_cache")
+os.makedirs(AUDIO_CACHE_DIR, exist_ok=True)
+TTS_VOICE = "pt-BR-AntonioNeural"
+
 # ---------------------------------------------------------------------------
 # Utilitários
 # ---------------------------------------------------------------------------
@@ -97,6 +107,140 @@ logging.basicConfig(
     datefmt="%Y-%m-%d %H:%M:%S",
 )
 logger = logging.getLogger("ponto_local")
+
+# ---------------------------------------------------------------------------
+# Áudio — pygame não-bloqueante
+# ---------------------------------------------------------------------------
+
+def _inicializar_pygame() -> None:
+    """Inicializa o mixer do pygame para reprodução de áudio não-bloqueante."""
+    try:
+        pygame.mixer.init(frequency=44100, size=-16, channels=2, buffer=512)
+        logger.info("pygame.mixer inicializado.")
+    except Exception as exc:
+        logger.warning("Falha ao inicializar pygame.mixer: %s", exc)
+
+
+def _reproduzir_mp3(caminho: str) -> None:
+    """Carrega e reproduz um arquivo MP3 sem bloquear o loop principal.
+
+    Args:
+        caminho: Caminho absoluto para o arquivo MP3.
+    """
+    try:
+        pygame.mixer.music.load(caminho)
+        pygame.mixer.music.play()
+    except Exception as exc:
+        logger.warning("Erro ao reproduzir áudio '%s': %s", caminho, exc)
+
+
+# ---------------------------------------------------------------------------
+# TTS — edge-tts com cache em disco
+# ---------------------------------------------------------------------------
+
+def _caminho_cache(nome: str) -> str:
+    """Retorna o caminho do arquivo de cache para um nome.
+
+    Args:
+        nome: Primeiro nome do funcionário.
+
+    Returns:
+        Caminho absoluto do arquivo MP3 de cache.
+    """
+    nome_seguro = "".join(c for c in nome if c.isalnum() or c in "_- ")
+    nome_seguro = nome_seguro.strip().replace(" ", "_")
+    return os.path.join(AUDIO_CACHE_DIR, f"{nome_seguro}.mp3")
+
+
+async def _gerar_tts(texto: str, caminho: str) -> None:
+    """Gera áudio TTS com edge-tts e salva em disco.
+
+    Args:
+        texto: Texto a ser sintetizado.
+        caminho: Caminho onde o MP3 será salvo.
+    """
+    import edge_tts
+    communicate = edge_tts.Communicate(texto, voice=TTS_VOICE)
+    await communicate.save(caminho)
+
+
+def _processar_saudacao(primeiro_nome: str) -> None:
+    """Verifica cache, gera TTS se necessário e reproduz saudação.
+
+    Roda em thread separada para não bloquear o loop principal.
+
+    Args:
+        primeiro_nome: Primeiro nome do funcionário.
+    """
+    caminho = _caminho_cache(primeiro_nome)
+    try:
+        if not os.path.exists(caminho):
+            logger.info("TTS: gerando áudio para '%s'...", primeiro_nome)
+            asyncio.run(_gerar_tts(f"Bem-vindo, {primeiro_nome}!", caminho))
+            logger.info("TTS: áudio salvo em %s", caminho)
+        else:
+            logger.info("TTS: usando cache para '%s'.", primeiro_nome)
+        _reproduzir_mp3(caminho)
+    except Exception as exc:
+        logger.warning("Erro na saudação TTS para '%s': %s", primeiro_nome, exc)
+
+
+# ---------------------------------------------------------------------------
+# SocketIO — cliente WebSocket conectado ao servidor Flask
+# ---------------------------------------------------------------------------
+
+_sio = sio_lib.Client(logger=False, engineio_logger=False, reconnection=True, reconnection_attempts=0)
+
+
+@_sio.event
+def connect() -> None:
+    """Callback: conexão WebSocket estabelecida com o servidor."""
+    logger.info("SocketIO: conectado ao servidor VPS.")
+
+
+@_sio.event
+def disconnect() -> None:
+    """Callback: conexão WebSocket encerrada."""
+    logger.info("SocketIO: desconectado do servidor VPS.")
+
+
+@_sio.on("employee_clocked_in")
+def on_employee_clocked_in(data: dict) -> None:
+    """Recebe evento de batida registrada e dispara saudação de voz.
+
+    Args:
+        data: Payload do evento com chave 'first_name'.
+    """
+    primeiro_nome = data.get("first_name", "").strip()
+    if not primeiro_nome:
+        return
+    logger.info("SocketIO: recebeu batida de '%s'. Iniciando saudação...", primeiro_nome)
+    threading.Thread(
+        target=_processar_saudacao,
+        args=(primeiro_nome,),
+        daemon=True,
+        name=f"tts-{primeiro_nome}",
+    ).start()
+
+
+def _loop_socketio() -> None:
+    """Mantém a conexão SocketIO ativa com reconexão automática.
+
+    Roda em thread de background — nunca bloqueia o loop principal.
+    """
+    while True:
+        try:
+            logger.info("SocketIO: conectando a %s...", SOCKETIO_SERVER_URL)
+            _sio.connect(
+                SOCKETIO_SERVER_URL,
+                transports=["websocket"],
+                wait_timeout=10,
+            )
+            _sio.wait()
+        except Exception as exc:
+            logger.warning("SocketIO: erro de conexão: %s. Tentando novamente em 10s...", exc)
+            time.sleep(10)
+
 
 # ---------------------------------------------------------------------------
 # Sons de feedback (Windows: winsound — opcional)
@@ -422,6 +566,13 @@ def main() -> None:
     logger.info("Iniciando totem de ponto...")
     logger.info("API: %s", FLASK_API_URL)
     logger.info("Stream RTSP: %s", RTSP_URL)
+
+    # Inicializa pygame para reprodução de áudio não-bloqueante
+    _inicializar_pygame()
+
+    # Inicia cliente SocketIO em thread de background (não bloqueia câmera)
+    threading.Thread(target=_loop_socketio, daemon=True, name="socketio-client").start()
+    logger.info("SocketIO: thread de background iniciada.")
 
     # Detectar impressora na inicialização (DESATIVADO POR ENQUANTO)
     # impressora = _detectar_impressora()

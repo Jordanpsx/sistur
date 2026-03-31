@@ -15,6 +15,7 @@ import os
 import logging
 from functools import wraps
 from flask import Blueprint, abort, current_app, jsonify, request
+from app.extensions import socketio
 
 bp = Blueprint("api_internal", __name__)
 
@@ -106,6 +107,14 @@ def qr_scan():
 
     hora_local = hora_local_tz.strftime("%H:%M:%S")
     data_completa = hora_local_tz.strftime("%d/%m/%Y %H:%M:%S")
+
+    # 5. Notifica totem local via WebSocket para saudação de voz
+    primeiro_nome = funcionario.nome.strip().split()[0]
+    try:
+        socketio.emit("employee_clocked_in", {"first_name": primeiro_nome})
+        logger.info("SocketIO emitido: employee_clocked_in → %s", primeiro_nome)
+    except Exception as exc:
+        logger.warning("Falha ao emitir evento SocketIO: %s", exc)
 
     return jsonify({
         "sucesso": True,

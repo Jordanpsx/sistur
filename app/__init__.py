@@ -5,7 +5,7 @@ from flask_migrate import Migrate
 from flask_cors import CORS
 
 from app.config import config
-from app.extensions import db
+from app.extensions import db, socketio
 
 migrate = Migrate()
 
@@ -23,6 +23,13 @@ def create_app(config_name: str = "default") -> Flask:
     # Extensions
     db.init_app(app)
     migrate.init_app(app, db)
+    socketio.init_app(
+        app,
+        async_mode="eventlet",
+        cors_allowed_origins="*",
+        logger=False,
+        engineio_logger=False,
+    )
 
     # CORS — Allow requests from WordPress at https://cachoeiradogirassol.com.br
     CORS(app, origins=[

@@ -10,3 +10,10 @@ certifi>=2024.0.0
 # pip install pywin32 pillow
 pillow>=10.0.0
 # pywin32 deve ser instalado separadamente via: pip install pywin32
+
+# Saudação de voz em tempo real
+python-socketio>=5.11.0      # cliente WebSocket
+python-engineio>=4.9.0
+websocket-client>=1.7.0       # transporte WebSocket
+edge-tts>=6.1.9               # TTS de alta qualidade (voz AntonioNeural)
+pygame>=2.5.2                  # reprodução de áudio não-bloqueante
