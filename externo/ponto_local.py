@@ -14,8 +14,10 @@ Variáveis de ambiente:
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import logging
 import os
+import random
 import sys
 import threading
 import time
@@ -70,6 +72,55 @@ SOCKETIO_SERVER_URL = "https://administrativo.cachoeiradogirassol.com.br"
 AUDIO_CACHE_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "audio_cache")
 os.makedirs(AUDIO_CACHE_DIR, exist_ok=True)
 TTS_VOICE = "pt-BR-AntonioNeural"
+
+# Mapeamento de punch_type (vindo da API) para categoria de variações
+PUNCH_TYPE_MAP: dict[str, str] = {
+    "clock_in": "chegada",
+    "lunch_start": "almoco_ini",
+    "lunch_end": "almoco_fim",
+    "clock_out": "saida",
+    "extra": "chegada",  # extra fora de sequência → trata como chegada
+}
+
+# 20 variações por tipo de evento — {nome} é substituído em runtime
+VARIACOES: dict[str, list[str]] = {
+    "chegada": [
+        "Bem-vindo, {nome}!", "Bom dia, {nome}! Bom trabalho hoje.", "Que bom te ver, {nome}! Vamos com tudo.",
+        "Prontos para começar, {nome}?", "Olá, {nome}! Tenha um excelente turno.", "Bom ver você de novo, {nome}.",
+        "Tenha um dia produtivo, {nome}!", "Bem-vindo ao posto, {nome}.", "Tudo certo para começar, {nome}? Bom dia!",
+        "É um prazer ter você aqui hoje, {nome}.", "Vamos fazer um dia incrível, {nome}!", "Vamos lá, {nome}! Bom início de serviço.",
+        "Bom dia! A casa é sua, {nome}.", "Começando com energia, {nome}?", "Alegria em te ver por aqui, {nome}.",
+        "Preparado para o dia, {nome}?", "Mais um dia de sucesso para nós, {nome}!", "Olá, {nome}! Bom início de jornada.",
+        "Seja bem-vindo, {nome}. Bom serviço!", "Que o seu dia seja excelente, {nome}!",
+    ],
+    "almoco_ini": [
+        "Bom apetite, {nome}!", "Hora do descanso, {nome}. Aproveite!", "Bom almoço, {nome}!",
+        "Aproveite bem o seu intervalo, {nome}.", "Hora de recarregar as energias, {nome}!", "Descanse bem, {nome}. Até já!",
+        "Pausa merecida, {nome}. Bom almoço.", "Bom intervalo, {nome}!", "Hora da boia, {nome}! Aproveite.",
+        "Recarregue as baterias, {nome}.", "Aproveite sua pausa de descanso, {nome}.", "Bom repouso e bom almoço, {nome}!",
+        "Nos vemos daqui a pouco, {nome}.", "Bom apetite e bom descanso, {nome}.", "Desligue um pouco, {nome}. Bom almoço!",
+        "Hora de comer algo bom, {nome}!", "Aproveite cada minuto do seu descanso, {nome}.", "Intervalo liberado, {nome}. Bom apetite!",
+        "Bom almoço, {nome}! Volte renovado.", "Descanse e aproveite a refeição, {nome}.",
+    ],
+    "almoco_fim": [
+        "Bem-vindo de volta, {nome}!", "Almoço foi bom? Bom retorno, {nome}!", "Recarregado, {nome}? Vamos nessa!",
+        "De volta ao posto, {nome}. Bom trabalho.", "Pronto para a segunda etapa, {nome}?", "Bom te ver de volta à ativa, {nome}.",
+        "Energias renovadas, {nome}? Bom serviço.", "Vamos concluir o dia com tudo, {nome}!", "Olá novamente, {nome}! Bom retorno.",
+        "De volta à luta, {nome}!", "Vamos em frente, {nome}. Bom trabalho!", "Bem-vindo de volta ao time, {nome}.",
+        "Pronto para mais um round, {nome}?", "Que bom que você voltou, {nome}. Vamos lá!", "Fim de pausa! Bom retorno ao posto, {nome}.",
+        "Segunda metade do dia começando, {nome}!", "Tudo pronto para continuar, {nome}?", "Olá, {nome}! Vamos manter o ritmo.",
+        "De volta ao trabalho, {nome}. Boa sorte!", "Bem-vindo! Vamos finalizar o dia bem, {nome}.",
+    ],
+    "saida": [
+        "Bom descanso, {nome}!", "Até logo, {nome}! Valeu por hoje.", "Missão cumprida, {nome}. Bom descanso!",
+        "Tenha uma ótima noite, {nome}.", "Valeu, {nome}! Até amanhã.", "Dia encerrado! Aproveite sua casa, {nome}.",
+        "Obrigado pelo empenho de hoje, {nome}!", "Bom descanso e até a próxima, {nome}.", "Vá com cuidado e descanse, {nome}!",
+        "Trabalho finalizado, {nome}. Até mais!", "Bom lazer e bom repouso, {nome}.", "Até amanhã, {nome}. Bom descanso!",
+        "Valeu demais por hoje, {nome}!", "Horário batido! Bom descanso, {nome}.", "Aproveite sua folga, {nome}. Até logo!",
+        "Você merece o descanso após hoje, {nome}.", "Fim de jornada, {nome}. Tudo de bom!", "Até breve, {nome}. Descanse bastante.",
+        "Valeu pelo dia, {nome}. Vá em paz!", "Excelente descanso para você, {nome}!",
+    ],
+}
 
 # ---------------------------------------------------------------------------
 # Utilitários
@@ -138,18 +189,35 @@ def _reproduzir_mp3(caminho: str) -> None:
 # TTS — edge-tts com cache em disco
 # ---------------------------------------------------------------------------
 
-def _caminho_cache(nome: str) -> str:
-    """Retorna o caminho do arquivo de cache para um nome.
+def _selecionar_frase(primeiro_nome: str, punch_type: str) -> str:
+    """Seleciona aleatoriamente uma frase de saudação para o evento.
 
     Args:
-        nome: Primeiro nome do funcionário.
+        primeiro_nome: Primeiro nome do funcionário.
+        punch_type: Tipo da batida vindo da API (ex: 'clock_in', 'lunch_start').
+
+    Returns:
+        Frase formatada pronta para TTS.
+    """
+    categoria = PUNCH_TYPE_MAP.get(punch_type, "chegada")
+    template = random.choice(VARIACOES[categoria])
+    return template.format(nome=primeiro_nome)
+
+
+def _caminho_cache(frase: str) -> str:
+    """Retorna o caminho de cache baseado no hash MD5 da frase.
+
+    Usar hash garante que cada frase única tem seu próprio arquivo,
+    aproveitando cache mesmo com variações aleatórias.
+
+    Args:
+        frase: Texto exato que será sintetizado.
 
     Returns:
         Caminho absoluto do arquivo MP3 de cache.
     """
-    nome_seguro = "".join(c for c in nome if c.isalnum() or c in "_- ")
-    nome_seguro = nome_seguro.strip().replace(" ", "_")
-    return os.path.join(AUDIO_CACHE_DIR, f"{nome_seguro}.mp3")
+    hash_frase = hashlib.md5(frase.encode("utf-8")).hexdigest()[:12]
+    return os.path.join(AUDIO_CACHE_DIR, f"{hash_frase}.mp3")
 
 
 async def _gerar_tts(texto: str, caminho: str) -> None:
@@ -164,22 +232,24 @@ async def _gerar_tts(texto: str, caminho: str) -> None:
     await communicate.save(caminho)
 
 
-def _processar_saudacao(primeiro_nome: str) -> None:
-    """Verifica cache, gera TTS se necessário e reproduz saudação.
+def _processar_saudacao(primeiro_nome: str, punch_type: str) -> None:
+    """Seleciona variação, verifica cache, gera TTS se necessário e reproduz.
 
     Roda em thread separada para não bloquear o loop principal.
 
     Args:
         primeiro_nome: Primeiro nome do funcionário.
+        punch_type: Tipo da batida (clock_in, lunch_start, lunch_end, clock_out).
     """
-    caminho = _caminho_cache(primeiro_nome)
+    frase = _selecionar_frase(primeiro_nome, punch_type)
+    caminho = _caminho_cache(frase)
     try:
         if not os.path.exists(caminho):
-            logger.info("TTS: gerando áudio para '%s'...", primeiro_nome)
-            asyncio.run(_gerar_tts(f"Bem-vindo, {primeiro_nome}!", caminho))
-            logger.info("TTS: áudio salvo em %s", caminho)
+            logger.info("TTS: gerando '%s'...", frase)
+            asyncio.run(_gerar_tts(frase, caminho))
+            logger.info("TTS: áudio salvo em cache (%s).", os.path.basename(caminho))
         else:
-            logger.info("TTS: usando cache para '%s'.", primeiro_nome)
+            logger.info("TTS: cache encontrado para '%s'.", frase)
         _reproduzir_mp3(caminho)
     except Exception as exc:
         logger.warning("Erro na saudação TTS para '%s': %s", primeiro_nome, exc)
@@ -209,15 +279,19 @@ def on_employee_clocked_in(data: dict) -> None:
     """Recebe evento de batida registrada e dispara saudação de voz.
 
     Args:
-        data: Payload do evento com chave 'first_name'.
+        data: Payload com 'first_name' e 'punch_type'.
     """
     primeiro_nome = data.get("first_name", "").strip()
+    punch_type = data.get("punch_type", "clock_in").strip()
     if not primeiro_nome:
         return
-    logger.info("SocketIO: recebeu batida de '%s'. Iniciando saudação...", primeiro_nome)
+    logger.info(
+        "SocketIO: batida recebida — '%s' (%s). Iniciando saudação...",
+        primeiro_nome, punch_type,
+    )
     threading.Thread(
         target=_processar_saudacao,
-        args=(primeiro_nome,),
+        args=(primeiro_nome, punch_type),
         daemon=True,
         name=f"tts-{primeiro_nome}",
     ).start()
@@ -233,7 +307,7 @@ def _loop_socketio() -> None:
             logger.info("SocketIO: conectando a %s...", SOCKETIO_SERVER_URL)
             _sio.connect(
                 SOCKETIO_SERVER_URL,
-                transports=["websocket"],
+                transports=["polling", "websocket"],  # polling funciona sem config nginx
                 wait_timeout=10,
             )
             _sio.wait()

@@ -110,9 +110,13 @@ def qr_scan():
 
     # 5. Notifica totem local via WebSocket para saudação de voz
     primeiro_nome = funcionario.nome.strip().split()[0]
+    punch_type_str = entrada.punch_type.value if entrada.punch_type else "extra"
     try:
-        socketio.emit("employee_clocked_in", {"first_name": primeiro_nome})
-        logger.info("SocketIO emitido: employee_clocked_in → %s", primeiro_nome)
+        socketio.emit("employee_clocked_in", {
+            "first_name": primeiro_nome,
+            "punch_type": punch_type_str,
+        })
+        logger.info("SocketIO emitido: employee_clocked_in → %s (%s)", primeiro_nome, punch_type_str)
     except Exception as exc:
         logger.warning("Falha ao emitir evento SocketIO: %s", exc)
 
