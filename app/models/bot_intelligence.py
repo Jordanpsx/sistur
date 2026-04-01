@@ -46,10 +46,10 @@ class BotIntelligence(db.Model):
     id: Mapped[int] = mapped_column(primary_key=True)
 
     category: Mapped[str] = mapped_column(
-        String(50),
+        String(100),
         nullable=False,
         index=True,
-        comment="Identificador único da categoria: 'reserva', 'gastronomia', 'vinhedo', 'geral'",
+        comment="Slug único da categoria (letras minúsculas, dígitos, hífen, underscore — máx. 100 chars)",
     )
 
     identity_json: Mapped[str | None] = mapped_column(

@@ -200,7 +200,7 @@ docker exec -it sistur-mysql mysql -u sistur_user -p sistur_prod \
 
 #### Current Production Head
 
-**`m8n9o0p1q2r3`** (merge_bot_and_logs_branch) — atualizar após cada deploy bem-sucedido.
+**`n9o0p1q2r3s4`** (widen_bot_intelligence_category) — atualizar após cada deploy bem-sucedido.
 
 ---
 

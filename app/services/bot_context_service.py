@@ -7,12 +7,18 @@ Design constraints (Antigravity Rule #2 + compatibilidade com Cython):
 - SEM imports Flask (sem request, session, current_app, g).
 - Recebe parâmetros explícitos; nunca acessa o contexto HTTP.
 - Chama AuditService em toda mutação (Antigravity Rule #1).
+
+Categorias são completamente dinâmicas: qualquer string slug é aceita.
+O endpoint GET /api/v1/bot/context?category=<cat> busca pelo nome exato.
+Live-data enrichment aplica-se a categorias com nome reconhecido; demais
+retornam live_info vazio sem erro.
 """
 
 from __future__ import annotations
 
 import json
 import logging
+import re
 from datetime import datetime, timezone
 from typing import Any
 
@@ -23,17 +29,18 @@ from app.services.base import BaseService
 
 logger = logging.getLogger(__name__)
 
-# Categorias suportadas. Novas categorias podem ser adicionadas sem alterar código.
-CATEGORIAS_VALIDAS = {"reserva", "gastronomia", "vinhedo", "geral"}
+# Regex para slugs válidos: letras minúsculas, dígitos, hífen, underscore.
+# Máximo 50 caracteres — igual ao VARCHAR(50) do banco.
+_SLUG_RE = re.compile(r'^[a-z0-9_-]{1,50}$')
 
 
 class BotContextService(BaseService):
     """Serviço de contexto para o módulo de integração de AI Bot.
 
-    Responsabilidades:
-    - Leitura/escrita do contexto estático (BotIntelligence).
-    - Agregação de dados em tempo real das tabelas de domínio.
-    - Auditoria de toda mutação via AuditService.
+    Categorias são totalmente dinâmicas — criadas e removidas via UI sem
+    necessidade de alteração de código.  O enriquecimento de dados em tempo
+    real aplica-se às categorias com nome reconhecido (reserva, vinhedo,
+    gastronomia, geral); demais categorias recebem ``live_info`` vazio.
     """
 
     # ------------------------------------------------------------------
@@ -44,25 +51,16 @@ class BotContextService(BaseService):
     def obter_contexto(category: str) -> dict[str, Any]:
         """Retorna o contexto completo para uma categoria, incluindo dados em tempo real.
 
-        Consolida:
-        - Identidade e regras de negócio da tabela sistur_bot_intelligence.
-        - Dados dinâmicos das tabelas de domínio relevantes para a categoria.
-
         Args:
-            category: Identificador da categoria ('reserva', 'vinhedo', 'gastronomia', 'geral').
+            category: Slug da categoria (qualquer string persistida no banco).
 
         Returns:
             Dicionário com ``category``, ``bot_identity``, ``rules`` e ``live_info``.
 
         Raises:
-            ValueError: Se a categoria for inválida.
-            ValueError: Se não existir registro para a categoria.
+            ValueError: Se não existir registro para a categoria informada.
         """
-        if category not in CATEGORIAS_VALIDAS:
-            raise ValueError(
-                f"Categoria inválida: '{category}'. "
-                f"Valores aceitos: {sorted(CATEGORIAS_VALIDAS)}."
-            )
+        category = category.strip().lower()
 
         registro = (
             db.session.query(BotIntelligence)
@@ -75,7 +73,6 @@ class BotContextService(BaseService):
                 "Configure-o em /admin/configuracoes/bot."
             )
 
-        # Desserializa identity_json com fallback seguro
         identity: dict[str, Any] = {}
         if registro.identity_json:
             try:
@@ -96,33 +93,32 @@ class BotContextService(BaseService):
     def _coletar_dados_tempo_real(category: str) -> dict[str, Any]:
         """Agrega dados dinâmicos das tabelas de domínio conforme a categoria.
 
-        Cada categoria consulta tabelas distintas:
-        - 'reserva'     → fontes ativas, categorias e itens de reserva.
-        - 'vinhedo'     → itens de reserva com slug de vinho + estoque ativo.
-        - 'gastronomia' → produtos de estoque vinculados a receitas ativas.
-        - 'geral'       → configurações de branding da empresa.
+        Categorias reconhecidas recebem dados em tempo real específicos.
+        Categorias customizadas (ex: 'hospedagem', 'eventos') recebem dict vazio
+        sem erro — o operador pode enriquecer via ``business_rules_text``.
 
         Args:
-            category: Identificador da categoria do bot.
+            category: Slug da categoria.
 
         Returns:
-            Dicionário com dados em tempo real relevantes para a categoria.
-            Retorna dict vazio se os dados não estiverem disponíveis.
+            Dicionário com dados em tempo real. Vazio para categorias não reconhecidas.
         """
+        _handlers = {
+            "reserva":     BotContextService._live_reserva,
+            "vinhedo":     BotContextService._live_vinhedo,
+            "gastronomia": BotContextService._live_gastronomia,
+            "geral":       BotContextService._live_geral,
+        }
+        handler = _handlers.get(category)
+        if handler is None:
+            return {}
         try:
-            if category == "reserva":
-                return BotContextService._live_reserva()
-            if category == "vinhedo":
-                return BotContextService._live_vinhedo()
-            if category == "gastronomia":
-                return BotContextService._live_gastronomia()
-            if category == "geral":
-                return BotContextService._live_geral()
+            return handler()
         except Exception:
             logger.exception(
                 "Erro ao coletar dados em tempo real para categoria '%s'.", category
             )
-        return {}
+            return {}
 
     @staticmethod
     def _live_reserva() -> dict[str, Any]:
@@ -132,7 +128,7 @@ class BotContextService(BaseService):
             Dicionário com lista de fontes ativas, cada uma com suas categorias
             e itens (nome, preço, tipo de cobrança).
         """
-        from app.models.reservas import ReservaCategory, ReservaItem, ReservaSource
+        from app.models.reservas import ReservaSource
 
         fontes = (
             db.session.query(ReservaSource)
@@ -160,11 +156,7 @@ class BotContextService(BaseService):
                         "billing_type": item.billing_type.value if item.billing_type else None,
                         "requires_deposit": item.requires_deposit,
                     })
-                categorias_data.append({
-                    "id": cat.id,
-                    "name": cat.name,
-                    "items": itens_data,
-                })
+                categorias_data.append({"id": cat.id, "name": cat.name, "items": itens_data})
             resultado.append({
                 "source_id": fonte.id,
                 "source_name": fonte.name,
@@ -177,16 +169,12 @@ class BotContextService(BaseService):
     def _live_vinhedo() -> dict[str, Any]:
         """Retorna itens de reserva com slug de vinho e lotes de estoque de vinhos ativos.
 
-        Busca itens cujo ``internal_slug`` contém 'vinho' ou 'syrah' ou 'tour',
-        complementados por lotes de estoque (produtos com categoria 'Vinho' ou 'Bebida').
-
         Returns:
             Dicionário com listas de tours disponíveis e vinhos em estoque.
         """
         from app.models.estoque import LoteEstoque, Produto, StatusLote
         from app.models.reservas import ReservaItem
 
-        # Itens de reserva de tour/vinho
         tour_items = (
             db.session.query(ReservaItem)
             .filter(
@@ -211,7 +199,6 @@ class BotContextService(BaseService):
             for item in tour_items
         ]
 
-        # Lotes de estoque de vinhos/bebidas em status ativo
         lotes = (
             db.session.query(LoteEstoque)
             .join(Produto, LoteEstoque.produto_id == Produto.id)
@@ -246,8 +233,7 @@ class BotContextService(BaseService):
         """Retorna produtos de estoque vinculados a receitas ativas.
 
         Returns:
-            Dicionário com lista de receitas disponíveis, cada uma com seus
-            ingredientes e custo estimado.
+            Dicionário com lista de receitas disponíveis e ingredientes.
         """
         from app.models.estoque import Receita
 
@@ -268,7 +254,9 @@ class BotContextService(BaseService):
                 "nome": receita.nome,
                 "ingredientes": ingredientes,
                 "custo_estimado": (
-                    float(receita.custo_total) if hasattr(receita, "custo_total") and receita.custo_total else None
+                    float(receita.custo_total)
+                    if hasattr(receita, "custo_total") and receita.custo_total
+                    else None
                 ),
             })
 
@@ -279,7 +267,7 @@ class BotContextService(BaseService):
         """Retorna configurações de branding e totais gerais do sistema.
 
         Returns:
-            Dicionário com nome da empresa, logo, e contagem de colaboradores ativos.
+            Dicionário com nome da empresa e contagem de colaboradores ativos.
         """
         from app.models.funcionario import Funcionario
         from app.services.configuracao_service import (
@@ -300,8 +288,64 @@ class BotContextService(BaseService):
         }
 
     # ------------------------------------------------------------------
-    # ESCRITA — Criar / Atualizar contexto
+    # ESCRITA — Criar / Atualizar / Deletar
     # ------------------------------------------------------------------
+
+    @staticmethod
+    def criar(
+        category: str,
+        *,
+        ator_id: int | None = None,
+    ) -> BotIntelligence:
+        """Cria um novo registro de contexto de bot para uma categoria inédita.
+
+        Args:
+            category: Slug da nova categoria.  Deve conter apenas letras minúsculas,
+                dígitos, hífen ou underscore, com no máximo 50 caracteres.
+            ator_id: ID do funcionário que realizou a ação (para auditoria).
+
+        Returns:
+            Instância de BotIntelligence recém-criada e persistida.
+
+        Raises:
+            ValueError: Se o slug for inválido.
+            ValueError: Se já existir uma categoria com este nome.
+        """
+        category = category.strip().lower()
+
+        if not _SLUG_RE.match(category):
+            raise ValueError(
+                "Nome de categoria inválido. Use apenas letras minúsculas, "
+                "dígitos, hífen ou underscore (máx. 50 caracteres)."
+            )
+
+        existente = (
+            db.session.query(BotIntelligence)
+            .filter_by(category=category)
+            .first()
+        )
+        if existente is not None:
+            raise ValueError(f"Já existe uma categoria com o nome '{category}'.")
+
+        registro = BotIntelligence(
+            category=category,
+            identity_json=None,
+            business_rules_text=None,
+            last_updated=datetime.now(timezone.utc),
+        )
+        db.session.add(registro)
+        db.session.flush()
+
+        new_state = BaseService._snapshot(registro, ["id", "category", "last_updated"])
+        AuditService.log_create(
+            "bot_intelligence",
+            registro.id,
+            new_state,
+            actor_id=ator_id,
+        )
+
+        db.session.commit()
+        return registro
 
     @staticmethod
     def upsert(
@@ -311,29 +355,28 @@ class BotContextService(BaseService):
         *,
         ator_id: int | None = None,
     ) -> BotIntelligence:
-        """Cria ou atualiza o contexto de bot para uma categoria.
-
-        Se já existir um registro para a categoria, ele é atualizado;
-        caso contrário, um novo registro é inserido.
+        """Atualiza o contexto de bot para uma categoria existente.
 
         Args:
-            category: Identificador da categoria (deve estar em CATEGORIAS_VALIDAS).
-            identity_json: String JSON com a personalidade do bot. None mantém o valor atual.
-            business_rules_text: Texto livre com as regras de negócio. None mantém o valor atual.
+            category: Slug da categoria existente no banco.
+            identity_json: String JSON com a personalidade do bot.
+                None limpa o campo.  String vazia também limpa.
+            business_rules_text: Texto livre com as regras de negócio.
+                None limpa o campo.  String vazia também limpa.
             ator_id: ID do funcionário que realizou a alteração (para auditoria).
 
         Returns:
-            Instância de BotIntelligence persistida no banco de dados.
+            Instância de BotIntelligence atualizada e persistida.
 
         Raises:
-            ValueError: Se a categoria for inválida.
             ValueError: Se ``identity_json`` não for JSON válido.
+            ValueError: Se a categoria não existir no banco.
         """
-        if category not in CATEGORIAS_VALIDAS:
-            raise ValueError(
-                f"Categoria inválida: '{category}'. "
-                f"Valores aceitos: {sorted(CATEGORIAS_VALIDAS)}."
-            )
+        category = category.strip().lower()
+
+        # Normaliza strings vazias para None
+        identity_json = identity_json.strip() if identity_json else None
+        business_rules_text = business_rules_text.strip() if business_rules_text else None
 
         if identity_json is not None:
             try:
@@ -346,50 +389,72 @@ class BotContextService(BaseService):
             .filter_by(category=category)
             .first()
         )
-
         if registro is None:
-            # Criação
-            registro = BotIntelligence(
-                category=category,
-                identity_json=identity_json,
-                business_rules_text=business_rules_text,
-                last_updated=datetime.now(timezone.utc),
-            )
-            db.session.add(registro)
-            db.session.flush()
-
-            new_state = BaseService._snapshot(registro, ["id", "category", "last_updated"])
-            AuditService.log_create(
-                "bot_intelligence",
-                registro.id,
-                new_state,
-                actor_id=ator_id,
-            )
-        else:
-            # Atualização
-            previous_state = BaseService._snapshot(
-                registro, ["id", "category", "identity_json", "business_rules_text", "last_updated"]
+            raise ValueError(
+                f"Categoria '{category}' não encontrada. "
+                "Crie-a primeiro via 'Nova Categoria'."
             )
 
-            if identity_json is not None:
-                registro.identity_json = identity_json
-            if business_rules_text is not None:
-                registro.business_rules_text = business_rules_text
-            registro.last_updated = datetime.now(timezone.utc)
+        previous_state = BaseService._snapshot(
+            registro,
+            ["id", "category", "identity_json", "business_rules_text", "last_updated"],
+        )
 
-            new_state = BaseService._snapshot(
-                registro, ["id", "category", "identity_json", "business_rules_text", "last_updated"]
-            )
-            AuditService.log_update(
-                "bot_intelligence",
-                registro.id,
-                previous_state,
-                new_state,
-                actor_id=ator_id,
-            )
+        registro.identity_json = identity_json
+        registro.business_rules_text = business_rules_text
+        registro.last_updated = datetime.now(timezone.utc)
+
+        new_state = BaseService._snapshot(
+            registro,
+            ["id", "category", "identity_json", "business_rules_text", "last_updated"],
+        )
+        AuditService.log_update(
+            "bot_intelligence",
+            registro.id,
+            previous_state,
+            new_state,
+            actor_id=ator_id,
+        )
 
         db.session.commit()
         return registro
+
+    @staticmethod
+    def deletar(category: str, *, ator_id: int | None = None) -> None:
+        """Remove permanentemente o contexto de bot de uma categoria.
+
+        Args:
+            category: Slug da categoria a remover.
+            ator_id: ID do funcionário que realizou a ação (para auditoria).
+
+        Raises:
+            ValueError: Se a categoria não existir no banco.
+        """
+        category = category.strip().lower()
+
+        registro = (
+            db.session.query(BotIntelligence)
+            .filter_by(category=category)
+            .first()
+        )
+        if registro is None:
+            raise ValueError(f"Categoria '{category}' não encontrada.")
+
+        snapshot = BaseService._snapshot(
+            registro,
+            ["id", "category", "identity_json", "business_rules_text", "last_updated"],
+        )
+        entity_id = registro.id
+
+        db.session.delete(registro)
+        db.session.commit()
+
+        AuditService.log_delete(
+            "bot_intelligence",
+            entity_id,
+            snapshot,
+            actor_id=ator_id,
+        )
 
     @staticmethod
     def listar_todos() -> list[BotIntelligence]:
