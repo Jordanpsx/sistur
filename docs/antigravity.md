@@ -200,7 +200,7 @@ docker exec -it sistur-mysql mysql -u sistur_user -p sistur_prod \
 
 #### Current Production Head
 
-**`k6l7m8n9o0p1`** (add_customer_name_to_integration_logs) — atualizar após cada deploy bem-sucedido.
+**`m8n9o0p1q2r3`** (merge_bot_and_logs_branch) — atualizar após cada deploy bem-sucedido.
 
 ---
 
