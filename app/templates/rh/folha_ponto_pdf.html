@@ -314,11 +314,11 @@
             <tr class="{{ 'td-rev' if linha.needs_review else '' }}">
                 <td class="col-l td-mono">{{ linha.shift_date.strftime('%d/%m/%Y') }}</td>
                 <td>{{ linha.dia_semana }}</td>
-                <td class="td-mono">{{ linha.clock_in.punch_time.strftime('%H:%M') if linha.clock_in else '—' }}</td>
-                <td class="td-mono">{{ linha.lunch_start.punch_time.strftime('%H:%M') if linha.lunch_start else '—' }}
+                <td class="td-mono">{{ (linha.clock_in.punch_time|to_brasilia_time)[:5] if linha.clock_in else '—' }}</td>
+                <td class="td-mono">{{ (linha.lunch_start.punch_time|to_brasilia_time)[:5] if linha.lunch_start else '—' }}
                 </td>
-                <td class="td-mono">{{ linha.lunch_end.punch_time.strftime('%H:%M') if linha.lunch_end else '—' }}</td>
-                <td class="td-mono">{{ linha.clock_out.punch_time.strftime('%H:%M') if linha.clock_out else '—' }}</td>
+                <td class="td-mono">{{ (linha.lunch_end.punch_time|to_brasilia_time)[:5] if linha.lunch_end else '—' }}</td>
+                <td class="td-mono">{{ (linha.clock_out.punch_time|to_brasilia_time)[:5] if linha.clock_out else '—' }}</td>
                 <td class="td-mono">{{ "%dh%02d" | format(h_w, m_w) }}</td>
                 <td class="td-mono">{{ "%dh%02d" | format(h_e, m_e) }}</td>
                 <td class="td-mono {{ 'sal-pos' if dev > 0 else ('sal-neg' if dev < 0 else 'sal-zero') }}">

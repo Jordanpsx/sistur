@@ -422,9 +422,10 @@ class PontoService(BaseService):
         from app.models.ponto import ProcessingStatus, PunchSource, PunchType, TimeDay, TimeEntry
 
         # Validação de geofencing (Rule #2) — aplicável APENAS a punches de autoatendimento
-        # GPS é OBRIGATÓRIO apenas para: 'employee' (portal do colaborador) e 'QR' (QR code pessoal via câmera).
-        # Admin edits ('admin' source) NÃO exigem geofencing — são edições administrativas.
-        if source in ("employee", "QR"):
+        # GPS é OBRIGATÓRIO apenas para: 'employee' (portal do colaborador)
+        # KIOSK (totem local em local fixo autorizado) NÃO exige GPS — é um dispositivo de rede confiável.
+        # Admin edits ('admin' source) e QR via totem NÃO exigem geofencing — são fontes confiáveis.
+        if source == "employee":
             from app.models.geofence import GeofenceLocation
             _zonas_ativas = db.session.query(GeofenceLocation).filter_by(is_active=True).count()
             if _zonas_ativas > 0:

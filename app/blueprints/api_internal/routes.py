@@ -14,7 +14,8 @@ import hmac
 import os
 import logging
 from functools import wraps
-from flask import Blueprint, abort, jsonify, request
+from flask import Blueprint, abort, current_app, jsonify, request
+from app.extensions import socketio
 
 bp = Blueprint("api_internal", __name__)
 
@@ -88,7 +89,7 @@ def qr_scan():
     try:
         entrada = PontoService.registrar_batida(
             funcionario_id=funcionario_id,
-            source="QR",
+            source="KIOSK",
             ator_id=funcionario_id,
         )
     except ValueError as exc:
@@ -97,8 +98,27 @@ def qr_scan():
         return jsonify({"erro": str(exc)}), 422
 
     # 4. Resposta com dados para exibição/impressão no totem
-    hora_local = entrada.punch_time.strftime("%H:%M:%S")
-    data_completa = entrada.punch_time.strftime("%d/%m/%Y %H:%M:%S")
+    # Converte UTC para timezone local (Brasília)
+    from datetime import datetime as dt
+    import pytz
+
+    tz = pytz.timezone(current_app.config.get("TIMEZONE", "America/Sao_Paulo"))
+    hora_local_tz = entrada.punch_time.astimezone(tz)
+
+    hora_local = hora_local_tz.strftime("%H:%M:%S")
+    data_completa = hora_local_tz.strftime("%d/%m/%Y %H:%M:%S")
+
+    # 5. Notifica totem local via WebSocket para saudação de voz
+    primeiro_nome = funcionario.nome.strip().split()[0]
+    punch_type_str = entrada.punch_type.value if entrada.punch_type else "extra"
+    try:
+        socketio.emit("employee_clocked_in", {
+            "first_name": primeiro_nome,
+            "punch_type": punch_type_str,
+        })
+        logger.info("SocketIO emitido: employee_clocked_in → %s (%s)", primeiro_nome, punch_type_str)
+    except Exception as exc:
+        logger.warning("Falha ao emitir evento SocketIO: %s", exc)
 
     return jsonify({
         "sucesso": True,
