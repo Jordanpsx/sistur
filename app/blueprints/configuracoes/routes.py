@@ -833,3 +833,70 @@ def calendario_deletar(event_id: int):
 
     flash("Evento removido.", "aviso")
     return redirect(url_for("configuracoes.index"))
+
+
+# ---------------------------------------------------------------------------
+# Bot Intelligence — gerenciamento de contexto de IA
+# ---------------------------------------------------------------------------
+
+@bp.route("/bot", methods=["GET"])
+@_login_required
+@_super_admin_required
+def bot_index():
+    """Exibe o painel de gerenciamento de contexto do AI Bot.
+
+    Lista todos os registros de BotIntelligence existentes, permitindo
+    ao super_admin editar identidade e regras de negócio por categoria.
+
+    Returns:
+        Renderização de admin/configuracoes/bot_index.html com os contextos.
+    """
+    from app.services.bot_context_service import CATEGORIAS_VALIDAS, BotContextService
+
+    registros = BotContextService.listar_todos()
+    # Monta dict categoria → registro para facilitar o template
+    mapa = {r.category: r for r in registros}
+
+    return render_template(
+        "admin/configuracoes/bot_index.html",
+        mapa=mapa,
+        categorias=sorted(CATEGORIAS_VALIDAS),
+    )
+
+
+@bp.route("/bot/<categoria>/editar", methods=["POST"])
+@_login_required
+@_super_admin_required
+def bot_editar(categoria: str):
+    """Salva ou atualiza o contexto do bot para uma categoria.
+
+    Cria o registro se não existir (upsert).  O campo ``identity_json``
+    deve ser JSON válido; caso contrário, o formulário é reexibido com erro.
+
+    Args:
+        categoria: Identificador da categoria ('reserva', 'vinhedo', etc.).
+
+    Form fields:
+        identity_json (str): JSON com a personalidade do bot.
+        business_rules_text (str): Texto livre com regras de negócio.
+
+    Returns:
+        Redirect para configuracoes.bot_index com mensagem de resultado.
+    """
+    from app.services.bot_context_service import BotContextService
+
+    identity_json = (request.form.get("identity_json") or "").strip() or None
+    business_rules_text = (request.form.get("business_rules_text") or "").strip() or None
+
+    try:
+        BotContextService.upsert(
+            category=categoria,
+            identity_json=identity_json,
+            business_rules_text=business_rules_text,
+            ator_id=_get_ator_id(),
+        )
+        flash(f"Contexto da categoria '{categoria}' salvo com sucesso.", "sucesso")
+    except ValueError as exc:
+        flash(str(exc), "erro")
+
+    return redirect(url_for("configuracoes.bot_index"))

@@ -1,0 +1,283 @@
+<!DOCTYPE html>
+<!--
+  Copyright (c) 2026 Jordan Barbosa Machado — All Rights Reserved
+  Admin — Bot Intelligence (Gerenciamento de Contexto do AI Bot)
+-->
+<html lang="pt-BR">
+
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>{{ company_name }} | Bot Intelligence</title>
+
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=DM+Mono:wght@400;500&display=swap"
+    rel="stylesheet" />
+
+  <style>
+    :root {
+      --primary: #0d9488;
+      --primary-dark: #0f766e;
+      --primary-hero: #134e4a;
+      --bg-page: #f8fafc;
+      --green: #059669;
+      --green-bg: #d1fae5;
+      --red: #dc2626;
+      --red-bg: #fee2e2;
+      --amber: #d97706;
+      --amber-bg: #fef3c7;
+      --slate: #475569;
+    }
+    * { box-sizing: border-box; }
+    body {
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      background-color: var(--bg-page);
+      margin: 0;
+      color: #1e293b;
+    }
+
+    /* ─── Topbar ─────────────────────────────────────────────────────────── */
+    .topbar {
+      position: sticky; top: 0; z-index: 50;
+      background: rgba(255,255,255,0.88);
+      backdrop-filter: blur(16px);
+      border-bottom: 1px solid rgba(0,0,0,0.06);
+    }
+    .topbar-inner {
+      max-width: 1100px; margin: 0 auto;
+      padding: 0 1rem;
+      height: 56px;
+      display: flex; align-items: center; gap: 12px;
+    }
+    .back-btn {
+      display: inline-flex; align-items: center; gap: 6px;
+      text-decoration: none; color: var(--slate);
+      font-size: 0.875rem; font-weight: 500;
+      padding: 8px 12px; border-radius: 8px;
+      border: 1px solid #e2e8f0;
+      background: #fff;
+      min-height: 44px;
+    }
+    .back-btn:hover { background: #f1f5f9; }
+    .topbar-title {
+      font-size: 1rem; font-weight: 700; color: #0f172a;
+    }
+
+    /* ─── Flash ─────────────────────────────────────────────────────────── */
+    .flash-area { max-width: 1100px; margin: 0 auto; padding: 1rem 1rem 0; }
+    .flash {
+      padding: 12px 16px; border-radius: 10px;
+      font-size: 0.875rem; font-weight: 500; margin-bottom: 8px;
+    }
+    .flash.sucesso { background: var(--green-bg); color: var(--green); }
+    .flash.erro    { background: var(--red-bg);   color: var(--red); }
+    .flash.aviso   { background: var(--amber-bg); color: var(--amber); }
+
+    /* ─── Main layout ───────────────────────────────────────────────────── */
+    .page { max-width: 1100px; margin: 0 auto; padding: 1.5rem 1rem 4rem; }
+
+    .section-header {
+      display: flex; align-items: center; gap: 10px;
+      margin-bottom: 1.5rem;
+    }
+    .section-header h1 {
+      font-size: 1.25rem; font-weight: 800; margin: 0;
+    }
+    .badge-api-key {
+      display: inline-flex; align-items: center; gap: 6px;
+      background: var(--amber-bg); color: var(--amber);
+      border-radius: 6px; padding: 4px 10px; font-size: 0.75rem; font-weight: 600;
+    }
+
+    .info-box {
+      background: #eff6ff; border: 1px solid #bfdbfe;
+      border-radius: 10px; padding: 14px 16px;
+      font-size: 0.8125rem; color: #1e40af;
+      margin-bottom: 1.5rem; line-height: 1.6;
+    }
+    .info-box code {
+      font-family: 'DM Mono', monospace;
+      background: #dbeafe; padding: 2px 6px; border-radius: 4px;
+    }
+
+    /* ─── Category cards ─────────────────────────────────────────────────── */
+    .categories-grid {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 1.25rem;
+    }
+    @media (min-width: 768px) {
+      .categories-grid { grid-template-columns: 1fr 1fr; }
+    }
+
+    .cat-card {
+      background: #fff;
+      border: 1px solid #e2e8f0;
+      border-radius: 14px;
+      overflow: hidden;
+    }
+    .cat-card-header {
+      background: var(--primary-hero);
+      color: #fff;
+      padding: 14px 16px;
+      display: flex; align-items: center; gap: 10px;
+    }
+    .cat-card-header h2 {
+      margin: 0; font-size: 0.9375rem; font-weight: 700; text-transform: capitalize;
+    }
+    .cat-badge {
+      margin-left: auto;
+      font-size: 0.7rem; font-weight: 600; text-transform: uppercase;
+      padding: 3px 8px; border-radius: 4px;
+    }
+    .cat-badge.configured   { background: #bbf7d0; color: #14532d; }
+    .cat-badge.unconfigured { background: #fde68a; color: #78350f; }
+
+    .cat-card-body { padding: 16px; }
+
+    .form-group { margin-bottom: 14px; }
+    label {
+      display: block;
+      font-size: 0.8125rem; font-weight: 600; color: #374151;
+      margin-bottom: 6px;
+    }
+    label span.hint {
+      font-weight: 400; color: #64748b; font-size: 0.75rem;
+    }
+    textarea, input[type="text"] {
+      width: 100%; padding: 10px 12px;
+      border: 1px solid #cbd5e1; border-radius: 8px;
+      font-size: 0.875rem; font-family: 'DM Mono', monospace;
+      background: #f8fafc; color: #1e293b;
+      resize: vertical;
+      min-height: 44px;
+    }
+    textarea:focus, input[type="text"]:focus {
+      outline: none; border-color: var(--primary);
+      box-shadow: 0 0 0 3px rgba(13,148,136,0.12);
+      background: #fff;
+    }
+    textarea.rules {
+      font-family: 'Inter', sans-serif; min-height: 100px;
+    }
+    textarea.json { min-height: 120px; }
+
+    .last-updated {
+      font-size: 0.75rem; color: #64748b; margin-bottom: 12px;
+    }
+
+    .btn-save {
+      display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+      background: var(--primary); color: #fff;
+      border: none; border-radius: 8px;
+      padding: 10px 18px; font-size: 0.875rem; font-weight: 600;
+      cursor: pointer; min-height: 44px; width: 100%;
+    }
+    .btn-save:hover { background: var(--primary-dark); }
+  </style>
+</head>
+
+<body>
+
+  <!-- Topbar -->
+  <nav class="topbar">
+    <div class="topbar-inner">
+      <a href="{{ url_for('configuracoes.index') }}" class="back-btn">
+        ← Configurações
+      </a>
+      <span class="topbar-title">Bot Intelligence</span>
+    </div>
+  </nav>
+
+  <!-- Flash messages -->
+  <div class="flash-area">
+    {% with msgs = get_flashed_messages(with_categories=true) %}
+      {% for cat, msg in msgs %}
+        <div class="flash {{ cat }}">{{ msg }}</div>
+      {% endfor %}
+    {% endwith %}
+  </div>
+
+  <!-- Page content -->
+  <main class="page">
+
+    <div class="section-header">
+      <h1>🤖 Contexto do AI Bot</h1>
+      <span class="badge-api-key">🔑 Auth: X-Bot-Api-Key</span>
+    </div>
+
+    <div class="info-box">
+      O endpoint <code>GET /api/v1/bot/context?category=&lt;cat&gt;</code> é consumido
+      pelo workflow <strong>n8n</strong> para construir o prompt do Gemini com contexto dinâmico.<br/>
+      Cada categoria define a <strong>identidade</strong> do bot e as <strong>regras de negócio</strong>
+      para aquele domínio, complementadas com dados em tempo real das tabelas de reservas e estoque.<br/>
+      Configure a variável <code>BOT_API_KEY</code> no <code>.env</code> da VPS e insira
+      o mesmo valor no nó HTTP do n8n como header <code>X-Bot-Api-Key</code>.
+    </div>
+
+    <div class="categories-grid">
+      {% for categoria in categorias %}
+        {% set reg = mapa.get(categoria) %}
+        <div class="cat-card">
+          <div class="cat-card-header">
+            <h2>{{ categoria }}</h2>
+            {% if reg %}
+              <span class="cat-badge configured">Configurado</span>
+            {% else %}
+              <span class="cat-badge unconfigured">Pendente</span>
+            {% endif %}
+          </div>
+          <div class="cat-card-body">
+            {% if reg and reg.last_updated %}
+              <p class="last-updated">
+                Última atualização:
+                {{ reg.last_updated | to_brasilia_datetime }}
+              </p>
+            {% endif %}
+
+            <form method="POST"
+                  action="{{ url_for('configuracoes.bot_editar', categoria=categoria) }}">
+
+              <div class="form-group">
+                <label for="identity_{{ categoria }}">
+                  Identidade (JSON)
+                  <span class="hint">— nome, tom, instruções de sistema, idioma…</span>
+                </label>
+                <textarea
+                  id="identity_{{ categoria }}"
+                  name="identity_json"
+                  class="json"
+                  placeholder='{"name": "Sofia", "tone": "friendly", "language": "pt-BR"}'
+                  rows="6"
+                >{{ reg.identity_json if reg and reg.identity_json else "" }}</textarea>
+              </div>
+
+              <div class="form-group">
+                <label for="rules_{{ categoria }}">
+                  Regras de Negócio
+                  <span class="hint">— horários, restrições de idade, políticas…</span>
+                </label>
+                <textarea
+                  id="rules_{{ categoria }}"
+                  name="business_rules_text"
+                  class="rules"
+                  placeholder="Ex: Horário de visitas: Segunda a Sexta, 10h às 17h. Idade mínima: 18 anos. Cancelamento com reembolso até 48h antes."
+                  rows="5"
+                >{{ reg.business_rules_text if reg and reg.business_rules_text else "" }}</textarea>
+              </div>
+
+              <button type="submit" class="btn-save">
+                💾 Salvar Contexto — {{ categoria }}
+              </button>
+            </form>
+          </div>
+        </div>
+      {% endfor %}
+    </div>
+
+  </main>
+
+</body>
+</html>

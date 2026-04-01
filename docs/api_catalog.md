@@ -1200,3 +1200,110 @@ Interface administrativa para visualizar logs de integração por dia.
 | Status | Situação |
 |---|---|
 | 403 | Sem permissão `audit.view_all` e não é super admin |
+
+
+---
+
+## Module: Bot Intelligence (`/api/v1/bot`)
+
+Endpoint machine-to-machine consumido pelo workflow n8n para montar o
+prompt de sistema do Gemini com contexto dinâmico (Level 2 Context).
+
+**Auth:** Header `X-Bot-Api-Key: <BOT_API_KEY>` (variável de ambiente na VPS).
+Sem session/cookie — destinado exclusivamente ao n8n.
+
+---
+
+### `GET /api/v1/bot/context`
+
+Retorna o contexto completo (identidade + regras de negócio + dados em tempo real)
+para uma categoria de conversa.
+
+**Auth required:** Header `X-Bot-Api-Key`
+
+**Query parameters:**
+
+| Param | Tipo | Obrigatório | Descrição |
+|---|---|---|---|
+| `category` | string | ✅ | Categoria da conversa: `reserva`, `gastronomia`, `vinhedo`, `geral` |
+
+**Resposta (200 OK):**
+
+```json
+{
+  "status": "success",
+  "data": {
+    "category": "vinhedo",
+    "bot_identity": {
+      "name": "Sofia",
+      "tone": "friendly",
+      "language": "pt-BR"
+    },
+    "rules": "Horário de visitas: Seg a Sex, 10h às 17h. Idade mínima: 18 anos.",
+    "live_info": {
+      "tours_available": [
+        {"id": 3, "name": "Tour Vinhedo", "price": 120.0, "billing_type": "FIXED"}
+      ],
+      "wine_stock": [
+        {"produto_id": 7, "nome": "Syrah Reserva", "stock_status": "active", "quantidade": 48}
+      ]
+    }
+  }
+}
+```
+
+**Erros:**
+
+| Status | Situação |
+|---|---|
+| 400 | Parâmetro `category` ausente ou valor inválido |
+| 401 | Header `X-Bot-Api-Key` ausente ou incorreto |
+| 404 | Contexto não configurado para a categoria informada |
+| 500 | Erro interno inesperado |
+| 503 | `BOT_API_KEY` não configurada no servidor |
+
+**Dados `live_info` por categoria:**
+
+| Categoria | Fonte dos dados em tempo real |
+|---|---|
+| `reserva` | `sistur_reserva_sources` + `sistur_reserva_categories` + `sistur_reserva_items` |
+| `vinhedo` | `sistur_reserva_items` (slug vinho/tour) + `sistur_lotes_estoque` (vinhos ativos) |
+| `gastronomia` | `sistur_receitas` + `sistur_ingredientes_receita` + `sistur_produtos` |
+| `geral` | `sistur_system_settings` (branding) + contagem de colaboradores ativos |
+
+---
+
+## Admin UI: Bot Intelligence
+
+### `GET /admin/configuracoes/bot`
+
+Painel de gerenciamento de contexto do AI Bot.
+
+**Auth required:** Sessão ativa + `Role.is_super_admin = True`
+
+**Resposta:** `200 text/html` — `admin/configuracoes/bot_index.html`
+
+---
+
+### `POST /admin/configuracoes/bot/<categoria>/editar`
+
+Cria ou atualiza (upsert) o contexto do bot para uma categoria.
+
+**Auth required:** Sessão ativa + `Role.is_super_admin = True`
+
+**Form fields:**
+
+| Campo | Tipo | Descrição |
+|---|---|---|
+| `identity_json` | string (JSON) | Personalidade do bot (nome, tom, instruções de sistema) |
+| `business_rules_text` | string | Regras de negócio em texto livre |
+
+**Resposta:** Redirect para `/admin/configuracoes/bot` com flash de resultado.
+
+**Erros:**
+
+| Status | Situação |
+|---|---|
+| 400 | `identity_json` não é JSON válido |
+| 400 | `categoria` não é um dos valores aceitos |
+| 403 | Usuário não é super_admin |
