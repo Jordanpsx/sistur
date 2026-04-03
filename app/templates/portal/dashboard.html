@@ -936,6 +936,25 @@
       </a>
       {% endif %}
 
+      <!-- Consumo de Itens — visível para quem tem reservas.view ou audit.view_all -->
+      {% if perms.reservas.view or perms.audit.view_all or is_super_admin %}
+      <a href="{{ url_for('admin.items_consumption') }}" class="mod-card mod-active" style="border-left-color:#f59e0b;">
+        <div class="mod-card-header">
+          <div class="mod-icon" style="background:#fef3c7;color:#d97706;">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
+              <path d="M20 7H4a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2z" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+              <path d="M16 7V5a2 2 0 0 0-4 0v2M8 7V5a2 2 0 0 0-4 0v2" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+            </svg>
+          </div>
+          <div class="mod-card-titles">
+            <h2 class="mod-card-title">Consumo de Itens</h2>
+            <span class="mod-badge" style="background:#fef3c7;color:#d97706;">Relatório</span>
+          </div>
+        </div>
+        <p class="mod-card-desc">Quantidades solicitadas por item em um período de reservas.</p>
+      </a>
+      {% endif %}
+
       <!-- Auditoria -->
       {% if perms.audit.view or perms.audit.view_all %}
       <a href="{{ url_for('admin.audit_logs') }}" class="mod-card mod-active mod-audit">
