@@ -833,3 +833,107 @@ def calendario_deletar(event_id: int):
 
     flash("Evento removido.", "aviso")
     return redirect(url_for("configuracoes.index"))
+
+
+# ---------------------------------------------------------------------------
+# Bot Intelligence — gerenciamento dinâmico de contexto de IA
+# ---------------------------------------------------------------------------
+
+@bp.route("/bot", methods=["GET"])
+@_login_required
+@_super_admin_required
+def bot_index():
+    """Exibe o painel de gerenciamento de contexto do AI Bot.
+
+    Renderiza um card para cada registro existente em sistur_bot_intelligence,
+    ordenados alfabeticamente.  Não há categorias hardcoded — tudo vem do banco.
+
+    Returns:
+        Renderização de admin/configuracoes/bot_index.html com a lista de registros.
+    """
+    from app.services.bot_context_service import BotContextService
+
+    registros = BotContextService.listar_todos()
+    return render_template("admin/configuracoes/bot_index.html", registros=registros)
+
+
+@bp.route("/bot/criar", methods=["POST"])
+@_login_required
+@_super_admin_required
+def bot_criar():
+    """Cria uma nova categoria de contexto de bot.
+
+    Form fields:
+        category (str): Slug da nova categoria (letras minúsculas, dígitos, hífen, underscore).
+
+    Returns:
+        Redirect para configuracoes.bot_index com mensagem de resultado.
+    """
+    from app.services.bot_context_service import BotContextService
+
+    category = (request.form.get("category") or "").strip().lower()
+    try:
+        BotContextService.criar(category=category, ator_id=_get_ator_id())
+        flash(f"Categoria '{category}' criada com sucesso.", "sucesso")
+    except ValueError as exc:
+        flash(str(exc), "erro")
+
+    return redirect(url_for("configuracoes.bot_index"))
+
+
+@bp.route("/bot/<categoria>/editar", methods=["POST"])
+@_login_required
+@_super_admin_required
+def bot_editar(categoria: str):
+    """Salva identidade e regras de negócio de uma categoria existente.
+
+    Args:
+        categoria: Slug da categoria a atualizar.
+
+    Form fields:
+        identity_json (str): JSON com a personalidade do bot.
+        business_rules_text (str): Texto livre com regras de negócio.
+
+    Returns:
+        Redirect para configuracoes.bot_index com mensagem de resultado.
+    """
+    from app.services.bot_context_service import BotContextService
+
+    identity_json = request.form.get("identity_json") or None
+    business_rules_text = request.form.get("business_rules_text") or None
+
+    try:
+        BotContextService.upsert(
+            category=categoria,
+            identity_json=identity_json,
+            business_rules_text=business_rules_text,
+            ator_id=_get_ator_id(),
+        )
+        flash(f"Categoria '{categoria}' salva com sucesso.", "sucesso")
+    except ValueError as exc:
+        flash(str(exc), "erro")
+
+    return redirect(url_for("configuracoes.bot_index"))
+
+
+@bp.route("/bot/<categoria>/deletar", methods=["POST"])
+@_login_required
+@_super_admin_required
+def bot_deletar(categoria: str):
+    """Remove permanentemente uma categoria de contexto de bot.
+
+    Args:
+        categoria: Slug da categoria a remover.
+
+    Returns:
+        Redirect para configuracoes.bot_index com mensagem de resultado.
+    """
+    from app.services.bot_context_service import BotContextService
+
+    try:
+        BotContextService.deletar(category=categoria, ator_id=_get_ator_id())
+        flash(f"Categoria '{categoria}' removida.", "aviso")
+    except ValueError as exc:
+        flash(str(exc), "erro")
+
+    return redirect(url_for("configuracoes.bot_index"))

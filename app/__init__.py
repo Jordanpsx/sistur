@@ -159,6 +159,7 @@ def create_app(config_name: str = "default") -> Flask:
         from app.models import reservas  # noqa: F401  — sistur_reserva_sources, categories, items, reservas, item_links, templates
         from app.models import payment  # noqa: F401  — sistur_payment_transactions
         from app.models import integration_log  # noqa: F401  — sistur_integration_logs
+        from app.models import bot_intelligence  # noqa: F401  — sistur_bot_intelligence
 
     # Seed padrões de status de reserva se a tabela existir mas estiver vazia.
     # Necessário porque o evento after_create do SQLAlchemy não dispara via Alembic.
@@ -218,6 +219,9 @@ def create_app(config_name: str = "default") -> Flask:
 
     from app.blueprints.logs import bp as logs_bp
     app.register_blueprint(logs_bp, url_prefix="/api/logs")
+
+    from app.blueprints.bot_api import bp as bot_api_bp
+    app.register_blueprint(bot_api_bp, url_prefix="/api/v1/bot")
 
     # CLI commands
     from app.cli import register_commands

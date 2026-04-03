@@ -23,6 +23,8 @@ POST /reservas/admin/config/ajustes-preco/<id>/deletar         → admin_ajustes
 GET  /reservas/api/public/desconto-antecipado                  → api_public_desconto_antecipado() # desconto early bird para uma data (público)
 GET  /reservas/analytics/              → analytics_dashboard()     # dashboard de análise
 GET  /reservas/analytics/api/dados     → analytics_api_dados()     # API JSON dos dados
+GET  /reservas/consumo-itens           → consumo_itens()           # relatório de consumo de itens
+GET  /reservas/consumo-itens/<id>/reservas-detalhe → consumo_itens_detalhe(id)  # drill-down JSON
 
 Rotas JSON API (Headless)
 -------------------------
@@ -5166,3 +5168,181 @@ def api_public_desconto_antecipado_alias():
     Delega para api_public_desconto_antecipado já definido neste arquivo.
     """
     return api_public_desconto_antecipado()
+
+
+# ---------------------------------------------------------------------------
+# Consumo de Itens — visão agregada dentro do módulo Reservas
+# ---------------------------------------------------------------------------
+
+# Statuses que representam reservas com consumo real.
+_STATUSES_CONSUMO_VIEW = (
+    ReservaStatus.PENDING,
+    ReservaStatus.PARTIALLY_PAID,
+    ReservaStatus.PAID,
+    ReservaStatus.COMPLETED,
+)
+
+
+@bp.route("/consumo-itens", methods=["GET"])
+@login_required
+@require_permission("reservas", "view")
+def consumo_itens():
+    """Exibe o relatório agregado de consumo de itens dentro do módulo Reservas.
+
+    Lista os itens consumidos nas reservas ativas/concluídas no período
+    selecionado, somando as quantidades. Ao clicar num item o front-end
+    faz uma chamada assíncrona para ``consumo_itens_detalhe`` e exibe
+    as reservas individuais que incluíram aquele item.
+
+    Query params:
+        start_date (str, opcional): Data inicial YYYY-MM-DD.
+                                     Default: primeiro dia do mês atual.
+        end_date   (str, opcional): Data final YYYY-MM-DD.
+                                     Default: igual a start_date.
+
+    Returns:
+        Renderização de reservas/itens_consumo.html.
+    """
+    from sqlalchemy import func as _func
+
+    hoje = date.today()
+    start_raw = request.args.get("start_date", "").strip()
+    end_raw   = request.args.get("end_date", "").strip()
+
+    try:
+        start_date = date.fromisoformat(start_raw) if start_raw else hoje.replace(day=1)
+    except ValueError:
+        start_date = hoje.replace(day=1)
+
+    try:
+        end_date = date.fromisoformat(end_raw) if end_raw else start_date
+    except ValueError:
+        end_date = start_date
+
+    if end_date < start_date:
+        start_date, end_date = end_date, start_date
+
+    dt_inicio = datetime(start_date.year, start_date.month, start_date.day, 0, 0, 0)
+    dt_fim    = datetime(end_date.year,   end_date.month,   end_date.day,   23, 59, 59, 999999)
+
+    rows = (
+        db.session.query(
+            ReservaItem.id.label("item_id"),
+            ReservaItem.name.label("item_name"),
+            _func.sum(ReservaItemLink.quantity).label("total_qty"),
+        )
+        .join(ReservaItemLink, ReservaItemLink.item_id == ReservaItem.id)
+        .join(Reserva, Reserva.id == ReservaItemLink.reserva_id)
+        .filter(
+            ReservaItemLink.deleted_at.is_(None),
+            Reserva.deleted_at.is_(None),
+            ReservaItem.deleted_at.is_(None),
+            Reserva.status.in_(_STATUSES_CONSUMO_VIEW),
+            Reserva.check_in_date >= dt_inicio,
+            Reserva.check_in_date <= dt_fim,
+        )
+        .group_by(ReservaItem.id, ReservaItem.name)
+        .order_by(_func.sum(ReservaItemLink.quantity).desc(), ReservaItem.name)
+        .all()
+    )
+
+    itens = [
+        {"item_id": r.item_id, "item_name": r.item_name, "total_qty": int(r.total_qty)}
+        for r in rows
+    ]
+
+    return render_template(
+        "reservas/itens_consumo.html",
+        itens=itens,
+        start_date=start_date,
+        end_date=end_date,
+    )
+
+
+@bp.route("/consumo-itens/<int:item_id>/reservas-detalhe", methods=["GET"])
+@login_required
+@require_permission("reservas", "view")
+def consumo_itens_detalhe(item_id: int):
+    """Retorna JSON com as reservas individuais que consumiram um item no período.
+
+    Endpoint de drill-down chamado assincronamente pelo front-end ao clicar
+    numa linha do relatório de consumo de itens.
+
+    Query params:
+        start_date (str, obrigatório): Data inicial YYYY-MM-DD.
+        end_date   (str, obrigatório): Data final YYYY-MM-DD.
+
+    Returns:
+        JSON: {"item_name": str, "reservations": [{reserva_id, group_id,
+               customer_name, check_in_date, status, quantity, detail_url}]}
+
+        200 — Lista (pode ser vazia).
+        400 — Parâmetros de data ausentes ou inválidos.
+        403 — Sem permissão (tratado pelo decorator).
+        404 — Item não encontrado.
+    """
+    from flask import jsonify as _jsonify
+
+    item = db.session.query(ReservaItem).filter(
+        ReservaItem.id == item_id,
+        ReservaItem.deleted_at.is_(None),
+    ).first()
+    if not item:
+        return _jsonify({"erro": f"Item {item_id} não encontrado."}), 404
+
+    start_raw = request.args.get("start_date", "").strip()
+    end_raw   = request.args.get("end_date", "").strip()
+
+    if not start_raw or not end_raw:
+        return _jsonify({"erro": "start_date e end_date são obrigatórios."}), 400
+
+    try:
+        start_date = date.fromisoformat(start_raw)
+        end_date   = date.fromisoformat(end_raw)
+    except ValueError:
+        return _jsonify({"erro": "Formato de data inválido. Use YYYY-MM-DD."}), 400
+
+    if end_date < start_date:
+        start_date, end_date = end_date, start_date
+
+    dt_inicio = datetime(start_date.year, start_date.month, start_date.day, 0, 0, 0)
+    dt_fim    = datetime(end_date.year,   end_date.month,   end_date.day,   23, 59, 59, 999999)
+
+    links = (
+        db.session.query(
+            Reserva.id.label("reserva_id"),
+            Reserva.group_id.label("group_id"),
+            Reserva.customer_name.label("customer_name"),
+            Reserva.check_in_date.label("check_in_date"),
+            Reserva.status.label("status"),
+            ReservaItemLink.quantity.label("quantity"),
+        )
+        .join(ReservaItemLink, ReservaItemLink.reserva_id == Reserva.id)
+        .filter(
+            ReservaItemLink.item_id == item_id,
+            ReservaItemLink.deleted_at.is_(None),
+            Reserva.deleted_at.is_(None),
+            Reserva.status.in_(_STATUSES_CONSUMO_VIEW),
+            Reserva.check_in_date >= dt_inicio,
+            Reserva.check_in_date <= dt_fim,
+        )
+        .order_by(Reserva.check_in_date.desc())
+        .all()
+    )
+
+    resultado = []
+    for lk in links:
+        nome = (lk.customer_name or "").strip() or "Balcão"
+        status_val = lk.status.value if hasattr(lk.status, "value") else str(lk.status)
+        check_in_iso = lk.check_in_date.date().isoformat() if lk.check_in_date else None
+        resultado.append({
+            "reserva_id": lk.reserva_id,
+            "group_id": lk.group_id,
+            "customer_name": nome,
+            "check_in_date": check_in_iso,
+            "status": status_val,
+            "quantity": lk.quantity,
+            "detail_url": url_for("reservas.detalhe", reserva_id=lk.reserva_id),
+        })
+
+    return _jsonify({"item_name": item.name, "reservations": resultado}), 200
