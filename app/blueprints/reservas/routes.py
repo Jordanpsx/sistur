@@ -5174,12 +5174,12 @@ def api_public_desconto_antecipado_alias():
 # Consumo de Itens — visão agregada dentro do módulo Reservas
 # ---------------------------------------------------------------------------
 
-# Statuses que representam reservas com consumo real.
-_STATUSES_CONSUMO_VIEW = (
-    ReservaStatus.PENDING,
-    ReservaStatus.PARTIALLY_PAID,
-    ReservaStatus.PAID,
-    ReservaStatus.COMPLETED,
+# Statuses excluídos do consumo: canceladas e versões arquivadas nunca representam
+# consumo real. Todos os outros (incluindo status customizados de operadores) são
+# considerados — por isso usamos notin_ em vez de in_.
+_STATUSES_EXCLUIDOS_VIEW = (
+    ReservaStatus.CANCELED,
+    ReservaStatus.ARCHIVED_VERSION,
 )
 
 
@@ -5237,7 +5237,7 @@ def consumo_itens():
             ReservaItemLink.deleted_at.is_(None),
             Reserva.deleted_at.is_(None),
             ReservaItem.deleted_at.is_(None),
-            Reserva.status.in_(_STATUSES_CONSUMO_VIEW),
+            Reserva.status.notin_(_STATUSES_EXCLUIDOS_VIEW),
             Reserva.check_in_date >= dt_inicio,
             Reserva.check_in_date <= dt_fim,
         )
@@ -5322,7 +5322,7 @@ def consumo_itens_detalhe(item_id: int):
             ReservaItemLink.item_id == item_id,
             ReservaItemLink.deleted_at.is_(None),
             Reserva.deleted_at.is_(None),
-            Reserva.status.in_(_STATUSES_CONSUMO_VIEW),
+            Reserva.status.notin_(_STATUSES_EXCLUIDOS_VIEW),
             Reserva.check_in_date >= dt_inicio,
             Reserva.check_in_date <= dt_fim,
         )

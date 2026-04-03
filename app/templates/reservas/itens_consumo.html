@@ -66,7 +66,7 @@
     {% else %}
       {{ start_date.strftime('%d/%m/%Y') }} até {{ end_date.strftime('%d/%m/%Y') }}
     {% endif %}
-    — reservas ativas e concluídas
+    — excluindo canceladas e arquivadas
   </span>
 </div>
 
@@ -131,7 +131,7 @@
       Nenhum item encontrado para o período selecionado.
     </p>
     <p class="text-xs text-slate-400">
-      Apenas reservas Pendentes, Pagas e Concluídas são contabilizadas.
+      Reservas canceladas e versões arquivadas são excluídas.
     </p>
   </div>
 {% endif %}
