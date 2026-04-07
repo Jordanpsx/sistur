@@ -4838,8 +4838,8 @@ def api_internal_ingest():
 def analytics_dashboard():
     """Renderiza o dashboard de análise de dados de reservas.
 
-    Exibe KPIs, gráfico de origem (WEB vs BALCAO), receita por categoria
-    e os itens mais vendidos no período selecionado.
+    Exibe KPIs com indicadores de crescimento, gráficos de origem/categoria,
+    top itens, antecedência média e taxa de conversão inteligente.
 
     Query params:
         data_inicio (str): Data inicial no formato YYYY-MM-DD.
@@ -4847,10 +4847,14 @@ def analytics_dashboard():
         data_fim    (str): Data final no formato YYYY-MM-DD.
                            Default: hoje.
         source_id   (int): Filtro opcional por venue/source.
+        status      (str): Pode ser repetido — lista de internal_names a incluir.
+                           Default: todos exceto CANCELED e ARCHIVED_VERSION.
 
     Returns:
         200 HTML: Página analytics.html com todos os dados de análise.
     """
+    from app.models.reservas import ReservaStatusConfig as _RSC
+
     hoje = date.today()
     default_inicio = hoje - timedelta(days=30)
 
@@ -4869,10 +4873,25 @@ def analytics_dashboard():
     if raw_source and raw_source.isdigit():
         source_id = int(raw_source)
 
-    resumo = AnalyticsService.resumo_periodo(data_inicio, data_fim)
-    por_origem = AnalyticsService.por_origem(data_inicio, data_fim)
-    por_categoria = AnalyticsService.por_categoria(data_inicio, data_fim, source_id)
-    top_itens = AnalyticsService.itens_mais_vendidos(data_inicio, data_fim)
+    # Filtro de status via chips — lista vazia = sem filtro (usa padrão do service)
+    selected_statuses: list[str] = request.args.getlist("status")
+    statuses: list[str] | None = selected_statuses if selected_statuses else None
+
+    # Carrega todos os status configurados para renderizar os chips
+    # (exclui ARCHIVED_VERSION — é um artefato interno de versionamento)
+    all_status_configs = (
+        db.session.query(_RSC)
+        .filter(_RSC.internal_name != "ARCHIVED_VERSION")
+        .order_by(_RSC.id)
+        .all()
+    )
+
+    resumo       = AnalyticsService.resumo_periodo(data_inicio, data_fim, statuses)
+    por_origem   = AnalyticsService.por_origem(data_inicio, data_fim, statuses)
+    por_categoria = AnalyticsService.por_categoria(data_inicio, data_fim, source_id, statuses)
+    top_itens    = AnalyticsService.itens_mais_vendidos(data_inicio, data_fim, statuses=statuses)
+    antecedencia = AnalyticsService.antecedencia_media(data_inicio, data_fim, statuses)
+    conversao    = AnalyticsService.taxa_conversao_inteligente(data_inicio, data_fim, statuses)
 
     sources = (
         db.session.query(ReservaSource)
@@ -4887,7 +4906,11 @@ def analytics_dashboard():
         por_origem=por_origem,
         por_categoria=por_categoria,
         top_itens=top_itens,
+        antecedencia=antecedencia,
+        conversao=conversao,
         sources=sources,
+        all_status_configs=all_status_configs,
+        selected_statuses=selected_statuses,
         data_inicio=data_inicio.isoformat(),
         data_fim=data_fim.isoformat(),
         source_id=source_id,
@@ -4909,13 +4932,16 @@ def analytics_api_dados():
         data_fim    (str): Data final no formato YYYY-MM-DD.
                            Default: hoje.
         source_id   (int): Filtro opcional por venue/source.
+        status      (str): Pode ser repetido — lista de internal_names a incluir.
 
     Returns:
         200 JSON: {
-            "resumo": {"total_reservas": int, "receita_total": float, "ticket_medio": float},
-            "por_origem": [{"origem": str, "count": int, "receita": float}, ...],
-            "por_categoria": [{"categoria": str, "count": int, "receita": float}, ...],
-            "top_itens": [{"item": str, "categoria": str, "quantidade": int, "receita": float}, ...]
+            "resumo": {total_reservas, receita_total, ticket_medio, growth_*},
+            "por_origem": [...],
+            "por_categoria": [...],
+            "top_itens": [...],
+            "antecedencia": float | null,
+            "conversao": {total_intents, converted_intents, taxa}
         }
     """
     hoje = date.today()
@@ -4936,11 +4962,16 @@ def analytics_api_dados():
     if raw_source and raw_source.isdigit():
         source_id = int(raw_source)
 
+    selected_statuses = request.args.getlist("status")
+    statuses: list[str] | None = selected_statuses if selected_statuses else None
+
     return jsonify({
-        "resumo": AnalyticsService.resumo_periodo(data_inicio, data_fim),
-        "por_origem": AnalyticsService.por_origem(data_inicio, data_fim),
-        "por_categoria": AnalyticsService.por_categoria(data_inicio, data_fim, source_id),
-        "top_itens": AnalyticsService.itens_mais_vendidos(data_inicio, data_fim),
+        "resumo":       AnalyticsService.resumo_periodo(data_inicio, data_fim, statuses),
+        "por_origem":   AnalyticsService.por_origem(data_inicio, data_fim, statuses),
+        "por_categoria": AnalyticsService.por_categoria(data_inicio, data_fim, source_id, statuses),
+        "top_itens":    AnalyticsService.itens_mais_vendidos(data_inicio, data_fim, statuses=statuses),
+        "antecedencia": AnalyticsService.antecedencia_media(data_inicio, data_fim, statuses),
+        "conversao":    AnalyticsService.taxa_conversao_inteligente(data_inicio, data_fim, statuses),
     })
 
 
