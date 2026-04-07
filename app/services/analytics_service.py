@@ -343,7 +343,6 @@ class AnalyticsService:
     def taxa_conversao_inteligente(
         data_inicio: date,
         data_fim: date,
-        statuses: list[str] | None = None,
     ) -> dict:
         """Calcula a taxa de conversão com deduplicação por CPF + data de check-in.
 
@@ -358,13 +357,14 @@ class AnalyticsService:
              de operador (DEPOSIT, EM_USO etc.).
           4. Taxa de conversão = intenções convertidas / total de intenções × 100.
 
-        O filtro de `statuses` é aplicado para limitar quais reservas entram na análise,
-        mas ARCHIVED_VERSION é sempre excluído (é um artefato interno de versionamento).
+        O denominador SEMPRE inclui todos os status não-arquivados (PENDING, CANCELED,
+        PAID, etc.), independente de qualquer filtro de chips ativo no dashboard.
+        Isso garante que a taxa seja semanticamente correta: filtrar por PAID no chip
+        não deve artificialmente elevar a conversão para 100%.
 
         Args:
             data_inicio: Data inicial do filtro (check_in_date, inclusive).
             data_fim: Data final do filtro (check_in_date, inclusive).
-            statuses: Lista de internal_names para filtrar. None = padrão.
 
         Returns:
             Dicionário com:
@@ -386,14 +386,10 @@ class AnalyticsService:
             else_=0,
         )
 
-        # Filtro de status — ARCHIVED_VERSION sempre excluído do cálculo de conversão
-        if statuses:
-            clean = [s for s in statuses if s != _ARCHIVED.value]
-            status_filter = Reserva.status.in_(clean) if clean else Reserva.status.in_(["__none__"])
-        else:
-            # Para conversão: inclui PENDING e CANCELED (são "intenções não convertidas")
-            # mas exclui ARCHIVED_VERSION (artefato de versionamento)
-            status_filter = Reserva.status != _ARCHIVED
+        # Denominador fixo: todos os status exceto ARCHIVED_VERSION (artefato interno).
+        # Inclui deliberadamente PENDING e CANCELED para que representem intenções
+        # não convertidas — essencial para uma taxa de conversão com significado real.
+        status_filter = Reserva.status != _ARCHIVED
 
         subq = (
             db.session.query(

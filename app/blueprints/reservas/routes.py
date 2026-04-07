@@ -4891,7 +4891,7 @@ def analytics_dashboard():
     por_categoria = AnalyticsService.por_categoria(data_inicio, data_fim, source_id, statuses)
     top_itens    = AnalyticsService.itens_mais_vendidos(data_inicio, data_fim, statuses=statuses)
     antecedencia = AnalyticsService.antecedencia_media(data_inicio, data_fim, statuses)
-    conversao    = AnalyticsService.taxa_conversao_inteligente(data_inicio, data_fim, statuses)
+    conversao    = AnalyticsService.taxa_conversao_inteligente(data_inicio, data_fim)
 
     sources = (
         db.session.query(ReservaSource)
@@ -4971,7 +4971,7 @@ def analytics_api_dados():
         "por_categoria": AnalyticsService.por_categoria(data_inicio, data_fim, source_id, statuses),
         "top_itens":    AnalyticsService.itens_mais_vendidos(data_inicio, data_fim, statuses=statuses),
         "antecedencia": AnalyticsService.antecedencia_media(data_inicio, data_fim, statuses),
-        "conversao":    AnalyticsService.taxa_conversao_inteligente(data_inicio, data_fim, statuses),
+        "conversao":    AnalyticsService.taxa_conversao_inteligente(data_inicio, data_fim),
     })
 
 
