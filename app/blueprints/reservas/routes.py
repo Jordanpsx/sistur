@@ -2857,14 +2857,18 @@ def admin_criar_source():
         POST: Redirect para admin_listar_sources() ou renderiza form com erros
     """
     if request.method == "POST":
-        name = request.form.get("name", "").strip()
+        display_name = request.form.get("display_name", "").strip()
 
-        if not name:
+        if not display_name:
             return render_template(
                 "reservas/admin/source_form.html",
                 source=None,
-                error="Nome da fonte é obrigatório."
+                error="Nome de exibição é obrigatório."
             ), 400
+
+        # O identificador de sistema (name) é derivado do display_name no momento
+        # da criação e nunca mais alterado — garante compatibilidade com sistemas externos.
+        name = display_name
 
         # Check if name already exists (active records)
         existing = db.session.query(ReservaSource).filter(
@@ -2876,16 +2880,14 @@ def admin_criar_source():
             return render_template(
                 "reservas/admin/source_form.html",
                 source=None,
-                error=f"Fonte '{name}' já existe."
+                error=f"Já existe um local com o identificador '{name}'. Escolha um nome diferente."
             ), 400
 
-        # Create source
-        source = ReservaSource(name=name)
+        source = ReservaSource(name=name, display_name=display_name)
         db.session.add(source)
         db.session.commit()
 
-    
-        flash(f"Fonte '{name}' criada com sucesso.", "success")
+        flash(f"Local '{display_name}' criado com sucesso.", "success")
         return __import__('flask').redirect(__import__('flask').url_for("reservas.admin_listar_sources"))
 
     return render_template("reservas/admin/source_form.html", source=None)
@@ -2910,34 +2912,20 @@ def admin_editar_source(source_id):
         abort(404)
 
     if request.method == "POST":
-        name = request.form.get("name", "").strip()
+        display_name = request.form.get("display_name", "").strip()
 
-        if not name:
+        if not display_name:
             return render_template(
                 "reservas/admin/source_form.html",
                 source=source,
-                error="Nome da fonte é obrigatório."
+                error="Nome de exibição é obrigatório."
             ), 400
 
-        # Check if name already exists (excluding current record)
-        existing = db.session.query(ReservaSource).filter(
-            ReservaSource.id != source_id,
-            ReservaSource.name == name,
-            ReservaSource.deleted_at.is_(None)
-        ).first()
-
-        if existing:
-            return render_template(
-                "reservas/admin/source_form.html",
-                source=source,
-                error=f"Fonte '{name}' já existe."
-            ), 400
-
-        source.name = name
+        # Apenas display_name é editável — name (identificador de sistema) permanece imutável.
+        source.display_name = display_name
         db.session.commit()
 
-    
-        flash(f"Fonte '{name}' atualizada com sucesso.", "success")
+        flash(f"Local '{display_name}' atualizado com sucesso.", "success")
         return __import__('flask').redirect(__import__('flask').url_for("reservas.admin_listar_sources"))
 
     return render_template("reservas/admin/source_form.html", source=source)
