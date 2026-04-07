@@ -1913,6 +1913,9 @@ def admin_nova_reserva_submit():
     if email:
         metadata["email"] = email
     metadata["origem_balcao"] = True
+    # Armazena se foi uma reserva de balcão "walk-in" (toggle ativado).
+    # Usado por analytics para excluir walk-ins do cálculo de antecedência média.
+    metadata["is_balcao_mode"] = is_balcao_mode
 
     try:
         nova = ReservaService.criar(

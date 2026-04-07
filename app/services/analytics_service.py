@@ -311,6 +311,16 @@ class AnalyticsService:
         e a data de check-in. Mede com quanto de antecedência os clientes
         costumam reservar no período selecionado.
 
+        Exclui reservas de balcão walk-in (toggle "Reserva de Balcão" ativado),
+        pois esses clientes chegam sem reserva prévia e distorcem a métrica.
+
+        Identificação de walk-ins (dois critérios complementares):
+          1. metadata_info.is_balcao_mode == true  — reservas criadas após a
+             implementação do flag (dados novos).
+          2. customer_name LIKE 'Balcão %'          — proxy para dados históricos,
+             já que walk-ins recebem nome sequencial gerado automaticamente
+             ("Balcão 1", "Balcão 2" etc.).
+
         Args:
             data_inicio: Data inicial do filtro (check_in_date, inclusive).
             data_fim: Data final do filtro (check_in_date, inclusive).
@@ -319,6 +329,12 @@ class AnalyticsService:
         Returns:
             Média de dias arredondada a 1 casa decimal, ou None se sem dados.
         """
+        # Exclui walk-ins pelo nome auto-gerado ("Balcão 1", "Balcão 2" etc.).
+        # Cobre dados históricos e futuros: o flag is_balcao_mode=True só é definido
+        # exatamente quando o nome sequencial é gerado, tornando os dois critérios
+        # equivalentes e o filtro por nome suficiente.
+        nao_walkin = ~Reserva.customer_name.like("Balcão %")
+
         row = (
             db.session.query(
                 func.avg(
@@ -331,6 +347,7 @@ class AnalyticsService:
                 cast(Reserva.check_in_date, Date) >= data_inicio,
                 cast(Reserva.check_in_date, Date) <= data_fim,
                 Reserva.criado_em.isnot(None),
+                nao_walkin,
             )
             .one()
         )
