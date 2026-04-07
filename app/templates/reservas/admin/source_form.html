@@ -30,17 +30,41 @@
     <form method="POST"
           action="{% if source %}{{ url_for('reservas.admin_editar_source', source_id=source.id) }}{% else %}{{ url_for('reservas.admin_criar_source') }}{% endif %}">
 
+      {# ── Nome de exibição (editável) ────────────────────────────────────── #}
       <div class="mb-5">
-        <label class="r-label r-label-req" for="name">Nome do Local / Venue</label>
+        <label class="r-label r-label-req" for="display_name">Nome de Exibição</label>
         <input type="text"
-               id="name"
-               name="name"
+               id="display_name"
+               name="display_name"
                class="r-input"
-               value="{{ source.name if source else '' }}"
+               value="{{ source.display_name if source else '' }}"
                placeholder="Ex: Cachoeira, Piscina Natural, Área de Camping..."
                required />
-        <p class="r-hint">Nome único que identifica este venue no sistema.</p>
+        <p class="r-hint">Nome visível para os operadores. Pode ser alterado a qualquer momento.</p>
       </div>
+
+      {# ── Identificador de sistema (somente leitura na edição) ────────────── #}
+      {% if source %}
+      <div class="mb-5">
+        <label class="r-label">Identificador do Sistema</label>
+        <div class="flex items-center gap-2 mt-1">
+          <code class="flex-1 px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg
+                       text-sm font-mono text-slate-600 select-all">{{ source.name }}</code>
+          <span class="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold
+                       bg-amber-50 text-amber-700 border border-amber-200 shrink-0">
+            🔒 Imutável
+          </span>
+        </div>
+        <p class="r-hint">
+          Usado por sistemas externos para identificar este venue. Não pode ser alterado.
+        </p>
+      </div>
+      {% else %}
+      <div class="mb-5 px-4 py-3 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-500">
+        O identificador de sistema será definido automaticamente com base no nome de exibição
+        e <strong>não poderá ser alterado</strong> depois da criação.
+      </div>
+      {% endif %}
 
       <div class="flex items-center gap-3 pt-2">
         <button type="submit"
