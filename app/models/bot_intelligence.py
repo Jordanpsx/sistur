@@ -20,6 +20,27 @@ from sqlalchemy.orm import Mapped, mapped_column
 from app.extensions import db
 
 
+# ---------------------------------------------------------------------------
+# Tabela de associação Many-to-Many — BotIntelligence ↔ ReservaSource
+# ---------------------------------------------------------------------------
+
+bot_intelligence_locations = db.Table(
+    "sistur_bot_intelligence_locations",
+    db.Column(
+        "bot_intelligence_id",
+        db.Integer,
+        db.ForeignKey("sistur_bot_intelligence.id", ondelete="CASCADE"),
+        primary_key=True,
+    ),
+    db.Column(
+        "source_id",
+        db.Integer,
+        db.ForeignKey("sistur_reserva_sources.id", ondelete="CASCADE"),
+        primary_key=True,
+    ),
+)
+
+
 class BotIntelligence(db.Model):
     """Contexto dinâmico de IA por categoria de conversa.
 
@@ -70,6 +91,14 @@ class BotIntelligence(db.Model):
         default=lambda: datetime.now(timezone.utc),
         onupdate=lambda: datetime.now(timezone.utc),
         comment="Timestamp UTC da última atualização do registro",
+    )
+
+    # Venues/inboxes vinculados a este contexto (Many-to-Many via tabela de associação).
+    # ReservaSource é referenciado por string para evitar import circular entre módulos.
+    locations = db.relationship(
+        "ReservaSource",
+        secondary=bot_intelligence_locations,
+        lazy="select",
     )
 
     def __repr__(self) -> str:

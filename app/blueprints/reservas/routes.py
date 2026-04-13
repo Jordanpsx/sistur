@@ -3904,6 +3904,9 @@ def admin_deletar_grupo(group_id: int):
 @require_permission("reservas", "create")
 def admin_listar_itens():
     """Lista todos os ReservaItem ativos (deleted_at IS NULL) agrupados por ReservaGroup.
+
+    Também fornece ``slugs_data`` para o modal de dicionário de slugs, contendo
+    apenas itens com ``internal_slug`` preenchido.
     """
     all_items = db.session.query(ReservaItem).filter(
         ReservaItem.deleted_at.is_(None)
@@ -3927,10 +3930,33 @@ def admin_listar_itens():
         key=lambda x: (x["group"].sort_order, x["group"].name)
     )
 
+    # Slug dictionary — apenas itens com internal_slug preenchido
+    slug_items = (
+        db.session.query(ReservaItem)
+        .join(ReservaItem.category)
+        .filter(
+            ReservaItem.internal_slug.isnot(None),
+            ReservaItem.deleted_at.is_(None),
+        )
+        .order_by(ReservaItem.internal_slug)
+        .all()
+    )
+    slugs_data = [
+        {
+            "slug": item.internal_slug,
+            "name": item.name,
+            "category": item.category.name if item.category else "",
+            "source": item.category.source.name if item.category and item.category.source else "",
+            "item_id": item.id,
+        }
+        for item in slug_items
+    ]
+
     return render_template(
         "reservas/admin/items_list.html",
         sorted_groups=sorted_groups,
-        ungrouped_items=ungrouped_items
+        ungrouped_items=ungrouped_items,
+        slugs_data=slugs_data,
     )
 
 

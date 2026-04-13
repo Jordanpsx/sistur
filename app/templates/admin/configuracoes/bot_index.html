@@ -42,6 +42,13 @@
     .page-header { display: flex; align-items: center; gap: 12px; margin-bottom: 1rem; flex-wrap: wrap; }
     .page-header h1 { font-size: 1.25rem; font-weight: 800; margin: 0; flex: 1; }
 
+    /* ─── Locations picker ── */
+    .locations-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 6px; margin-top: 6px; }
+    .loc-check { display: flex; align-items: center; gap: 8px; padding: 7px 10px; border: 1px solid #e2e8f0; border-radius: 8px; cursor: pointer; font-size: .8125rem; color: #374151; background: #fff; transition: border-color .12s, background .12s; }
+    .loc-check:has(input:checked) { border-color: var(--bot); background: #ecfeff; color: var(--bot-dark); }
+    .loc-check input { accent-color: var(--bot); width: 15px; height: 15px; cursor: pointer; }
+    .loc-none { font-size: .75rem; color: #94a3b8; padding: 4px 0; }
+
     /* ─── New Category button ── */
     .btn-new {
       display: inline-flex; align-items: center; gap: 8px;
@@ -195,6 +202,28 @@
               <textarea id="rules_{{ reg.category }}" name="business_rules_text" class="rules" rows="5"
                 placeholder="Ex: Horário: Seg-Sex, 10h às 17h. Cancelamento com reembolso até 48h antes."
               >{{ reg.business_rules_text or "" }}</textarea>
+            </div>
+
+            <div>
+              <label>
+                Venues Vinculados
+                <span class="hint">— inboxes/locais que usam este contexto</span>
+              </label>
+              {% if sources %}
+              <div class="locations-grid">
+                {% for src in sources %}
+                <label class="loc-check">
+                  <input type="checkbox"
+                         name="location_ids"
+                         value="{{ src.id }}"
+                         {% if src in reg.locations %}checked{% endif %} />
+                  {{ src.display_name or src.name }}
+                </label>
+                {% endfor %}
+              </div>
+              {% else %}
+              <p class="loc-none">Nenhum venue cadastrado. Crie venues em Locais / Venues.</p>
+              {% endif %}
             </div>
 
             <button type="submit" class="btn-save">💾 Salvar — {{ reg.category }}</button>

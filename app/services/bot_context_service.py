@@ -353,6 +353,7 @@ class BotContextService(BaseService):
         identity_json: str | None,
         business_rules_text: str | None,
         *,
+        location_ids: list[int] | None = None,
         ator_id: int | None = None,
     ) -> BotIntelligence:
         """Atualiza o contexto de bot para uma categoria existente.
@@ -363,6 +364,8 @@ class BotContextService(BaseService):
                 None limpa o campo.  String vazia também limpa.
             business_rules_text: Texto livre com as regras de negócio.
                 None limpa o campo.  String vazia também limpa.
+            location_ids: Lista de IDs de ReservaSource a vincular a este contexto.
+                None preserva as associações existentes.  Lista vazia remove todas.
             ator_id: ID do funcionário que realizou a alteração (para auditoria).
 
         Returns:
@@ -403,6 +406,19 @@ class BotContextService(BaseService):
         registro.identity_json = identity_json
         registro.business_rules_text = business_rules_text
         registro.last_updated = datetime.now(timezone.utc)
+
+        # Atualiza vinculações com venues, se fornecidas.
+        if location_ids is not None:
+            from app.models.reservas import ReservaSource
+            fontes = (
+                db.session.query(ReservaSource)
+                .filter(
+                    ReservaSource.id.in_(location_ids),
+                    ReservaSource.deleted_at.is_(None),
+                )
+                .all()
+            )
+            registro.locations = fontes
 
         new_state = BaseService._snapshot(
             registro,

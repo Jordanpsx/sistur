@@ -851,10 +851,22 @@ def bot_index():
     Returns:
         Renderização de admin/configuracoes/bot_index.html com a lista de registros.
     """
+    from app.extensions import db
+    from app.models.reservas import ReservaSource
     from app.services.bot_context_service import BotContextService
 
     registros = BotContextService.listar_todos()
-    return render_template("admin/configuracoes/bot_index.html", registros=registros)
+    sources = (
+        db.session.query(ReservaSource)
+        .filter(ReservaSource.deleted_at.is_(None), ReservaSource.is_active.is_(True))
+        .order_by(ReservaSource.display_name)
+        .all()
+    )
+    return render_template(
+        "admin/configuracoes/bot_index.html",
+        registros=registros,
+        sources=sources,
+    )
 
 
 @bp.route("/bot/criar", methods=["POST"])
@@ -901,12 +913,15 @@ def bot_editar(categoria: str):
 
     identity_json = request.form.get("identity_json") or None
     business_rules_text = request.form.get("business_rules_text") or None
+    location_ids_raw = request.form.getlist("location_ids")
+    location_ids = [int(x) for x in location_ids_raw if x.isdigit()]
 
     try:
         BotContextService.upsert(
             category=categoria,
             identity_json=identity_json,
             business_rules_text=business_rules_text,
+            location_ids=location_ids,
             ator_id=_get_ator_id(),
         )
         flash(f"Categoria '{categoria}' salva com sucesso.", "sucesso")

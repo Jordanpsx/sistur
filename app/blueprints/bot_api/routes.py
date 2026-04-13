@@ -17,6 +17,12 @@ GET /api/v1/bot/items?source_id=<id>
 GET /api/v1/bot/availability?item_id=<id>&date=YYYY-MM-DD[&checkout=YYYY-MM-DD][&qty=<n>]
     Disponibilidade e preço real na data (usa ReservaPricingService).
 
+GET /api/v1/bot/locations
+    Lista leve de venues/inboxes ativos (id, name, display_name, slug).
+
+GET /api/v1/bot/slugs?source_id=<id>
+    Dicionário completo de internal_slugs → {name, category, source, item_id}.
+
 GET /api/v1/bot/tools-definition
     Schema OpenAPI/Gemini Function Calling que ensina o Gemini a usar esta API.
 
@@ -400,6 +406,166 @@ def verificar_disponibilidade():
 
 
 # ---------------------------------------------------------------------------
+# GET /api/v1/bot/locations
+# ---------------------------------------------------------------------------
+
+@bp.route("/locations", methods=["GET"])
+@_require_bot_api_key
+def listar_locations():
+    """Retorna lista leve de todos os venues (ReservaSource) ativos registrados.
+
+    Projetado para ser cacheável por ferramentas externas (n8n, workflows) que
+    precisam mapear nomes de locais para IDs antes de chamar outros endpoints.
+
+    Returns:
+        200 — {status, data: [{id, name, display_name, slug}]}
+
+        Cada location contém:
+            id          — chave primária (inteiro)
+            name        — identificador imutável de sistema (usado em integrações)
+            display_name — nome de exibição editável pelo operador
+            slug        — alias de name (para compatibilidade com workflows externos)
+
+        500 — Erro interno.
+
+    Example response:
+        {
+          "status": "success",
+          "data": [
+            {
+              "id": 1,
+              "name": "Cachoeira",
+              "display_name": "Parque Cachoeira",
+              "slug": "Cachoeira"
+            }
+          ]
+        }
+    """
+    from app.extensions import db
+    from app.models.reservas import ReservaSource
+
+    try:
+        sources = (
+            db.session.query(ReservaSource)
+            .filter(
+                ReservaSource.deleted_at.is_(None),
+                ReservaSource.is_active.is_(True),
+            )
+            .order_by(ReservaSource.display_name)
+            .all()
+        )
+
+        data = [
+            {
+                "id": src.id,
+                "name": src.name,
+                "display_name": src.display_name or src.name,
+                "slug": src.name,
+            }
+            for src in sources
+        ]
+
+        return jsonify({"status": "success", "data": data}), 200
+
+    except Exception:
+        logger.exception("Erro ao listar locations para o bot.")
+        return jsonify({"status": "error", "message": "Erro interno no servidor."}), 500
+
+
+# ---------------------------------------------------------------------------
+# GET /api/v1/bot/slugs
+# ---------------------------------------------------------------------------
+
+@bp.route("/slugs", methods=["GET"])
+@_require_bot_api_key
+def listar_slugs():
+    """Retorna dicionário completo de slugs internos de itens de reserva.
+
+    Permite que o LLM mapeie linguagem natural diretamente para variáveis
+    do sistema.  Retorna apenas itens com ``internal_slug`` preenchido.
+
+    Query Params:
+        source_id (int, optional): Filtra por venue. Omitir = todos os venues.
+
+    Returns:
+        200 — {status, data: [{slug, name, category, source, source_id, item_id}]}
+
+        Cada entrada contém:
+            slug      — ReservaItem.internal_slug (identificador para o LLM)
+            name      — nome legível do item (ex: "Day Use Inteira")
+            category  — nome da categoria pai (ex: "Day Use")
+            source    — nome do venue pai (ex: "Cachoeira")
+            source_id — ID do venue
+            item_id   — ReservaItem.id (usar em check_availability_and_price)
+
+        400 — source_id não é inteiro válido.
+        500 — Erro interno.
+
+    Example response:
+        {
+          "status": "success",
+          "data": [
+            {
+              "slug": "day-use-inteira",
+              "name": "Day Use Inteira",
+              "category": "Day Use",
+              "source": "Cachoeira",
+              "source_id": 1,
+              "item_id": 3
+            }
+          ]
+        }
+    """
+    from app.extensions import db
+    from app.models.reservas import ReservaCategory, ReservaItem, ReservaSource
+
+    source_id_raw = request.args.get("source_id")
+    source_id: int | None = None
+    if source_id_raw is not None:
+        try:
+            source_id = int(source_id_raw)
+        except ValueError:
+            return jsonify({"status": "error", "message": "source_id deve ser um inteiro."}), 400
+
+    try:
+        q = (
+            db.session.query(ReservaItem)
+            .join(ReservaCategory, ReservaItem.category_id == ReservaCategory.id)
+            .join(ReservaSource, ReservaCategory.source_id == ReservaSource.id)
+            .filter(
+                ReservaItem.internal_slug.isnot(None),
+                ReservaItem.deleted_at.is_(None),
+                ReservaCategory.deleted_at.is_(None),
+                ReservaSource.deleted_at.is_(None),
+                ReservaSource.is_active.is_(True),
+            )
+            .order_by(ReservaSource.name, ReservaCategory.name, ReservaItem.internal_slug)
+        )
+        if source_id is not None:
+            q = q.filter(ReservaSource.id == source_id)
+
+        items = q.all()
+
+        data = [
+            {
+                "slug": item.internal_slug,
+                "name": item.name,
+                "category": item.category.name,
+                "source": item.category.source.name,
+                "source_id": item.category.source.id,
+                "item_id": item.id,
+            }
+            for item in items
+        ]
+
+        return jsonify({"status": "success", "data": data}), 200
+
+    except Exception:
+        logger.exception("Erro ao listar slugs para o bot.")
+        return jsonify({"status": "error", "message": "Erro interno no servidor."}), 500
+
+
+# ---------------------------------------------------------------------------
 # GET /api/v1/bot/tools-definition
 # ---------------------------------------------------------------------------
 
@@ -512,6 +678,42 @@ def tools_definition():
                     },
                 },
                 "required": ["category"],
+            },
+        },
+        {
+            "name": "get_locations",
+            "description": (
+                "Retorna a lista de venues/locais cadastrados no sistema. "
+                "Use para identificar o source_id correto antes de filtrar itens "
+                "ou verificar disponibilidade por venue específico."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {},
+                "required": [],
+            },
+        },
+        {
+            "name": "get_slug_dictionary",
+            "description": (
+                "Retorna o dicionário completo de slugs internos de itens de reserva. "
+                "Cada entrada mapeia um slug (variável de sistema) para o nome legível, "
+                "categoria, venue e item_id correspondente. "
+                "Use para converter linguagem natural (ex: 'day use inteira') "
+                "para o item_id correto antes de verificar preço ou disponibilidade."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "source_id": {
+                        "type": "integer",
+                        "description": (
+                            "Filtra slugs de um venue específico. Opcional — "
+                            "omitir retorna todos os venues."
+                        ),
+                    },
+                },
+                "required": [],
             },
         },
     ]
