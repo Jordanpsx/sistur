@@ -1436,3 +1436,104 @@ class ReservaPreferencia(db.Model):
             f"source={self.default_source_id} cat={self.default_category_id} "
             f"status={self.default_balcao_status!r}>"
         )
+
+
+# ---------------------------------------------------------------------------
+# SQLAlchemy Event Listeners — n8n Push Sync (ReservaSource / ReservaItem)
+# ---------------------------------------------------------------------------
+
+
+@event.listens_for(ReservaSource, "after_update")
+def _source_after_update(mapper, connection, target):
+    """Dispara ping n8n após atualização de um venue (ReservaSource).
+
+    Detecta soft-delete (deleted_at preenchido) e envia action='delete';
+    demais atualizações enviam action='update'.
+
+    Args:
+        mapper: SQLAlchemy mapper (não utilizado).
+        connection: Conexão de banco de dados (não utilizada).
+        target: Instância de ReservaSource atualizada.
+    """
+    try:
+        from sqlalchemy.orm import attributes as sa_attrs
+        from app.services.n8n_sync import ping, serialize_location
+
+        history = sa_attrs.get_history(target, "deleted_at")
+        action = (
+            "delete"
+            if history.added and history.added[0] is not None
+            else "update"
+        )
+        ping(action, "location", serialize_location(target))
+    except Exception:
+        pass
+
+
+@event.listens_for(ReservaSource, "after_insert")
+def _source_after_insert(mapper, connection, target):
+    """Dispara ping n8n após inserção de novo venue (ReservaSource).
+
+    Nota: já existe um listener after_insert neste modelo para RBAC.
+    Este listener é independente — SQLAlchemy suporta múltiplos listeners
+    para o mesmo evento sem interferência.
+
+    Args:
+        mapper: SQLAlchemy mapper (não utilizado).
+        connection: Conexão de banco de dados (não utilizada).
+        target: Instância de ReservaSource recém-inserida.
+    """
+    try:
+        from app.services.n8n_sync import ping, serialize_location
+        ping("create", "location", serialize_location(target))
+    except Exception:
+        pass
+
+
+@event.listens_for(ReservaItem, "after_insert")
+def _item_after_insert(mapper, connection, target):
+    """Dispara ping n8n após inserção de novo item com slug interno.
+
+    Só envia ping se o item tiver internal_slug preenchido (relevante para o bot).
+
+    Args:
+        mapper: SQLAlchemy mapper (não utilizado).
+        connection: Conexão de banco de dados (não utilizada).
+        target: Instância de ReservaItem recém-inserida.
+    """
+    if not target.internal_slug:
+        return
+    try:
+        from app.services.n8n_sync import ping, serialize_slug
+        ping("create", "slug", serialize_slug(target))
+    except Exception:
+        pass
+
+
+@event.listens_for(ReservaItem, "after_update")
+def _item_after_update(mapper, connection, target):
+    """Dispara ping n8n após atualização de um item com slug interno.
+
+    Detecta soft-delete (deleted_at preenchido) e envia action='delete'.
+    Só processa itens com internal_slug (pings irrelevantes são ignorados).
+
+    Args:
+        mapper: SQLAlchemy mapper (não utilizado).
+        connection: Conexão de banco de dados (não utilizada).
+        target: Instância de ReservaItem atualizada.
+    """
+    if not target.internal_slug:
+        return
+    try:
+        from sqlalchemy.orm import attributes as sa_attrs
+        from app.services.n8n_sync import ping, serialize_slug
+
+        history = sa_attrs.get_history(target, "deleted_at")
+        action = (
+            "delete"
+            if history.added and history.added[0] is not None
+            else "update"
+        )
+        ping(action, "slug", serialize_slug(target))
+    except Exception:
+        pass

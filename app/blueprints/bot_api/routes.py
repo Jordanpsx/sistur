@@ -566,6 +566,105 @@ def listar_slugs():
 
 
 # ---------------------------------------------------------------------------
+# POST /api/v1/bot/sync-all
+# ---------------------------------------------------------------------------
+
+@bp.route("/sync-all", methods=["POST"])
+@_require_bot_api_key
+def sync_all():
+    """Agrega todos os dados ativos e envia payload bulk para o webhook n8n.
+
+    Aciona sincronização completa de contextos, slugs e locations de uma só vez.
+    Útil para inicialização do cache n8n ou recuperação após downtime.
+
+    Returns:
+        200 — {status, message, totals: {contexts, slugs, locations}}
+        503 — N8N_SYNC_WEBHOOK não configurado.
+        502 — Webhook n8n não respondeu com sucesso.
+        500 — Erro interno ao agregar dados.
+
+    Example response:
+        {
+          "status": "success",
+          "message": "Sincronização enviada com sucesso.",
+          "totals": {"contexts": 3, "slugs": 12, "locations": 2}
+        }
+    """
+    from app.extensions import db
+    from app.models.bot_intelligence import BotIntelligence
+    from app.models.reservas import ReservaCategory, ReservaItem, ReservaSource
+    from app.services.n8n_sync import (
+        ping_bulk,
+        serialize_context,
+        serialize_location,
+        serialize_slug,
+    )
+    import os
+
+    if not os.environ.get("N8N_SYNC_WEBHOOK"):
+        return jsonify({
+            "status": "error",
+            "message": "N8N_SYNC_WEBHOOK não configurado no servidor.",
+        }), 503
+
+    try:
+        # Contexts
+        contexts = [
+            serialize_context(r)
+            for r in db.session.query(BotIntelligence).order_by(BotIntelligence.category).all()
+        ]
+
+        # Locations
+        locations = [
+            serialize_location(s)
+            for s in (
+                db.session.query(ReservaSource)
+                .filter(ReservaSource.deleted_at.is_(None), ReservaSource.is_active.is_(True))
+                .order_by(ReservaSource.display_name)
+                .all()
+            )
+        ]
+
+        # Slugs — itens com internal_slug preenchido
+        slug_items = (
+            db.session.query(ReservaItem)
+            .join(ReservaCategory, ReservaItem.category_id == ReservaCategory.id)
+            .join(ReservaSource, ReservaCategory.source_id == ReservaSource.id)
+            .filter(
+                ReservaItem.internal_slug.isnot(None),
+                ReservaItem.deleted_at.is_(None),
+                ReservaCategory.deleted_at.is_(None),
+                ReservaSource.deleted_at.is_(None),
+                ReservaSource.is_active.is_(True),
+            )
+            .order_by(ReservaItem.internal_slug)
+            .all()
+        )
+        slugs = [serialize_slug(item) for item in slug_items]
+
+    except Exception:
+        logger.exception("Erro ao agregar dados para sync-all.")
+        return jsonify({"status": "error", "message": "Erro interno ao agregar dados."}), 500
+
+    success = ping_bulk(contexts, slugs, locations)
+    if not success:
+        return jsonify({
+            "status": "error",
+            "message": "Webhook n8n não respondeu com sucesso. Verifique os logs do servidor.",
+        }), 502
+
+    return jsonify({
+        "status": "success",
+        "message": "Sincronização enviada com sucesso.",
+        "totals": {
+            "contexts": len(contexts),
+            "slugs": len(slugs),
+            "locations": len(locations),
+        },
+    }), 200
+
+
+# ---------------------------------------------------------------------------
 # GET /api/v1/bot/tools-definition
 # ---------------------------------------------------------------------------
 
