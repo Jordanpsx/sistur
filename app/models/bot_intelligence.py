@@ -14,10 +14,31 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
-from sqlalchemy import DateTime, String, Text, UniqueConstraint
+from sqlalchemy import DateTime, String, Text, UniqueConstraint, event
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.extensions import db
+
+
+# ---------------------------------------------------------------------------
+# Tabela de associação Many-to-Many — BotIntelligence ↔ ReservaSource
+# ---------------------------------------------------------------------------
+
+bot_intelligence_locations = db.Table(
+    "sistur_bot_intelligence_locations",
+    db.Column(
+        "bot_intelligence_id",
+        db.Integer,
+        db.ForeignKey("sistur_bot_intelligence.id", ondelete="CASCADE"),
+        primary_key=True,
+    ),
+    db.Column(
+        "source_id",
+        db.Integer,
+        db.ForeignKey("sistur_reserva_sources.id", ondelete="CASCADE"),
+        primary_key=True,
+    ),
+)
 
 
 class BotIntelligence(db.Model):
@@ -72,5 +93,66 @@ class BotIntelligence(db.Model):
         comment="Timestamp UTC da última atualização do registro",
     )
 
+    # Venues/inboxes vinculados a este contexto (Many-to-Many via tabela de associação).
+    # ReservaSource é referenciado por string para evitar import circular entre módulos.
+    locations = db.relationship(
+        "ReservaSource",
+        secondary=bot_intelligence_locations,
+        lazy="select",
+    )
+
     def __repr__(self) -> str:
         return f"<BotIntelligence category={self.category!r}>"
+
+
+# ---------------------------------------------------------------------------
+# SQLAlchemy Event Listeners — n8n Push Sync
+# ---------------------------------------------------------------------------
+
+
+@event.listens_for(BotIntelligence, "after_insert")
+def _bot_after_insert(mapper, connection, target):
+    """Dispara ping n8n após inserção de nova categoria de contexto de bot.
+
+    Args:
+        mapper: SQLAlchemy mapper (não utilizado).
+        connection: Conexão de banco de dados (não utilizada).
+        target: Instância de BotIntelligence recém-inserida.
+    """
+    try:
+        from app.services.n8n_sync import ping, serialize_context
+        ping("create", "context", serialize_context(target))
+    except Exception:
+        pass  # nunca bloquear o save por falha de webhook
+
+
+@event.listens_for(BotIntelligence, "after_update")
+def _bot_after_update(mapper, connection, target):
+    """Dispara ping n8n após atualização de uma categoria de contexto de bot.
+
+    Args:
+        mapper: SQLAlchemy mapper (não utilizado).
+        connection: Conexão de banco de dados (não utilizada).
+        target: Instância de BotIntelligence atualizada.
+    """
+    try:
+        from app.services.n8n_sync import ping, serialize_context
+        ping("update", "context", serialize_context(target))
+    except Exception:
+        pass
+
+
+@event.listens_for(BotIntelligence, "after_delete")
+def _bot_after_delete(mapper, connection, target):
+    """Dispara ping n8n após remoção permanente de uma categoria de contexto de bot.
+
+    Args:
+        mapper: SQLAlchemy mapper (não utilizado).
+        connection: Conexão de banco de dados (não utilizada).
+        target: Instância de BotIntelligence removida.
+    """
+    try:
+        from app.services.n8n_sync import ping
+        ping("delete", "context", {"id": target.id, "category": target.category})
+    except Exception:
+        pass

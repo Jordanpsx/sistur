@@ -12,10 +12,13 @@ No Flask imports — pure Python, Cython-ready for future compilation.
 
 from __future__ import annotations
 
+import logging
 import uuid
 from calendar import monthrange
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
+
+logger = logging.getLogger(__name__)
 
 from sqlalchemy import and_, func, or_
 from sqlalchemy.exc import IntegrityError
@@ -689,6 +692,58 @@ class ReservaService(BaseService):
                 )
         else:
             pricing = None
+
+        # ── Re-validação de disponibilidade para transições manuais de status ──────
+        # Quando um operador muda explicitamente o status para um valor bloqueante
+        # (ex: PENDING → PAID), o sistema deve re-verificar se o recurso físico
+        # ainda está disponível. Isso cobre o cenário crítico de overbooking:
+        #   1. Reserva expira (expires_at vencido) → slot liberado automaticamente
+        #   2. Outro cliente reserva o mesmo slot → aprovado com sucesso
+        #   3. Operador tenta aprovar a reserva expirada → BLOQUEADO aqui
+        # A checagem ocorre ANTES do arquivamento para não sujar a sessão em caso de erro.
+        if status is not None:
+            _status_preview = status.strip().upper()
+            _blocking_rows = (
+                db.session.query(ReservaStatusConfig.internal_name)
+                .filter(ReservaStatusConfig.blocks_resource.is_(True))
+                .all()
+            )
+            _blocking_names = {r.internal_name for r in _blocking_rows} or {"PENDING", "PAID", "PARTIALLY_PAID"}
+
+            if _status_preview in _blocking_names and _status_preview != "PENDING":
+                _links_a_verificar: list[tuple[int, int]] = []
+                if items_payload:
+                    for _it in items_payload:
+                        _rid = _it.get("resource_id")
+                        if _rid:
+                            _links_a_verificar.append((int(_rid), int(_it.get("quantity", 1))))
+                else:
+                    for _lk in reserva_anterior.items:
+                        if _lk.deleted_at is None and _lk.resource_id is not None:
+                            _links_a_verificar.append((_lk.resource_id, _lk.quantity))
+
+                _extra = 0
+                for _rid, _qty in _links_a_verificar:
+                    _rec = db.session.get(ReservaResource, _rid)
+                    if _rec and _rec.stock_quantity is not None:
+                        try:
+                            cls._verificar_estoque(
+                                _rec,
+                                efetivo_check_in,
+                                efetivo_check_out,
+                                _qty,
+                                extra_consumed=_extra,
+                                exclude_reserva_id=reserva_anterior.id,
+                            )
+                            _extra += _qty
+                        except ValueError as _exc:
+                            logger.warning(
+                                "Transição de status bloqueada por risco de overbooking | "
+                                "reserva_id=%d group_id=%s novo_status=%s | %s",
+                                reserva_anterior.id, reserva_anterior.group_id,
+                                _status_preview, _exc,
+                            )
+                            raise ValueError(f"Risco de Overbooking: {_exc}") from _exc
 
         # Arquivar versão anterior
         reserva_anterior.status = ReservaStatus.ARCHIVED_VERSION
@@ -1555,7 +1610,18 @@ class ReservaService(BaseService):
         Raises:
             ValueError: Se estoque insuficiente para o recurso solicitado
         """
-        stock = resource.stock_quantity
+        # Lock pessimista: serializa transações concorrentes no mesmo recurso físico.
+        # Sem FOR UPDATE, duas requisições simultâneas poderiam ler consumed=0,
+        # ambas passariam na checagem e ambas commitariam — race condition clássico.
+        resource_locked = (
+            db.session.query(ReservaResource)
+            .filter(ReservaResource.id == resource.id)
+            .with_for_update()
+            .first()
+        )
+        if resource_locked is None:
+            return
+        stock = resource_locked.stock_quantity
 
         if stock is None:
             # Estoque infinito — sem restrição
@@ -1629,6 +1695,12 @@ class ReservaService(BaseService):
         total_needed = consumed + extra_consumed + requested_qty
         if total_needed > stock:
             available = max(0, stock - consumed - extra_consumed)
+            logger.warning(
+                "Overbooking bloqueado | recurso=%r id=%d | "
+                "estoque=%d consumido=%d extra=%d solicitado=%d disponivel=%d",
+                resource.name, resource.id,
+                stock, consumed, extra_consumed, requested_qty, available,
+            )
             raise ValueError(
                 f"Estoque insuficiente para o recurso '{resource.name}'. "
                 f"Disponível: {available}, solicitado: {requested_qty}."

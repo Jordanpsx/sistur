@@ -851,10 +851,22 @@ def bot_index():
     Returns:
         Renderização de admin/configuracoes/bot_index.html com a lista de registros.
     """
+    from app.extensions import db
+    from app.models.reservas import ReservaSource
     from app.services.bot_context_service import BotContextService
 
     registros = BotContextService.listar_todos()
-    return render_template("admin/configuracoes/bot_index.html", registros=registros)
+    sources = (
+        db.session.query(ReservaSource)
+        .filter(ReservaSource.deleted_at.is_(None), ReservaSource.is_active.is_(True))
+        .order_by(ReservaSource.display_name)
+        .all()
+    )
+    return render_template(
+        "admin/configuracoes/bot_index.html",
+        registros=registros,
+        sources=sources,
+    )
 
 
 @bp.route("/bot/criar", methods=["POST"])
@@ -901,12 +913,15 @@ def bot_editar(categoria: str):
 
     identity_json = request.form.get("identity_json") or None
     business_rules_text = request.form.get("business_rules_text") or None
+    location_ids_raw = request.form.getlist("location_ids")
+    location_ids = [int(x) for x in location_ids_raw if x.isdigit()]
 
     try:
         BotContextService.upsert(
             category=categoria,
             identity_json=identity_json,
             business_rules_text=business_rules_text,
+            location_ids=location_ids,
             ator_id=_get_ator_id(),
         )
         flash(f"Categoria '{categoria}' salva com sucesso.", "sucesso")
@@ -914,6 +929,88 @@ def bot_editar(categoria: str):
         flash(str(exc), "erro")
 
     return redirect(url_for("configuracoes.bot_index"))
+
+
+@bp.route("/bot/sincronizar", methods=["POST"])
+@_login_required
+@_super_admin_required
+def bot_sincronizar():
+    """Aciona sincronização manual de todos os dados bot para o n8n.
+
+    Agrega contextos, slugs e locations e envia um payload bulk para
+    o webhook configurado em N8N_SYNC_WEBHOOK.
+    Retorna JSON para consumo via fetch() pelo botão da UI.
+
+    Returns:
+        200 JSON — {success, message, totals} em caso de êxito.
+        503 JSON — N8N_SYNC_WEBHOOK não configurado.
+        502 JSON — Webhook n8n não respondeu com sucesso.
+        500 JSON — Erro interno ao agregar dados.
+    """
+    import os
+    from app.extensions import db
+    from app.models.bot_intelligence import BotIntelligence
+    from app.models.reservas import ReservaCategory, ReservaItem, ReservaSource
+    from app.services.n8n_sync import (
+        ping_bulk,
+        serialize_context,
+        serialize_location,
+        serialize_slug,
+    )
+
+    if not os.environ.get("N8N_SYNC_WEBHOOK"):
+        return jsonify({
+            "success": False,
+            "message": "N8N_SYNC_WEBHOOK não configurado no servidor.",
+        }), 503
+
+    try:
+        contexts = [
+            serialize_context(r)
+            for r in db.session.query(BotIntelligence).order_by(BotIntelligence.category).all()
+        ]
+        locations = [
+            serialize_location(s)
+            for s in (
+                db.session.query(ReservaSource)
+                .filter(ReservaSource.deleted_at.is_(None), ReservaSource.is_active.is_(True))
+                .order_by(ReservaSource.display_name)
+                .all()
+            )
+        ]
+        slug_items = (
+            db.session.query(ReservaItem)
+            .join(ReservaCategory, ReservaItem.category_id == ReservaCategory.id)
+            .join(ReservaSource, ReservaCategory.source_id == ReservaSource.id)
+            .filter(
+                ReservaItem.internal_slug.isnot(None),
+                ReservaItem.deleted_at.is_(None),
+                ReservaCategory.deleted_at.is_(None),
+                ReservaSource.deleted_at.is_(None),
+                ReservaSource.is_active.is_(True),
+            )
+            .order_by(ReservaItem.internal_slug)
+            .all()
+        )
+        slugs = [serialize_slug(item) for item in slug_items]
+    except Exception:
+        return jsonify({
+            "success": False,
+            "message": "Erro interno ao agregar dados.",
+        }), 500
+
+    success = ping_bulk(contexts, slugs, locations)
+    if not success:
+        return jsonify({
+            "success": False,
+            "message": "Webhook n8n não respondeu. Verifique N8N_SYNC_WEBHOOK e os logs.",
+        }), 502
+
+    return jsonify({
+        "success": True,
+        "message": f"Sincronizado: {len(contexts)} contextos · {len(slugs)} slugs · {len(locations)} locations.",
+        "totals": {"contexts": len(contexts), "slugs": len(slugs), "locations": len(locations)},
+    }), 200
 
 
 @bp.route("/bot/<categoria>/deletar", methods=["POST"])
