@@ -221,7 +221,8 @@ def integration_logs():
     Query params:
         data (str, opcional): Data de início (YYYY-MM-DD). Default: hoje.
         data_fim (str, opcional): Data de fim (YYYY-MM-DD). Default: igual a data.
-        source (str, opcional): Filtra por error_source (MP_BRICKS, WP_INTERNAL, SISTUR_SYNC).
+        source (str, opcional): Filtra por error_source (MP_BRICKS, WP_INTERNAL, SISTUR_QR, SISTUR_SYNC).
+        category (str, opcional): Filtra por error_category (system, client_bank, invalid_data).
         page (int, opcional): Página (default=1).
 
     Returns:
@@ -260,7 +261,8 @@ def integration_logs():
     if data_fim < data_inicio:
         data_inicio, data_fim = data_fim, data_inicio
 
-    filtro_source = request.args.get("source", "").strip().upper() or None
+    filtro_source   = request.args.get("source",   "").strip().upper() or None
+    filtro_category = request.args.get("category", "").strip().lower() or None
     page = request.args.get("page", 1, type=int)
 
     # ── Query dos logs no período selecionado ────────────────────────────────
@@ -278,6 +280,9 @@ def integration_logs():
     if filtro_source:
         query = query.filter(IntegrationLog.error_source == filtro_source)
 
+    if filtro_category:
+        query = query.filter(IntegrationLog.error_category == filtro_category)
+
     query = query.order_by(IntegrationLog.created_at.desc())
     pagination = query.paginate(page=page, per_page=_LOGS_PER_PAGE, error_out=False)
 
@@ -289,6 +294,7 @@ def integration_logs():
         data_inicio=data_inicio,
         data_fim=data_fim,
         filtro_source=filtro_source,
+        filtro_category=filtro_category,
         ator=ator,
     )
 

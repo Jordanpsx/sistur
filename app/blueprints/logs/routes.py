@@ -93,12 +93,22 @@ def log_payment_error():
     if raw_name is not None:
         customer_name = str(raw_name).strip()[:_MAX_NAME_LEN] or None
 
+    # --- mp_status_detail (opcional) — aceita campo direto ou dentro de raw_data ---
+    mp_status_detail: str | None = None
+    raw_detail = data.get("mp_status_detail") or (
+        raw_payload.get("status_detail") if isinstance(raw_payload, dict) else None
+    )
+    if raw_detail is not None:
+        mp_status_detail = str(raw_detail).strip()[:100] or None
+
     log = IntegrationLog(
         reserva_id=reservation_id,
         customer_name=customer_name,
         error_source=error_source,
         error_code=error_code,
         error_message=error_message,
+        error_category=IntegrationLog.classify(error_source, error_code),
+        mp_status_detail=mp_status_detail,
         raw_payload=raw_payload,
         ip_address=_get_client_ip(),
         user_agent=(request.headers.get("User-Agent", "")[:_MAX_UA_LEN] or None),

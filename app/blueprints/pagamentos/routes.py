@@ -55,6 +55,7 @@ def _registrar_log_erro(
     error_code: str,
     error_message: str,
     raw_payload: dict | None = None,
+    status_detail: str | None = None,
 ) -> None:
     """Persiste um IntegrationLog de erro de pagamento/QR code no banco de dados.
 
@@ -68,6 +69,7 @@ def _registrar_log_erro(
         error_code:    Código curto identificador do tipo de erro.
         error_message: Descrição legível do problema ocorrido.
         raw_payload:   Dict com dados brutos para diagnóstico (opcional).
+        status_detail: status_detail retornado pelo MP (ex: cc_rejected_insufficient_amount).
     """
     try:
         from app.extensions import db
@@ -86,6 +88,8 @@ def _registrar_log_erro(
             error_source=error_source,
             error_code=error_code,
             error_message=error_message[:2000] if error_message else None,
+            error_category=IntegrationLog.classify(error_source, error_code),
+            mp_status_detail=status_detail[:100] if status_detail else None,
             raw_payload=raw_payload,
         )
         db.session.add(log)
@@ -211,14 +215,17 @@ def process_payment():
     # Registra o erro no log para garantir rastreabilidade, mesmo que o frontend falhe em enviar.
     # Pode ser cartão rejeitado (status="rejected") ou erro de API 400 (ex: formato de CPF).
     msg = mp_response.get("message") or response_body.get("message") or f"Pagamento não aprovado. Status: {mp_status}"
-    
+    _mp_status_detail = mp_response.get("status_detail") or ""
+
     _registrar_log_erro(
         reserva_id=reserva_id,
         customer_name=_obter_customer_name(reserva_id),
         error_source="SISTUR_QR",
-        error_code=str(mp_response.get("error", "PAYMENT_REJECTED_OR_FAILED"))[:100],
+        # status_detail tem o motivo real da recusa (cc_rejected_*); fallback para error ou genérico
+        error_code=str(_mp_status_detail or mp_response.get("error") or "PAYMENT_REJECTED_OR_FAILED")[:100],
         error_message=str(msg)[:2000],
-        raw_payload=mp_response
+        raw_payload=mp_response,
+        status_detail=_mp_status_detail or None,
     )
 
     # Rejeitado ou cancelado
