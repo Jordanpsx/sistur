@@ -30,6 +30,15 @@
             --source-wp-bg: #e0f2fe;
             --source-sync: #7c3aed;
             --source-sync-bg: #ede9fe;
+            --source-sistur: #0f766e;
+            --source-sistur-bg: #ccfbf1;
+
+            --cat-system: #dc2626;
+            --cat-system-bg: #fee2e2;
+            --cat-bank: #b45309;
+            --cat-bank-bg: #fef3c7;
+            --cat-data: #0369a1;
+            --cat-data-bg: #e0f2fe;
         }
 
         * {
@@ -625,6 +634,50 @@
             color: var(--source-sync);
         }
 
+        .badge-sistur_qr {
+            background: var(--source-sistur-bg);
+            color: var(--source-sistur);
+        }
+
+        /* ─── Category badges ────────────────────────────────────────────────── */
+        .badge-cat {
+            display: inline-block;
+            font-size: 0.58rem;
+            font-weight: 700;
+            letter-spacing: 0.05em;
+            text-transform: uppercase;
+            padding: 0.18rem 0.5rem;
+            border-radius: 99px;
+            white-space: nowrap;
+        }
+
+        .badge-cat-system {
+            background: var(--cat-system-bg);
+            color: var(--cat-system);
+        }
+
+        .badge-cat-client_bank {
+            background: var(--cat-bank-bg);
+            color: var(--cat-bank);
+        }
+
+        .badge-cat-invalid_data {
+            background: var(--cat-data-bg);
+            color: var(--cat-data);
+        }
+
+        .badge-cat-unknown {
+            background: #f1f5f9;
+            color: #94a3b8;
+        }
+
+        .td-status-detail {
+            font-family: 'DM Mono', monospace;
+            font-size: 0.68rem;
+            color: #94a3b8;
+            white-space: nowrap;
+        }
+
         /* ─── Payload button ─────────────────────────────────────────────────── */
         .btn-details {
             display: inline-flex;
@@ -931,7 +984,7 @@
                 <div class="cal-footer">
                     <div id="cal-selection-label" class="cal-selection-label"></div>
                     <button type="button" class="cal-apply-btn" id="cal-apply" onclick="calApply()">Aplicar</button>
-                    <a href="{{ url_for('admin.integration_logs', source=filtro_source or '') }}"
+                    <a href="{{ url_for('admin.integration_logs', source=filtro_source or '', category=filtro_category or '') }}"
                         class="cal-clear-link">Limpar — voltar para hoje</a>
                 </div>
                 <div class="cal-legend">
@@ -953,9 +1006,20 @@
                     <label for="f-source">Fonte</label>
                     <select id="f-source" name="source" class="filter-select">
                         <option value="">Todas as fontes</option>
-                        <option value="MP_BRICKS" {% if filtro_source == 'MP_BRICKS' %}selected{% endif %}>MP Bricks</option>
+                        <option value="MP_BRICKS"   {% if filtro_source == 'MP_BRICKS'   %}selected{% endif %}>MP Bricks</option>
                         <option value="WP_INTERNAL" {% if filtro_source == 'WP_INTERNAL' %}selected{% endif %}>WP Internal</option>
+                        <option value="SISTUR_QR"   {% if filtro_source == 'SISTUR_QR'   %}selected{% endif %}>Sistur QR / Cartão</option>
                         <option value="SISTUR_SYNC" {% if filtro_source == 'SISTUR_SYNC' %}selected{% endif %}>Sistur Sync</option>
+                    </select>
+                </div>
+
+                <div class="filter-group">
+                    <label for="f-category">Categoria</label>
+                    <select id="f-category" name="category" class="filter-select">
+                        <option value="">Todas as categorias</option>
+                        <option value="system"       {% if filtro_category == 'system'       %}selected{% endif %}>🔴 Sistema / Infra</option>
+                        <option value="client_bank"  {% if filtro_category == 'client_bank'  %}selected{% endif %}>🟡 Banco / MP</option>
+                        <option value="invalid_data" {% if filtro_category == 'invalid_data' %}selected{% endif %}>🔵 Dados inválidos</option>
                     </select>
                 </div>
 
@@ -967,7 +1031,7 @@
                     Filtrar
                 </button>
 
-                {% if filtro_source %}
+                {% if filtro_source or filtro_category %}
                 <a href="{{ url_for('admin.integration_logs', data=data_inicio.isoformat(), data_fim=data_fim.isoformat()) }}"
                     class="btn-clear">
                     <svg width="12" height="12" viewBox="0 0 24 24" fill="none">
@@ -1013,7 +1077,8 @@
                             <tr>
                                 <th>Hora</th>
                                 <th>Fonte</th>
-                                <th>Código</th>
+                                <th>Categoria</th>
+                                <th>Código / Status MP</th>
                                 <th>Mensagem</th>
                                 <th>Reserva</th>
                                 <th>IP</th>
@@ -1036,8 +1101,25 @@
                                     </span>
                                 </td>
 
-                                <!-- Código -->
-                                <td class="td-code">{{ log.error_code or '—' }}</td>
+                                <!-- Categoria -->
+                                <td>
+                                    {% if log.error_category %}
+                                    {% set cat_labels = {'system': 'Sistema', 'client_bank': 'Banco/MP', 'invalid_data': 'Dados'} %}
+                                    <span class="badge-cat badge-cat-{{ log.error_category }}">
+                                        {{ cat_labels.get(log.error_category, log.error_category) }}
+                                    </span>
+                                    {% else %}
+                                    <span class="badge-cat badge-cat-unknown">—</span>
+                                    {% endif %}
+                                </td>
+
+                                <!-- Código + Status MP -->
+                                <td class="td-code">
+                                    {{ log.error_code or '—' }}
+                                    {% if log.mp_status_detail %}
+                                    <br><span class="td-status-detail" title="{{ log.mp_status_detail | e }}">{{ log.mp_status_detail }}</span>
+                                    {% endif %}
+                                </td>
 
                                 <!-- Mensagem (truncada) -->
                                 <td class="td-message" title="{{ log.error_message | e }}">
@@ -1081,6 +1163,7 @@
                 <div class="pagination">
                     {% set base_args = {'data': data_inicio.isoformat(), 'data_fim': data_fim.isoformat()} %}
                     {% if filtro_source %}{% set base_args = dict(base_args, source=filtro_source) %}{% endif %}
+                    {% if filtro_category %}{% set base_args = dict(base_args, category=filtro_category) %}{% endif %}
 
                     <a href="{{ url_for('admin.integration_logs', page=pagination.prev_num, **base_args) if pagination.has_prev else '#' }}"
                         class="page-btn {% if not pagination.has_prev %}disabled{% endif %}">

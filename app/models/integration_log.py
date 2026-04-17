@@ -42,6 +42,13 @@ class IntegrationLog(db.Model):
     error_code = db.Column(db.String(100), nullable=True)
     error_message = db.Column(db.Text, nullable=True)
 
+    # Classificação semântica do erro para filtragem rápida na UI
+    # Valores: 'system' | 'client_bank' | 'invalid_data' | None (registros legados)
+    error_category = db.Column(db.String(20), nullable=True, index=True)
+
+    # status_detail retornado pelo MP (ex: cc_rejected_insufficient_amount)
+    mp_status_detail = db.Column(db.String(100), nullable=True)
+
     # Payload bruto do objeto de erro retornado pelo MP ou servidor
     raw_payload = db.Column(db.JSON, nullable=True)
 
@@ -55,6 +62,32 @@ class IntegrationLog(db.Model):
         default=lambda: datetime.now(timezone.utc),
         index=True,
     )
+
+    @staticmethod
+    def classify(error_source: str, error_code: str) -> str:
+        """Classifica um erro em 'system', 'client_bank' ou 'invalid_data'.
+
+        'system'       → falha de infra, config ou código (precisa de ação técnica).
+        'client_bank'  → cartão recusado pelo banco/MP (sem ação técnica necessária).
+        'invalid_data' → dados inválidos enviados pelo cliente ou proxy WP (CPF errado, etc.).
+        """
+        src  = (error_source or "").upper()
+        code = (error_code   or "").upper()
+
+        if src == "MP_BRICKS":
+            return "client_bank"
+
+        if (code.startswith("CC_REJECTED")
+                or code.startswith("CARD_MP_")
+                or code == "PAYMENT_REJECTED_OR_FAILED"):
+            return "client_bank"
+
+        if ("VALIDATION_ERROR" in code
+                or "INVALID_USER" in code
+                or code in {"CARD_SISTUR_400", "PIX_SISTUR_400"}):
+            return "invalid_data"
+
+        return "system"
 
     def __repr__(self) -> str:
         """Representação legível para logs e depuração."""
