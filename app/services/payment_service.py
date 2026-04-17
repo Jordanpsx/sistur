@@ -179,6 +179,14 @@ class MercadoPagoService:
             token = dados.get("token", "")
             if not token:
                 raise ValueError("Token do cartão ausente para pagamento com cartão.")
+            if not payment_method_id:
+                # payment_method_id ausente: o Brick não identificou a bandeira.
+                # O token já carrega a bandeira embutida — o MP processa normalmente.
+                # Se o MP rejeitar, o erro vira um IntegrationLog com o código real.
+                logger.warning(
+                    "payment_method_id ausente para reserva_id=%s — tentando MP sem a bandeira.",
+                    reserva_id,
+                )
             payment_data["token"] = token
             payment_data["installments"] = int(dados.get("installments", 1))
             if dados.get("issuer_id"):
