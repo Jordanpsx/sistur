@@ -150,8 +150,8 @@ def process_payment():
     if not data.get("transaction_amount"):
         return jsonify({"erro": "Campo 'transaction_amount' é obrigatório."}), 400
 
-    if not data.get("payment_method_id"):
-        return jsonify({"erro": "Campo 'payment_method_id' é obrigatório."}), 400
+    # payment_method_id é validado no MercadoPagoService — aqui aceitamos qualquer valor
+    # (incluindo vazio) para que o service possa gerar um ValueError com mensagem útil.
 
     try:
         mp_response = MercadoPagoService.processar_pagamento(int(reserva_id), data)
