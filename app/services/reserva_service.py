@@ -20,6 +20,25 @@ from decimal import Decimal
 
 logger = logging.getLogger(__name__)
 
+
+class OverbookingError(ValueError):
+    """Lançada quando uma reserva conflita com outra já existente.
+
+    Subclasse de ValueError para compatibilidade com o código existente
+    (auto-seleção de recursos usa ``except ValueError: continue``).
+
+    Attributes:
+        resource_name: Nome do recurso físico em conflito.
+        conflitos: Lista de dicts com dados das reservas conflitantes.
+                   Cada dict: {reserva_id, customer_name, check_in, check_out, status}.
+    """
+
+    def __init__(self, message: str, resource_name: str, conflitos: list[dict]) -> None:
+        super().__init__(message)
+        self.resource_name = resource_name
+        self.conflitos = conflitos
+
+
 from sqlalchemy import and_, func, or_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import contains_eager, selectinload
@@ -106,6 +125,7 @@ class ReservaService(BaseService):
         metadata_info: dict | None = None,
         template_id: int | None = None,
         manual_discount_amount: float = 0.0,
+        force_overbooking: bool = False,
         *,
         ator_id: int | None = None,
     ) -> Reserva:
@@ -138,6 +158,9 @@ class ReservaService(BaseService):
             metadata_info: Dicionário de metadados genéricos adicionais (opcional)
             manual_discount_amount: Desconto manual em R$ aplicado pelo operador (balcão).
                 Somado aos descontos automáticos antes do cálculo da taxa de serviço.
+            force_overbooking: Quando True, ignora conflitos de disponibilidade e
+                permite a criação mesmo com recursos já reservados. Exclusivo para
+                operadores autorizados (balcão).
             template_id: ID do ReservaTemplate que gerou esta reserva (opcional).
                 Quando fornecido, o `expires_at` é calculado como
                 `criado_em + timedelta(hours=template.timeout_hours)`.
@@ -284,6 +307,7 @@ class ReservaService(BaseService):
                     cls._verificar_estoque(
                         resource, check_in_date, check_out_date, quantity,
                         extra_consumed=extra,
+                        force_overbooking=force_overbooking,
                     )
                     resource_consumed_in_payload[resource_id] = extra + quantity
 
@@ -416,6 +440,29 @@ class ReservaService(BaseService):
             db.session.add(link)
 
         db.session.flush()
+
+        # Detectar overbooking_risco: verificar se este PENDING conflita com
+        # reservas já pagas (bloqueantes). PENDING não bloqueia o slot do outro,
+        # mas ao ser confirmado causaria overbooking — sinalizamos aqui para alerta visual.
+        risco_detectado = False
+        for entry in validated_items:
+            rid = entry.get("resource_id")
+            if rid is None:
+                continue
+            rec = db.session.get(ReservaResource, rid)
+            if rec is None or rec.stock_quantity is None:
+                continue
+            try:
+                cls._verificar_estoque(
+                    rec, check_in_date, check_out_date,
+                    entry["quantity"],
+                    exclude_reserva_id=reserva.id,
+                )
+            except OverbookingError:
+                risco_detectado = True
+                break
+        if risco_detectado:
+            reserva.overbooking_risco = True
 
         # 10. Log to audit trail
         AuditService.log_create(
@@ -736,14 +783,14 @@ class ReservaService(BaseService):
                                 exclude_reserva_id=reserva_anterior.id,
                             )
                             _extra += _qty
-                        except ValueError as _exc:
+                        except OverbookingError as _exc:
                             logger.warning(
-                                "Transição de status bloqueada por risco de overbooking | "
+                                "Transição de status bloqueada por overbooking | "
                                 "reserva_id=%d group_id=%s novo_status=%s | %s",
                                 reserva_anterior.id, reserva_anterior.group_id,
                                 _status_preview, _exc,
                             )
-                            raise ValueError(f"Risco de Overbooking: {_exc}") from _exc
+                            raise
 
         # Arquivar versão anterior
         reserva_anterior.status = ReservaStatus.ARCHIVED_VERSION
@@ -1113,9 +1160,8 @@ class ReservaService(BaseService):
         if check_out < check_in:
             raise ValueError("check_out deve ser >= check_in.")
 
-        # Find overlapping reservas
+        # Find overlapping reservas — compara apenas a parte de data (sem horário)
         effective_checkout = func.coalesce(Reserva.check_out_date, Reserva.check_in_date)
-        req_out_effective = check_out
 
         overlapping_ids = (
             db.session.query(Reserva.id)
@@ -1131,8 +1177,8 @@ class ReservaService(BaseService):
                     ),
                     Reserva.status == ReservaStatus.PAID,
                 ),
-                Reserva.check_in_date <= req_out_effective,
-                effective_checkout >= check_in,
+                func.date(Reserva.check_in_date) <= check_out,
+                func.date(effective_checkout) >= check_in,
             )
             .all()
         )
@@ -1211,6 +1257,19 @@ class ReservaService(BaseService):
         if check_out < check_in:
             raise ValueError("check_out deve ser >= check_in.")
 
+        # Carregar statuses que bloqueiam recursos (exclui PENDING por política)
+        _blocking_rows = (
+            db.session.query(ReservaStatusConfig.internal_name)
+            .filter(ReservaStatusConfig.blocks_resource.is_(True))
+            .all()
+        )
+        _blocking_names = {r.internal_name for r in _blocking_rows}
+        # Fallback se ReservaStatusConfig estiver vazia (instalação nova)
+        if not _blocking_names:
+            _blocking_names = {"PAID"}
+
+        _status_conds = [Reserva.status == name for name in _blocking_names]
+
         # Encontrar reservas com sobreposição de datas nesta fonte
         effective_checkout = func.coalesce(Reserva.check_out_date, Reserva.check_in_date)
 
@@ -1219,17 +1278,9 @@ class ReservaService(BaseService):
             for row in db.session.query(Reserva.id).filter(
                 Reserva.source_id == source_id,
                 Reserva.deleted_at.is_(None),
-                Reserva.status != ReservaStatus.ARCHIVED_VERSION,
-                Reserva.status != ReservaStatus.CANCELED,
-                or_(
-                    and_(
-                        Reserva.status == ReservaStatus.PENDING,
-                        Reserva.expires_at > datetime.now(timezone.utc),
-                    ),
-                    Reserva.status == ReservaStatus.PAID,
-                ),
-                Reserva.check_in_date <= check_out,
-                effective_checkout >= check_in,
+                or_(*_status_conds),
+                func.date(Reserva.check_in_date) <= check_out,
+                func.date(effective_checkout) >= check_in,
             ).all()
         ]
 
@@ -1590,6 +1641,7 @@ class ReservaService(BaseService):
         requested_qty: int,
         extra_consumed: int = 0,
         exclude_reserva_id: int | None = None,
+        force_overbooking: bool = False,
     ) -> None:
         """Verifica se há estoque disponível em um recurso físico para um período.
 
@@ -1606,9 +1658,15 @@ class ReservaService(BaseService):
                 (previne overbooking intra-request). Padrão: 0.
             exclude_reserva_id: ID de reserva a excluir da contagem (útil em edições,
                 para não contar a própria reserva que está sendo atualizada).
+            force_overbooking: Quando True, levanta OverbookingError mesmo assim
+                (para que o chamador possa capturar e propagar os detalhes ao operador),
+                mas apenas quando o recurso está realmente indisponível. O chamador
+                com permissão de operador ignora o erro; outros deixam propagar.
 
         Raises:
-            ValueError: Se estoque insuficiente para o recurso solicitado
+            OverbookingError: Se estoque insuficiente para o recurso solicitado e
+                force_overbooking=False. Quando force_overbooking=True, a exceção
+                não é levantada — o conflito é silenciado intencionalmente.
         """
         # Lock pessimista: serializa transações concorrentes no mesmo recurso físico.
         # Sem FOR UPDATE, duas requisições simultâneas poderiam ler consumed=0,
@@ -1627,9 +1685,16 @@ class ReservaService(BaseService):
             # Estoque infinito — sem restrição
             return
 
+        # Normalizar para date puro (ignora componente de horário na comparação)
+        req_out_date = (check_out or check_in)
+        if isinstance(req_out_date, datetime):
+            req_out_date = req_out_date.date()
+        check_in_date_only = check_in.date() if isinstance(check_in, datetime) else check_in
+
         # Encontrar reservas ativas que se sobrepõem ao período solicitado
+        # func.date() extrai apenas a parte de data do campo DateTime, evitando
+        # falsos negativos quando reservas têm horário de check-in/out != 00:00.
         effective_checkout = func.coalesce(Reserva.check_out_date, Reserva.check_in_date)
-        req_out_effective = check_out or check_in
 
         # Consulta configuração dinâmica de blocking statuses
         blocking_rows = (
@@ -1639,26 +1704,17 @@ class ReservaService(BaseService):
         )
         blocking_names = {row.internal_name for row in blocking_rows}
 
-        # Fallback para comportamento padrão se tabela estiver vazia
+        # Fallback se ReservaStatusConfig estiver vazia (instalação nova)
         if not blocking_names:
-            blocking_names = {"PENDING", "PAID"}
+            blocking_names = {"PAID"}
 
-        # Constrói condições por status — PENDING exige expires_at no futuro
+        # Constrói condições por status usando comparação de string direta.
+        # Evita ValueError de conversão para enum quando há status customizados
+        # (ex: "EM_USO", "DEPOSIT") que não existem no enum ReservaStatus.
         status_conditions = []
         for name in blocking_names:
-            try:
-                status_val = ReservaStatus(name)
-            except ValueError:
-                continue
-            if status_val == ReservaStatus.PENDING:
-                status_conditions.append(
-                    and_(
-                        Reserva.status == ReservaStatus.PENDING,
-                        Reserva.expires_at > datetime.now(timezone.utc),
-                    )
-                )
-            else:
-                status_conditions.append(Reserva.status == status_val)
+            # Comparação direta de string — funciona para enum e status customizados
+            status_conditions.append(Reserva.status == name)
 
         if not status_conditions:
             return
@@ -1666,8 +1722,8 @@ class ReservaService(BaseService):
         overlap_filter = [
             Reserva.deleted_at.is_(None),
             or_(*status_conditions),
-            Reserva.check_in_date <= req_out_effective,
-            effective_checkout >= check_in,
+            func.date(Reserva.check_in_date) <= req_out_date,
+            func.date(effective_checkout) >= check_in_date_only,
         ]
         if exclude_reserva_id is not None:
             overlap_filter.append(Reserva.id != exclude_reserva_id)
@@ -1701,9 +1757,53 @@ class ReservaService(BaseService):
                 resource.name, resource.id,
                 stock, consumed, extra_consumed, requested_qty, available,
             )
-            raise ValueError(
-                f"Estoque insuficiente para o recurso '{resource.name}'. "
-                f"Disponível: {available}, solicitado: {requested_qty}."
+
+            # Buscar detalhes das reservas conflitantes para exibir ao operador
+            conflitos: list[dict] = []
+            if overlapping_ids_list:
+                reservas_conflito = (
+                    db.session.query(
+                        Reserva.id,
+                        Reserva.customer_name,
+                        Reserva.check_in_date,
+                        Reserva.check_out_date,
+                        Reserva.status,
+                    )
+                    .join(
+                        ReservaItemLink,
+                        and_(
+                            ReservaItemLink.reserva_id == Reserva.id,
+                            ReservaItemLink.resource_id == resource.id,
+                            ReservaItemLink.deleted_at.is_(None),
+                        ),
+                    )
+                    .filter(Reserva.id.in_(overlapping_ids_list))
+                    .all()
+                )
+                for rc in reservas_conflito:
+                    ci = rc.check_in_date
+                    co = rc.check_out_date
+                    conflitos.append({
+                        "reserva_id": rc.id,
+                        "customer_name": rc.customer_name or "Sem nome",
+                        "check_in": ci.strftime("%d/%m/%Y %H:%M") if isinstance(ci, datetime) else (ci.strftime("%d/%m/%Y") if ci else "-"),
+                        "check_out": co.strftime("%d/%m/%Y %H:%M") if isinstance(co, datetime) else (co.strftime("%d/%m/%Y") if co else "-"),
+                        "status": rc.status.value if hasattr(rc.status, "value") else str(rc.status),
+                    })
+
+            if force_overbooking:
+                logger.warning(
+                    "Overbooking forçado pelo operador | recurso=%r id=%d | "
+                    "consumido=%d disponivel=%d solicitado=%d",
+                    resource.name, resource.id, consumed, available, requested_qty,
+                )
+                return
+
+            raise OverbookingError(
+                f"Recurso '{resource.name}' já reservado para este período. "
+                f"Disponível: {available}, solicitado: {requested_qty}.",
+                resource_name=resource.name,
+                conflitos=conflitos,
             )
 
 

@@ -737,6 +737,10 @@ class Reserva(db.Model):
     # Anotações internas do operador (copiadas entre versões)
     notas_operador = db.Column(db.Text, nullable=True)
     agreed_notices_json = db.Column(db.JSON, nullable=True, default=None)
+    # Sinaliza que esta reserva (PENDING) entraria em conflito com reservas já pagas
+    # se confirmada. Não bloqueia a criação — serve de alerta visual para o operador.
+    # Migration necessária: ALTER TABLE sistur_reservas ADD COLUMN overbooking_risco TINYINT(1) NOT NULL DEFAULT 0;
+    overbooking_risco = db.Column(db.Boolean, nullable=False, default=False, server_default="0")
     deleted_at = db.Column(db.DateTime, nullable=True, default=None)
     criado_em = db.Column(
         db.DateTime,

@@ -75,7 +75,7 @@ from app.services.resource_notice_service import ResourceNoticeService
 from app.services.analytics_service import AnalyticsService
 from app.services.configuracao_service import ConfiguracaoService
 from app.services.reserva_pricing_service import ReservaPricingService
-from app.services.reserva_service import ReservaService, SecurityDepositService
+from app.services.reserva_service import OverbookingError, ReservaService, SecurityDepositService
 
 bp = Blueprint("reservas", __name__)
 
@@ -1008,6 +1008,13 @@ def api_atualizar_status(reserva_id: int):
             status=novo_status,
             ator_id=_get_ator_id(),
         )
+    except OverbookingError as exc:
+        return jsonify({
+            "erro": str(exc),
+            "overbooking": True,
+            "resource_name": exc.resource_name,
+            "conflitos": exc.conflitos,
+        }), 409
     except ValueError as exc:
         msg = str(exc)
         status_code = 404 if "não encontrada" in msg else 400
@@ -1763,6 +1770,7 @@ def admin_nova_reserva_submit():
     check_in_str = request.form.get("check_in_date", "").strip()
     check_out_str = request.form.get("check_out_date", "").strip()
     is_balcao_mode = request.form.get("is_balcao_mode", "0").strip() == "1"
+    force_overbooking = request.form.get("force_overbooking", "0").strip() == "1"
 
     # Preservar valores do formulário para re-exibição em caso de erro
     form_values = {
@@ -1780,7 +1788,7 @@ def admin_nova_reserva_submit():
 
     _status_configs_submit = db.session.query(ReservaStatusConfig).order_by(ReservaStatusConfig.id).all()
 
-    def _erro(msg: str):
+    def _erro(msg: str, conflito: dict | None = None):
         cat = ReservaService.catalogo()
         recursos_por_source, grupos_json = _load_recursos_json()
         return render_template(
@@ -1792,6 +1800,7 @@ def admin_nova_reserva_submit():
             status_configs=_status_configs_submit,
             error=msg,
             form_values=form_values,
+            conflito=conflito,
         ), 400
 
     # Validar source e category
@@ -1929,7 +1938,16 @@ def admin_nova_reserva_submit():
             items_payload=items_payload,
             metadata_info=metadata,
             manual_discount_amount=manual_discount_amount,
+            force_overbooking=force_overbooking,
             ator_id=_get_ator_id(),
+        )
+    except OverbookingError as exc:
+        return _erro(
+            str(exc),
+            conflito={
+                "resource_name": exc.resource_name,
+                "conflitos": exc.conflitos,
+            },
         )
     except ValueError as exc:
         return _erro(str(exc))
