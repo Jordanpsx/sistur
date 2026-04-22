@@ -468,13 +468,22 @@ def detalhe(reserva_id: int):
         .all()
     )
 
-    # total_paid = soma das transações APPROVED
+    # total_paid = aprovados − extornados (ledger líquido)
     total_paid = float(sum(
         t.amount for t in transactions if t.status == TransactionStatus.APPROVED
+    )) - float(sum(
+        t.amount for t in transactions if t.status == TransactionStatus.REFUNDED
+    ))
+    total_paid = max(0.0, total_paid)
+
+    # total_refunded — para exibição no sumário financeiro
+    total_refunded = float(sum(
+        t.amount for t in transactions if t.status == TransactionStatus.REFUNDED
     ))
 
     # Fallback legado se não há transações no novo modelo
     if not transactions:
+        total_refunded = 0.0
         payment_data = reserva.payment_data or {}
         if reserva.status.value == "PAID" and total_amount > 0:
             total_paid = total_amount
@@ -540,6 +549,7 @@ def detalhe(reserva_id: int):
         reserva=reserva,
         total_amount=total_amount,
         total_paid=total_paid,
+        total_refunded=total_refunded,
         pending_balance=pending_balance,
         pending_deposits=pending_deposits,
         transactions=transactions,
