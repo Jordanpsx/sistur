@@ -224,7 +224,8 @@
     .txn-card.approved { border-color: #6ee7b7; background: #f0fdf4; }
     .txn-card.pending  { border-color: #93c5fd; background: #eff6ff; }
     .txn-card.rejected { border-color: #fca5a5; background: #fef2f2; }
-    .txn-card.cancelled, .txn-card.refunded { border-color: #e2e8f0; background: #f8fafc; }
+    .txn-card.cancelled { border-color: #e2e8f0; background: #f8fafc; }
+    .txn-card.refunded  { border-color: #fb923c; background: #fff7ed; }
 
     .txn-status-badge {
       display: inline-block;
@@ -240,7 +241,8 @@
     .txn-status-badge.approved { background: #d1fae5; color: #065f46; }
     .txn-status-badge.pending  { background: #dbeafe; color: #1e40af; }
     .txn-status-badge.rejected { background: #fee2e2; color: #991b1b; }
-    .txn-status-badge.cancelled, .txn-status-badge.refunded { background: #f1f5f9; color: #475569; }
+    .txn-status-badge.cancelled { background: #f1f5f9; color: #475569; }
+    .txn-status-badge.refunded  { background: #fed7aa; color: #9a3412; }
 
     /* ── Modal PIX parcial ──────────────────────────────────── */
     .modal-overlay {
@@ -324,11 +326,29 @@
     <!-- Status -->
     <div class="card" style="margin-bottom: 1.5rem; display: flex; align-items: center;
                               justify-content: space-between; flex-wrap: wrap; gap: 1rem;">
-      <div>
-        <div class="info-label">Status da Reserva</div>
-        <span class="status-badge status-{{ reserva.status.value|lower }}" id="status-badge">
-          {{ reserva.status.value }}
+      <div style="display: flex; align-items: center; gap: .75rem; flex-wrap: wrap;">
+        <div>
+          <div class="info-label">Status da Reserva</div>
+          <span class="status-badge status-{{ reserva.status.value|lower }}" id="status-badge">
+            {{ reserva.status.value }}
+          </span>
+        </div>
+        {% if reserva.overbooking_extornada %}
+        <span style="display:inline-flex; align-items:center; gap:.3rem;
+                     padding:.35rem .85rem; background:#fed7aa; color:#9a3412;
+                     border-radius:20px; font-size:.75rem; font-weight:700;
+                     letter-spacing:.04em; border: 1px solid #fb923c;">
+          ⚠️ EXTORNADA
         </span>
+        {% endif %}
+        {% if reserva.overbooking_risco and reserva.status.value == 'PENDING' %}
+        <span style="display:inline-flex; align-items:center; gap:.3rem;
+                     padding:.35rem .85rem; background:#fef3c7; color:#92400e;
+                     border-radius:20px; font-size:.75rem; font-weight:700;
+                     letter-spacing:.04em; border: 1px solid #fcd34d;">
+          ⚡ RISCO DE OVERBOOKING
+        </span>
+        {% endif %}
       </div>
       {% if reserva.status.value in ('PENDING', 'PARTIALLY_PAID') and reserva.payment_id %}
       <div style="display: flex; flex-direction: column; align-items: flex-end; gap: 0.4rem;">
@@ -345,6 +365,26 @@
       </div>
       {% endif %}
     </div>
+
+    <!-- Banner de Extorno por Overbooking -->
+    {% if reserva.overbooking_extornada %}
+    <div style="margin-bottom: 1.5rem; padding: 1rem 1.25rem;
+                background: linear-gradient(135deg, #fff7ed 0%, #ffedd5 100%);
+                border: 2px solid #fb923c; border-radius: 12px;
+                display: flex; align-items: flex-start; gap: 0.875rem;">
+      <span style="font-size: 1.5rem; line-height: 1; flex-shrink: 0;">⚠️</span>
+      <div>
+        <div style="font-size: 0.95rem; font-weight: 700; color: #9a3412; margin-bottom: 0.25rem;">
+          RESERVA EXTORNADA — Overbooking Detectado
+        </div>
+        <div style="font-size: 0.8125rem; color: #c2410c; line-height: 1.5;">
+          Esta reserva foi cancelada automaticamente pelo sistema porque o pagamento foi
+          confirmado sobre um slot já ocupado. O valor pago foi estornado ao cliente via
+          Mercado Pago. Consulte a seção de Transações abaixo para ver os IDs do estorno.
+        </div>
+      </div>
+    </div>
+    {% endif %}
 
     <!-- Sumário Financeiro -->
     {% if total_amount > 0 %}
@@ -807,6 +847,28 @@
                style="font-size: .75rem; color: #0f766e; font-weight: 600; text-decoration: none; display: block; margin-top: .25rem;">
               Ver recibo ↗
             </a>
+            {% endif %}
+            {% if st == 'refunded' %}
+            <div style="margin-top: .5rem; padding-top: .5rem; border-top: 1px solid #fed7aa;">
+              <div style="font-size: .7rem; font-weight: 700; color: #9a3412;
+                          text-transform: uppercase; letter-spacing: .04em; margin-bottom: .25rem;">
+                Extorno
+              </div>
+              {% if txn.refund_id %}
+              <div style="font-size: .7rem; color: #c2410c; font-family: monospace;
+                          word-break: break-all; margin-bottom: .2rem;">
+                ID: {{ txn.refund_id }}
+              </div>
+              {% endif %}
+              {% if txn.refunded_at %}
+              <div style="font-size: .7rem; color: #9a3412;">
+                {{ txn.refunded_at.strftime('%d/%m/%Y %H:%M') }} UTC
+              </div>
+              {% endif %}
+              <div style="font-size: .75rem; font-weight: 700; color: #9a3412; margin-top: .25rem;">
+                − R$ {{ "%.2f"|format(txn.amount|float) }}
+              </div>
+            </div>
             {% endif %}
           </div>
           {% endfor %}

@@ -293,6 +293,9 @@
       </div>{# /preview-content #}
     </div>
 
+    {# Campo oculto: quando o operador confirma criar mesmo assim #}
+    <input type="hidden" name="force_overbooking" id="force_overbooking" value="0">
+
     {# ── Ações ── #}
     <div id="acoes-section" class="flex items-center gap-3">
       <button type="submit"
@@ -312,6 +315,82 @@
 
   </form>
 </div>
+
+{# ── Modal de Confirmação de Overbooking ── #}
+{% if conflito %}
+<div id="overbooking-modal"
+     class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+  <div class="bg-white rounded-xl shadow-2xl max-w-md w-full p-6">
+
+    <div class="flex items-start gap-3 mb-4">
+      <span class="text-amber-500 text-2xl shrink-0">&#9888;&#65039;</span>
+      <div>
+        <h2 class="text-base font-bold text-slate-800">Recurso já reservado</h2>
+        <p class="text-sm text-slate-600 mt-1">
+          O recurso <strong>{{ conflito.resource_name }}</strong> está ocupado
+          no período selecionado pelas reservas abaixo:
+        </p>
+      </div>
+    </div>
+
+    <div class="space-y-2 mb-5">
+      {% for c in conflito.conflitos %}
+      <div class="bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 text-sm">
+        <div class="font-semibold text-slate-800">{{ c.customer_name }}</div>
+        <div class="text-slate-600 text-xs mt-0.5">
+          Check-in: <span class="font-medium">{{ c.check_in }}</span>
+          {% if c.check_out and c.check_out != '-' %}
+          &mdash; Check-out: <span class="font-medium">{{ c.check_out }}</span>
+          {% endif %}
+        </div>
+        <div class="text-slate-500 text-xs">Status: {{ c.status }}</div>
+      </div>
+      {% endfor %}
+    </div>
+
+    <p class="text-sm text-slate-600 mb-5">
+      Deseja criar a reserva mesmo assim? Esta ação gera overbooking intencional
+      e ficará registrada no log de auditoria.
+    </p>
+
+    <div class="flex gap-3">
+      <button id="btn-confirmar-overbooking" type="button"
+              class="flex-1 inline-flex justify-center items-center gap-2
+                     px-4 py-2.5 bg-amber-600 hover:bg-amber-700
+                     text-white text-sm font-semibold rounded-lg transition-colors">
+        &#10003; Criar mesmo assim
+      </button>
+      <button id="btn-cancelar-overbooking" type="button"
+              class="flex-1 inline-flex justify-center items-center
+                     px-4 py-2.5 bg-slate-100 hover:bg-slate-200
+                     text-slate-700 text-sm font-semibold rounded-lg transition-colors">
+        Cancelar
+      </button>
+    </div>
+
+  </div>
+</div>
+
+<script>
+(function () {
+  var modal = document.getElementById('overbooking-modal');
+  var btnConfirm = document.getElementById('btn-confirmar-overbooking');
+  var btnCancel = document.getElementById('btn-cancelar-overbooking');
+  var forceInput = document.getElementById('force_overbooking');
+  var form = document.getElementById('nova-form');
+
+  btnConfirm.addEventListener('click', function () {
+    forceInput.value = '1';
+    modal.remove();
+    form.submit();
+  });
+
+  btnCancel.addEventListener('click', function () {
+    modal.remove();
+  });
+})();
+</script>
+{% endif %}
 
 {% endblock %}
 
