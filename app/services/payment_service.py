@@ -76,51 +76,29 @@ def _verificar_overbooking_ao_pagar(reserva_id: int) -> list[dict]:
     return todos_conflitos
 
 
-def _criar_avisos_overbooking(reserva_id: int, conflitos: list[dict]) -> None:
-    """Cria avisos de overbooking para todos os super admins via módulo de Avisos.
-
-    Inclui links relativos para as reservas conflitantes no corpo da mensagem.
-    Chamado quando o sistema (MP) confirma pagamento sobre um slot já ocupado.
-    """
+def _super_admins_ativos():
+    """Retorna lista de Funcionario com is_super_admin=True e ativo=True."""
     from app.extensions import db
     from app.models.funcionario import Funcionario
     from app.models.role import Role
-    from app.models.reservas import Reserva
-    from app.services.aviso_service import AvisoService
 
-    super_admins = (
+    return (
         db.session.query(Funcionario)
         .join(Role, Funcionario.role_id == Role.id)
-        .filter(
-            Role.is_super_admin.is_(True),
-            Funcionario.ativo.is_(True),
-        )
+        .filter(Role.is_super_admin.is_(True), Funcionario.ativo.is_(True))
         .all()
     )
-    if not super_admins:
-        logger.warning("_criar_avisos_overbooking: nenhum super-admin ativo encontrado.")
+
+
+def _notificar_admins(titulo: str, mensagem: str, log_tag: str) -> None:
+    """Envia Aviso tipo SISTEMA para todos os super-admins ativos."""
+    from app.services.aviso_service import AvisoService
+
+    admins = _super_admins_ativos()
+    if not admins:
+        logger.warning("%s: nenhum super-admin ativo encontrado.", log_tag)
         return
-
-    reserva = db.session.get(Reserva, reserva_id)
-    cliente = reserva.customer_name if reserva else f"ID {reserva_id}"
-
-    linhas = [
-        f"Overbooking detectado ao confirmar pagamento da reserva #{reserva_id} ({cliente}).",
-        "",
-        "Reservas conflitantes:",
-    ]
-    for c in conflitos:
-        linhas.append(
-            f"  • #{c['reserva_id']} — {c['customer_name']} | "
-            f"Check-in: {c['check_in']} | Check-out: {c['check_out']} | "
-            f"Status: {c['status']} → /reservas/{c['reserva_id']}"
-        )
-    linhas += ["", f"Ver reserva paga: /reservas/{reserva_id}"]
-
-    mensagem = "\n".join(linhas)
-    titulo = f"Overbooking: reserva #{reserva_id} confirmada sobre slot ocupado"
-
-    for admin in super_admins:
+    for admin in admins:
         try:
             AvisoService.criar(
                 destinatario_id=admin.id,
@@ -130,10 +108,73 @@ def _criar_avisos_overbooking(reserva_id: int, conflitos: list[dict]) -> None:
                 ator_id=None,
             )
         except Exception as exc:
-            logger.warning(
-                "_criar_avisos_overbooking: falha ao notificar admin %d: %s",
-                admin.id, exc,
-            )
+            logger.warning("%s: falha ao notificar admin %d: %s", log_tag, admin.id, exc)
+
+
+def _criar_aviso_pago_overbooking(reserva_id: int, conflitos: list[dict]) -> None:
+    """Aviso #1 — reserva confirmada como PAID mas há overbooking detectado.
+
+    Criado imediatamente após o pagamento ser registrado como PAID, antes do
+    extorno ser processado. Alerta os operadores e inclui link para a reserva.
+    """
+    from app.extensions import db
+    from app.models.reservas import Reserva
+
+    reserva = db.session.get(Reserva, reserva_id)
+    cliente = reserva.customer_name if reserva else f"ID {reserva_id}"
+
+    linhas = [
+        f"A reserva #{reserva_id} ({cliente}) foi paga, porém o slot já está ocupado.",
+        f"Ver reserva: /reservas/{reserva_id}",
+        "",
+        "O sistema está processando o extorno automático ao cliente.",
+        "",
+        "Reservas conflitantes:",
+    ]
+    for c in conflitos:
+        linhas.append(
+            f"  • #{c['reserva_id']} — {c['customer_name']} | "
+            f"Check-in: {c['check_in']} | Check-out: {c['check_out']} | "
+            f"Status: {c['status']} → /reservas/{c['reserva_id']}"
+        )
+
+    _notificar_admins(
+        titulo=f"⚠️ Overbooking: reserva #{reserva_id} paga — extorno em processamento",
+        mensagem="\n".join(linhas),
+        log_tag="_criar_aviso_pago_overbooking",
+    )
+
+
+def _criar_avisos_overbooking(reserva_id: int, conflitos: list[dict]) -> None:
+    """Aviso #2 — reserva cancelada e extornada automaticamente por overbooking.
+
+    Criado após o extorno ser emitido no Mercado Pago e a reserva marcada como
+    CANCELLED. Confirma aos operadores que a ação automática foi concluída.
+    """
+    from app.extensions import db
+    from app.models.reservas import Reserva
+
+    reserva = db.session.get(Reserva, reserva_id)
+    cliente = reserva.customer_name if reserva else f"ID {reserva_id}"
+
+    linhas = [
+        f"A reserva #{reserva_id} ({cliente}) foi cancelada e o valor extornado "
+        "automaticamente ao cliente via Mercado Pago.",
+        f"Ver reserva cancelada: /reservas/{reserva_id}",
+        "",
+        "Reservas que ocupavam o slot:",
+    ]
+    for c in conflitos:
+        linhas.append(
+            f"  • #{c['reserva_id']} — {c['customer_name']} | "
+            f"Check-in: {c['check_in']} | Check-out: {c['check_out']} → /reservas/{c['reserva_id']}"
+        )
+
+    _notificar_admins(
+        titulo=f"✓ Extorno concluído: reserva #{reserva_id} cancelada por overbooking",
+        mensagem="\n".join(linhas),
+        log_tag="_criar_avisos_overbooking",
+    )
 
 
 class MercadoPagoService:
@@ -356,7 +397,32 @@ class MercadoPagoService:
                 "approval_date": datetime.now(timezone.utc).isoformat(),
             }
             db.session.commit()
+            # Reserva torna-se PAID
             cls._recalcular_saldo_reserva(reserva.group_id)
+
+            # Defesa ativa: verificar overbooking APÓS PAID (cartão imediato)
+            try:
+                conflitos = _verificar_overbooking_ao_pagar(reserva_id)
+            except Exception as _exc:
+                conflitos = []
+                logger.warning("processar_pagamento: erro na verificação de overbooking | %s", _exc)
+            if conflitos:
+                try:
+                    _criar_aviso_pago_overbooking(reserva_id, conflitos)
+                except Exception as _exc:
+                    logger.error("processar_pagamento: falha no aviso #1 | %s", _exc)
+                cls._emitir_reembolso_automatico(
+                    mp_payment_id=mp_payment_id,
+                    txn_id=txn.id,
+                    reserva_id=reserva_id,
+                    conflitos=conflitos,
+                )
+            else:
+                try:
+                    cls.cancelar_pagamentos_concorrentes(reserva_id)
+                except Exception as _exc:
+                    logger.error("processar_pagamento: erro ao cancelar concorrentes | %s", _exc)
+
             logger.info(
                 "Reserva %d: transação %s aprovada imediatamente.",
                 reserva_id,
@@ -443,22 +509,6 @@ class MercadoPagoService:
             novo_status = ReservaStatus.PENDING
 
         if novo_status != old_status:
-            # Detectar overbooking antes de confirmar pagamento automaticamente
-            if novo_status == ReservaStatus.PAID:
-                try:
-                    conflitos = _verificar_overbooking_ao_pagar(reserva.id)
-                    if conflitos:
-                        logger.warning(
-                            "_recalcular_saldo: overbooking detectado ao confirmar "
-                            "pagamento | reserva_id=%d group=%s conflitos=%d",
-                            reserva.id, group_id, len(conflitos),
-                        )
-                        _criar_avisos_overbooking(reserva.id, conflitos)
-                except Exception as exc:
-                    logger.warning(
-                        "_recalcular_saldo: erro ao verificar overbooking | %s", exc
-                    )
-
             reserva.status = novo_status
             db.session.commit()
             logger.info(
@@ -480,18 +530,17 @@ class MercadoPagoService:
     ) -> dict:
         """Emite reembolso automático no Mercado Pago e cancela a Reserva por overbooking.
 
-        Chamado pelo webhook quando um pagamento é aprovado sobre um slot já ocupado.
-        Sequência:
-          1. Chama MP POST /v1/payments/{id}/refunds para reembolsar o pagador.
+        Chamado APÓS a Reserva já estar em PAID. Sequência:
+          1. Chama MP POST /v1/payments/{id}/refunds para devolver o valor ao cliente.
           2. Marca o PaymentTransaction local como REFUNDED (se existir).
-          3. Cancela a Reserva (status → CANCELED).
-          4. Cria Avisos para todos os super-admins via módulo de Avisos.
+          3. Muda a Reserva de PAID → CANCELLED e seta overbooking_extornada=True.
+          4. Cria Aviso #2 para super-admins confirmando o cancelamento.
 
         Args:
             mp_payment_id: ID do pagamento no Mercado Pago a ser reembolsado.
             txn_id: UUID do PaymentTransaction local. None no caminho legado.
-            reserva_id: ID da Reserva a ser cancelada.
-            conflitos: Lista de dicts com detalhes das reservas conflitantes (para o aviso).
+            reserva_id: ID da Reserva (já PAID) a ser cancelada após extorno.
+            conflitos: Dicts das reservas conflitantes (para o corpo do aviso).
 
         Returns:
             Dict com resultado da operação.
@@ -501,7 +550,7 @@ class MercadoPagoService:
         from app.models.reservas import Reserva, ReservaStatus
 
         logger.warning(
-            "Defesa ativa: overbooking detectado ao aprovar pagamento | "
+            "Defesa ativa: emitindo extorno por overbooking | "
             "mp_payment_id=%s reserva_id=%d conflitos=%d",
             mp_payment_id,
             reserva_id,
@@ -510,16 +559,17 @@ class MercadoPagoService:
 
         # Chama MP Refund API
         refund_ok = False
+        mp_refund_id: str | None = None
         try:
             sdk = cls._sdk()
             refund_result = sdk.payment().refunds(mp_payment_id, {})
             refund_resp = refund_result.get("response", {})
-            refund_id = refund_resp.get("id")
-            refund_ok = bool(refund_id)
+            mp_refund_id = str(refund_resp.get("id")) if refund_resp.get("id") else None
+            refund_ok = bool(mp_refund_id)
             logger.info(
                 "Defesa ativa: MP Refund emitido | mp_payment_id=%s refund_id=%s",
                 mp_payment_id,
-                refund_id,
+                mp_refund_id,
             )
         except Exception as exc:
             logger.error(
@@ -534,35 +584,33 @@ class MercadoPagoService:
             if txn:
                 txn.status = TransactionStatus.REFUNDED
                 txn.mp_status = "refunded"
-                txn.refund_id = str(refund_resp.get("id")) if refund_resp.get("id") else None
+                txn.refund_id = mp_refund_id
                 txn.refunded_at = datetime.now(timezone.utc)
 
-        # Cancela a Reserva e sinaliza extorno por overbooking
+        # Reverte Reserva de PAID → CANCELLED e sinaliza extorno
         reserva = db.session.get(Reserva, reserva_id)
-        if reserva and reserva.status not in (
-            ReservaStatus.CANCELED,
-            ReservaStatus.COMPLETED,
-        ):
+        if reserva and reserva.status not in (ReservaStatus.CANCELED, ReservaStatus.COMPLETED):
             reserva.status = ReservaStatus.CANCELED
             reserva.overbooking_extornada = True
             logger.warning(
-                "Defesa ativa: Reserva %d cancelada por overbooking.", reserva_id
+                "Defesa ativa: Reserva %d revertida PAID → CANCELLED por overbooking.",
+                reserva_id,
             )
 
         db.session.commit()
 
-        # Notifica admins via módulo de Avisos
+        # Aviso #2 — confirma cancelamento e extorno concluído
         try:
             _criar_avisos_overbooking(reserva_id, conflitos)
         except Exception as exc:
             logger.error(
-                "Defesa ativa: falha ao criar avisos | reserva_id=%d erro=%s",
+                "Defesa ativa: falha ao criar aviso de cancelamento | reserva_id=%d erro=%s",
                 reserva_id,
                 exc,
             )
 
         resultado = (
-            f"Reserva {reserva_id} reembolsada (refund_ok={refund_ok}) e cancelada "
+            f"Reserva {reserva_id} extornada (refund_ok={refund_ok}) e cancelada "
             "automaticamente por overbooking."
         )
         logger.warning("Defesa ativa: %s", resultado)
@@ -829,7 +877,12 @@ class MercadoPagoService:
                         ),
                     }
 
-            # Defesa ativa: verifica overbooking ANTES de confirmar o slot
+            db.session.commit()
+            # Confirma pagamento → reserva torna-se PAID (sempre, mesmo com overbooking)
+            cls._recalcular_saldo_reserva(txn.reserva_group_id)
+
+            # Defesa ativa: verificar overbooking APÓS PAID
+            overbooking_detectado = False
             if txn.reserva_id:
                 try:
                     conflitos = _verificar_overbooking_ao_pagar(txn.reserva_id)
@@ -839,20 +892,22 @@ class MercadoPagoService:
                         "Webhook novo: erro na verificação de overbooking | %s", _exc
                     )
                 if conflitos:
-                    db.session.commit()
-                    return cls._emitir_reembolso_automatico(
+                    overbooking_detectado = True
+                    # Aviso #1 — reserva paga com overbooking
+                    try:
+                        _criar_aviso_pago_overbooking(txn.reserva_id, conflitos)
+                    except Exception as _exc:
+                        logger.error("Webhook novo: falha no aviso #1 | %s", _exc)
+                    # Extorno automático → PAID → CANCELLED + Aviso #2
+                    cls._emitir_reembolso_automatico(
                         mp_payment_id=payment_id,
                         txn_id=transaction_id,
                         reserva_id=txn.reserva_id,
                         conflitos=conflitos,
                     )
 
-            db.session.commit()
-            # Recalcula saldo e propaga status para a Reserva
-            cls._recalcular_saldo_reserva(txn.reserva_group_id)
-
-            # Cancela pagamentos PENDING de reservas que disputam o mesmo recurso
-            if txn.reserva_id:
+            # Cancela pagamentos PENDING de concorrentes apenas se pagamento limpo
+            if txn.reserva_id and not overbooking_detectado:
                 try:
                     cls.cancelar_pagamentos_concorrentes(txn.reserva_id)
                 except Exception as _exc:
@@ -961,23 +1016,7 @@ class MercadoPagoService:
             else:
                 novo_status = ReservaStatus.PAID  # fallback: sem total cadastrado, confia no MP
 
-            # Defesa ativa: verifica overbooking ANTES de confirmar o slot
-            if novo_status == ReservaStatus.PAID:
-                try:
-                    conflitos = _verificar_overbooking_ao_pagar(reserva.id)
-                except Exception as _exc:
-                    conflitos = []
-                    logger.warning(
-                        "Webhook legado: erro na verificação de overbooking | %s", _exc
-                    )
-                if conflitos:
-                    return cls._emitir_reembolso_automatico(
-                        mp_payment_id=payment_id,
-                        txn_id=None,  # caminho legado — sem PaymentTransaction UUID
-                        reserva_id=reserva.id,
-                        conflitos=conflitos,
-                    )
-
+            # Confirma pagamento → PAID sempre, mesmo com overbooking
             reserva.status = novo_status
             reserva.payment_data = {
                 "transaction_id": payment_id,
@@ -995,13 +1034,39 @@ class MercadoPagoService:
                 payment_id,
             )
 
-            # Cancela pagamentos PENDING de reservas que disputam o mesmo recurso
-            try:
-                cls.cancelar_pagamentos_concorrentes(reserva.id)
-            except Exception as _exc:
-                logger.error(
-                    "Webhook legado: erro ao cancelar concorrentes | %s", _exc
-                )
+            # Defesa ativa: verificar overbooking APÓS PAID
+            overbooking_detectado = False
+            if novo_status == ReservaStatus.PAID:
+                try:
+                    conflitos = _verificar_overbooking_ao_pagar(reserva.id)
+                except Exception as _exc:
+                    conflitos = []
+                    logger.warning(
+                        "Webhook legado: erro na verificação de overbooking | %s", _exc
+                    )
+                if conflitos:
+                    overbooking_detectado = True
+                    # Aviso #1 — reserva paga com overbooking
+                    try:
+                        _criar_aviso_pago_overbooking(reserva.id, conflitos)
+                    except Exception as _exc:
+                        logger.error("Webhook legado: falha no aviso #1 | %s", _exc)
+                    # Extorno automático → PAID → CANCELLED + Aviso #2
+                    cls._emitir_reembolso_automatico(
+                        mp_payment_id=payment_id,
+                        txn_id=None,
+                        reserva_id=reserva.id,
+                        conflitos=conflitos,
+                    )
+
+            # Cancela concorrentes apenas se pagamento limpo
+            if not overbooking_detectado:
+                try:
+                    cls.cancelar_pagamentos_concorrentes(reserva.id)
+                except Exception as _exc:
+                    logger.error(
+                        "Webhook legado: erro ao cancelar concorrentes | %s", _exc
+                    )
 
             return {"msg": f"Reserva {reserva.id} atualizada para {novo_status.value} (legado)."}
 
