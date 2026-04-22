@@ -534,14 +534,17 @@ class MercadoPagoService:
             if txn:
                 txn.status = TransactionStatus.REFUNDED
                 txn.mp_status = "refunded"
+                txn.refund_id = str(refund_resp.get("id")) if refund_resp.get("id") else None
+                txn.refunded_at = datetime.now(timezone.utc)
 
-        # Cancela a Reserva
+        # Cancela a Reserva e sinaliza extorno por overbooking
         reserva = db.session.get(Reserva, reserva_id)
         if reserva and reserva.status not in (
             ReservaStatus.CANCELED,
             ReservaStatus.COMPLETED,
         ):
             reserva.status = ReservaStatus.CANCELED
+            reserva.overbooking_extornada = True
             logger.warning(
                 "Defesa ativa: Reserva %d cancelada por overbooking.", reserva_id
             )

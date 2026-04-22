@@ -110,6 +110,10 @@ class PaymentTransaction(db.Model):
     )
     approved_at = db.Column(db.DateTime(timezone=True), nullable=True)
 
+    # Estorno — preenchidos pelo Active Defense quando o slot já está ocupado
+    refund_id = db.Column(db.String(100), nullable=True)        # ID do estorno no MP
+    refunded_at = db.Column(db.DateTime(timezone=True), nullable=True)  # Data/hora do estorno
+
     # Snapshot raw do MP para auditoria e resolução de disputas
     mp_response_snapshot = db.Column(db.JSON, nullable=True)
 
