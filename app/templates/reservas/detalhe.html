@@ -396,9 +396,17 @@
       <div class="fin-col">
         <div class="fin-label">Valor Pago</div>
         <div class="fin-value {{ 'paid' if total_paid > 0 else 'zero' }}">
-          R$ {{ "%.2f"|format(total_paid) }}
+          R$ {{ "%.2f"|format(total_paid + (total_refunded or 0)) }}
         </div>
       </div>
+      {% if total_refunded is defined and total_refunded > 0 %}
+      <div class="fin-col">
+        <div class="fin-label">Extornado</div>
+        <div class="fin-value" style="color: #9a3412;">
+          − R$ {{ "%.2f"|format(total_refunded) }}
+        </div>
+      </div>
+      {% endif %}
       <div class="fin-col">
         <div class="fin-label">Saldo Devedor</div>
         <div class="fin-value {{ 'debt' if pending_balance > 0 else 'zero' }}">

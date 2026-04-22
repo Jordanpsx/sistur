@@ -545,6 +545,8 @@ class MercadoPagoService:
         Returns:
             Dict com resultado da operação.
         """
+        from decimal import Decimal
+
         from app.extensions import db
         from app.models.payment import PaymentTransaction, TransactionStatus
         from app.models.reservas import Reserva, ReservaStatus
@@ -557,35 +559,85 @@ class MercadoPagoService:
             len(conflitos),
         )
 
+        # Resolve a txn original (caminho novo) para obter amount e method
+        original_txn: PaymentTransaction | None = None
+        if txn_id:
+            original_txn = db.session.get(PaymentTransaction, txn_id)
+
+        # Resolve o mp_payment_id real: prefere o da txn original (já persistido pelo webhook)
+        # para garantir que o ID correto chegue à API do MP mesmo que o parâmetro esteja desatualizado
+        real_mp_payment_id = (
+            (original_txn.mp_payment_id if original_txn and original_txn.mp_payment_id else None)
+            or mp_payment_id
+        )
+
+        if not real_mp_payment_id:
+            logger.error(
+                "Defesa ativa: mp_payment_id ausente — extorno MP impossível | reserva_id=%d",
+                reserva_id,
+            )
+
         # Chama MP Refund API
         refund_ok = False
         mp_refund_id: str | None = None
-        try:
-            sdk = cls._sdk()
-            refund_result = sdk.payment().refunds(mp_payment_id, {})
-            refund_resp = refund_result.get("response", {})
-            mp_refund_id = str(refund_resp.get("id")) if refund_resp.get("id") else None
-            refund_ok = bool(mp_refund_id)
+        if real_mp_payment_id:
+            try:
+                sdk = cls._sdk()
+                refund_result = sdk.payment().refunds(real_mp_payment_id, {})
+                refund_resp = refund_result.get("response", {})
+                mp_refund_id = str(refund_resp.get("id")) if refund_resp.get("id") else None
+                refund_ok = bool(mp_refund_id)
+                logger.info(
+                    "Defesa ativa: MP Refund emitido | mp_payment_id=%s refund_id=%s",
+                    real_mp_payment_id,
+                    mp_refund_id,
+                )
+            except Exception as exc:
+                logger.error(
+                    "Defesa ativa: falha ao emitir MP Refund | mp_payment_id=%s erro=%s",
+                    real_mp_payment_id,
+                    exc,
+                )
+
+        now_utc = datetime.now(timezone.utc)
+
+        # Mantém a txn original como APPROVED (evidência do dinheiro recebido).
+        # Cria uma txn separada com status REFUNDED para representar o extorno —
+        # assim o carrossel exibe AMBAS: entrada (pago) + saída (extornado).
+        refund_amount: Decimal = Decimal("0")
+        refund_group_id: str | None = None
+
+        if original_txn:
+            refund_amount = original_txn.amount or Decimal("0")
+            refund_group_id = original_txn.reserva_group_id
+        else:
+            # Caminho legado: sem txn original — infere dados da Reserva
+            reserva_tmp = db.session.get(Reserva, reserva_id)
+            if reserva_tmp:
+                refund_amount = Decimal(str(reserva_tmp.total_amount or 0))
+                refund_group_id = reserva_tmp.group_id
+
+        if refund_group_id:
+            refund_txn = PaymentTransaction(
+                id=str(uuid.uuid4()),
+                reserva_group_id=refund_group_id,
+                reserva_id=reserva_id,
+                status=TransactionStatus.REFUNDED,
+                amount=refund_amount,
+                payment_method=(original_txn.payment_method if original_txn else "pix"),
+                mp_payment_id=real_mp_payment_id,
+                mp_status="refunded",
+                refund_id=mp_refund_id,
+                refunded_at=now_utc,
+            )
+            db.session.add(refund_txn)
             logger.info(
-                "Defesa ativa: MP Refund emitido | mp_payment_id=%s refund_id=%s",
-                mp_payment_id,
+                "Defesa ativa: PaymentTransaction REFUNDED criada | "
+                "refund_txn=%s amount=%s refund_id=%s",
+                refund_txn.id[:8],
+                refund_amount,
                 mp_refund_id,
             )
-        except Exception as exc:
-            logger.error(
-                "Defesa ativa: falha ao emitir MP Refund | mp_payment_id=%s erro=%s",
-                mp_payment_id,
-                exc,
-            )
-
-        # Atualiza PaymentTransaction local (caminho novo — txn existe)
-        if txn_id:
-            txn = db.session.get(PaymentTransaction, txn_id)
-            if txn:
-                txn.status = TransactionStatus.REFUNDED
-                txn.mp_status = "refunded"
-                txn.refund_id = mp_refund_id
-                txn.refunded_at = datetime.now(timezone.utc)
 
         # Reverte Reserva de PAID → CANCELLED e sinaliza extorno
         reserva = db.session.get(Reserva, reserva_id)
