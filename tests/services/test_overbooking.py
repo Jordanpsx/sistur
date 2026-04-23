@@ -137,9 +137,16 @@ def _make_txn(
 
 
 def _mock_sdk_refund(refund_id: str = "refund-mp-001") -> MagicMock:
-    """Cria mock do SDK que simula estorno bem-sucedido."""
+    """Cria mock do SDK que simula estorno bem-sucedido.
+
+    Retorna resposta no formato da API v1/payments/:id/refunds da MP:
+    status HTTP 201 + body com {id, status: "approved"}.
+    """
     sdk = MagicMock()
-    sdk.payment().refunds.return_value = {"response": {"id": refund_id}}
+    sdk.refund().create.return_value = {
+        "status": 201,
+        "response": {"id": refund_id, "status": "approved"},
+    }
     sdk.payment().update.return_value = {"response": {"status": "cancelled"}}
     return sdk
 
@@ -147,7 +154,7 @@ def _mock_sdk_refund(refund_id: str = "refund-mp-001") -> MagicMock:
 def _mock_sdk_refund_fail() -> MagicMock:
     """Cria mock do SDK que simula falha no estorno."""
     sdk = MagicMock()
-    sdk.payment().refunds.side_effect = RuntimeError("MP timeout")
+    sdk.refund().create.side_effect = RuntimeError("MP timeout")
     sdk.payment().update.return_value = {"response": {}}
     return sdk
 
@@ -156,7 +163,10 @@ def _mock_sdk_webhook(mp_response: dict) -> MagicMock:
     """Cria mock do SDK para testes de webhook."""
     sdk = MagicMock()
     sdk.payment().get.return_value = {"response": mp_response}
-    sdk.payment().refunds.return_value = {"response": {"id": "refund-wh-001"}}
+    sdk.refund().create.return_value = {
+        "status": 201,
+        "response": {"id": "refund-wh-001", "status": "approved"},
+    }
     sdk.payment().update.return_value = {"response": {"status": "cancelled"}}
     return sdk
 
@@ -667,12 +677,15 @@ class TestEmitirReembolsoAutomatico:
 
         captured_refund_calls = []
 
-        def mock_refunds(payment_id, payload):
+        def mock_refunds(payment_id, request_options=None, **_kwargs):
             captured_refund_calls.append(payment_id)
-            return {"response": {"id": "refund-ok"}}
+            return {
+                "status": 201,
+                "response": {"id": "refund-ok", "status": "approved"},
+            }
 
         sdk = MagicMock()
-        sdk.payment().refunds.side_effect = mock_refunds
+        sdk.refund().create.side_effect = mock_refunds
 
         with patch.object(MercadoPagoService, "_sdk", return_value=sdk), patch(
             "app.services.payment_service._notificar_admins"
