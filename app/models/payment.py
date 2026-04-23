@@ -34,6 +34,7 @@ class TransactionStatus(str, enum.Enum):
     REJECTED = "REJECTED"
     CANCELLED = "CANCELLED"
     REFUNDED = "REFUNDED"
+    REFUND_FAILED = "REFUND_FAILED"
 
 
 class PaymentTransaction(db.Model):
@@ -46,7 +47,7 @@ class PaymentTransaction(db.Model):
     Atributos de negócio:
         reserva_group_id: UUID do grupo de versões da Reserva — imutável entre edits.
         reserva_id: ID da versão atual da Reserva (FK, SET NULL em cascade delete).
-        status: Estado atual (PENDING → APPROVED | REJECTED | CANCELLED | REFUNDED).
+        status: Estado atual (PENDING → APPROVED | REJECTED | CANCELLED | REFUNDED | REFUND_FAILED).
         amount: Valor cobrado nesta transação específica (pode ser parcial).
         payment_method: Método de pagamento ("pix", "credit_card", etc.).
 
