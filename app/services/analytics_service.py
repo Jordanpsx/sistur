@@ -539,108 +539,102 @@ class AnalyticsService:
         data_fim: date,
         source_id: int | None = None,
     ) -> list[dict]:
-        """Agrega o fluxo de caixa diário para exportação em CSV.
+        """Lista transações financeiras do período para conciliação bancária em CSV.
 
-        Ao contrário das métricas do dashboard (que filtram por check_in_date),
-        este método agrega pela data em que o dinheiro entrou/saiu no Mercado Pago:
-          - Entradas: PaymentTransaction.approved_at (dia em que a aprovação foi registrada)
-          - Saídas:   PaymentTransaction.refunded_at (dia em que o extorno foi emitido)
+        Retorna UMA LINHA POR TRANSAÇÃO (não agregado diário), permitindo casar
+        cada movimento com a respectiva entrada no extrato do Mercado Pago ou
+        do banco — nome, timestamp completo, valor e IDs de referência.
 
-        Essa é a semântica correta de "fluxo de caixa": quando o dinheiro realmente
-        movimentou, independente da data de check-in da reserva.
+        A data-âncora de cada linha é:
+          - Entradas (APPROVED): PaymentTransaction.approved_at
+          - Saídas  (REFUNDED):  PaymentTransaction.refunded_at
+        REFUND_FAILED é deliberadamente omitido — o dinheiro não saiu.
 
         Args:
-            data_inicio: Data inicial (inclusive, aplicada sobre approved_at/refunded_at).
+            data_inicio: Data inicial (inclusive, aplicada à data-âncora da txn).
             data_fim:    Data final (inclusive).
             source_id:   Filtra por venue via JOIN com Reserva.source_id. None = todos.
 
         Returns:
-            Lista de dicionários ordenada por data ascendente, uma linha por dia
-            com movimentação (dias sem transação são omitidos), com chaves:
-              - data (str ISO): YYYY-MM-DD
-              - entradas (float): Soma dos pagamentos aprovados no dia.
-              - saidas (float):   Soma dos reembolsos emitidos no dia.
-              - saldo (float):    entradas − saidas.
-              - qtd_aprovados (int): Contagem de transações aprovadas.
-              - qtd_reembolsados (int): Contagem de reembolsos.
+            Lista de dicionários ordenada por data/hora ascendente, com chaves:
+              - data_hora (str): "YYYY-MM-DD HH:MM:SS" (UTC) — precisão total.
+              - tipo (str):      "Entrada" ou "Saída".
+              - valor (float):   Valor movimentado (sempre positivo).
+              - cliente (str):   Nome do cliente da reserva (ou "" se sem vínculo).
+              - documento (str): CPF/CNPJ do cliente (somente dígitos, "" se ausente).
+              - metodo (str):    Método de pagamento (pix, credit_card, etc.).
+              - mp_payment_id (str): ID do pagamento no MP — chave de conciliação.
+              - mp_refund_id (str):  ID do extorno (preenchido só em saídas).
+              - reserva_id (int|None): FK da reserva, None se desvinculada.
+              - venue (str):     Nome do venue/source da reserva.
+              - status_detail (str): mp_status_detail do MP (quando disponível).
         """
-        # Entradas: approved_at no período, status APPROVED
-        approved_query = (
-            db.session.query(
-                func.date(PaymentTransaction.approved_at).label("data"),
-                func.coalesce(func.sum(PaymentTransaction.amount), 0).label("entradas"),
-                func.count(PaymentTransaction.id).label("qtd_aprovados"),
-            )
-            .filter(
-                PaymentTransaction.status == TransactionStatus.APPROVED,
-                PaymentTransaction.approved_at.isnot(None),
-                cast(PaymentTransaction.approved_at, Date) >= data_inicio,
-                cast(PaymentTransaction.approved_at, Date) <= data_fim,
-            )
-            .group_by(func.date(PaymentTransaction.approved_at))
-        )
+        from app.models.reservas import ReservaSource as _RS
 
-        # Saídas: refunded_at no período, status REFUNDED (apenas reembolsos efetivados
-        # — REFUND_FAILED NÃO entra porque o dinheiro de fato não saiu)
-        refunded_query = (
-            db.session.query(
-                func.date(PaymentTransaction.refunded_at).label("data"),
-                func.coalesce(func.sum(PaymentTransaction.amount), 0).label("saidas"),
-                func.count(PaymentTransaction.id).label("qtd_reembolsados"),
+        def _build_query(is_entrada: bool):
+            """Monta a query para entradas (APPROVED) ou saídas (REFUNDED)."""
+            if is_entrada:
+                status_filter = PaymentTransaction.status == TransactionStatus.APPROVED
+                timestamp_col = PaymentTransaction.approved_at
+            else:
+                status_filter = PaymentTransaction.status == TransactionStatus.REFUNDED
+                timestamp_col = PaymentTransaction.refunded_at
+
+            q = (
+                db.session.query(
+                    PaymentTransaction.id.label("txn_id"),
+                    timestamp_col.label("ts"),
+                    PaymentTransaction.amount.label("valor"),
+                    PaymentTransaction.payment_method.label("metodo"),
+                    PaymentTransaction.mp_payment_id.label("mp_payment_id"),
+                    PaymentTransaction.refund_id.label("mp_refund_id"),
+                    PaymentTransaction.mp_status_detail.label("status_detail"),
+                    PaymentTransaction.reserva_id.label("reserva_id"),
+                    Reserva.customer_name.label("cliente"),
+                    Reserva.customer_document.label("documento"),
+                    _RS.name.label("venue"),
+                )
+                # LEFT JOIN: se a Reserva foi soft-deleted ou reserva_id é NULL,
+                # mantemos a linha da txn mesmo sem nome — o dinheiro existiu.
+                .outerjoin(Reserva, Reserva.id == PaymentTransaction.reserva_id)
+                .outerjoin(_RS, _RS.id == Reserva.source_id)
+                .filter(
+                    status_filter,
+                    timestamp_col.isnot(None),
+                    cast(timestamp_col, Date) >= data_inicio,
+                    cast(timestamp_col, Date) <= data_fim,
+                )
             )
-            .filter(
-                PaymentTransaction.status == TransactionStatus.REFUNDED,
-                PaymentTransaction.refunded_at.isnot(None),
-                cast(PaymentTransaction.refunded_at, Date) >= data_inicio,
-                cast(PaymentTransaction.refunded_at, Date) <= data_fim,
-            )
-            .group_by(func.date(PaymentTransaction.refunded_at))
-        )
+            if source_id is not None:
+                q = q.filter(Reserva.source_id == source_id)
+            return q
 
-        # Aplica filtro por venue via JOIN com Reserva.
-        # reserva_id pode ser NULL (FK SET NULL em cascade), então usamos
-        # reserva_group_id → Reserva.group_id para cobrir todas as versões.
-        if source_id is not None:
-            approved_query = (
-                approved_query
-                .join(Reserva, Reserva.group_id == PaymentTransaction.reserva_group_id)
-                .filter(Reserva.source_id == source_id)
-            )
-            refunded_query = (
-                refunded_query
-                .join(Reserva, Reserva.group_id == PaymentTransaction.reserva_group_id)
-                .filter(Reserva.source_id == source_id)
-            )
+        resultado: list[dict] = []
 
-        # Merge por dia — entradas e saídas podem coexistir em datas diferentes
-        por_dia: dict[str, dict] = {}
-        for row in approved_query.all():
-            dia = row.data.isoformat() if row.data else None
-            if not dia:
-                continue
-            por_dia.setdefault(dia, {
-                "data": dia, "entradas": 0.0, "saidas": 0.0,
-                "qtd_aprovados": 0, "qtd_reembolsados": 0,
-            })
-            por_dia[dia]["entradas"] = float(row.entradas or 0)
-            por_dia[dia]["qtd_aprovados"] = int(row.qtd_aprovados or 0)
+        def _ingest(rows, tipo: str):
+            for r in rows:
+                ts = r.ts
+                # MySQL DATETIME com TZ=UTC — formata para leitura em planilha.
+                if ts is None:
+                    continue
+                data_hora = ts.strftime("%Y-%m-%d %H:%M:%S")
+                resultado.append({
+                    "data_hora":      data_hora,
+                    "tipo":           tipo,
+                    "valor":          float(r.valor or 0),
+                    "cliente":        r.cliente or "",
+                    "documento":      r.documento or "",
+                    "metodo":         r.metodo or "",
+                    "mp_payment_id":  r.mp_payment_id or "",
+                    "mp_refund_id":   r.mp_refund_id or "",
+                    "reserva_id":     r.reserva_id,
+                    "venue":          r.venue or "",
+                    "status_detail":  r.status_detail or "",
+                })
 
-        for row in refunded_query.all():
-            dia = row.data.isoformat() if row.data else None
-            if not dia:
-                continue
-            por_dia.setdefault(dia, {
-                "data": dia, "entradas": 0.0, "saidas": 0.0,
-                "qtd_aprovados": 0, "qtd_reembolsados": 0,
-            })
-            por_dia[dia]["saidas"] = float(row.saidas or 0)
-            por_dia[dia]["qtd_reembolsados"] = int(row.qtd_reembolsados or 0)
+        _ingest(_build_query(is_entrada=True).all(),  "Entrada")
+        _ingest(_build_query(is_entrada=False).all(), "Saída")
 
-        # Calcula saldo e ordena cronologicamente
-        resultado = []
-        for dia in sorted(por_dia.keys()):
-            d = por_dia[dia]
-            d["saldo"] = round(d["entradas"] - d["saidas"], 2)
-            resultado.append(d)
-
+        # Ordena por timestamp real para facilitar a conciliação linha-a-linha.
+        resultado.sort(key=lambda d: d["data_hora"])
         return resultado

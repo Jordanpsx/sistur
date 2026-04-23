@@ -5004,28 +5004,61 @@ def analytics_export_fluxo_caixa():
 
     linhas = AnalyticsService.fluxo_caixa(data_inicio, data_fim, source_id)
 
-    # StringIO + csv.writer para escapar campos corretamente.
+    # Ledger detalhado — uma linha por transação para conciliação bancária.
+    # Nome + data/hora completa + valor + IDs MP permitem casar cada movimento
+    # com a entrada correspondente no extrato do banco/MP.
     # BOM UTF-8 (﻿) no início garante que Excel abra em UTF-8 em pt-BR;
     # delimitador ";" é o padrão esperado pelo Excel brasileiro (vírgula é decimal).
     buffer = io.StringIO()
     buffer.write("﻿")
     writer = csv.writer(buffer, delimiter=";", quoting=csv.QUOTE_MINIMAL)
     writer.writerow([
-        "Data",
-        "Entradas (R$)",
-        "Saídas (R$)",
-        "Saldo Líquido (R$)",
-        "Pagamentos Aprovados",
-        "Reembolsos Emitidos",
+        "Data/Hora",
+        "Tipo",
+        "Valor (R$)",
+        "Cliente",
+        "CPF/CNPJ",
+        "Método",
+        "ID Pagamento MP",
+        "ID Extorno MP",
+        "Reserva",
+        "Venue",
+        "Status Detail",
     ])
+    # Saldo acumulado ao final da exportação — útil para conferência rápida
+    saldo_entradas = 0.0
+    saldo_saidas = 0.0
     for linha in linhas:
+        valor = linha["valor"]
+        if linha["tipo"] == "Entrada":
+            saldo_entradas += valor
+            valor_str = f"{valor:.2f}".replace(".", ",")
+        else:
+            saldo_saidas += valor
+            valor_str = f"-{valor:.2f}".replace(".", ",")
         writer.writerow([
-            linha["data"],
-            f"{linha['entradas']:.2f}".replace(".", ","),
-            f"{linha['saidas']:.2f}".replace(".", ","),
-            f"{linha['saldo']:.2f}".replace(".", ","),
-            linha["qtd_aprovados"],
-            linha["qtd_reembolsados"],
+            linha["data_hora"],
+            linha["tipo"],
+            valor_str,
+            linha["cliente"],
+            linha["documento"],
+            linha["metodo"],
+            linha["mp_payment_id"],
+            linha["mp_refund_id"],
+            f"#{linha['reserva_id']}" if linha["reserva_id"] else "",
+            linha["venue"],
+            linha["status_detail"],
+        ])
+
+    # Linha de totalização — facilita conferência do saldo sem precisar de fórmula
+    if linhas:
+        saldo_liquido = saldo_entradas - saldo_saidas
+        writer.writerow([])  # linha em branco como separador visual
+        writer.writerow([
+            "TOTAL", "", f"{saldo_liquido:.2f}".replace(".", ","),
+            f"Entradas: {saldo_entradas:.2f}".replace(".", ","),
+            f"Saídas: {saldo_saidas:.2f}".replace(".", ","),
+            "", "", "", "", "", "",
         ])
 
     filename = f"fluxo-caixa_{data_inicio.isoformat()}_{data_fim.isoformat()}.csv"
