@@ -20,19 +20,27 @@ from app.extensions import socketio
 bp = Blueprint("api_internal", __name__)
 
 logger = logging.getLogger(__name__)
-QR_SERVICE_TOKEN = os.environ.get('QR_SERVICE_TOKEN')
+
 
 def require_internal_token(f):
+    """Autentica requisições via Bearer token (QR_SERVICE_TOKEN).
+
+    Lê o token de `current_app.config["QR_SERVICE_TOKEN"]` em cada request
+    em vez de capturar o env var na importação do módulo. Isso permite que
+    o TestConfig injete um token de teste e que reloads da configuração
+    tenham efeito sem precisar reimportar o módulo.
+    """
     @wraps(f)
     def decorated_function(*args, **kwargs):
-        if not QR_SERVICE_TOKEN:
+        expected_token = current_app.config.get("QR_SERVICE_TOKEN") or os.environ.get("QR_SERVICE_TOKEN")
+        if not expected_token:
             logger.warning("QR_SERVICE_TOKEN is undefined. Denying access.")
             abort(401)
-        
+
         auth_header = request.headers.get("Authorization", "")
-        if auth_header != f"Bearer {QR_SERVICE_TOKEN}":
+        if auth_header != f"Bearer {expected_token}":
             abort(401)
-            
+
         return f(*args, **kwargs)
     return decorated_function
 
@@ -85,11 +93,13 @@ def qr_scan():
     if not hmac.compare_digest(funcionario.token_qr or "", token_payload):
         return jsonify({"erro": "QR code revogado. Solicite um novo ao gestor."}), 422
 
-    # 3. Registrar batida (sem GPS — kiosk é em local fixo autorizado)
+    # 3. Registrar batida (sem GPS — kiosk é em local fixo autorizado).
+    # source="QR" porque a origem é uma leitura do QR scanner (ponto.py).
+    # "KIOSK" é reservado para batidas via portal touch em terminal fixo.
     try:
         entrada = PontoService.registrar_batida(
             funcionario_id=funcionario_id,
-            source="KIOSK",
+            source="QR",
             ator_id=funcionario_id,
         )
     except ValueError as exc:
