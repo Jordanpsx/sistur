@@ -21,8 +21,8 @@
    FILTROS
    ══════════════════════════════════════════════════════════ #}
 
-{# Seleção rápida de período #}
-<div class="flex flex-wrap gap-2 mb-4">
+{# Seleção rápida de período + exportação CSV #}
+<div class="flex flex-wrap gap-2 mb-4 items-center">
   {% set quick_btns = [
     (7,  'Últimos 7 dias',  'setPeriod(7)'),
     (14, 'Últimos 14 dias', 'setPeriod(14)'),
@@ -48,6 +48,24 @@
                  hover:border-teal-200 transition-all">
     Este ano
   </button>
+
+  {# Separador flexível — empurra o export para a direita no desktop #}
+  <div class="grow"></div>
+
+  {# Export CSV — respeita filtros atuais (data + venue) #}
+  <a href="{{ url_for('reservas.analytics_export_fluxo_caixa',
+                       data_inicio=data_inicio, data_fim=data_fim,
+                       source_id=source_id if source_id else '') }}"
+     class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold
+            bg-emerald-50 text-emerald-700 border border-emerald-200
+            hover:bg-emerald-100 hover:border-emerald-300 transition-all min-h-[32px]"
+     title="Baixa CSV com entradas, saídas e saldo diário do período.">
+    <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+      <path stroke-linecap="round" stroke-linejoin="round"
+            d="M12 10v6m0 0l-3-3m3 3l3-3M3 17V7a2 2 0 012-2h14a2 2 0 012 2v10a2 2 0 01-2 2H5a2 2 0 01-2-2z"/>
+    </svg>
+    Exportar fluxo de caixa (CSV)
+  </a>
 </div>
 
 {# Formulário de filtros #}
@@ -175,16 +193,22 @@
     {% endif %}
   </div>
 
-  {# ── 2. Receita Total ── #}
-  <div class="bg-white rounded-xl border border-slate-200 p-4 shadow-sm flex flex-col gap-1 col-span-1">
+  {# ── 2. Receita Recebida Líquida (ledger de pagamentos) ── #}
+  <div class="bg-white rounded-xl border border-slate-200 p-4 shadow-sm flex flex-col gap-1 col-span-1"
+       title="Pagamentos aprovados menos reembolsos efetivados. Fonte: PaymentTransaction (ledger).">
     <div class="flex items-center justify-between">
       <p class="text-xs font-bold text-slate-400 uppercase tracking-wide leading-tight">Receita</p>
       <div class="ico-green w-8 h-8 rounded-lg flex items-center justify-center text-base shrink-0">💰</div>
     </div>
     <p class="text-xl font-extrabold text-slate-800 leading-none mt-1 truncate">
-      R$ {{ "%.0f"|format(resumo.receita_total) | replace(".", ",") }}
+      R$ {{ "%.0f"|format(resumo.receita_recebida) | replace(".", ",") }}
     </p>
-    <p class="text-xs text-slate-400 leading-tight">Total arrecadado</p>
+    <p class="text-xs text-slate-400 leading-tight">Recebido líquido</p>
+    {% if resumo.receita_reembolsada and resumo.receita_reembolsada > 0 %}
+      <p class="text-[11px] text-red-500 leading-tight font-semibold">
+        − R$ {{ "%.0f"|format(resumo.receita_reembolsada) | replace(".", ",") }} reembolsado
+      </p>
+    {% endif %}
     {% if resumo.growth_receita is not none %}
       {% set g = resumo.growth_receita %}
       <div class="flex items-center gap-1 mt-1 pt-1 border-t border-slate-100">

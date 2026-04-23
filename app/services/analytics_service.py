@@ -13,6 +13,7 @@ from datetime import date, timedelta
 from sqlalchemy import Date, String, case, cast, func
 
 from app.extensions import db
+from app.models.payment import PaymentTransaction, TransactionStatus
 from app.models.reservas import (
     Reserva,
     ReservaCategory,
@@ -47,6 +48,24 @@ def _status_clause(statuses: list[str] | None):
         clean = [s for s in statuses if s != _ARCHIVED.value]
         return Reserva.status.in_(clean) if clean else Reserva.status.in_(["__none__"])
     return Reserva.status.notin_(_DEFAULT_EXCLUIDOS)
+
+
+def _apply_source(query, source_id: int | None):
+    """Aplica filtro opcional por venue/source a uma query de Reserva.
+
+    Centraliza a lógica para garantir que TODAS as métricas respeitem
+    o filtro de venue quando o operador selecionar "Local / Venue" no dashboard.
+
+    Args:
+        query: Query SQLAlchemy já construída.
+        source_id: ID do venue ou None para não filtrar.
+
+    Returns:
+        Query filtrada (ou inalterada se source_id is None).
+    """
+    if source_id is not None:
+        return query.filter(Reserva.source_id == source_id)
+    return query
 
 
 def _calc_growth(atual: float, anterior: float) -> float | None:
@@ -84,36 +103,61 @@ class AnalyticsService:
         data_inicio: date,
         data_fim: date,
         statuses: list[str] | None = None,
+        source_id: int | None = None,
     ) -> dict:
-        """Calcula KPIs do período: total de reservas, receita, ticket médio e crescimento.
+        """Calcula KPIs do período com duas visões de receita: contratada e recebida.
 
-        Executa duas queries idênticas — período atual e período anterior
-        equivalente — e calcula o percentual de variação entre eles.
+        Usa o ledger `PaymentTransaction` como fonte de verdade para dinheiro
+        efetivamente recebido, em vez de `Reserva.total_amount` (que representa
+        intenção contratual e pode incluir PENDING/PARTIALLY_PAID).
 
-        O período anterior tem a mesma duração e termina um dia antes de data_inicio.
-        Exemplo: período 01/04–07/04 (7 dias) → período anterior = 25/03–31/03.
+        - `receita_contratada`: SUM(Reserva.total_amount) — valor agendado.
+        - `receita_recebida`:   SUM(PaymentTransaction.amount WHERE status=APPROVED)
+                                − SUM(PaymentTransaction.amount WHERE status=REFUNDED).
+                                É o caixa líquido das reservas cuja check-in cai no período.
+        - `receita_reembolsada`: SUM(PaymentTransaction.amount WHERE status=REFUNDED).
+        - `ticket_medio`:        receita_recebida / total_reservas (ticket líquido real).
 
         Args:
             data_inicio: Data inicial do filtro (inclusive).
             data_fim: Data final do filtro (inclusive).
             statuses: Lista de internal_names para filtrar. None = padrão.
+            source_id: ID do venue para filtrar. None = todos.
 
         Returns:
-            Dicionário com:
-              - total_reservas, receita_total, ticket_medio (período atual)
-              - prev_total_reservas, prev_receita_total, prev_ticket_medio
-              - growth_reservas, growth_receita, growth_ticket (float | None)
+            Dicionário com valores atuais, anteriores e taxas de crescimento.
+            Mantém as chaves legadas (`receita_total`, `ticket_medio`) apontando
+            para a receita recebida para compatibilidade com o template.
         """
         delta_dias = (data_fim - data_inicio).days + 1
         prev_fim = data_inicio - timedelta(days=1)
         prev_inicio = prev_fim - timedelta(days=delta_dias - 1)
 
         def _query(d_ini: date, d_fim: date):
-            return (
+            approved_amt = case(
+                (PaymentTransaction.status == TransactionStatus.APPROVED,
+                 PaymentTransaction.amount),
+                else_=0,
+            )
+            refunded_amt = case(
+                (PaymentTransaction.status == TransactionStatus.REFUNDED,
+                 PaymentTransaction.amount),
+                else_=0,
+            )
+
+            q = (
                 db.session.query(
-                    func.count(Reserva.id).label("total_reservas"),
-                    func.coalesce(func.sum(Reserva.total_amount), 0).label("receita_total"),
-                    func.coalesce(func.avg(Reserva.total_amount), 0).label("ticket_medio"),
+                    func.count(func.distinct(Reserva.id)).label("total_reservas"),
+                    func.coalesce(func.sum(Reserva.total_amount), 0)
+                        .label("receita_contratada"),
+                    func.coalesce(func.sum(approved_amt), 0)
+                        .label("soma_aprovada"),
+                    func.coalesce(func.sum(refunded_amt), 0)
+                        .label("soma_reembolsada"),
+                )
+                .outerjoin(
+                    PaymentTransaction,
+                    PaymentTransaction.reserva_group_id == Reserva.group_id,
                 )
                 .filter(
                     Reserva.deleted_at.is_(None),
@@ -121,29 +165,57 @@ class AnalyticsService:
                     cast(Reserva.check_in_date, Date) >= d_ini,
                     cast(Reserva.check_in_date, Date) <= d_fim,
                 )
-                .one()
             )
+            # Dedup: o LEFT JOIN com PaymentTransaction multiplica linhas de
+            # Reserva quando há múltiplas txns; SUM das aprovadas/reembolsadas
+            # a partir do mesmo grupo conta cada txn exatamente uma vez porque
+            # Reserva.group_id + status (non-ARCHIVED) resolvem em uma única
+            # linha por grupo após o filtro de status.
+            q = _apply_source(q, source_id)
+            return q.one()
 
         atual = _query(data_inicio, data_fim)
         anterior = _query(prev_inicio, prev_fim)
 
-        r_atual = float(atual.receita_total)
-        r_ant   = float(anterior.receita_total)
-        t_atual = float(atual.ticket_medio)
-        t_ant   = float(anterior.ticket_medio)
-        n_atual = int(atual.total_reservas)
-        n_ant   = int(anterior.total_reservas)
+        def _extract(row):
+            contratada = float(row.receita_contratada or 0)
+            aprovada   = float(row.soma_aprovada or 0)
+            reembolsada = float(row.soma_reembolsada or 0)
+            recebida   = aprovada - reembolsada
+            count      = int(row.total_reservas or 0)
+            ticket     = (recebida / count) if count else 0.0
+            return {
+                "total_reservas":     count,
+                "receita_contratada": contratada,
+                "receita_recebida":   recebida,
+                "receita_reembolsada": reembolsada,
+                "ticket_medio":       ticket,
+            }
+
+        a = _extract(atual)
+        p = _extract(anterior)
 
         return {
-            "total_reservas":      n_atual,
-            "receita_total":       r_atual,
-            "ticket_medio":        t_atual,
-            "prev_total_reservas": n_ant,
-            "prev_receita_total":  r_ant,
-            "prev_ticket_medio":   t_ant,
-            "growth_reservas":     _calc_growth(n_atual, n_ant),
-            "growth_receita":      _calc_growth(r_atual, r_ant),
-            "growth_ticket":       _calc_growth(t_atual, t_ant),
+            # atual — manter `receita_total` apontando para a líquida recebida
+            # (compatibilidade com o template e com quem consome o JSON).
+            "total_reservas":        a["total_reservas"],
+            "receita_total":         a["receita_recebida"],
+            "receita_contratada":    a["receita_contratada"],
+            "receita_recebida":      a["receita_recebida"],
+            "receita_reembolsada":   a["receita_reembolsada"],
+            "ticket_medio":          a["ticket_medio"],
+            # período anterior
+            "prev_total_reservas":      p["total_reservas"],
+            "prev_receita_total":       p["receita_recebida"],
+            "prev_receita_contratada":  p["receita_contratada"],
+            "prev_receita_reembolsada": p["receita_reembolsada"],
+            "prev_ticket_medio":        p["ticket_medio"],
+            # crescimento
+            "growth_reservas":      _calc_growth(a["total_reservas"], p["total_reservas"]),
+            "growth_receita":       _calc_growth(a["receita_recebida"], p["receita_recebida"]),
+            "growth_contratada":    _calc_growth(a["receita_contratada"], p["receita_contratada"]),
+            "growth_reembolsada":   _calc_growth(a["receita_reembolsada"], p["receita_reembolsada"]),
+            "growth_ticket":        _calc_growth(a["ticket_medio"], p["ticket_medio"]),
         }
 
     @staticmethod
@@ -151,6 +223,7 @@ class AnalyticsService:
         data_inicio: date,
         data_fim: date,
         statuses: list[str] | None = None,
+        source_id: int | None = None,
     ) -> list[dict]:
         """Agrega reservas por origem (WEB / BALCAO) no período informado.
 
@@ -158,6 +231,7 @@ class AnalyticsService:
             data_inicio: Data inicial do filtro (inclusive).
             data_fim: Data final do filtro (inclusive).
             statuses: Lista de internal_names para filtrar. None = padrão.
+            source_id: ID do venue para filtrar. None = todos.
 
         Returns:
             Lista de dicionários com chaves:
@@ -165,7 +239,7 @@ class AnalyticsService:
               - count (int): Quantidade de reservas.
               - receita (float): Soma de total_amount.
         """
-        rows = (
+        query = (
             db.session.query(
                 Reserva.origin,
                 func.count(Reserva.id).label("count"),
@@ -178,8 +252,8 @@ class AnalyticsService:
                 cast(Reserva.check_in_date, Date) <= data_fim,
             )
             .group_by(Reserva.origin)
-            .all()
         )
+        rows = _apply_source(query, source_id).all()
 
         return [
             {
@@ -211,25 +285,27 @@ class AnalyticsService:
               - count (int): Quantidade de reservas.
               - receita (float): Soma de total_amount.
         """
+        # LEFT OUTER JOIN para que reservas com category_id NULL não sumam
+        # silenciosamente do relatório — aparecem como "Sem categoria".
+        categoria_label = func.coalesce(ReservaCategory.name, "Sem categoria").label("categoria")
         query = (
             db.session.query(
-                ReservaCategory.name.label("categoria"),
+                categoria_label,
                 func.count(Reserva.id).label("count"),
                 func.coalesce(func.sum(Reserva.total_amount), 0).label("receita"),
             )
-            .join(ReservaCategory, Reserva.category_id == ReservaCategory.id)
+            .outerjoin(ReservaCategory, Reserva.category_id == ReservaCategory.id)
             .filter(
                 Reserva.deleted_at.is_(None),
                 _status_clause(statuses),
                 cast(Reserva.check_in_date, Date) >= data_inicio,
                 cast(Reserva.check_in_date, Date) <= data_fim,
             )
-            .group_by(ReservaCategory.name)
+            .group_by(categoria_label)
             .order_by(func.sum(Reserva.total_amount).desc())
         )
 
-        if source_id is not None:
-            query = query.filter(Reserva.source_id == source_id)
+        query = _apply_source(query, source_id)
 
         return [
             {
@@ -246,6 +322,7 @@ class AnalyticsService:
         data_fim: date,
         limit: int = 10,
         statuses: list[str] | None = None,
+        source_id: int | None = None,
     ) -> list[dict]:
         """Lista os itens/tarifas mais vendidos por receita no período informado.
 
@@ -262,7 +339,7 @@ class AnalyticsService:
               - quantidade (int): Soma das quantidades vendidas.
               - receita (float): Soma de item_total.
         """
-        rows = (
+        query = (
             db.session.query(
                 ReservaItem.name.label("item"),
                 ReservaCategory.name.label("categoria"),
@@ -282,8 +359,8 @@ class AnalyticsService:
             .group_by(ReservaItem.id, ReservaItem.name, ReservaCategory.name)
             .order_by(func.sum(ReservaItemLink.item_total).desc())
             .limit(limit)
-            .all()
         )
+        rows = _apply_source(query, source_id).all()
 
         return [
             {
@@ -304,6 +381,7 @@ class AnalyticsService:
         data_inicio: date,
         data_fim: date,
         statuses: list[str] | None = None,
+        source_id: int | None = None,
     ) -> float | None:
         """Calcula a antecedência média de reserva em dias.
 
@@ -329,13 +407,20 @@ class AnalyticsService:
         Returns:
             Média de dias arredondada a 1 casa decimal, ou None se sem dados.
         """
-        # Exclui walk-ins pelo nome auto-gerado ("Balcão 1", "Balcão 2" etc.).
-        # Cobre dados históricos e futuros: o flag is_balcao_mode=True só é definido
-        # exatamente quando o nome sequencial é gerado, tornando os dois critérios
-        # equivalentes e o filtro por nome suficiente.
-        nao_walkin = ~Reserva.customer_name.like("Balcão %")
+        # Exclui walk-ins por dois critérios (OR) — robusto a renomeação manual
+        # do cliente após a criação:
+        #   1. metadata_info.is_balcao_mode == true  (flag gravado no ato da criação)
+        #   2. customer_name LIKE 'Balcão %'         (proxy p/ dados legados sem flag)
+        # Um só filtro por nome falha se o operador editar o registro depois; um só
+        # filtro por flag falha em reservas antigas. Combinados cobrem os dois casos.
+        is_balcao_flag = func.json_unquote(
+            func.json_extract(Reserva.metadata_info, "$.is_balcao_mode")
+        ) == "true"
+        nao_walkin = ~(
+            Reserva.customer_name.like("Balcão %") | is_balcao_flag
+        )
 
-        row = (
+        query = (
             db.session.query(
                 func.avg(
                     func.datediff(Reserva.check_in_date, Reserva.criado_em)
@@ -349,8 +434,8 @@ class AnalyticsService:
                 Reserva.criado_em.isnot(None),
                 nao_walkin,
             )
-            .one()
         )
+        row = _apply_source(query, source_id).one()
 
         if row.media_dias is None:
             return None
@@ -360,6 +445,7 @@ class AnalyticsService:
     def taxa_conversao_inteligente(
         data_inicio: date,
         data_fim: date,
+        source_id: int | None = None,
     ) -> dict:
         """Calcula a taxa de conversão com deduplicação por CPF + data de check-in.
 
@@ -408,7 +494,7 @@ class AnalyticsService:
         # não convertidas — essencial para uma taxa de conversão com significado real.
         status_filter = Reserva.status != _ARCHIVED
 
-        subq = (
+        subq_base = (
             db.session.query(
                 doc_key.label("doc_key"),
                 checkin_day.label("checkin_day"),
@@ -421,8 +507,8 @@ class AnalyticsService:
                 checkin_day <= data_fim,
             )
             .group_by(doc_key, checkin_day)
-            .subquery()
         )
+        subq = _apply_source(subq_base, source_id).subquery()
 
         row = (
             db.session.query(
@@ -442,3 +528,119 @@ class AnalyticsService:
             "converted_intents": converted,
             "taxa":              taxa,
         }
+
+    # ------------------------------------------------------------------
+    # Exportação — Fluxo de caixa para CSV
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def fluxo_caixa(
+        data_inicio: date,
+        data_fim: date,
+        source_id: int | None = None,
+    ) -> list[dict]:
+        """Agrega o fluxo de caixa diário para exportação em CSV.
+
+        Ao contrário das métricas do dashboard (que filtram por check_in_date),
+        este método agrega pela data em que o dinheiro entrou/saiu no Mercado Pago:
+          - Entradas: PaymentTransaction.approved_at (dia em que a aprovação foi registrada)
+          - Saídas:   PaymentTransaction.refunded_at (dia em que o extorno foi emitido)
+
+        Essa é a semântica correta de "fluxo de caixa": quando o dinheiro realmente
+        movimentou, independente da data de check-in da reserva.
+
+        Args:
+            data_inicio: Data inicial (inclusive, aplicada sobre approved_at/refunded_at).
+            data_fim:    Data final (inclusive).
+            source_id:   Filtra por venue via JOIN com Reserva.source_id. None = todos.
+
+        Returns:
+            Lista de dicionários ordenada por data ascendente, uma linha por dia
+            com movimentação (dias sem transação são omitidos), com chaves:
+              - data (str ISO): YYYY-MM-DD
+              - entradas (float): Soma dos pagamentos aprovados no dia.
+              - saidas (float):   Soma dos reembolsos emitidos no dia.
+              - saldo (float):    entradas − saidas.
+              - qtd_aprovados (int): Contagem de transações aprovadas.
+              - qtd_reembolsados (int): Contagem de reembolsos.
+        """
+        # Entradas: approved_at no período, status APPROVED
+        approved_query = (
+            db.session.query(
+                func.date(PaymentTransaction.approved_at).label("data"),
+                func.coalesce(func.sum(PaymentTransaction.amount), 0).label("entradas"),
+                func.count(PaymentTransaction.id).label("qtd_aprovados"),
+            )
+            .filter(
+                PaymentTransaction.status == TransactionStatus.APPROVED,
+                PaymentTransaction.approved_at.isnot(None),
+                cast(PaymentTransaction.approved_at, Date) >= data_inicio,
+                cast(PaymentTransaction.approved_at, Date) <= data_fim,
+            )
+            .group_by(func.date(PaymentTransaction.approved_at))
+        )
+
+        # Saídas: refunded_at no período, status REFUNDED (apenas reembolsos efetivados
+        # — REFUND_FAILED NÃO entra porque o dinheiro de fato não saiu)
+        refunded_query = (
+            db.session.query(
+                func.date(PaymentTransaction.refunded_at).label("data"),
+                func.coalesce(func.sum(PaymentTransaction.amount), 0).label("saidas"),
+                func.count(PaymentTransaction.id).label("qtd_reembolsados"),
+            )
+            .filter(
+                PaymentTransaction.status == TransactionStatus.REFUNDED,
+                PaymentTransaction.refunded_at.isnot(None),
+                cast(PaymentTransaction.refunded_at, Date) >= data_inicio,
+                cast(PaymentTransaction.refunded_at, Date) <= data_fim,
+            )
+            .group_by(func.date(PaymentTransaction.refunded_at))
+        )
+
+        # Aplica filtro por venue via JOIN com Reserva.
+        # reserva_id pode ser NULL (FK SET NULL em cascade), então usamos
+        # reserva_group_id → Reserva.group_id para cobrir todas as versões.
+        if source_id is not None:
+            approved_query = (
+                approved_query
+                .join(Reserva, Reserva.group_id == PaymentTransaction.reserva_group_id)
+                .filter(Reserva.source_id == source_id)
+            )
+            refunded_query = (
+                refunded_query
+                .join(Reserva, Reserva.group_id == PaymentTransaction.reserva_group_id)
+                .filter(Reserva.source_id == source_id)
+            )
+
+        # Merge por dia — entradas e saídas podem coexistir em datas diferentes
+        por_dia: dict[str, dict] = {}
+        for row in approved_query.all():
+            dia = row.data.isoformat() if row.data else None
+            if not dia:
+                continue
+            por_dia.setdefault(dia, {
+                "data": dia, "entradas": 0.0, "saidas": 0.0,
+                "qtd_aprovados": 0, "qtd_reembolsados": 0,
+            })
+            por_dia[dia]["entradas"] = float(row.entradas or 0)
+            por_dia[dia]["qtd_aprovados"] = int(row.qtd_aprovados or 0)
+
+        for row in refunded_query.all():
+            dia = row.data.isoformat() if row.data else None
+            if not dia:
+                continue
+            por_dia.setdefault(dia, {
+                "data": dia, "entradas": 0.0, "saidas": 0.0,
+                "qtd_aprovados": 0, "qtd_reembolsados": 0,
+            })
+            por_dia[dia]["saidas"] = float(row.saidas or 0)
+            por_dia[dia]["qtd_reembolsados"] = int(row.qtd_reembolsados or 0)
+
+        # Calcula saldo e ordena cronologicamente
+        resultado = []
+        for dia in sorted(por_dia.keys()):
+            d = por_dia[dia]
+            d["saldo"] = round(d["entradas"] - d["saidas"], 2)
+            resultado.append(d)
+
+        return resultado

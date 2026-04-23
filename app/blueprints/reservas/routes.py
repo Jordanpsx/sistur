@@ -48,7 +48,7 @@ import json
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 
-from flask import Blueprint, abort, flash, jsonify, redirect, render_template, request, session, url_for
+from flask import Blueprint, Response, abort, flash, jsonify, redirect, render_template, request, session, url_for
 
 from app.blueprints.portal.routes import login_required
 from app.core.permissions import require_permission
@@ -4931,12 +4931,14 @@ def analytics_dashboard():
         .all()
     )
 
-    resumo       = AnalyticsService.resumo_periodo(data_inicio, data_fim, statuses)
-    por_origem   = AnalyticsService.por_origem(data_inicio, data_fim, statuses)
+    resumo       = AnalyticsService.resumo_periodo(data_inicio, data_fim, statuses, source_id)
+    por_origem   = AnalyticsService.por_origem(data_inicio, data_fim, statuses, source_id)
     por_categoria = AnalyticsService.por_categoria(data_inicio, data_fim, source_id, statuses)
-    top_itens    = AnalyticsService.itens_mais_vendidos(data_inicio, data_fim, statuses=statuses)
-    antecedencia = AnalyticsService.antecedencia_media(data_inicio, data_fim, statuses)
-    conversao    = AnalyticsService.taxa_conversao_inteligente(data_inicio, data_fim)
+    top_itens    = AnalyticsService.itens_mais_vendidos(
+        data_inicio, data_fim, statuses=statuses, source_id=source_id
+    )
+    antecedencia = AnalyticsService.antecedencia_media(data_inicio, data_fim, statuses, source_id)
+    conversao    = AnalyticsService.taxa_conversao_inteligente(data_inicio, data_fim, source_id)
 
     sources = (
         db.session.query(ReservaSource)
@@ -4959,6 +4961,78 @@ def analytics_dashboard():
         data_inicio=data_inicio.isoformat(),
         data_fim=data_fim.isoformat(),
         source_id=source_id,
+    )
+
+
+@bp.route("/analytics/export/fluxo-caixa.csv", methods=["GET"])
+@login_required
+@require_permission("reservas", "view")
+def analytics_export_fluxo_caixa():
+    """Exporta o fluxo de caixa diário do período em CSV.
+
+    Agrega pagamentos aprovados (entradas) e reembolsos efetivados (saídas)
+    pelo dia em que o dinheiro movimentou no Mercado Pago, permitindo
+    comparação em planilha (Excel, Google Sheets).
+
+    Query params:
+        data_inicio (str): Data inicial YYYY-MM-DD. Default: hoje − 30 dias.
+        data_fim    (str): Data final YYYY-MM-DD. Default: hoje.
+        source_id   (int): Filtro opcional por venue.
+
+    Returns:
+        200 text/csv: Arquivo com cabeçalho e uma linha por dia com movimentação.
+        Encoding UTF-8 com BOM para abrir corretamente no Excel em pt-BR.
+    """
+    import csv
+    import io
+
+    hoje = date.today()
+    default_inicio = hoje - timedelta(days=30)
+
+    try:
+        data_inicio = date.fromisoformat(request.args.get("data_inicio", ""))
+    except ValueError:
+        data_inicio = default_inicio
+
+    try:
+        data_fim = date.fromisoformat(request.args.get("data_fim", ""))
+    except ValueError:
+        data_fim = hoje
+
+    raw_source = request.args.get("source_id", "")
+    source_id: int | None = int(raw_source) if raw_source and raw_source.isdigit() else None
+
+    linhas = AnalyticsService.fluxo_caixa(data_inicio, data_fim, source_id)
+
+    # StringIO + csv.writer para escapar campos corretamente.
+    # BOM UTF-8 (﻿) no início garante que Excel abra em UTF-8 em pt-BR;
+    # delimitador ";" é o padrão esperado pelo Excel brasileiro (vírgula é decimal).
+    buffer = io.StringIO()
+    buffer.write("﻿")
+    writer = csv.writer(buffer, delimiter=";", quoting=csv.QUOTE_MINIMAL)
+    writer.writerow([
+        "Data",
+        "Entradas (R$)",
+        "Saídas (R$)",
+        "Saldo Líquido (R$)",
+        "Pagamentos Aprovados",
+        "Reembolsos Emitidos",
+    ])
+    for linha in linhas:
+        writer.writerow([
+            linha["data"],
+            f"{linha['entradas']:.2f}".replace(".", ","),
+            f"{linha['saidas']:.2f}".replace(".", ","),
+            f"{linha['saldo']:.2f}".replace(".", ","),
+            linha["qtd_aprovados"],
+            linha["qtd_reembolsados"],
+        ])
+
+    filename = f"fluxo-caixa_{data_inicio.isoformat()}_{data_fim.isoformat()}.csv"
+    return Response(
+        buffer.getvalue(),
+        mimetype="text/csv; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )
 
 
@@ -5011,12 +5085,14 @@ def analytics_api_dados():
     statuses: list[str] | None = selected_statuses if selected_statuses else None
 
     return jsonify({
-        "resumo":       AnalyticsService.resumo_periodo(data_inicio, data_fim, statuses),
-        "por_origem":   AnalyticsService.por_origem(data_inicio, data_fim, statuses),
+        "resumo":       AnalyticsService.resumo_periodo(data_inicio, data_fim, statuses, source_id),
+        "por_origem":   AnalyticsService.por_origem(data_inicio, data_fim, statuses, source_id),
         "por_categoria": AnalyticsService.por_categoria(data_inicio, data_fim, source_id, statuses),
-        "top_itens":    AnalyticsService.itens_mais_vendidos(data_inicio, data_fim, statuses=statuses),
-        "antecedencia": AnalyticsService.antecedencia_media(data_inicio, data_fim, statuses),
-        "conversao":    AnalyticsService.taxa_conversao_inteligente(data_inicio, data_fim),
+        "top_itens":    AnalyticsService.itens_mais_vendidos(
+            data_inicio, data_fim, statuses=statuses, source_id=source_id
+        ),
+        "antecedencia": AnalyticsService.antecedencia_media(data_inicio, data_fim, statuses, source_id),
+        "conversao":    AnalyticsService.taxa_conversao_inteligente(data_inicio, data_fim, source_id),
     })
 
 
