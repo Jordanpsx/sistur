@@ -11,7 +11,7 @@ Cobre:
 
 from __future__ import annotations
 
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 
 import pytest
@@ -334,3 +334,352 @@ class TestCalculateFeriadoSingleDay:
             )
 
             assert resultado["subtotal"] == pytest.approx(35.13)
+
+
+# ---------------------------------------------------------------------------
+# calculate — DAILY_PRORATED_HOURLY (camping / estadas com horário variável)
+# ---------------------------------------------------------------------------
+#
+# Modelo de cobrança do camping:
+#   - Primeiras 24 horas → 1 diária cheia (tarifa tiered pelo DIA de check-in).
+#   - Horas excedentes  → (tarifa / 24) por hora, somadas à diária.
+#   - Quantidade >1 (ex: várias barracas) multiplica o unit_total.
+#
+# Testes usam datetime (não date) para exercitar a precisão horária — usar
+# date puro cai no caminho de "diárias inteiras" (total_hours = dias × 24),
+# que também é coberto num teste dedicado abaixo.
+
+class TestCalculateDailyProratedHourly:
+    """Testes para o billing type DAILY_PRORATED_HOURLY usado em camping.
+
+    Cobrança = 1 diária cheia (primeiras 24h) + pró-rata horário para o excedente.
+    A tarifa base é tiered (feriado > fim-de-semana > dia-útil) e vem do
+    DIA DE CHECK-IN — mesmo que a estadia atravesse dias com tarifas diferentes.
+    """
+
+    # ── Dias de referência já verificados via `datetime.weekday()` ──
+    SEGUNDA = date(2026, 4, 13)   # weekday=0 (dia útil)
+    QUARTA  = date(2026, 4, 15)   # weekday=2 (dia útil)
+    SEXTA   = date(2026, 4, 17)   # weekday=4 (dia útil)
+    SABADO  = date(2026, 4, 18)   # weekday=5 (fim de semana)
+    DOMINGO = date(2026, 4, 19)   # weekday=6 (fim de semana)
+
+    def _setup_camping_item(self, db, source_name: str = "Cachoeira"):
+        """Cria source + category + item DAILY_PRORATED_HOURLY com tiered pricing.
+
+        Tarifas escolhidas para aritmética limpa:
+          price_weekday = 120.00  (dia útil)
+          price_weekend = 144.00  (fim de semana)
+          price_holiday = 168.00  (feriado)
+        """
+        source = ReservaSource(name=source_name)
+        cat = ReservaCategory(name="Camping", source=source)
+        item = ReservaItem(
+            name="Site com Barraca",
+            billing_type=BillingType.DAILY_PRORATED_HOURLY,
+            price=120.00,
+            price_weekday=120.00,
+            price_weekend=144.00,
+            price_holiday=168.00,
+            requires_deposit=False,
+            category=cat,
+        )
+        db.session.add(item)
+        db.session.commit()
+        return source, item
+
+    # ─────────────────────────────────────────────────────────────────────
+    # Boundary 1: estadia ≤ 24h cobra exatamente uma diária cheia
+    # ─────────────────────────────────────────────────────────────────────
+
+    def test_estadia_menor_que_24h_cobra_uma_diaria_cheia(self, app, db):
+        """Camper chega 14h e sai 22h do mesmo dia (8h): cobra tarifa cheia."""
+        with app.app_context():
+            source, item = self._setup_camping_item(db, "Camping-8h")
+            ci = datetime.combine(self.QUARTA, datetime.min.time()).replace(hour=14)
+            co = datetime.combine(self.QUARTA, datetime.min.time()).replace(hour=22)
+
+            r = ReservaPricingService.calculate(
+                source_id=source.id,
+                check_in_date=ci,
+                check_out_date=co,
+                items=[{"item_id": item.id, "quantity": 1}],
+            )
+
+            bd = r["items_breakdown"][0]
+            assert bd["total_hours"] == pytest.approx(8.0)
+            assert bd["unit_total"] == pytest.approx(120.00), (
+                "Estadia de 8h deve cobrar 1 diária cheia (R$120), "
+                f"não proratada. Obtido: {bd['unit_total']}"
+            )
+            assert r["subtotal"] == pytest.approx(120.00)
+
+    def test_estadia_exatamente_24h_cobra_uma_diaria(self, app, db):
+        """Boundary: 14h dia 1 → 14h dia 2 (24h exatas): ainda uma diária."""
+        with app.app_context():
+            source, item = self._setup_camping_item(db, "Camping-24h")
+            ci = datetime.combine(self.QUARTA, datetime.min.time()).replace(hour=14)
+            co = ci + timedelta(hours=24)
+
+            r = ReservaPricingService.calculate(
+                source_id=source.id, check_in_date=ci, check_out_date=co,
+                items=[{"item_id": item.id, "quantity": 1}],
+            )
+
+            bd = r["items_breakdown"][0]
+            assert bd["total_hours"] == pytest.approx(24.0)
+            assert bd["unit_total"] == pytest.approx(120.00), (
+                "24h exatas ainda estão dentro da primeira diária — "
+                "não deve ativar pró-rata."
+            )
+
+    # ─────────────────────────────────────────────────────────────────────
+    # Boundary 2: estadia > 24h ativa pró-rata horário
+    # ─────────────────────────────────────────────────────────────────────
+
+    def test_estadia_25h_cobra_diaria_mais_uma_hora_prorata(self, app, db):
+        """25h = 1 diária + 1h × (120/24) = 120 + 5 = 125.00."""
+        with app.app_context():
+            source, item = self._setup_camping_item(db, "Camping-25h")
+            ci = datetime.combine(self.QUARTA, datetime.min.time()).replace(hour=14)
+            co = ci + timedelta(hours=25)
+
+            r = ReservaPricingService.calculate(
+                source_id=source.id, check_in_date=ci, check_out_date=co,
+                items=[{"item_id": item.id, "quantity": 1}],
+            )
+
+            bd = r["items_breakdown"][0]
+            assert bd["total_hours"] == pytest.approx(25.0)
+            assert bd["unit_total"] == pytest.approx(125.00)
+
+    def test_estadia_30h_cobra_diaria_mais_seis_horas_prorata(self, app, db):
+        """30h = 1 diária + 6h × (120/24) = 120 + 30 = 150.00."""
+        with app.app_context():
+            source, item = self._setup_camping_item(db, "Camping-30h")
+            ci = datetime.combine(self.QUARTA, datetime.min.time()).replace(hour=14)
+            co = ci + timedelta(hours=30)
+
+            r = ReservaPricingService.calculate(
+                source_id=source.id, check_in_date=ci, check_out_date=co,
+                items=[{"item_id": item.id, "quantity": 1}],
+            )
+
+            bd = r["items_breakdown"][0]
+            assert bd["unit_total"] == pytest.approx(150.00)
+
+    def test_estadia_48h_equivale_a_duas_diarias(self, app, db):
+        """48h = 1 diária + 24h × (120/24) = 120 + 120 = 240.00 (duas diárias)."""
+        with app.app_context():
+            source, item = self._setup_camping_item(db, "Camping-48h")
+            ci = datetime.combine(self.SEGUNDA, datetime.min.time()).replace(hour=14)
+            co = ci + timedelta(hours=48)
+
+            r = ReservaPricingService.calculate(
+                source_id=source.id, check_in_date=ci, check_out_date=co,
+                items=[{"item_id": item.id, "quantity": 1}],
+            )
+
+            bd = r["items_breakdown"][0]
+            assert bd["unit_total"] == pytest.approx(240.00), (
+                "48h de DAILY_PRORATED_HOURLY = exatamente 2 diárias"
+            )
+
+    def test_horas_fracionarias_sao_contabilizadas(self, app, db):
+        """25h30min = 1 diária + 1.5h × (120/24) = 120 + 7.50 = 127.50."""
+        with app.app_context():
+            source, item = self._setup_camping_item(db, "Camping-25h30")
+            ci = datetime.combine(self.QUARTA, datetime.min.time()).replace(hour=14)
+            co = ci + timedelta(hours=25, minutes=30)
+
+            r = ReservaPricingService.calculate(
+                source_id=source.id, check_in_date=ci, check_out_date=co,
+                items=[{"item_id": item.id, "quantity": 1}],
+            )
+
+            bd = r["items_breakdown"][0]
+            assert bd["total_hours"] == pytest.approx(25.5)
+            assert bd["unit_total"] == pytest.approx(127.50)
+
+    # ─────────────────────────────────────────────────────────────────────
+    # Quantidade múltipla (várias barracas/sites na mesma reserva)
+    # ─────────────────────────────────────────────────────────────────────
+
+    def test_quantidade_multipla_multiplica_unit_total(self, app, db):
+        """3 sites × 30h = 3 × R$150 = R$450."""
+        with app.app_context():
+            source, item = self._setup_camping_item(db, "Camping-3sites")
+            ci = datetime.combine(self.QUARTA, datetime.min.time()).replace(hour=14)
+            co = ci + timedelta(hours=30)
+
+            r = ReservaPricingService.calculate(
+                source_id=source.id, check_in_date=ci, check_out_date=co,
+                items=[{"item_id": item.id, "quantity": 3}],
+            )
+
+            bd = r["items_breakdown"][0]
+            assert bd["unit_total"] == pytest.approx(150.00)
+            assert bd["item_total"] == pytest.approx(450.00)
+            assert r["subtotal"] == pytest.approx(450.00)
+
+    # ─────────────────────────────────────────────────────────────────────
+    # Tiered pricing — check-in determina a tarifa base
+    # ─────────────────────────────────────────────────────────────────────
+
+    def test_checkin_em_dia_util_usa_price_weekday(self, app, db):
+        """Check-in quarta → base = R$120 (price_weekday)."""
+        with app.app_context():
+            source, item = self._setup_camping_item(db, "Camping-weekday")
+            ci = datetime.combine(self.QUARTA, datetime.min.time()).replace(hour=14)
+            co = ci + timedelta(hours=20)
+
+            r = ReservaPricingService.calculate(
+                source_id=source.id, check_in_date=ci, check_out_date=co,
+                items=[{"item_id": item.id, "quantity": 1}],
+            )
+            bd = r["items_breakdown"][0]
+            assert bd["unit_price"] == pytest.approx(120.00)
+            assert bd["unit_total"] == pytest.approx(120.00)
+
+    def test_checkin_em_fim_de_semana_usa_price_weekend(self, app, db):
+        """Check-in sábado → base = R$144 (price_weekend)."""
+        with app.app_context():
+            source, item = self._setup_camping_item(db, "Camping-weekend")
+            ci = datetime.combine(self.SABADO, datetime.min.time()).replace(hour=14)
+            co = ci + timedelta(hours=20)
+
+            r = ReservaPricingService.calculate(
+                source_id=source.id, check_in_date=ci, check_out_date=co,
+                items=[{"item_id": item.id, "quantity": 1}],
+            )
+            bd = r["items_breakdown"][0]
+            assert bd["unit_price"] == pytest.approx(144.00)
+            assert bd["unit_total"] == pytest.approx(144.00)
+
+    def test_checkin_em_feriado_usa_price_holiday(self, app, db):
+        """Check-in em feriado → base = R$168 (price_holiday), sobre tudo."""
+        with app.app_context():
+            source, item = self._setup_camping_item(db, "Camping-holiday")
+            feriado = self.SEGUNDA  # segunda pode ser dia útil, vira feriado aqui
+            _criar_feriado(db, feriado, afeta_precificacao=True)
+
+            ci = datetime.combine(feriado, datetime.min.time()).replace(hour=14)
+            co = ci + timedelta(hours=20)
+
+            r = ReservaPricingService.calculate(
+                source_id=source.id, check_in_date=ci, check_out_date=co,
+                items=[{"item_id": item.id, "quantity": 1}],
+            )
+            bd = r["items_breakdown"][0]
+            assert bd["unit_price"] == pytest.approx(168.00), (
+                "Feriado tem prioridade máxima no tiered pricing"
+            )
+            assert bd["unit_total"] == pytest.approx(168.00)
+
+    def test_tarifa_base_do_checkin_se_estende_para_horas_extras(self, app, db):
+        """Check-in sábado 14h → check-out segunda 20h (54h).
+
+        Mesmo que a estadia atravesse dias úteis, a tarifa base é do CHECK-IN
+        (price_weekend = R$144). Pró-rata = 30h × (144/24) = R$180.
+        Total = 144 + 180 = R$324.
+        """
+        with app.app_context():
+            source, item = self._setup_camping_item(db, "Camping-crossover")
+            ci = datetime.combine(self.SABADO, datetime.min.time()).replace(hour=14)
+            co = ci + timedelta(hours=54)  # segunda 20h
+
+            r = ReservaPricingService.calculate(
+                source_id=source.id, check_in_date=ci, check_out_date=co,
+                items=[{"item_id": item.id, "quantity": 1}],
+            )
+            bd = r["items_breakdown"][0]
+            assert bd["unit_price"] == pytest.approx(144.00)
+            assert bd["total_hours"] == pytest.approx(54.0)
+            assert bd["unit_total"] == pytest.approx(324.00), (
+                "Tarifa base do check-in (weekend) deve ser aplicada também "
+                "às horas excedentes, ignorando mudança de dia útil no meio."
+            )
+
+    # ─────────────────────────────────────────────────────────────────────
+    # date puro (sem hora) — comportamento documentado
+    # ─────────────────────────────────────────────────────────────────────
+
+    def test_date_puro_cai_em_diarias_inteiras(self, app, db):
+        """Check-in e check-out como `date` (sem hora) → total_hours = dias × 24.
+
+        Segunda → Quarta = 2 dias = 48h → 1 diária + 24h*(tarifa/24) = 2 diárias.
+        """
+        with app.app_context():
+            source, item = self._setup_camping_item(db, "Camping-datepuro")
+
+            r = ReservaPricingService.calculate(
+                source_id=source.id,
+                check_in_date=self.SEGUNDA,
+                check_out_date=self.QUARTA,
+                items=[{"item_id": item.id, "quantity": 1}],
+            )
+            bd = r["items_breakdown"][0]
+            assert bd["total_hours"] == pytest.approx(48.0)
+            assert bd["unit_total"] == pytest.approx(240.00)
+
+    # ─────────────────────────────────────────────────────────────────────
+    # Arredondamento decimal (HALF_UP para duas casas)
+    # ─────────────────────────────────────────────────────────────────────
+
+    def test_arredondamento_half_up_em_hora_fracionaria_indivisivel(self, app, db):
+        """Tarifa R$120, 1h extra → 120 + 120/24 = 120 + 5 = 125.00 (exato).
+
+        Agora com 1 minuto extra (25h01): 120 + (1 + 1/60) × 5 = 125.0833…
+        → arredonda HALF_UP para 2 casas = R$125.08.
+        """
+        with app.app_context():
+            source, item = self._setup_camping_item(db, "Camping-round")
+            ci = datetime.combine(self.QUARTA, datetime.min.time()).replace(hour=14)
+            co = ci + timedelta(hours=25, minutes=1)
+
+            r = ReservaPricingService.calculate(
+                source_id=source.id, check_in_date=ci, check_out_date=co,
+                items=[{"item_id": item.id, "quantity": 1}],
+            )
+            bd = r["items_breakdown"][0]
+            # 120 + (61/60) × (120/24) = 120 + 1.01666... × 5 = 125.0833...
+            # HALF_UP para 2 casas = 125.08
+            assert bd["unit_total"] == pytest.approx(125.08)
+
+    # ─────────────────────────────────────────────────────────────────────
+    # Pipeline completo — valida que prorata é compatível com taxa/desconto
+    # ─────────────────────────────────────────────────────────────────────
+
+    def test_prorata_passa_por_pipeline_de_taxa_e_desconto(self, app, db):
+        """Pipeline full: prorata → subtotal → desconto manual → taxa de serviço.
+
+        Estadia 25h em dia útil (R$125) − desconto manual R$25 = subtotal pós-desconto
+        R$100. Taxa de serviço 10% = R$10. Total = R$110.
+        """
+        with app.app_context():
+            from app.models.reservas import ReservaConfig
+
+            source, item = self._setup_camping_item(db, "Camping-pipeline")
+
+            # Configura taxa de serviço 10% para esse source
+            db.session.add(ReservaConfig(
+                source_id=source.id,
+                config_key="service_fee_percent",
+                config_value=10.0,
+            ))
+            db.session.commit()
+
+            ci = datetime.combine(self.QUARTA, datetime.min.time()).replace(hour=14)
+            co = ci + timedelta(hours=25)
+
+            r = ReservaPricingService.calculate(
+                source_id=source.id,
+                check_in_date=ci,
+                check_out_date=co,
+                items=[{"item_id": item.id, "quantity": 1}],
+                manual_discount_amount=25.00,
+            )
+            assert r["subtotal"] == pytest.approx(125.00)
+            assert r["discount_amount"] == pytest.approx(25.00)
+            assert r["service_fee"] == pytest.approx(10.00)
+            assert r["total"] == pytest.approx(110.00)
