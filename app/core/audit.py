@@ -231,17 +231,26 @@ class AuditService:
 
     @staticmethod
     def _get_ip() -> str | None:
+        """Retorna IP do cliente ou None quando não há request context/header.
+
+        Retorna None (em vez de "") quando o header está ausente para manter
+        o DB limpo: registros sem IP real ficam com NULL, não string vazia.
+        """
         try:
-            return (
-                flask_request.headers.get("X-Forwarded-For", "").split(",")[0].strip()
-                or flask_request.remote_addr
-            )
+            xff = flask_request.headers.get("X-Forwarded-For", "").split(",")[0].strip()
+            return xff or flask_request.remote_addr or None
         except RuntimeError:
             return None
 
     @staticmethod
     def _get_user_agent() -> str | None:
+        """Retorna User-Agent do cliente ou None quando ausente.
+
+        Retorna None (em vez de "") quando o header está ausente — seja por
+        falta de request context (produção) ou por request sem UA (pytest-flask).
+        """
         try:
-            return flask_request.headers.get("User-Agent", "")[:255]
+            ua = flask_request.headers.get("User-Agent") or ""
+            return ua[:255] or None
         except RuntimeError:
             return None

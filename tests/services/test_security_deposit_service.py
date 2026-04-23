@@ -174,8 +174,10 @@ def test_pagar_caucao_sucesso(app, db, reserva_simples, ativo_fisico):
 
         assert deposit.is_paid is True
 
-        db.session.refresh(ativo_fisico)
-        assert ativo_fisico.current_status == AssetStatus.UNDER_DEPOSIT
+        # Re-query dentro do app_context — o fixture commitou em sessão
+        # diferente, então `ativo_fisico` está detached e session.refresh falha.
+        asset = db.session.get(PhysicalAsset, ativo_fisico.id)
+        assert asset.current_status == AssetStatus.UNDER_DEPOSIT
 
         logs = (
             db.session.query(AuditLog)
@@ -216,8 +218,8 @@ def test_devolver_caucao_sucesso(app, db, reserva_simples, ativo_fisico):
 
         assert deposit.is_refunded is True
 
-        db.session.refresh(ativo_fisico)
-        assert ativo_fisico.current_status == AssetStatus.AVAILABLE
+        asset = db.session.get(PhysicalAsset, ativo_fisico.id)
+        assert asset.current_status == AssetStatus.AVAILABLE
 
 
 def test_devolver_caucao_nao_paga(app, db, reserva_simples):

@@ -165,10 +165,14 @@ class TestRecalcularSaldoReserva:
         assert reserva.status == ReservaStatus.PAID
 
     def test_tolerancia_centavos_considera_pago(self, db):
-        """Soma APPROVED dentro da tolerância de 0.01 do total deve resultar em PAID."""
+        """Soma APPROVED dentro da tolerância de 0.005 do total deve resultar em PAID.
+
+        A margem de arredondamento é 0.005 (ajustada no commit c5283db de
+        0.01 para 0.005 para reduzir falso-positivo em pagamentos parciais).
+        """
         reserva = _make_reserva(db, total_amount=100.00)
-        # 100.00 - 0.009 = 99.991, que é >= 100.00 - 0.01 = 99.99
-        _make_txn(db, reserva, status=TransactionStatus.APPROVED, amount=99.991)
+        # 100.00 - 0.004 = 99.996, que é >= 100.00 - 0.005 = 99.995
+        _make_txn(db, reserva, status=TransactionStatus.APPROVED, amount=99.996)
 
         MercadoPagoService._recalcular_saldo_reserva(reserva.group_id)
 

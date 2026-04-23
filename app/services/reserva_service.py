@@ -433,9 +433,12 @@ class ReservaService(BaseService):
                 resource_id=entry["resource_id"],
                 quantity=entry["quantity"],
                 locked_price=entry["price_override"],
-                # Store pricing breakdown from server calculation
-                unit_price=Decimal(str(breakdown.get("unit_price", 0))),
-                item_total=Decimal(str(breakdown.get("item_total", 0))),
+                # Store pricing breakdown from server calculation.
+                # unit_price pode ser None em PER_DAY (varia por dia — ver
+                # daily_breakdown no pricing service). Normalizamos para 0
+                # antes de cast pra Decimal para não crashar.
+                unit_price=Decimal(str(breakdown.get("unit_price") or 0)),
+                item_total=Decimal(str(breakdown.get("item_total") or 0)),
             )
             db.session.add(link)
 

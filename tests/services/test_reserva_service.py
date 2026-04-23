@@ -25,21 +25,25 @@ from app.core.audit import AuditLog
 
 @pytest.fixture
 def reserva_item(db):
-    """Cria um ReservaItem fixo para os testes."""
+    """Cria um ReservaItem fixo para os testes.
+
+    No modelo 3-tier atual, ReservaResource não fica mais ligado ao ReservaItem
+    (catálogo de tarifas) — o recurso físico é escolhido no pedido e registrado
+    em ReservaItemLink.resource_id. Essa fixture cria um recurso no mesmo source
+    apenas para cenários que precisem referenciá-lo diretamente em outros testes.
+    """
     source = ReservaSource(name="Cachoeira")
     cat = ReservaCategory(name="Day Use", source=source)
-    resource = ReservaResource(name="Acesso", stock_quantity=1, source=source)
-    
+    ReservaResource(name="Acesso", stock_quantity=1, source=source)
+
     item = ReservaItem(
-        name="Chalé 1", 
-        billing_type="PER_DAY", 
+        name="Chalé 1",
+        billing_type="PER_DAY",
         price=150.00,
         requires_deposit=False,
         category=cat,
-        resource=resource
     )
     db.session.add(cat)
-    db.session.add(resource)
     db.session.add(item)
     db.session.commit()
     return item
