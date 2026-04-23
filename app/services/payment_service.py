@@ -145,11 +145,20 @@ def _criar_aviso_pago_overbooking(reserva_id: int, conflitos: list[dict]) -> Non
     )
 
 
-def _criar_avisos_overbooking(reserva_id: int, conflitos: list[dict]) -> None:
-    """Aviso #2 — reserva cancelada e extornada automaticamente por overbooking.
+def _criar_avisos_overbooking(
+    reserva_id: int,
+    conflitos: list[dict],
+    *,
+    refund_ok: bool = True,
+    mp_payment_id: str | None = None,
+    refund_error: str | None = None,
+) -> None:
+    """Aviso #2 — reserva cancelada por overbooking. Diferencia sucesso vs falha do extorno.
 
-    Criado após o extorno ser emitido no Mercado Pago e a reserva marcada como
-    CANCELLED. Confirma aos operadores que a ação automática foi concluída.
+    Se refund_ok=True: confirma ao admin que tudo foi concluído.
+    Se refund_ok=False: alerta que o extorno FALHOU e exige ação manual no MP.
+    Nunca afirmar que o extorno foi feito quando a API do MP devolveu erro —
+    admin pensa que está tudo resolvido e cliente fica sem reserva E sem dinheiro.
     """
     from app.extensions import db
     from app.models.reservas import Reserva
@@ -157,13 +166,38 @@ def _criar_avisos_overbooking(reserva_id: int, conflitos: list[dict]) -> None:
     reserva = db.session.get(Reserva, reserva_id)
     cliente = reserva.customer_name if reserva else f"ID {reserva_id}"
 
-    linhas = [
-        f"A reserva #{reserva_id} ({cliente}) foi cancelada e o valor extornado "
-        "automaticamente ao cliente via Mercado Pago.",
-        f"Ver reserva cancelada: /reservas/{reserva_id}",
-        "",
-        "Reservas que ocupavam o slot:",
-    ]
+    if refund_ok:
+        titulo = f"✓ Extorno concluído: reserva #{reserva_id} cancelada por overbooking"
+        linhas = [
+            f"A reserva #{reserva_id} ({cliente}) foi cancelada e o valor extornado "
+            "automaticamente ao cliente via Mercado Pago.",
+            f"Ver reserva cancelada: /reservas/{reserva_id}",
+            "",
+            "Reservas que ocupavam o slot:",
+        ]
+    else:
+        titulo = (
+            f"🚨 EXTORNO FALHOU: reserva #{reserva_id} cancelada — ação manual necessária"
+        )
+        linhas = [
+            f"A reserva #{reserva_id} ({cliente}) foi cancelada por overbooking, "
+            "mas o extorno automático ao cliente FALHOU.",
+            "",
+            "⚠️ AÇÃO MANUAL NECESSÁRIA — faça o reembolso direto no painel do "
+            "Mercado Pago antes que o cliente acione o suporte.",
+            "",
+            f"  • ID do pagamento no MP: {mp_payment_id or 'indisponível'}",
+            f"  • Painel MP: https://www.mercadopago.com.br/activities/{mp_payment_id or ''}",
+        ]
+        if refund_error:
+            linhas.append(f"  • Motivo da falha: {refund_error}")
+        linhas += [
+            f"  • Ver reserva cancelada: /reservas/{reserva_id}",
+            "  • Detalhes técnicos em /admin/logs (filtro REFUND_FAILED)",
+            "",
+            "Reservas que ocupavam o slot:",
+        ]
+
     for c in conflitos:
         linhas.append(
             f"  • #{c['reserva_id']} — {c['customer_name']} | "
@@ -171,7 +205,7 @@ def _criar_avisos_overbooking(reserva_id: int, conflitos: list[dict]) -> None:
         )
 
     _notificar_admins(
-        titulo=f"✓ Extorno concluído: reserva #{reserva_id} cancelada por overbooking",
+        titulo=titulo,
         mensagem="\n".join(linhas),
         log_tag="_criar_avisos_overbooking",
     )
@@ -548,6 +582,7 @@ class MercadoPagoService:
         from decimal import Decimal
 
         from app.extensions import db
+        from app.models.integration_log import IntegrationLog
         from app.models.payment import PaymentTransaction, TransactionStatus
         from app.models.reservas import Reserva, ReservaStatus
 
@@ -571,39 +606,81 @@ class MercadoPagoService:
             or mp_payment_id
         )
 
+        # Chama MP Refund API — com idempotency key para evitar duplo-reembolso
+        # em caso de retry de webhook ou concorrência entre dois caminhos (novo/legado).
+        refund_ok = False
+        mp_refund_id: str | None = None
+        refund_status_detail: str | None = None
+        refund_error_msg: str | None = None
+        refund_raw: dict | None = None
+
         if not real_mp_payment_id:
+            refund_error_msg = "mp_payment_id ausente — chamada ao MP impossível."
             logger.error(
                 "Defesa ativa: mp_payment_id ausente — extorno MP impossível | reserva_id=%d",
                 reserva_id,
             )
+        else:
+            # Idempotency-Key estável: mesmo payment + mesma tentativa ⇒ mesma chave.
+            # Se o webhook for reentregue ou se dois caminhos tentarem extornar,
+            # o MP retorna o mesmo refund em vez de criar um novo.
+            from mercadopago.config import RequestOptions
 
-        # Chama MP Refund API
-        refund_ok = False
-        mp_refund_id: str | None = None
-        if real_mp_payment_id:
+            idem_key = f"refund-{real_mp_payment_id}"
             try:
                 sdk = cls._sdk()
-                refund_result = sdk.payment().refunds(real_mp_payment_id, {})
-                refund_resp = refund_result.get("response", {})
-                mp_refund_id = str(refund_resp.get("id")) if refund_resp.get("id") else None
-                refund_ok = bool(mp_refund_id)
-                logger.info(
-                    "Defesa ativa: MP Refund emitido | mp_payment_id=%s refund_id=%s",
-                    real_mp_payment_id,
-                    mp_refund_id,
+                req_opts = RequestOptions(custom_headers={"X-Idempotency-Key": idem_key})
+                refund_result = sdk.refund().create(
+                    real_mp_payment_id, request_options=req_opts
                 )
+                http_status = refund_result.get("status")
+                refund_raw = refund_result.get("response") or {}
+                mp_refund_status = str(refund_raw.get("status") or "").lower()
+                refund_status_detail = refund_raw.get("status_detail") or (
+                    (refund_raw.get("metadata") or {}).get("status_detail")
+                )
+                mp_refund_id = (
+                    str(refund_raw.get("id")) if refund_raw.get("id") else None
+                )
+                # MP retorna 201 em sucesso; status no corpo é "approved" ou "in_process".
+                # "rejected" / "cancelled" / qualquer outra coisa é falha.
+                refund_ok = (
+                    http_status in (200, 201)
+                    and mp_refund_status in ("approved", "in_process")
+                    and mp_refund_id is not None
+                )
+                if refund_ok:
+                    logger.info(
+                        "Defesa ativa: MP Refund emitido | mp_payment_id=%s "
+                        "refund_id=%s status=%s",
+                        real_mp_payment_id,
+                        mp_refund_id,
+                        mp_refund_status,
+                    )
+                else:
+                    refund_error_msg = (
+                        f"MP devolveu resposta inesperada: http={http_status} "
+                        f"status={mp_refund_status!r} refund_id={mp_refund_id!r}"
+                    )
+                    logger.error(
+                        "Defesa ativa: MP Refund recusado | mp_payment_id=%s %s | raw=%s",
+                        real_mp_payment_id,
+                        refund_error_msg,
+                        refund_raw,
+                    )
             except Exception as exc:
-                logger.error(
-                    "Defesa ativa: falha ao emitir MP Refund | mp_payment_id=%s erro=%s",
+                refund_error_msg = f"Exceção ao chamar MP: {exc!r}"
+                logger.exception(
+                    "Defesa ativa: falha ao emitir MP Refund | mp_payment_id=%s",
                     real_mp_payment_id,
-                    exc,
                 )
 
         now_utc = datetime.now(timezone.utc)
 
         # Mantém a txn original como APPROVED (evidência do dinheiro recebido).
-        # Cria uma txn separada com status REFUNDED para representar o extorno —
-        # assim o carrossel exibe AMBAS: entrada (pago) + saída (extornado).
+        # Cria uma txn separada para representar o extorno — status REFUNDED se
+        # o MP confirmou a devolução, REFUND_FAILED se falhou (trilha de auditoria
+        # honesta: nunca marcar REFUNDED sem confirmação real do MP).
         refund_amount: Decimal = Decimal("0")
         refund_group_id: str | None = None
 
@@ -622,24 +699,60 @@ class MercadoPagoService:
                 id=str(uuid.uuid4()),
                 reserva_group_id=refund_group_id,
                 reserva_id=reserva_id,
-                status=TransactionStatus.REFUNDED,
+                status=(
+                    TransactionStatus.REFUNDED if refund_ok
+                    else TransactionStatus.REFUND_FAILED
+                ),
                 amount=refund_amount,
                 payment_method=(original_txn.payment_method if original_txn else "pix"),
                 mp_payment_id=real_mp_payment_id,
-                mp_status="refunded",
+                mp_status=("refunded" if refund_ok else "refund_failed"),
+                mp_status_detail=refund_status_detail,
                 refund_id=mp_refund_id,
-                refunded_at=now_utc,
+                refunded_at=(now_utc if refund_ok else None),
+                mp_response_snapshot=refund_raw,
             )
             db.session.add(refund_txn)
             logger.info(
-                "Defesa ativa: PaymentTransaction REFUNDED criada | "
+                "Defesa ativa: PaymentTransaction %s criada | "
                 "refund_txn=%s amount=%s refund_id=%s",
+                refund_txn.status.value,
                 refund_txn.id[:8],
                 refund_amount,
                 mp_refund_id,
             )
 
-        # Reverte Reserva de PAID → CANCELLED e sinaliza extorno
+        # Se falhou: grava IntegrationLog para aparecer em /admin/logs com
+        # error_category='system' — exige intervenção técnica/manual do operador.
+        if not refund_ok:
+            try:
+                reserva_for_log = db.session.get(Reserva, reserva_id)
+                cust_name = reserva_for_log.customer_name if reserva_for_log else None
+                db.session.add(IntegrationLog(
+                    reserva_id=reserva_id,
+                    customer_name=cust_name,
+                    error_source="SISTUR_SYNC",
+                    error_code="REFUND_FAILED",
+                    error_message=(refund_error_msg or "Falha ao emitir extorno no MP.")[:4000],
+                    error_category=IntegrationLog.classify("SISTUR_SYNC", "REFUND_FAILED"),
+                    mp_status_detail=refund_status_detail,
+                    raw_payload={
+                        "mp_payment_id": real_mp_payment_id,
+                        "reserva_id": reserva_id,
+                        "refund_response": refund_raw,
+                        "idempotency_key": f"refund-{real_mp_payment_id}" if real_mp_payment_id else None,
+                    },
+                ))
+            except Exception:
+                logger.exception(
+                    "Defesa ativa: falha ao gravar IntegrationLog de REFUND_FAILED | reserva_id=%d",
+                    reserva_id,
+                )
+
+        # Reverte Reserva de PAID → CANCELLED e sinaliza extorno.
+        # Mesmo com refund_ok=False mantemos o cancelamento: a alternativa
+        # (manter PAID sem a vaga) gera pior experiência — admin é notificado
+        # para ação manual via IntegrationLog + Aviso #2 específico.
         reserva = db.session.get(Reserva, reserva_id)
         if reserva and reserva.status not in (ReservaStatus.CANCELED, ReservaStatus.COMPLETED):
             reserva.status = ReservaStatus.CANCELED
@@ -651,14 +764,19 @@ class MercadoPagoService:
 
         db.session.commit()
 
-        # Aviso #2 — confirma cancelamento e extorno concluído
+        # Aviso #2 — diferencia sucesso vs falha do extorno para o admin.
         try:
-            _criar_avisos_overbooking(reserva_id, conflitos)
-        except Exception as exc:
-            logger.error(
-                "Defesa ativa: falha ao criar aviso de cancelamento | reserva_id=%d erro=%s",
+            _criar_avisos_overbooking(
                 reserva_id,
-                exc,
+                conflitos,
+                refund_ok=refund_ok,
+                mp_payment_id=real_mp_payment_id,
+                refund_error=refund_error_msg,
+            )
+        except Exception:
+            logger.exception(
+                "Defesa ativa: falha ao criar aviso de cancelamento | reserva_id=%d",
+                reserva_id,
             )
 
         resultado = (
@@ -666,7 +784,13 @@ class MercadoPagoService:
             "automaticamente por overbooking."
         )
         logger.warning("Defesa ativa: %s", resultado)
-        return {"msg": resultado}
+        return {
+            "msg": resultado,
+            "refund_ok": refund_ok,
+            "mp_refund_id": mp_refund_id,
+            "mp_payment_id": real_mp_payment_id,
+            "error": refund_error_msg,
+        }
 
     @classmethod
     def cancelar_pagamentos_concorrentes(cls, reserva_id_aprovada: int) -> None:
