@@ -49,6 +49,7 @@ from datetime import date, datetime, timedelta
 from decimal import Decimal
 
 from flask import Blueprint, Response, abort, flash, jsonify, redirect, render_template, request, session, url_for
+from sqlalchemy.orm import selectinload
 
 from app.blueprints.portal.routes import login_required
 from app.core.permissions import require_permission
@@ -277,7 +278,12 @@ def index():
         # Reservas sem check_out (day use, etc.) existem apenas no dia do check_in —
         # portanto só entram se check_in estiver dentro da semana.
         # Reservas com check_out entram se cobrirem qualquer dia da semana.
-        weekly_reservas = db.session.query(Reserva).filter(
+        weekly_reservas = db.session.query(Reserva).options(
+            selectinload(Reserva.items).options(
+                selectinload(ReservaItemLink.item),
+                selectinload(ReservaItemLink.resource),
+            )
+        ).filter(
             Reserva.deleted_at.is_(None),
             Reserva.status.in_(semanal_statuses),
             Reserva.check_in_date <= sunday_dt,
@@ -366,6 +372,7 @@ def index():
                     "category_name": _cat_cache.get(r.category_id, "—") if r.category_id else "—",
                     "has_active_deposit": r.id in _deposit_reserva_ids,
                     "day_type": day_type,
+                    "day_group": "checkins" if day_type in ("checkin", "unico") else day_type,
                 })
             # Conta apenas check-ins do dia (não repete estadias no contador)
             day_checkins = sum(
