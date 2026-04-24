@@ -473,6 +473,65 @@
 
 <!-- ── Visão Semanal ── -->
 {% if view == 'semanal' %}
+<style>
+  /* ── Thin overlay scrollbar for week columns (all resolutions) ───────── */
+  .week-col-scroll::-webkit-scrollbar          { width: 3px; background: transparent; }
+  .week-col-scroll::-webkit-scrollbar-track    { background: transparent; }
+  .week-col-scroll::-webkit-scrollbar-thumb    { background: rgba(148,163,184,.45); border-radius: 999px; }
+  .week-col-scroll                             { scrollbar-width: thin; scrollbar-color: rgba(148,163,184,.45) transparent; }
+
+  /* ── Micro-UI ≤1400 px ───────────────────────────────────────────────── */
+  @media (max-width: 1400px) {
+    /* Grid wrapper: collapse outer padding + reduce column gap */
+    .week-grid { gap: 3px !important; padding: 6px !important; }
+
+    /* Column card: no extra rounding, drop any inherited shadow */
+    .week-col  { border-radius: 6px; box-shadow: none !important; }
+
+    /* Scrollable area: give back vertical space on 768p screens */
+    .week-col-scroll { max-height: 520px !important; }
+
+    /* Sticky header: inline compact line, full block hidden */
+    .week-day-header { padding: 4px 6px 3px !important; }
+    .hdr-full        { display: none !important; }
+    .hdr-compact     { display: flex !important; }
+
+    /* Cards: tighten all padding */
+    .week-card-row  { padding: 3px 4px !important; }
+    .week-card-body { padding: 3px 4px 4px !important; }
+
+    /* Typography: 12 px condensed */
+    .week-card-name { font-size: .75rem !important; letter-spacing: -.02em; }
+    .week-cat-label { font-size: .6875rem !important; letter-spacing: -.02em; }
+
+    /* Category: swap full text for icon/abbrev */
+    .week-cat-full  { display: none !important; }
+    .week-cat-short { display: inline-flex !important; }
+
+    /* Group accordions: tighter internal spacing */
+    .week-group > summary        { padding: 2px 4px !important; }
+    .week-group > div            { margin-top: 2px; gap: 1px !important; }
+    .week-cards-area             { padding: 3px !important; gap: 1px !important; }
+
+    /* Dynamic column height — use available viewport minus topbar/nav */
+    .week-col-scroll { max-height: calc(100vh - 210px) !important; }
+
+    /* Day-type badge: hide full text, show 2-3 char abbreviation via data-short */
+    .week-type-badge { font-size: 0 !important; padding: 2px 3px !important; }
+    .week-type-badge::after {
+      content: attr(data-short);
+      font-size: 7px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+    }
+
+    /* Card name: allow slightly more characters by removing min-width constraint */
+    .week-card-row > .flex-1 { min-width: 0; }
+
+    /* Trim column top-row padding to recover more vertical space */
+    .week-col-scroll { padding-top: 2px !important; }
+  }
+</style>
 <div class="bg-white rounded-xl border border-slate-200 shadow-sm">
 
   {# Header com navegação de semana #}
@@ -540,121 +599,265 @@
     </div>
   </div>
 
-  {# 7-day grid #}
-  <div class="p-4 grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-3">
+  {# ── Card macro ─────────────────────────────────────────────────────────── #}
+  {# Renders one compact+expandable reservation card.                         #}
+  {# Parameters: entry (dict with reserva, day_type, category_name, etc.)    #}
+  {% macro render_card(entry) %}
+  {% set r = entry.reserva %}
+  {% set sv = r.status.value %}
+  {% set scfg = status_config_map.get(sv) %}
+  {% set _base_color = scfg.color_hex if scfg else '#f59e0b' %}
+  {% set _dep_cfg = status_config_map.get('DEPOSIT') %}
+  {% set _dep_color = _dep_cfg.color_hex if _dep_cfg else '#7C3AED' %}
+  {% set card_color = _dep_color if entry.has_active_deposit else _base_color %}
+
+  {# Badge for day type — kept top-right per spec #}
+  {% set dt = entry.day_type %}
+  {% if dt == 'checkin' %}
+    {% set _badge_text = 'Check-in' %}
+    {% set _badge_short = 'CI' %}
+    {% set _badge_bg = '#dcfce7' %}
+    {% set _badge_fg = '#15803d' %}
+  {% elif dt == 'checkout' %}
+    {% set _badge_text = 'Check-out' %}
+    {% set _badge_short = 'CO' %}
+    {% set _badge_bg = '#fef3c7' %}
+    {% set _badge_fg = '#b45309' %}
+  {% elif dt == 'estadia' %}
+    {% set _badge_text = 'Estadia' %}
+    {% set _badge_short = 'EST' %}
+    {% set _badge_bg = '#f1f5f9' %}
+    {% set _badge_fg = '#64748b' %}
+  {% else %}
+    {% set _badge_text = 'Único' %}
+    {% set _badge_short = '1D' %}
+    {% set _badge_bg = '#ede9fe' %}
+    {% set _badge_fg = '#7c3aed' %}
+  {% endif %}
+
+  {# Count active item links (preloaded via selectinload) #}
+  {% set ns = namespace(has_items=false) %}
+  {% for lk in r.items %}
+    {% if not lk.deleted_at %}{% set ns.has_items = true %}{% endif %}
+  {% endfor %}
+
+  {# Category abbreviation/icon for compact mode #}
+  {% set _cat = entry.category_name %}
+  {% set _cat_lower = _cat.lower() %}
+  {% if 'camping' in _cat_lower %}
+    {% set _cat_icon = '⛺' %}
+    {% set _cat_abbrev = 'CPG' %}
+  {% elif 'day use' in _cat_lower %}
+    {% set _cat_icon = '☀️' %}
+    {% set _cat_abbrev = 'DAY' %}
+  {% else %}
+    {% set _cat_icon = '' %}
+    {% set _cat_abbrev = _cat[:3].upper() %}
+  {% endif %}
+
+  <div class="week-card rounded-lg overflow-hidden"
+       style="background-color:{{ card_color }}18; border:1px solid {{ card_color }}44;"
+       data-card="{{ r.id }}">
+
+    {# ── Compact row (always visible) ── #}
+    <div class="week-card-row flex items-start gap-1 px-2 py-1.5">
+      {# Left: name + category #}
+      <div class="flex-1 min-w-0">
+        <a href="{{ url_for('reservas.detalhe', reserva_id=r.id) }}"
+           class="week-card-name block text-[11px] font-semibold text-slate-800 truncate leading-tight
+                  hover:text-teal-600 transition-colors"
+           title="{{ r.customer_name }}">
+          {{ r.customer_name | truncate(22, true, '…') }}
+        </a>
+        {% if _cat != '—' %}
+        <div class="week-cat-label text-[9px] font-bold uppercase tracking-wide mt-0.5 truncate"
+             style="color:{{ card_color }};">
+          {# Full label (>1400px) #}
+          <span class="week-cat-full">{{ _cat | truncate(18, true, '…') }}</span>
+          {# Abbreviated/icon (≤1400px) — hidden by default, shown via CSS #}
+          <span class="week-cat-short hidden items-center gap-0.5"
+                style="color:{{ card_color }};">
+            {% if _cat_icon %}<span>{{ _cat_icon }}</span>{% endif %}
+            {{ _cat_abbrev }}
+          </span>
+        </div>
+        {% endif %}
+      </div>
+
+      {# Right: day-type badge + expand chevron #}
+      <div class="flex items-center gap-0.5 shrink-0 ml-0.5 mt-0.5">
+        <span class="week-type-badge text-[8px] font-bold px-1 py-0.5 rounded leading-none whitespace-nowrap"
+              data-short="{{ _badge_short }}"
+              style="background-color:{{ _badge_bg }};color:{{ _badge_fg }};">
+          {{ _badge_text }}
+        </span>
+        {% if ns.has_items %}
+        <button type="button"
+                class="card-toggle-btn w-4 h-4 flex items-center justify-center
+                       text-slate-400 hover:text-slate-600 rounded transition-colors shrink-0"
+                aria-expanded="false"
+                data-target="card-body-{{ r.id }}"
+                title="Ver itens alocados">
+          <svg class="w-3 h-3 transition-transform duration-150 card-chevron"
+               fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7"/>
+          </svg>
+        </button>
+        {% endif %}
+      </div>
+    </div>
+
+    {# ── Expanded body (hidden by default) ── #}
+    {% if ns.has_items %}
+    <div id="card-body-{{ r.id }}"
+         class="week-card-body hidden border-t px-2 pb-2 pt-1.5 space-y-0.5"
+         style="border-color:{{ card_color }}33;">
+      {% for lk in r.items %}
+      {% if not lk.deleted_at %}
+      <div class="flex items-start gap-1">
+        <span class="text-[9px] text-slate-500 shrink-0 mt-px">•</span>
+        <div class="min-w-0">
+          <span class="text-[9px] text-slate-700 font-medium">
+            {{ lk.item.name if lk.item else '—' }}{% if lk.quantity > 1 %} ×{{ lk.quantity }}{% endif %}
+          </span>
+          {% if lk.resource %}
+          <span class="text-[9px] text-slate-400 truncate block">
+            {{ lk.resource.name }}
+          </span>
+          {% endif %}
+        </div>
+      </div>
+      {% endif %}
+      {% endfor %}
+    </div>
+    {% endif %}
+
+  </div>
+  {% endmacro %}
+
+  {# ── Group macro ─────────────────────────────────────────────────────────── #}
+  {# Renders a collapsible group <details> with its cards.                     #}
+  {% macro render_group(entries, group_key, label, badge_bg, badge_fg) %}
+  {% if entries %}
+  <details class="week-group" data-group-key="{{ group_key }}" open>
+    <summary class="flex items-center gap-1.5 px-1.5 py-1 rounded cursor-pointer
+                    select-none list-none hover:bg-black/5 transition-colors group/sum">
+      {# Chevron — rotates when open #}
+      <svg class="w-3 h-3 shrink-0 text-slate-400 transition-transform duration-150 group-open/sum:rotate-90"
+           fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24">
+        <path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7"/>
+      </svg>
+      <span class="text-[9px] font-bold uppercase tracking-wide"
+            style="color:{{ badge_fg }};">{{ label }}</span>
+      <span class="text-[9px] font-bold px-1 py-0.5 rounded-full leading-none"
+            style="background-color:{{ badge_bg }};color:{{ badge_fg }};">
+        {{ entries | length }}
+      </span>
+    </summary>
+    <div class="mt-1 space-y-1 pl-0.5">
+      {% for entry in entries %}
+      {{ render_card(entry) }}
+      {% endfor %}
+    </div>
+  </details>
+  {% endif %}
+  {% endmacro %}
+
+  {# ── 7-day grid ──────────────────────────────────────────────────────────── #}
+  <div class="week-grid p-4 grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-3 items-start">
     {% set day_names = ['Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb', 'Dom'] %}
     {% for day in days_data %}
     {% set is_weekend = loop.index0 >= 5 %}
+    {% set col_idx   = loop.index0 %}
 
-    <div class="rounded-xl border flex flex-col min-h-[140px]
-                {% if day.is_today %}border-teal-400 bg-teal-50
-                {% elif is_weekend %}border-slate-200 bg-slate-50
-                {% else %}border-slate-200 bg-white{% endif %}">
+    {# Separate entries by group #}
+    {% set checkin_entries  = day.reservas | selectattr('day_group', 'equalto', 'checkins')  | list %}
+    {% set estadia_entries  = day.reservas | selectattr('day_group', 'equalto', 'estadia')   | list %}
+    {% set checkout_entries = day.reservas | selectattr('day_group', 'equalto', 'checkout')  | list %}
 
-      {# Day header #}
-      <div class="px-3 pt-3 pb-2 border-b
-                  {% if day.is_today %}border-teal-200{% else %}border-slate-100{% endif %}">
-        <div class="flex items-center justify-between">
-          <span class="text-[10px] font-bold uppercase tracking-wide
-                       {% if day.is_today %}text-teal-600{% elif is_weekend %}text-slate-400{% else %}text-slate-400{% endif %}">
-            {{ day_names[loop.index0] }}
-          </span>
-          {% if day.count > 0 %}
-          <span class="text-[10px] font-bold text-white bg-teal-500 rounded-full
-                       w-4 h-4 flex items-center justify-center leading-none">
-            {{ day.count }}
-          </span>
-          {% endif %}
-        </div>
-        <div class="text-base font-extrabold mt-0.5 leading-none
-                    {% if day.is_today %}text-teal-700{% else %}text-slate-700{% endif %}">
-          {{ day.date.strftime('%d') }}
-        </div>
-        {% if day.revenue > 0 %}
-        <div class="text-[10px] font-semibold text-green-600 mt-1 leading-none">
-          R$ {{ "%.0f"|format(day.revenue|float) }}
-        </div>
-        {% endif %}
-      </div>
+    {# Column: flex-col, fixed scroll height, overflow hidden on wrapper #}
+    <div class="week-col rounded-xl border flex flex-col
+                {% if day.is_today %}border-teal-400{% elif is_weekend %}border-slate-200{% else %}border-slate-200{% endif %}">
 
-      {# Reservation mini-cards #}
-      <div class="p-2 flex flex-col gap-1.5 flex-1">
-        {% if day.reservas %}
-          {% for entry in day.reservas %}
-          {% set r = entry.reserva %}
-          {% set sv = r.status.value %}
-          {% set scfg = status_config_map.get(sv) %}
-          {% set _base_color = scfg.color_hex if scfg else '#f59e0b' %}
-          {% set _dep_cfg = status_config_map.get('DEPOSIT') if status_config_map is defined else none %}
-          {% set _dep_color = _dep_cfg.color_hex if _dep_cfg else '#7C3AED' %}
-          {% set card_color = _dep_color if entry.has_active_deposit else _base_color %}
-          {# Indicadores visuais por tipo de dia para reservas multi-dia #}
-          {% set dt = entry.day_type %}
-          {% if dt == 'checkin' %}
-            {% set _badge_text = 'Check-in' %}
-            {% set _badge_bg = '#dcfce7' %}
-            {% set _badge_color = '#15803d' %}
-            {% set _card_extra = 'border-l-[3px] rounded-l-none' %}
-          {% elif dt == 'checkout' %}
-            {% set _badge_text = 'Check-out' %}
-            {% set _badge_bg = '#fef3c7' %}
-            {% set _badge_color = '#b45309' %}
-            {% set _card_extra = 'border-r-[3px] rounded-r-none' %}
-          {% elif dt == 'estadia' %}
-            {% set _badge_text = 'Estadia' %}
-            {% set _badge_bg = '#f1f5f9' %}
-            {% set _badge_color = '#64748b' %}
-            {% set _card_extra = 'border-x-[3px] rounded-none opacity-75' %}
-          {% else %}
-            {% set _badge_text = '' %}
-            {% set _badge_bg = '' %}
-            {% set _badge_color = '' %}
-            {% set _card_extra = '' %}
-          {% endif %}
-          <a href="{{ url_for('reservas.detalhe', reserva_id=r.id) }}"
-             class="block rounded-lg px-2 py-1.5 text-left transition-opacity hover:opacity-80 {{ _card_extra }}"
-             style="background-color: {{ card_color }}22; border-color: {{ card_color }}55; border-top: 1px solid {{ card_color }}55; border-bottom: 1px solid {{ card_color }}55;">
-            {% if _badge_text %}
-            <div class="inline-flex items-center rounded px-1 py-0.5 mb-1"
-                 style="background-color: {{ _badge_bg }};">
-              <span class="text-[9px] font-bold leading-none"
-                    style="color: {{ _badge_color }};">{{ _badge_text }}</span>
+      {# Scrollable area that contains both the sticky header and the cards #}
+      <div class="week-col-scroll overflow-y-auto flex flex-col
+                  max-h-52 sm:max-h-72 lg:max-h-[460px]
+                  {% if day.is_today %}bg-teal-50{% elif is_weekend %}bg-slate-50{% else %}bg-white{% endif %}"
+           style="min-height:120px;">
+
+        {# ── Sticky day header ── #}
+        <div class="week-day-header sticky top-0 z-10 px-3 pt-2.5 pb-2 border-b shrink-0
+                    {% if day.is_today %}border-teal-200 bg-teal-50
+                    {% elif is_weekend %}border-slate-100 bg-slate-50
+                    {% else %}border-slate-100 bg-white{% endif %}">
+
+          {# Compact: single line "SEG 20" + count + revenue — shown at ≤1400px #}
+          <div class="hdr-compact hidden items-center justify-between gap-1">
+            <span class="text-[10px] font-extrabold uppercase tracking-wide leading-none
+                         {% if day.is_today %}text-teal-700{% else %}text-slate-600{% endif %}">
+              {{ day_names[col_idx] }} {{ day.date.strftime('%d') }}
+            </span>
+            <div class="flex items-center gap-1 shrink-0">
+              {% if day.revenue > 0 %}
+              <span class="text-[8px] font-semibold text-green-600 leading-none">
+                R${{ "%.0f"|format(day.revenue|float) }}
+              </span>
+              {% endif %}
+              {% if day.count > 0 %}
+              <span class="text-[9px] font-bold text-white bg-teal-500 rounded-full
+                           w-3.5 h-3.5 flex items-center justify-center leading-none shrink-0">
+                {{ day.count }}
+              </span>
+              {% endif %}
             </div>
-            {% endif %}
-            <div class="text-[11px] font-semibold text-slate-800 truncate leading-tight">
-              {{ r.customer_name | truncate(20, true, '…') }}
-            </div>
-            {% if dt != 'estadia' %}
-            {% if r.customer_document %}
-            <div class="text-[9px] text-slate-500 font-mono leading-none mt-0.5 truncate">
-              {{ r.customer_document }}
-            </div>
-            {% endif %}
-            {% set tel = r.metadata_info.get('telefone', '') if r.metadata_info else '' %}
-            {% if tel %}
-            <div class="text-[9px] text-slate-400 leading-none mt-0.5 truncate">
-              📞 {{ tel }}
-            </div>
-            {% endif %}
-            {% endif %}
-            {% if entry.category_name != '—' %}
-            <div class="text-[9px] font-bold uppercase tracking-wide mt-0.5"
-                 style="color: {{ card_color }};">
-              {{ entry.category_name | truncate(16, true, '…') }}
-            </div>
-            {% endif %}
-          </a>
-          {% endfor %}
-        {% else %}
-          <div class="flex-1 flex items-center justify-center">
-            <span class="text-[10px] text-slate-300 text-center">—</span>
           </div>
-        {% endif %}
-      </div>
 
-    </div>
+          {# Full: two-line day name + date + revenue — shown at >1400px #}
+          <div class="hdr-full">
+            <div class="flex items-center justify-between">
+              <span class="text-[10px] font-bold uppercase tracking-wide
+                           {% if day.is_today %}text-teal-600{% else %}text-slate-400{% endif %}">
+                {{ day_names[col_idx] }}
+              </span>
+              {% if day.count > 0 %}
+              <span class="text-[10px] font-bold text-white bg-teal-500 rounded-full
+                           w-4 h-4 flex items-center justify-center leading-none shrink-0">
+                {{ day.count }}
+              </span>
+              {% endif %}
+            </div>
+            <div class="text-base font-extrabold mt-0.5 leading-none
+                        {% if day.is_today %}text-teal-700{% else %}text-slate-700{% endif %}">
+              {{ day.date.strftime('%d') }}
+            </div>
+            {% if day.revenue > 0 %}
+            <div class="text-[10px] font-semibold text-green-600 mt-0.5 leading-none">
+              R$ {{ "%.0f"|format(day.revenue|float) }}
+            </div>
+            {% endif %}
+          </div>
+
+        </div>
+
+        {# ── Cards area ── #}
+        <div class="week-cards-area p-2 flex flex-col gap-1 flex-1">
+          {% if day.reservas %}
+
+            {{ render_group(checkin_entries,  col_idx ~ '-checkins',  'Check-ins',  '#dcfce7', '#15803d') }}
+            {{ render_group(estadia_entries,  col_idx ~ '-estadia',   'Em Estadia', '#f1f5f9', '#64748b') }}
+            {{ render_group(checkout_entries, col_idx ~ '-checkout',  'Check-outs', '#fef3c7', '#b45309') }}
+
+          {% else %}
+          <div class="flex-1 flex items-center justify-center py-4">
+            <span class="text-[10px] text-slate-300">—</span>
+          </div>
+          {% endif %}
+        </div>
+
+      </div>{# /scrollable #}
+    </div>{# /column #}
     {% endfor %}
-  </div>
+  </div>{# /grid #}
 
   {# ── Legenda de cores ── #}
   {% if status_config_map %}
@@ -709,6 +912,78 @@
 {# ─── Date badge JS ─── #}
 {% block extra_js %}
 <script>
+  // ── Weekly view: accordion persistence + card expand/collapse ───────────
+  (function () {
+    const LS_GROUPS = 'week_groups_closed';
+    const LS_CARDS  = 'week_cards_open';
+
+    function loadSet(key) {
+      try { return new Set(JSON.parse(localStorage.getItem(key) || '[]')); }
+      catch (_) { return new Set(); }
+    }
+    function saveSet(key, s) {
+      localStorage.setItem(key, JSON.stringify([...s]));
+    }
+
+    // ── Accordion groups ────────────────────────────────────────────────────
+    const closedGroups = loadSet(LS_GROUPS);
+
+    document.querySelectorAll('.week-group').forEach(function (det) {
+      const key = det.dataset.groupKey;
+      // Restore closed state
+      if (closedGroups.has(key)) det.open = false;
+
+      det.addEventListener('toggle', function () {
+        if (det.open) {
+          closedGroups.delete(key);
+        } else {
+          closedGroups.add(key);
+        }
+        saveSet(LS_GROUPS, closedGroups);
+      });
+    });
+
+    // ── Card expand / collapse ───────────────────────────────────────────────
+    const openCards = loadSet(LS_CARDS);
+
+    function applyCardState(btn, body, open) {
+      const chevron = btn.querySelector('.card-chevron');
+      if (open) {
+        body.classList.remove('hidden');
+        btn.setAttribute('aria-expanded', 'true');
+        if (chevron) chevron.style.transform = 'rotate(90deg)';
+      } else {
+        body.classList.add('hidden');
+        btn.setAttribute('aria-expanded', 'false');
+        if (chevron) chevron.style.transform = '';
+      }
+    }
+
+    document.querySelectorAll('.card-toggle-btn').forEach(function (btn) {
+      const targetId = btn.dataset.target;
+      const body = document.getElementById(targetId);
+      if (!body) return;
+
+      // Extract card id from targetId ("card-body-<id>")
+      const cardId = targetId.replace('card-body-', '');
+
+      // Restore open state
+      if (openCards.has(cardId)) applyCardState(btn, body, true);
+
+      btn.addEventListener('click', function (e) {
+        e.stopPropagation();
+        const isOpen = !body.classList.contains('hidden');
+        applyCardState(btn, body, !isOpen);
+        if (!isOpen) {
+          openCards.add(cardId);
+        } else {
+          openCards.delete(cardId);
+        }
+        saveSet(LS_CARDS, openCards);
+      });
+    });
+  })();
+
   // ── Week jump: button click opens native date picker ─────────────────────
   (function () {
     const btn   = document.getElementById('week-jump-btn');
