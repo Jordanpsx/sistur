@@ -1206,70 +1206,317 @@ Interface administrativa para visualizar logs de integração por dia.
 
 ## Module: Bot Intelligence (`/api/v1/bot`)
 
-Endpoint machine-to-machine consumido pelo workflow n8n para montar o
-prompt de sistema do Gemini com contexto dinâmico (Level 2 Context).
+API machine-to-machine consumida pelo workflow n8n / Gemini Function Calling
+para contexto dinâmico, catálogos de reserva, verificação de disponibilidade e
+criação de reservas em nome do cliente.
 
 **Auth:** Header `X-Bot-Api-Key: <BOT_API_KEY>` (variável de ambiente na VPS).
-Sem session/cookie — destinado exclusivamente ao n8n.
+Sem session/cookie — destinado exclusivamente ao n8n e ao bot Gemini.
+
+**Resposta padrão de erro de auth:**
+```json
+{"status": "error", "message": "Não autorizado."}          // 401
+{"status": "error", "message": "Serviço não configurado."} // 503 — BOT_API_KEY ausente
+```
+
+Para documentação detalhada com exemplos completos, ver [`docs/bot/README.md`](bot/README.md).
 
 ---
 
 ### `GET /api/v1/bot/context`
 
-Retorna o contexto completo (identidade + regras de negócio + dados em tempo real)
-para uma categoria de conversa.
-
-**Auth required:** Header `X-Bot-Api-Key`
+Retorna contexto completo (identidade + regras de negócio + dados ao vivo) para
+uma categoria de conversa.
 
 **Query parameters:**
 
-| Param | Tipo | Obrigatório | Descrição |
+| Param | Tipo | Obrig. | Descrição |
 |---|---|---|---|
 | `category` | string | ✅ | Categoria da conversa: `reserva`, `gastronomia`, `vinhedo`, `geral` |
 
-**Resposta (200 OK):**
-
+**Resposta (200):**
 ```json
 {
   "status": "success",
   "data": {
     "category": "vinhedo",
-    "bot_identity": {
-      "name": "Sofia",
-      "tone": "friendly",
-      "language": "pt-BR"
-    },
-    "rules": "Horário de visitas: Seg a Sex, 10h às 17h. Idade mínima: 18 anos.",
-    "live_info": {
-      "tours_available": [
-        {"id": 3, "name": "Tour Vinhedo", "price": 120.0, "billing_type": "FIXED"}
-      ],
-      "wine_stock": [
-        {"produto_id": 7, "nome": "Syrah Reserva", "stock_status": "active", "quantidade": 48}
-      ]
-    }
+    "bot_identity": {"name": "Aurora", "tone": "Cordial, solar e sofisticada", "language": "pt-BR"},
+    "rules": "Horário de visitas: Seg a Sex, 10h às 17h.",
+    "live_info": {"tours_available": [...], "wine_stock": [...]}
   }
 }
 ```
 
-**Erros:**
+**Erros:** `400` param ausente · `401` chave inválida · `404` categoria não configurada · `500` erro interno · `503` BOT_API_KEY ausente
 
-| Status | Situação |
-|---|---|
-| 400 | Parâmetro `category` ausente ou valor inválido |
-| 401 | Header `X-Bot-Api-Key` ausente ou incorreto |
-| 404 | Contexto não configurado para a categoria informada |
-| 500 | Erro interno inesperado |
-| 503 | `BOT_API_KEY` não configurada no servidor |
+---
 
-**Dados `live_info` por categoria:**
+### `GET /api/v1/bot/items`
 
-| Categoria | Fonte dos dados em tempo real |
-|---|---|
-| `reserva` | `sistur_reserva_sources` + `sistur_reserva_categories` + `sistur_reserva_items` |
-| `vinhedo` | `sistur_reserva_items` (slug vinho/tour) + `sistur_lotes_estoque` (vinhos ativos) |
-| `gastronomia` | `sistur_receitas` + `sistur_ingredientes_receita` + `sistur_produtos` |
-| `geral` | `sistur_system_settings` (branding) + contagem de colaboradores ativos |
+Catálogo leve de itens de reserva (preços, billing_type) para Function Calling.
+
+**Query parameters:**
+
+| Param | Tipo | Obrig. | Descrição |
+|---|---|---|---|
+| `source_id` | integer | ❌ | Filtra por venue. Omitir = todos os venues. |
+
+**Resposta (200):**
+```json
+{
+  "status": "success",
+  "data": {
+    "sources": [{"id": 1, "name": "Cachoeira", "categories": [{"id": 2, "name": "Day Use"}]}],
+    "items": [
+      {
+        "id": 3, "name": "Day Use Inteira", "category": "Day Use", "source": "Cachoeira",
+        "source_id": 1, "category_id": 2, "base_price": 120.0,
+        "price_weekday": 100.0, "price_weekend": 120.0, "price_holiday": 150.0,
+        "billing_type": "FIXED", "requires_deposit": false
+      }
+    ]
+  }
+}
+```
+
+**Erros:** `400` source_id inválido · `500` erro interno
+
+---
+
+### `GET /api/v1/bot/availability`
+
+Verifica disponibilidade e calcula preço real para um item em uma data, aplicando
+a lógica completa de precificação (dia útil / fim de semana / feriado, early-bird,
+taxa de serviço).
+
+**Query parameters:**
+
+| Param | Tipo | Obrig. | Descrição |
+|---|---|---|---|
+| `item_id` | integer | ✅ | ID do ReservaItem |
+| `date` | string | ✅ | Data de check-in (YYYY-MM-DD) |
+| `checkout` | string | ❌ | Data de checkout (YYYY-MM-DD). Padrão: `date + 1 dia` |
+| `qty` | integer | ❌ | Quantidade. Padrão: 1 |
+
+**Resposta (200):**
+```json
+{
+  "status": "success",
+  "data": {
+    "available": true, "item_id": 3, "item_name": "Day Use Inteira",
+    "source": "Cachoeira", "category": "Day Use",
+    "check_in": "2026-06-14", "check_out": "2026-06-15",
+    "qty": 2, "price_on_date": 240.00, "unit_price": 120.00,
+    "billing_type": "FIXED", "day_type": "weekend",
+    "pricing_detail": {"subtotal": 240.00, "discount_amount": 0.0, "discount_details": {}, "service_fee": 0.0, "total": 240.00}
+  }
+}
+```
+
+**Erros:** `400` params ausentes/inválidos · `404` item não encontrado · `500` erro interno
+
+---
+
+### `GET /api/v1/bot/locations`
+
+Lista leve de venues (ReservaSource) ativos registrados.
+
+**Query parameters:** nenhum
+
+**Resposta (200):**
+```json
+{
+  "status": "success",
+  "data": [{"id": 1, "name": "Cachoeira", "display_name": "Parque Cachoeira", "slug": "Cachoeira"}]
+}
+```
+
+**Erros:** `500` erro interno
+
+---
+
+### `GET /api/v1/bot/slugs`
+
+Dicionário completo de `internal_slug` → `{name, category, source, item_id}` para
+mapeamento de linguagem natural → item_id.
+
+**Query parameters:**
+
+| Param | Tipo | Obrig. | Descrição |
+|---|---|---|---|
+| `source_id` | integer | ❌ | Filtra por venue. Omitir = todos os venues. |
+
+**Resposta (200):**
+```json
+{
+  "status": "success",
+  "data": [{"slug": "day-use-inteira", "name": "Day Use Inteira", "category": "Day Use", "source": "Cachoeira", "source_id": 1, "item_id": 3}]
+}
+```
+
+**Erros:** `400` source_id inválido · `500` erro interno
+
+---
+
+### `GET /api/v1/bot/reservations/search`
+
+Busca paginada de reservas por texto livre, venue, status e/ou intervalo de datas.
+Registros `ARCHIVED_VERSION` e soft-deletados são sempre excluídos.
+
+**Query parameters:**
+
+| Param | Tipo | Obrig. | Descrição |
+|---|---|---|---|
+| `q` | string | ❌ | Busca livre: nome, CPF/CNPJ ou telefone (metadata_info.telefone) |
+| `source_id` | integer | ❌ | Filtra por venue |
+| `status` | string | ❌ | `PENDING` \| `PAID` \| `CANCELED` \| `COMPLETED` |
+| `check_in_from` | string | ❌ | Início do intervalo de check-in (YYYY-MM-DD) |
+| `check_in_to` | string | ❌ | Fim do intervalo de check-in (YYYY-MM-DD) |
+| `page` | integer | ❌ | Página (padrão: 1) |
+| `per_page` | integer | ❌ | Itens por página (padrão: 10, máximo: 50) |
+
+**Resposta (200):**
+```json
+{
+  "status": "success",
+  "data": {
+    "reservations": [
+      {
+        "id": 42, "group_id": "uuid", "version": 1,
+        "customer_name": "João Silva", "customer_document": "123.456.789-00",
+        "status": "PENDING", "origin": "WEB",
+        "check_in_date": "2026-07-15", "check_out_date": "2026-07-16",
+        "total_amount": 240.00, "subtotal_amount": 240.00,
+        "expires_at": "2026-07-10T15:30:00+00:00",
+        "criado_em": "2026-07-10T15:15:00+00:00",
+        "items": [{"item_id": 3, "item_name": "Day Use Inteira", "quantity": 2, "locked_price": 240.00}]
+      }
+    ],
+    "total": 1, "page": 1, "per_page": 10, "total_pages": 1
+  }
+}
+```
+
+**Erros:** `400` status inválido, formato de data inválido ou tipo errado · `500` erro interno
+
+---
+
+### `POST /api/v1/bot/reservations/create`
+
+Cria nova reserva via bot. O preço é calculado **automaticamente pelo servidor** —
+o bot não precisa enviar valores monetários.
+
+**Content-Type:** `application/json`
+
+**Body JSON:**
+
+| Campo | Tipo | Obrig. | Descrição |
+|---|---|---|---|
+| `source_name` | string | ✅ | Nome do venue (deve existir em `/locations`) |
+| `category_name` | string | ✅ | Nome da categoria dentro do venue |
+| `customer_name` | string | ✅ | Nome completo do cliente |
+| `customer_document` | string | ❌ | CPF ou CNPJ (com ou sem formatação) |
+| `check_in_date` | string | ✅ | Data de check-in (YYYY-MM-DD) |
+| `check_out_date` | string | ❌ | Data de check-out (YYYY-MM-DD). Padrão: check_in + 1 dia |
+| `items` | array | ✅ | `[{"item_id": int, "quantity": int}]` — quantity padrão 1 |
+| `metadata_info` | object | ❌ | Metadados extras, ex: `{"telefone": "...", "canal": "whatsapp"}` |
+
+**Resposta (201 — Created):**
+```json
+{
+  "status": "success",
+  "data": {
+    "id": 42, "group_id": "550e8400-e29b-41d4-a716-446655440000", "version": 1,
+    "customer_name": "João Silva", "customer_document": "123.456.789-00",
+    "status": "PENDING", "origin": "WEB",
+    "check_in_date": "2026-07-15", "check_out_date": "2026-07-16",
+    "expires_at": "2026-07-10T15:30:00+00:00",
+    "pricing": {"subtotal": 240.00, "discount": 0.0, "service_fee": 0.0, "total": 240.00},
+    "items": [
+      {"item_id": 3, "item_name": "Day Use Inteira", "quantity": 2,
+       "locked_price": 240.00, "unit_price": 120.00, "item_total": 240.00}
+    ]
+  }
+}
+```
+
+**Erro 409 — Overbooking:**
+```json
+{
+  "status": "error",
+  "error_code": "OVERBOOKING",
+  "message": "Recurso 'Churrasqueira A1' já reservado para este período. Disponível: 0, solicitado: 1.",
+  "detail": {
+    "resource_name": "Churrasqueira A1",
+    "conflicting_reservations": [
+      {"reserva_id": 38, "customer_name": "Maria Santos",
+       "check_in": "15/07/2026", "check_out": "16/07/2026", "status": "PAID"}
+    ]
+  }
+}
+```
+
+**Todos os erros:**
+
+| Status | Código | Situação |
+|---|---|---|
+| 400 | — | Campo obrigatório ausente ou inválido |
+| 400 | — | `source_name` não encontrado ou inativo |
+| 400 | — | Data com formato inválido |
+| 400 | — | `check_out_date` ≤ `check_in_date` |
+| 400 | — | item_id não encontrado |
+| 409 | `OVERBOOKING` | Recurso físico indisponível no período |
+| 500 | — | Erro interno inesperado |
+
+**Regras de negócio:**
+- `source_name` deve existir como `ReservaSource` ativo (`deleted_at IS NULL`).
+- O preço de cada item é calculado via `ReservaPricingService` (tarifas feriado / fim de semana / dia útil, early-bird, taxa de serviço) — nunca enviado pelo bot.
+- `origin` é sempre `"WEB"` para reservas criadas pelo bot.
+- `expires_at` = criado_em + 15 minutos (soft-lock sem template).
+- A verificação de estoque usa `WITH FOR UPDATE` (lock pessimista) para prevenir race conditions em alta concorrência.
+- A criação é registrada no `AuditLog` com `ator_id = NULL`.
+
+---
+
+### `POST /api/v1/bot/sync-all`
+
+Agrega todos os contextos, slugs e locations ativos e envia payload bulk para
+o webhook n8n configurado em `N8N_SYNC_WEBHOOK`.
+
+**Query parameters:** nenhum · **Body:** vazio
+
+**Resposta (200):**
+```json
+{"status": "success", "message": "Sincronização enviada com sucesso.", "totals": {"contexts": 3, "slugs": 12, "locations": 2}}
+```
+
+**Erros:** `502` webhook n8n falhou · `503` `N8N_SYNC_WEBHOOK` não configurado · `500` erro ao agregar dados
+
+---
+
+### `GET /api/v1/bot/tools-definition`
+
+Schema de Function Calling do Gemini 1.5 para todos os 7 endpoints do bot.
+Injetar o array `tools` no campo `tools[]` da requisição ao Gemini via n8n.
+
+**Query parameters:** nenhum
+
+**Resposta (200):**
+```json
+{
+  "status": "success",
+  "tools": [
+    {"name": "get_items_catalog", "description": "...", "parameters": {...}},
+    {"name": "check_availability_and_price", "description": "...", "parameters": {...}},
+    {"name": "get_bot_context", "description": "...", "parameters": {...}},
+    {"name": "get_locations", "description": "...", "parameters": {...}},
+    {"name": "get_slug_dictionary", "description": "...", "parameters": {...}},
+    {"name": "search_reservations", "description": "...", "parameters": {...}},
+    {"name": "create_reservation", "description": "...", "parameters": {...}}
+  ],
+  "usage_note": "Injete 'tools' no campo tools[] da requisição ao Gemini 1.5."
+}
+```
 
 ---
 
