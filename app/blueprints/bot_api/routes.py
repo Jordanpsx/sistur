@@ -1066,10 +1066,9 @@ def criar_reserva():
         check_out = check_in + timedelta(days=1)
 
     if check_out <= check_in:
-        return jsonify({
-            "status": "error",
-            "message": "'check_out_date' deve ser posterior a 'check_in_date'.",
-        }), 400
+        # Day Use e modalidades de mesmo dia: auto-ajusta check_out para check_in + 1 dia
+        # em vez de rejeitar, pois o bot pode enviar datas iguais para reservas de um dia.
+        check_out = check_in + timedelta(days=1)
 
     # Parse and validate items list
     items_list: list[dict[str, Any]] = []
@@ -1345,6 +1344,8 @@ def cotar_reserva():
     try:
         check_in = date.fromisoformat(check_in_raw)
         check_out = date.fromisoformat(check_out_raw) if check_out_raw else check_in + timedelta(days=1)
+        if check_out <= check_in:
+            check_out = check_in + timedelta(days=1)
     except ValueError:
         return jsonify({"status": "error", "message": "Datas inválidas. Use o formato YYYY-MM-DD."}), 400
 
