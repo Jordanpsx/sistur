@@ -755,12 +755,38 @@ class MercadoPagoService:
         # para ação manual via IntegrationLog + Aviso #2 específico.
         reserva = db.session.get(Reserva, reserva_id)
         if reserva and reserva.status not in (ReservaStatus.CANCELED, ReservaStatus.COMPLETED):
+            status_anterior_overbooking = reserva.status.value
             reserva.status = ReservaStatus.CANCELED
             reserva.overbooking_extornada = True
             logger.warning(
                 "Defesa ativa: Reserva %d revertida PAID → CANCELLED por overbooking.",
                 reserva_id,
             )
+
+            # Registra no log de auditoria
+            try:
+                from app.core.audit import AuditService
+
+                AuditService.log_update(
+                    "reservas",
+                    reserva_id,
+                    previous_state={"status": status_anterior_overbooking},
+                    new_state={
+                        "status": ReservaStatus.CANCELED.value,
+                        "overbooking_extornada": True,
+                        "motivo": (
+                            "Cancelamento automático por overbooking: "
+                            "outro pagamento confirmado ocupa o mesmo slot. "
+                            "Extorno ao cliente processado automaticamente."
+                        ),
+                    },
+                    actor_id=None,
+                )
+            except Exception:
+                logger.exception(
+                    "Defesa ativa: falha ao gravar AuditLog de overbooking | reserva_id=%d",
+                    reserva_id,
+                )
 
         db.session.commit()
 
@@ -794,16 +820,21 @@ class MercadoPagoService:
 
     @classmethod
     def cancelar_pagamentos_concorrentes(cls, reserva_id_aprovada: int) -> None:
-        """Cancela pagamentos PENDING de reservas que disputam o mesmo recurso/data.
+        """Cancela pagamentos PENDING de reservas que causariam overbooking após aprovação.
 
         Chamado após um pagamento ser aprovado com sucesso (sem overbooking) para
-        eliminar proativamente concorrentes que aguardam confirmação PIX.
+        eliminar proativamente concorrentes que, se pagas, excederiam o estoque do recurso.
+
+        Antes de cancelar cada concorrente, verifica se ainda existe capacidade disponível
+        no recurso físico para atendê-la. Reservas que cabem dentro do estoque restante
+        NÃO são canceladas — o sistema só elimina quem de fato causaria overbooking.
 
         Sequência por reserva concorrente:
-          1. Encontra PaymentTransactions PENDING com mp_payment_id preenchido.
-          2. Chama MP PUT /v1/payments/{id} com status "cancelled".
-          3. Marca a transação local como CANCELLED.
-          4. Marca a Reserva concorrente como CANCELED.
+          1. Verifica, por recurso físico, se a concorrente causaria overbooking
+             (usando _verificar_estoque, que já considera a reserva aprovada como PAID).
+          2. Se não há conflito real de estoque: mantém a reserva PENDING intocada.
+          3. Se há conflito: cancela transações MP pendentes + a reserva local,
+             registra AuditLog e envia Aviso aos super-admins.
 
         Args:
             reserva_id_aprovada: ID da Reserva cujo pagamento acabou de ser aprovado.
@@ -812,7 +843,8 @@ class MercadoPagoService:
 
         from app.extensions import db
         from app.models.payment import PaymentTransaction, TransactionStatus
-        from app.models.reservas import Reserva, ReservaItemLink, ReservaStatus
+        from app.models.reservas import Reserva, ReservaItemLink, ReservaResource, ReservaStatus
+        from app.services.reserva_service import OverbookingError, ReservaService
 
         reserva_aprovada = db.session.get(Reserva, reserva_id_aprovada)
         if not reserva_aprovada:
@@ -832,7 +864,8 @@ class MercadoPagoService:
         if not resource_ids:
             return
 
-        # Reservas PENDING que conflitam no mesmo recurso e período
+        # Reservas PENDING com datas sobrepostas nos mesmos recursos.
+        # Ordenadas por ID (criação) para processar as mais antigas primeiro.
         concorrentes = (
             db.session.query(Reserva)
             .join(ReservaItemLink, ReservaItemLink.reserva_id == Reserva.id)
@@ -848,6 +881,7 @@ class MercadoPagoService:
                 > func.date(reserva_aprovada.check_in_date),
             )
             .distinct()
+            .order_by(Reserva.id)
             .all()
         )
 
@@ -855,7 +889,7 @@ class MercadoPagoService:
             return
 
         logger.info(
-            "Defesa ativa: %d reserva(s) concorrente(s) detectada(s) | "
+            "Defesa ativa: %d reserva(s) concorrente(s) no mesmo período | "
             "reserva_aprovada=%d recursos=%s",
             len(concorrentes),
             reserva_id_aprovada,
@@ -864,6 +898,47 @@ class MercadoPagoService:
 
         sdk = cls._sdk()
         for concorrente in concorrentes:
+            # Verifica se a concorrente de fato esgotaria o estoque do recurso.
+            # _verificar_estoque já considera a reserva aprovada como PAID (consumida),
+            # portanto reflete o estado real do estoque após a aprovação.
+            links_concorrente = (
+                db.session.query(ReservaItemLink)
+                .filter(
+                    ReservaItemLink.reserva_id == concorrente.id,
+                    ReservaItemLink.resource_id.in_(resource_ids),
+                    ReservaItemLink.deleted_at.is_(None),
+                )
+                .all()
+            )
+
+            causa_overbooking = False
+            for link in links_concorrente:
+                resource = db.session.get(ReservaResource, link.resource_id)
+                if resource is None or resource.stock_quantity is None:
+                    # Recurso sem limite de estoque definido — sem restrição de capacidade
+                    continue
+                try:
+                    ReservaService._verificar_estoque(
+                        resource,
+                        concorrente.check_in_date,
+                        concorrente.check_out_date,
+                        link.quantity,
+                        exclude_reserva_id=concorrente.id,
+                    )
+                except OverbookingError:
+                    causa_overbooking = True
+                    break
+
+            if not causa_overbooking:
+                logger.info(
+                    "Defesa ativa: reserva %d tem capacidade disponível após aprovação "
+                    "de %d — mantida PENDING.",
+                    concorrente.id,
+                    reserva_id_aprovada,
+                )
+                continue
+
+            # Sem capacidade: cancela transações MP e a reserva local
             txns_pendentes = (
                 db.session.query(PaymentTransaction)
                 .filter(
@@ -894,12 +969,61 @@ class MercadoPagoService:
                         exc,
                     )
 
-            # Cancela a Reserva concorrente independente do resultado das transações
+            status_anterior = concorrente.status.value
             concorrente.status = ReservaStatus.CANCELED
             logger.warning(
-                "Defesa ativa: reserva concorrente cancelada | reserva_id=%d",
+                "Defesa ativa: reserva concorrente cancelada por falta de estoque | "
+                "reserva_id=%d reserva_aprovada=%d",
                 concorrente.id,
+                reserva_id_aprovada,
             )
+
+            # Registra no log de auditoria
+            try:
+                from app.core.audit import AuditService
+
+                AuditService.log_update(
+                    "reservas",
+                    concorrente.id,
+                    previous_state={"status": status_anterior},
+                    new_state={
+                        "status": ReservaStatus.CANCELED.value,
+                        "motivo": (
+                            f"Cancelamento automático por defesa ativa: "
+                            f"reserva #{reserva_id_aprovada} ({reserva_aprovada.customer_name}) "
+                            f"foi paga e esgotou o estoque do recurso para o mesmo período."
+                        ),
+                    },
+                    actor_id=None,
+                )
+            except Exception:
+                logger.exception(
+                    "Defesa ativa: falha ao gravar AuditLog | reserva_id=%d",
+                    concorrente.id,
+                )
+
+            # Notifica admins com o motivo claro do cancelamento automático
+            try:
+                _notificar_admins(
+                    titulo=f"Reserva #{concorrente.id} cancelada automaticamente — estoque esgotado",
+                    mensagem=(
+                        f"A reserva #{concorrente.id} ({concorrente.customer_name}) "
+                        f"foi cancelada automaticamente pelo sistema.\n\n"
+                        f"Motivo: A reserva #{reserva_id_aprovada} ({reserva_aprovada.customer_name}) "
+                        f"teve seu pagamento confirmado e esgotou o estoque do recurso "
+                        f"para o período de {reserva_aprovada.check_in_date} a "
+                        f"{reserva_aprovada.check_out_date}. Não há mais vagas disponíveis "
+                        f"para acomodar esta reserva.\n\n"
+                        f"Ver reserva cancelada: /reservas/{concorrente.id}\n"
+                        f"Ver reserva aprovada: /reservas/{reserva_id_aprovada}"
+                    ),
+                    log_tag="Defesa ativa",
+                )
+            except Exception:
+                logger.exception(
+                    "Defesa ativa: falha ao enviar aviso de cancelamento | reserva_id=%d",
+                    concorrente.id,
+                )
 
         db.session.commit()
 
@@ -1250,13 +1374,58 @@ class MercadoPagoService:
             ReservaStatus.CANCELED,
             ReservaStatus.PAID,
         ):
+            status_anterior_legado = reserva.status.value
             reserva.status = ReservaStatus.CANCELED
-            db.session.commit()
             logger.info(
                 "Webhook legado: Reserva %d cancelada (mp_status=%s).",
                 reserva.id,
                 mp_status,
             )
+
+            # Registra no log de auditoria
+            try:
+                from app.core.audit import AuditService
+
+                AuditService.log_update(
+                    "reservas",
+                    reserva.id,
+                    previous_state={"status": status_anterior_legado},
+                    new_state={
+                        "status": ReservaStatus.CANCELED.value,
+                        "motivo": (
+                            f"Cancelamento automático via webhook Mercado Pago: "
+                            f"status do pagamento retornado como '{mp_status}'."
+                        ),
+                    },
+                    actor_id=None,
+                )
+            except Exception:
+                logger.exception(
+                    "Webhook legado: falha ao gravar AuditLog | reserva_id=%d",
+                    reserva.id,
+                )
+
+            db.session.commit()
+
+            # Notifica admins com o motivo claro do cancelamento automático
+            try:
+                _notificar_admins(
+                    titulo=f"Reserva #{reserva.id} cancelada automaticamente — webhook MP",
+                    mensagem=(
+                        f"A reserva #{reserva.id} ({reserva.customer_name}) "
+                        f"foi cancelada automaticamente pelo sistema.\n\n"
+                        f"Motivo: O Mercado Pago notificou que o pagamento foi "
+                        f"'{mp_status}' (cancelado ou rejeitado pelo banco/cliente).\n\n"
+                        f"Ver reserva: /reservas/{reserva.id}"
+                    ),
+                    log_tag="Webhook legado",
+                )
+            except Exception:
+                logger.exception(
+                    "Webhook legado: falha ao enviar aviso de cancelamento | reserva_id=%d",
+                    reserva.id,
+                )
+
             return {
                 "msg": f"Reserva {reserva.id} cancelada (legado, mp={mp_status})."
             }

@@ -1018,17 +1018,19 @@ class TestActiveDefenseWebhookFlow:
         assert TransactionStatus.APPROVED in statuses
         assert TransactionStatus.REFUNDED in statuses
 
-    def test_webhook_aprovado_limpo_cancela_concorrentes(self, db):
-        """Fluxo limpo: webhook approved sem overbooking → cancela reservas concorrentes PENDING.
+    def test_webhook_aprovado_limpo_preserva_concorrente_com_capacidade(self, db):
+        """Fluxo limpo: webhook approved não cancela concorrente quando há estoque suficiente.
 
-        Usa stock=2 para garantir que a reserva recém-paga não cause overbooking
-        mesmo com um concorrente PENDING (que também bloqueia recurso). Isso permite
-        que o caminho limpo (cancelar_pagamentos_concorrentes) seja exercitado.
+        stock=2, cada reserva usa quantity=1. PENDING tem blocks_resource=True, portanto:
+        - A aprovada passa no check de overbooking (consumed=1 pelo concorrente, +1 aprovada ≤ 2)
+        - Após aprovação: consumed_PAID=1, concorrente precisa de 1 → 1+1=2 ≤ 2 → não cancela
+
+        O comportamento correto é manter a concorrente PENDING: há capacidade para ambas.
+        A lógica antiga (cancelar tudo) estava errada — este teste valida a correção.
         """
         src = _make_source(db)
-        resource = _make_resource(db, src, stock=2)  # capacity para ambos caber
+        resource = _make_resource(db, src, stock=2)  # dois slots disponíveis
 
-        # Reserva aprovada (não é a única — há uma concorrente, mas há espaço)
         reserva_aprovada = _make_reserva(
             db,
             check_in=datetime(2026, 5, 1, 8, 0),
@@ -1041,7 +1043,7 @@ class TestActiveDefenseWebhookFlow:
             db, reserva_aprovada, status=TransactionStatus.PENDING, amount=100.00
         )
 
-        # Concorrente PENDING no mesmo slot — usa 1 de 2 vagas (cabe no stock)
+        # Concorrente usa 1 de 2 vagas — ainda cabe após a aprovação
         reserva_concorrente = _make_reserva(
             db,
             check_in=datetime(2026, 5, 2, 8, 0),
@@ -1049,7 +1051,7 @@ class TestActiveDefenseWebhookFlow:
             status=ReservaStatus.PENDING,
         )
         _make_link(db, reserva_concorrente, resource, quantity=1)
-        txn_concorrente = _make_txn(
+        _make_txn(
             db,
             reserva_concorrente,
             status=TransactionStatus.PENDING,
@@ -1077,10 +1079,9 @@ class TestActiveDefenseWebhookFlow:
         db.session.refresh(reserva_aprovada)
         db.session.refresh(reserva_concorrente)
 
-        # Aprovada deve estar PAID
         assert reserva_aprovada.status == ReservaStatus.PAID
-        # Concorrente deve estar CANCELLED
-        assert reserva_concorrente.status == ReservaStatus.CANCELED
+        # Concorrente deve permanecer PENDING — há capacidade disponível para ambas
+        assert reserva_concorrente.status == ReservaStatus.PENDING
 
     def test_aviso1_enviado_antes_do_extorno(self, db):
         """Aviso #1 ('Overbooking: reserva paga — extorno em processamento') deve ser disparado."""

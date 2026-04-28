@@ -23,6 +23,13 @@ GET /api/v1/bot/locations
 GET /api/v1/bot/slugs?source_id=<id>
     Dicionário completo de internal_slugs → {name, category, source, item_id}.
 
+GET /api/v1/bot/reservations/search
+    Busca paginada de reservas por texto livre, venue, status e intervalo de datas.
+
+POST /api/v1/bot/reservations/create
+    Cria nova reserva com cálculo de preço server-side automático.
+    Retorna 409 se o recurso físico estiver indisponível (overbooking).
+
 GET /api/v1/bot/tools-definition
     Schema OpenAPI/Gemini Function Calling que ensina o Gemini a usar esta API.
 
@@ -665,6 +672,603 @@ def sync_all():
 
 
 # ---------------------------------------------------------------------------
+# GET /api/v1/bot/reservations/search
+# ---------------------------------------------------------------------------
+
+@bp.route("/reservations/search", methods=["GET"])
+@_require_bot_api_key
+def buscar_reservas():
+    """Busca reservas com filtros específicos e retorna payload enxuto para o AI Bot.
+
+    Projetado para ser chamado pelo Gemini Function Calling quando o cliente
+    perguntar sobre uma reserva existente (status, datas, itens alocados).
+
+    A resposta omite dados sensíveis (CPF, IDs internos, valores de auditoria)
+    e expõe apenas o que o bot precisa para informar o cliente.
+
+    Todos os parâmetros são opcionais e combináveis.
+
+    Query Params:
+        cpf           (str, optional):  CPF ou CNPJ do cliente. Aceita formato com ou
+                                        sem pontuação (ex: "123.456.789-00" ou
+                                        "12345678900"). A busca normaliza os dígitos
+                                        antes de comparar.
+        reservation_id (int, optional): ID exato da reserva (Reserva.id).
+        date          (str, optional):  YYYY-MM-DD. Retorna reservas cuja data de
+                                        check-in ≤ date ≤ check-out (a data cai dentro
+                                        do período da reserva).
+        q             (str, optional):  Busca livre: nome do cliente, CPF/CNPJ ou
+                                        telefone (metadata_info.telefone).
+        source_id     (int, optional):  Filtra pelo venue (ReservaSource.id).
+        status        (str, optional):  PENDING | PARTIALLY_PAID | PAID | CANCELED |
+                                        COMPLETED. Padrão: todos exceto ARCHIVED_VERSION.
+        check_in_from (str, optional):  Início do intervalo de check-in (YYYY-MM-DD).
+        check_in_to   (str, optional):  Fim do intervalo de check-in (YYYY-MM-DD).
+        page          (int, optional):  Página. Padrão: 1.
+        per_page      (int, optional):  Itens por página. Padrão: 10. Máximo: 50.
+
+    Returns:
+        200 — {status, data: {reservations: [...], total, page, per_page, total_pages}}
+        400 — Parâmetro inválido.
+        500 — Erro interno.
+
+    Business rules:
+        - ARCHIVED_VERSION sempre excluído (versões antigas de edições).
+        - Soft-deletados (deleted_at NOT NULL) sempre excluídos.
+        - CPF normalizado para dígitos para comparação; aceita stored com ou sem formatação.
+        - date filtra por sobreposição: check_in_date ≤ date ≤ coalesce(check_out_date, check_in_date).
+        - Items carregados em 2 queries extras via selectinload (sem N+1).
+        - CPF nunca retornado na resposta.
+    """
+    import re as _re
+
+    from app.extensions import db
+    from app.models.reservas import Reserva, ReservaItemLink, ReservaStatus
+    from sqlalchemy import func, or_
+    from sqlalchemy.orm import selectinload
+
+    # --- Parse & validate query params ---
+    cpf_raw       = request.args.get("cpf", "").strip()
+    res_id_raw    = request.args.get("reservation_id", "").strip()
+    date_raw      = request.args.get("date", "").strip()
+    q             = request.args.get("q", "").strip() or None
+    source_id_raw = request.args.get("source_id", "").strip()
+    status_raw    = request.args.get("status", "").strip().upper() or None
+    check_in_from_raw = request.args.get("check_in_from", "").strip()
+    check_in_to_raw   = request.args.get("check_in_to", "").strip()
+    page_raw      = request.args.get("page", "1").strip()
+    per_page_raw  = request.args.get("per_page", "10").strip()
+
+    # cpf — strip all non-digits for normalization
+    cpf_digits: str | None = None
+    if cpf_raw:
+        cpf_digits = _re.sub(r"\D", "", cpf_raw)
+        if not cpf_digits:
+            return jsonify({"status": "error", "message": "'cpf' não contém dígitos válidos."}), 400
+
+    # reservation_id
+    reservation_id: int | None = None
+    if res_id_raw:
+        try:
+            reservation_id = int(res_id_raw)
+        except ValueError:
+            return jsonify({"status": "error", "message": "'reservation_id' deve ser um inteiro."}), 400
+
+    # date — single date; reservation must overlap with it
+    date_filter: date | None = None
+    if date_raw:
+        try:
+            date_filter = date.fromisoformat(date_raw)
+        except ValueError:
+            return jsonify({"status": "error", "message": "Formato de 'date' inválido. Use YYYY-MM-DD."}), 400
+
+    # source_id
+    source_id: int | None = None
+    if source_id_raw:
+        try:
+            source_id = int(source_id_raw)
+        except ValueError:
+            return jsonify({"status": "error", "message": "'source_id' deve ser um inteiro."}), 400
+
+    # status
+    if status_raw:
+        valid_statuses = {s.value for s in ReservaStatus if s != ReservaStatus.ARCHIVED_VERSION}
+        if status_raw not in valid_statuses:
+            return jsonify({
+                "status": "error",
+                "message": (
+                    f"Status inválido: '{status_raw}'. "
+                    f"Valores aceitos: {', '.join(sorted(valid_statuses))}."
+                ),
+            }), 400
+
+    # check_in_from / check_in_to (range on check_in_date column)
+    check_in_from: date | None = None
+    check_in_to: date | None = None
+    if check_in_from_raw:
+        try:
+            check_in_from = date.fromisoformat(check_in_from_raw)
+        except ValueError:
+            return jsonify({"status": "error", "message": "Formato de 'check_in_from' inválido. Use YYYY-MM-DD."}), 400
+    if check_in_to_raw:
+        try:
+            check_in_to = date.fromisoformat(check_in_to_raw)
+        except ValueError:
+            return jsonify({"status": "error", "message": "Formato de 'check_in_to' inválido. Use YYYY-MM-DD."}), 400
+
+    # pagination
+    try:
+        page = max(1, int(page_raw))
+    except ValueError:
+        return jsonify({"status": "error", "message": "'page' deve ser um inteiro >= 1."}), 400
+    try:
+        per_page = min(50, max(1, int(per_page_raw)))
+    except ValueError:
+        return jsonify({"status": "error", "message": "'per_page' deve ser um inteiro entre 1 e 50."}), 400
+
+    # --- Build query ---
+    try:
+        query = (
+            db.session.query(Reserva)
+            .filter(
+                Reserva.deleted_at.is_(None),
+                Reserva.status != ReservaStatus.ARCHIVED_VERSION,
+            )
+        )
+
+        # Direct lookup by primary key — short-circuits all other filters when present
+        if reservation_id is not None:
+            query = query.filter(Reserva.id == reservation_id)
+
+        if source_id is not None:
+            query = query.filter(Reserva.source_id == source_id)
+
+        if status_raw:
+            query = query.filter(Reserva.status == status_raw)
+
+        # CPF search: customer_document may be stored with or without formatting.
+        # We normalise the input to digits-only and build two candidate strings so
+        # the comparison works regardless of storage format.
+        if cpf_digits:
+            # Reconstruct formatted CPF (XXX.XXX.XXX-XX) for comparison when stored formatted
+            cpf_formatted: str | None = None
+            if len(cpf_digits) == 11:
+                cpf_formatted = (
+                    f"{cpf_digits[:3]}.{cpf_digits[3:6]}.{cpf_digits[6:9]}-{cpf_digits[9:]}"
+                )
+            elif len(cpf_digits) == 14:
+                cpf_formatted = (
+                    f"{cpf_digits[:2]}.{cpf_digits[2:5]}.{cpf_digits[5:8]}/"
+                    f"{cpf_digits[8:12]}-{cpf_digits[12:]}"
+                )
+            doc_conditions = [Reserva.customer_document == cpf_digits]
+            if cpf_formatted:
+                doc_conditions.append(Reserva.customer_document == cpf_formatted)
+            query = query.filter(or_(*doc_conditions))
+
+        # Free-text: name, document substring, or phone stored in metadata_info
+        if q:
+            q_filter = f"%{q}%"
+            query = query.filter(
+                or_(
+                    Reserva.customer_name.ilike(q_filter),
+                    Reserva.customer_document.ilike(q_filter),
+                    func.json_unquote(
+                        func.json_extract(Reserva.metadata_info, "$.telefone")
+                    ).ilike(q_filter),
+                )
+            )
+
+        # date: reservation must include (overlap) the given date
+        if date_filter is not None:
+            effective_checkout = func.coalesce(Reserva.check_out_date, Reserva.check_in_date)
+            query = query.filter(
+                func.date(Reserva.check_in_date) <= date_filter,
+                func.date(effective_checkout) >= date_filter,
+            )
+
+        # check_in_date range (independent of date filter above)
+        if check_in_from is not None:
+            query = query.filter(func.date(Reserva.check_in_date) >= check_in_from)
+        if check_in_to is not None:
+            query = query.filter(func.date(Reserva.check_in_date) <= check_in_to)
+
+        total = query.count()
+
+        # Eager-load items → item and items → resource in 2 extra SELECT … IN queries.
+        # This eliminates the N+1 pattern: without selectinload, each Reserva.items
+        # access and each lk.item / lk.resource access would trigger an individual query.
+        reservas = (
+            query
+            .options(
+                selectinload(Reserva.items).selectinload(ReservaItemLink.item),
+                selectinload(Reserva.items).selectinload(ReservaItemLink.resource),
+            )
+            .order_by(Reserva.check_in_date.asc(), Reserva.criado_em.desc())
+            .limit(per_page)
+            .offset((page - 1) * per_page)
+            .all()
+        )
+
+    except Exception:
+        logger.exception("Erro ao buscar reservas para o bot.")
+        return jsonify({"status": "error", "message": "Erro interno no servidor."}), 500
+
+    def _serialize(r: Reserva) -> dict[str, Any]:
+        """Serializa uma Reserva em payload enxuto para o bot.
+
+        Expõe apenas o que o Gemini precisa para informar o cliente:
+        status, datas, venue, itens com recurso físico e total pago.
+        Omite dados sensíveis (CPF, IDs de versão, valores internos de auditoria).
+        """
+        from datetime import datetime as _dt
+        ci = r.check_in_date
+        co = r.check_out_date
+        items_out = [
+            {
+                "name": lk.item.name if lk.item else None,
+                "quantity": lk.quantity,
+                # resource é o ativo físico alocado (ex: "Churrasqueira A1", "Site 03").
+                # null quando o item não reserva um recurso físico específico (ex: Day Use).
+                "resource": lk.resource.name if lk.resource else None,
+            }
+            for lk in r.items
+            if lk.deleted_at is None
+        ]
+        return {
+            "id": r.id,
+            "status": r.status.value if hasattr(r.status, "value") else str(r.status),
+            "check_in_date": (
+                ci.date().isoformat() if isinstance(ci, _dt) else (ci.isoformat() if ci else None)
+            ),
+            "check_out_date": (
+                co.date().isoformat() if isinstance(co, _dt) else (co.isoformat() if co else None)
+            ),
+            "customer_name": r.customer_name,
+            "source": r.source.name if r.source else None,
+            "total_amount": float(r.total_amount) if r.total_amount is not None else None,
+            "items": items_out,
+        }
+
+    total_pages = (total + per_page - 1) // per_page if total > 0 else 0
+
+    return jsonify({
+        "status": "success",
+        "data": {
+            "reservations": [_serialize(r) for r in reservas],
+            "total": total,
+            "page": page,
+            "per_page": per_page,
+            "total_pages": total_pages,
+        },
+    }), 200
+
+
+# ---------------------------------------------------------------------------
+# POST /api/v1/bot/reservations/create
+# ---------------------------------------------------------------------------
+
+@bp.route("/reservations/create", methods=["POST"])
+@_require_bot_api_key
+def criar_reserva():
+    """Cria uma nova reserva via AI Bot com cálculo de preço server-side automático.
+
+    O bot envia apenas item_id e quantity; o servidor calcula o preço correto
+    internamente via ReservaPricingService (tarifas dia útil/fim-de-semana/feriado,
+    desconto por antecedência e taxa de serviço) antes de persistir.
+
+    A reserva é criada com status PENDING e soft-lock de 15 minutos (expires_at).
+    Após expires_at, o slot é liberado automaticamente.
+
+    Body JSON:
+        source_name       (str, required):  Nome do venue (ex: "Cachoeira").
+        category_name     (str, required):  Nome da categoria (ex: "Day Use").
+        customer_name     (str, required):  Nome completo do cliente.
+        customer_document (str, optional):  CPF (11 dígitos, com ou sem formatação).
+        customer_phone    (str, optional):  Telefone do cliente. Gravado em metadata_info.telefone.
+        check_in_date     (str, required):  Data de check-in (YYYY-MM-DD).
+        check_out_date    (str, optional):  Data de check-out (YYYY-MM-DD).
+                                            Padrão: check_in_date + 1 dia.
+        items             (array, required): [{item_id (int), quantity (int, padrão 1),
+                                               resource_id (int, opcional)}]
+        metadata_info     (object, optional): Metadados extras livres.
+
+    Returns:
+        201 — {status, data: {id, group_id, status, customer_name, check_in_date,
+                               check_out_date, day_type, expires_at, pricing, items}}
+        400 — Parâmetro ausente ou inválido.
+        409 — Overbooking: recurso físico indisponível no período solicitado.
+               Body: {status, error_code, message, detail: {resource_name, conflicting_reservations}}
+        500 — Erro interno.
+
+    Business rules enforced:
+        - source_name deve referenciar um ReservaSource ativo (deleted_at IS NULL).
+          Retorna 400 se não encontrado — usar GET /locations para listar venues válidos.
+        - Preço calculado server-side: o bot não envia price_override.
+          A divergência de preço do anti-fraude é satisfeita internamente.
+        - Verificação de estoque: bloqueia se recurso físico (ReservaResource) com
+          stock_quantity definido já estiver consumido por reservas em status bloqueante.
+        - Overbooking: status 409 com error_code "OVERBOOKING", resource_name e lista
+          de conflicting_reservations com {reserva_id, customer_name, check_in, check_out, status}.
+        - origin sempre "WEB" para reservas criadas pelo bot.
+        - customer_phone é gravado em metadata_info.telefone; metadata_info.origem_canal é
+          sempre "bot" para reservas criadas por este endpoint.
+        - customer_document aceita CPF formatado (ex: 123.456.789-09); apenas os dígitos
+          são persistidos. Retorna 400 se o total de dígitos for diferente de 11.
+        - resource_id por item é opcional; quando informado, vincula o item a um ativo físico
+          específico e participa da verificação de estoque.
+        - day_type na resposta indica o tipo do dia de check-in: "holiday", "weekend" ou "weekday".
+        - expires_at: check_in_date + 15 minutos (soft-lock padrão sem template).
+        - Reserva é registrada no log de auditoria (AuditService.log_create).
+    """
+    from app.extensions import db
+    from app.models.reservas import ReservaCategory, ReservaSource
+    from app.services.reserva_pricing_service import ReservaPricingService
+    from app.services.reserva_service import OverbookingError, ReservaService
+
+    body = request.get_json(silent=True)
+    if not body:
+        return jsonify({"status": "error", "message": "Body JSON ausente ou inválido."}), 400
+
+    source_name = (body.get("source_name") or "").strip()
+    category_name = (body.get("category_name") or "").strip()
+    customer_name = (body.get("customer_name") or "").strip()
+    customer_document = (body.get("customer_document") or "").strip() or None
+    customer_phone = (body.get("customer_phone") or "").strip() or None
+    check_in_raw = (body.get("check_in_date") or "").strip()
+    check_out_raw = (body.get("check_out_date") or "").strip()
+    items_raw = body.get("items")
+    metadata_info = dict(body.get("metadata_info") or {})
+
+    # Validate required fields
+    if not source_name:
+        return jsonify({"status": "error", "message": "Campo 'source_name' é obrigatório."}), 400
+    if not category_name:
+        return jsonify({"status": "error", "message": "Campo 'category_name' é obrigatório."}), 400
+    if not customer_name:
+        return jsonify({"status": "error", "message": "Campo 'customer_name' é obrigatório."}), 400
+    if not check_in_raw:
+        return jsonify({"status": "error", "message": "Campo 'check_in_date' é obrigatório."}), 400
+    if not items_raw or not isinstance(items_raw, list) or len(items_raw) == 0:
+        return jsonify({
+            "status": "error",
+            "message": "Campo 'items' é obrigatório e deve ser uma lista não vazia.",
+        }), 400
+
+    # Validate CPF format when provided (exactly 11 digits after stripping formatting)
+    if customer_document is not None:
+        cpf_digits = "".join(c for c in customer_document if c.isdigit())
+        if len(cpf_digits) != 11:
+            return jsonify({
+                "status": "error",
+                "message": "Campo 'customer_document' deve ser um CPF válido com 11 dígitos.",
+            }), 400
+        customer_document = cpf_digits
+
+    # Parse dates
+    try:
+        check_in = date.fromisoformat(check_in_raw)
+    except ValueError:
+        return jsonify({
+            "status": "error",
+            "message": "Formato de 'check_in_date' inválido. Use YYYY-MM-DD.",
+        }), 400
+
+    if check_out_raw:
+        try:
+            check_out = date.fromisoformat(check_out_raw)
+        except ValueError:
+            return jsonify({
+                "status": "error",
+                "message": "Formato de 'check_out_date' inválido. Use YYYY-MM-DD.",
+            }), 400
+    else:
+        check_out = check_in + timedelta(days=1)
+
+    if check_out <= check_in:
+        return jsonify({
+            "status": "error",
+            "message": "'check_out_date' deve ser posterior a 'check_in_date'.",
+        }), 400
+
+    # Parse and validate items list
+    items_list: list[dict[str, Any]] = []
+    for idx, it in enumerate(items_raw):
+        if not isinstance(it, dict):
+            return jsonify({
+                "status": "error",
+                "message": f"Item #{idx + 1}: deve ser um objeto JSON {{item_id, quantity}}.",
+            }), 400
+        item_id_raw = it.get("item_id")
+        if item_id_raw is None:
+            return jsonify({
+                "status": "error",
+                "message": f"Item #{idx + 1}: campo 'item_id' é obrigatório.",
+            }), 400
+        try:
+            item_id = int(item_id_raw)
+        except (ValueError, TypeError):
+            return jsonify({
+                "status": "error",
+                "message": f"Item #{idx + 1}: 'item_id' deve ser um inteiro.",
+            }), 400
+        qty_raw = it.get("quantity", 1)
+        try:
+            quantity = int(qty_raw)
+            if quantity < 1:
+                raise ValueError
+        except (ValueError, TypeError):
+            return jsonify({
+                "status": "error",
+                "message": f"Item #{idx + 1}: 'quantity' deve ser um inteiro >= 1.",
+            }), 400
+        resource_id_raw = it.get("resource_id")
+        resource_id: int | None = None
+        if resource_id_raw is not None:
+            try:
+                resource_id = int(resource_id_raw)
+            except (ValueError, TypeError):
+                return jsonify({
+                    "status": "error",
+                    "message": f"Item #{idx + 1}: 'resource_id' deve ser um inteiro.",
+                }), 400
+        items_list.append({"item_id": item_id, "quantity": quantity, "resource_id": resource_id})
+
+    # --- Pre-calculate pricing server-side ---
+    # Resolve source and category to compute the correct price.
+    # The bot does not submit price_override — the server derives it here
+    # so that ReservaService.criar() passes its anti-fraud double-check.
+    try:
+        source = (
+            db.session.query(ReservaSource)
+            .filter(
+                ReservaSource.name == source_name,
+                ReservaSource.deleted_at.is_(None),
+            )
+            .first()
+        )
+        if source is None:
+            return jsonify({
+                "status": "error",
+                "message": (
+                    f"Venue '{source_name}' não encontrado ou inativo. "
+                    "Use GET /api/v1/bot/locations para listar venues válidos."
+                ),
+            }), 400
+
+        category = (
+            db.session.query(ReservaCategory)
+            .filter(
+                ReservaCategory.source_id == source.id,
+                ReservaCategory.name == category_name,
+                ReservaCategory.deleted_at.is_(None),
+            )
+            .first()
+        )
+
+        pricing = ReservaPricingService.calculate(
+            source_id=source.id,
+            check_in_date=check_in,
+            check_out_date=check_out,
+            items=items_list,
+            category_id=category.id if category else None,
+        )
+
+        # Build items_payload with price_override injected from server calculation.
+        breakdown_map = {b["item_id"]: b for b in pricing.get("items_breakdown", [])}
+        items_payload = [
+            {
+                "item_id": it["item_id"],
+                "quantity": it["quantity"],
+                "price_override": breakdown_map.get(it["item_id"], {}).get("item_total", 0.0),
+                "resource_id": it.get("resource_id"),
+            }
+            for it in items_list
+        ]
+
+    except ValueError as exc:
+        return jsonify({"status": "error", "message": str(exc)}), 400
+    except Exception:
+        logger.exception("Erro ao calcular preço para reserva via bot.")
+        return jsonify({"status": "error", "message": "Erro interno no servidor."}), 500
+
+    # Inject phone and channel marker into metadata before persisting.
+    final_metadata: dict | None = dict(metadata_info) if metadata_info else {}
+    if customer_phone:
+        final_metadata["telefone"] = customer_phone
+    final_metadata.setdefault("origem_canal", "bot")
+    if not final_metadata:
+        final_metadata = None
+
+    # --- Create the reservation ---
+    try:
+        reserva = ReservaService.criar(
+            source_name=source_name,
+            category_name=category_name,
+            customer_name=customer_name,
+            customer_document=customer_document,
+            origin="WEB",
+            check_in_date=check_in,
+            check_out_date=check_out,
+            items_payload=items_payload,
+            metadata_info=final_metadata,
+            ator_id=None,
+        )
+    except OverbookingError as exc:
+        return jsonify({
+            "status": "error",
+            "error_code": "OVERBOOKING",
+            "message": str(exc),
+            "detail": {
+                "resource_name": exc.resource_name,
+                "conflicting_reservations": exc.conflitos,
+            },
+        }), 409
+    except ValueError as exc:
+        return jsonify({"status": "error", "message": str(exc)}), 400
+    except Exception:
+        logger.exception("Erro ao criar reserva via bot.")
+        return jsonify({"status": "error", "message": "Erro interno no servidor."}), 500
+
+    # --- Serialize response ---
+    from datetime import datetime as _dt
+    from app.services.calendar_service import CalendarService
+
+    ci = reserva.check_in_date
+    co = reserva.check_out_date
+
+    # Compute day_type for the check-in date: holiday > weekend > weekday.
+    ci_date = ci.date() if isinstance(ci, _dt) else ci
+    if ci_date and CalendarService.eh_feriado(ci_date):
+        day_type = "holiday"
+    elif ci_date and ci_date.weekday() >= 5:
+        day_type = "weekend"
+    else:
+        day_type = "weekday"
+
+    items_out = [
+        {
+            "item_id": lk.item_id,
+            "item_name": lk.item.name if lk.item else None,
+            "quantity": lk.quantity,
+            "locked_price": float(lk.locked_price) if lk.locked_price is not None else None,
+            "unit_price": float(lk.unit_price) if lk.unit_price is not None else None,
+            "item_total": float(lk.item_total) if lk.item_total is not None else None,
+        }
+        for lk in reserva.items
+        if lk.deleted_at is None
+    ]
+
+    return jsonify({
+        "status": "success",
+        "data": {
+            "id": reserva.id,
+            "group_id": reserva.group_id,
+            "version": reserva.version,
+            "customer_name": reserva.customer_name,
+            "customer_document": reserva.customer_document,
+            "status": reserva.status.value if hasattr(reserva.status, "value") else str(reserva.status),
+            "origin": reserva.origin.value if reserva.origin else None,
+            "check_in_date": (
+                ci.date().isoformat() if isinstance(ci, _dt) else (ci.isoformat() if ci else None)
+            ),
+            "check_out_date": (
+                co.date().isoformat() if isinstance(co, _dt) else (co.isoformat() if co else None)
+            ),
+            "day_type": day_type,
+            "expires_at": reserva.expires_at.isoformat() if reserva.expires_at else None,
+            "pricing": {
+                "subtotal": float(reserva.subtotal_amount) if reserva.subtotal_amount is not None else None,
+                "discount": float(reserva.discount_amount) if reserva.discount_amount is not None else None,
+                "service_fee": float(reserva.service_fee_amount) if reserva.service_fee_amount is not None else None,
+                "total": float(reserva.total_amount) if reserva.total_amount is not None else None,
+            },
+            "items": items_out,
+        },
+    }), 201
+
+
+# ---------------------------------------------------------------------------
 # GET /api/v1/bot/tools-definition
 # ---------------------------------------------------------------------------
 
@@ -813,6 +1417,148 @@ def tools_definition():
                     },
                 },
                 "required": [],
+            },
+        },
+        {
+            "name": "search_reservations",
+            "description": (
+                "Busca reservas existentes no sistema com filtros opcionais. "
+                "Use quando o cliente quiser consultar, alterar ou cancelar uma reserva "
+                "existente, ou quando quiser saber se já tem reserva no período. "
+                "Exemplos de uso: 'quero ver minha reserva', 'tenho reserva para sábado?', "
+                "'qual o status da minha reserva de João Silva?'. "
+                "Combine com o parâmetro 'q' para busca por nome ou CPF do cliente."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "q": {
+                        "type": "string",
+                        "description": (
+                            "Busca livre por nome do cliente, CPF/CNPJ ou telefone. "
+                            "Exemplo: 'João Silva' ou '123.456.789-00'."
+                        ),
+                    },
+                    "source_id": {
+                        "type": "integer",
+                        "description": (
+                            "Filtra por venue específico (ReservaSource.id). "
+                            "Obtenha o ID via get_locations."
+                        ),
+                    },
+                    "status": {
+                        "type": "string",
+                        "description": (
+                            "Filtra pelo status da reserva. "
+                            "Valores: PENDING, PAID, CANCELED, COMPLETED."
+                        ),
+                    },
+                    "check_in_from": {
+                        "type": "string",
+                        "description": (
+                            "Data de início do intervalo de check-in (YYYY-MM-DD). "
+                            "Exemplo: '2026-07-01' para reservas a partir de julho."
+                        ),
+                    },
+                    "check_in_to": {
+                        "type": "string",
+                        "description": (
+                            "Data de fim do intervalo de check-in (YYYY-MM-DD). "
+                            "Combine com check_in_from para filtrar por período."
+                        ),
+                    },
+                    "page": {
+                        "type": "integer",
+                        "description": "Número da página (padrão: 1).",
+                    },
+                    "per_page": {
+                        "type": "integer",
+                        "description": "Itens por página (padrão: 10, máximo: 50).",
+                    },
+                },
+                "required": [],
+            },
+        },
+        {
+            "name": "create_reservation",
+            "description": (
+                "Cria uma nova reserva no sistema em nome do cliente. "
+                "O preço é calculado automaticamente pelo servidor — não é necessário "
+                "informar valores monetários. "
+                "SEMPRE confirme com o cliente o nome completo, a data e os itens "
+                "antes de chamar esta função. "
+                "Se o recurso físico estiver indisponível, a API retornará erro 409 "
+                "com os detalhes do conflito — informe o cliente e sugira outra data. "
+                "Use get_items_catalog para obter os item_id válidos antes de criar."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "source_name": {
+                        "type": "string",
+                        "description": (
+                            "Nome exato do venue conforme retornado por get_locations. "
+                            "Exemplo: 'Cachoeira'."
+                        ),
+                    },
+                    "category_name": {
+                        "type": "string",
+                        "description": (
+                            "Nome da categoria dentro do venue. "
+                            "Exemplo: 'Day Use', 'Camping'."
+                        ),
+                    },
+                    "customer_name": {
+                        "type": "string",
+                        "description": "Nome completo do cliente.",
+                    },
+                    "customer_document": {
+                        "type": "string",
+                        "description": (
+                            "CPF ou CNPJ do cliente. Opcional — incluir se disponível. "
+                            "Aceita formato com ou sem pontuação."
+                        ),
+                    },
+                    "check_in_date": {
+                        "type": "string",
+                        "description": (
+                            "Data de check-in no formato YYYY-MM-DD. "
+                            "Exemplo: '2026-07-15'."
+                        ),
+                    },
+                    "check_out_date": {
+                        "type": "string",
+                        "description": (
+                            "Data de check-out no formato YYYY-MM-DD. "
+                            "Opcional: se omitido, assume check_in_date + 1 dia."
+                        ),
+                    },
+                    "items": {
+                        "type": "array",
+                        "description": (
+                            "Lista de itens a reservar. "
+                            "Cada item: {item_id (int), quantity (int, padrão 1)}. "
+                            "Obtenha item_id via get_items_catalog ou get_slug_dictionary."
+                        ),
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "item_id": {"type": "integer"},
+                                "quantity": {"type": "integer"},
+                            },
+                            "required": ["item_id"],
+                        },
+                    },
+                    "metadata_info": {
+                        "type": "object",
+                        "description": (
+                            "Metadados adicionais. Opcional. "
+                            "Exemplo: {\"telefone\": \"+55 41 99999-9999\", "
+                            "\"canal\": \"whatsapp\"}."
+                        ),
+                    },
+                },
+                "required": ["source_name", "category_name", "customer_name", "check_in_date", "items"],
             },
         },
     ]
