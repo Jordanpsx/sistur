@@ -1154,16 +1154,38 @@ def criar_reserva():
             category_id=category.id if category else None,
         )
 
-        # Build items_payload with price_override injected from server calculation.
+        # Build items_payload com price_override distribuído proporcionalmente a partir
+        # do pricing['total'] (que já inclui descontos e taxa de serviço).
+        # Usar item_total bruto causaria divergência no anti-fraude de ReservaService.criar()
+        # quando há desconto de antecedência ou taxa de serviço aplicados ao total.
         breakdown_map = {b["item_id"]: b for b in pricing.get("items_breakdown", [])}
+        subtotal = pricing.get("subtotal") or 0.0
+        total_final = pricing.get("total") or 0.0
+
+        if subtotal > 0:
+            # Distribui o total final proporcionalmente pelo peso de cada item no subtotal.
+            # O último item absorve o arredondamento para garantir sum(overrides) == total_final.
+            overrides: list[float] = []
+            acumulado = 0.0
+            for idx_it, it in enumerate(items_list):
+                item_subtotal = breakdown_map.get(it["item_id"], {}).get("item_total", 0.0)
+                if idx_it < len(items_list) - 1:
+                    share = round(item_subtotal / subtotal * total_final, 2)
+                    overrides.append(share)
+                    acumulado += share
+                else:
+                    overrides.append(round(total_final - acumulado, 2))
+        else:
+            overrides = [0.0] * len(items_list)
+
         items_payload = [
             {
                 "item_id": it["item_id"],
                 "quantity": it["quantity"],
-                "price_override": breakdown_map.get(it["item_id"], {}).get("item_total", 0.0),
+                "price_override": overrides[i],
                 "resource_id": it.get("resource_id"),
             }
-            for it in items_list
+            for i, it in enumerate(items_list)
         ]
 
     except ValueError as exc:
@@ -1266,6 +1288,128 @@ def criar_reserva():
             "items": items_out,
         },
     }), 201
+
+
+# ---------------------------------------------------------------------------
+# POST /api/v1/bot/reservations/quote
+# ---------------------------------------------------------------------------
+
+
+@bp.route("/reservations/quote", methods=["POST"])
+@_require_bot_api_key
+def cotar_reserva():
+    """Simula o preço de uma reserva sem criá-la — mesmo cálculo usado pelo /create.
+
+    Usa exatamente a mesma lógica de ReservaPricingService que o endpoint /create,
+    garantindo que o valor apresentado ao cliente é o que será cobrado de fato.
+    Útil para o bot apresentar o preço (com descontos) antes de confirmar a reserva.
+
+    Body JSON:
+        source_name   (str, required): Nome do venue (ex: "Cachoeira").
+        category_name (str, required): Nome da categoria (ex: "Day use").
+        check_in_date (str, required): Data de check-in (YYYY-MM-DD).
+        check_out_date(str, optional): Data de check-out (YYYY-MM-DD). Padrão: check_in + 1 dia.
+        items         (array, required): [{item_id (int), quantity (int)}]
+
+    Returns:
+        200 — {status, data: {subtotal, discount_amount, discount_details,
+                               service_fee, total, items_breakdown, day_type}}
+        400 — Parâmetro ausente ou inválido.
+        500 — Erro interno.
+    """
+    from datetime import date, timedelta
+
+    from app.extensions import db
+    from app.models.reservas import ReservaCategory, ReservaSource
+    from app.services.reserva_pricing_service import ReservaPricingService
+
+    body = request.get_json(silent=True)
+    if not body:
+        return jsonify({"status": "error", "message": "Body JSON ausente ou inválido."}), 400
+
+    source_name = (body.get("source_name") or "").strip()
+    category_name = (body.get("category_name") or "").strip()
+    check_in_raw = (body.get("check_in_date") or "").strip()
+    check_out_raw = (body.get("check_out_date") or "").strip()
+    items_raw = body.get("items")
+
+    if not source_name:
+        return jsonify({"status": "error", "message": "Campo 'source_name' é obrigatório."}), 400
+    if not category_name:
+        return jsonify({"status": "error", "message": "Campo 'category_name' é obrigatório."}), 400
+    if not check_in_raw:
+        return jsonify({"status": "error", "message": "Campo 'check_in_date' é obrigatório."}), 400
+    if not items_raw or not isinstance(items_raw, list) or not items_raw:
+        return jsonify({"status": "error", "message": "Campo 'items' é obrigatório e deve ser uma lista não vazia."}), 400
+
+    try:
+        check_in = date.fromisoformat(check_in_raw)
+        check_out = date.fromisoformat(check_out_raw) if check_out_raw else check_in + timedelta(days=1)
+    except ValueError:
+        return jsonify({"status": "error", "message": "Datas inválidas. Use o formato YYYY-MM-DD."}), 400
+
+    items_list = []
+    for idx, it in enumerate(items_raw):
+        item_id_raw = it.get("item_id")
+        if not item_id_raw:
+            return jsonify({"status": "error", "message": f"Item #{idx + 1}: campo 'item_id' é obrigatório."}), 400
+        try:
+            item_id = int(item_id_raw)
+        except (ValueError, TypeError):
+            return jsonify({"status": "error", "message": f"Item #{idx + 1}: 'item_id' deve ser um inteiro."}), 400
+        quantity = int(it.get("quantity", 1))
+        items_list.append({"item_id": item_id, "quantity": quantity})
+
+    try:
+        source = (
+            db.session.query(ReservaSource)
+            .filter(ReservaSource.name == source_name, ReservaSource.deleted_at.is_(None))
+            .first()
+        )
+        if not source:
+            return jsonify({"status": "error", "message": f"Venue '{source_name}' não encontrado."}), 400
+
+        category = (
+            db.session.query(ReservaCategory)
+            .filter(
+                ReservaCategory.source_id == source.id,
+                ReservaCategory.name == category_name,
+                ReservaCategory.deleted_at.is_(None),
+            )
+            .first()
+        )
+
+        pricing = ReservaPricingService.calculate(
+            source_id=source.id,
+            check_in_date=check_in,
+            check_out_date=check_out,
+            items=items_list,
+            category_id=category.id if category else None,
+        )
+    except Exception:
+        logger.exception("Erro ao calcular cotação via bot.")
+        return jsonify({"status": "error", "message": "Erro interno no servidor."}), 500
+
+    from app.services.calendar_service import CalendarService
+    if CalendarService.eh_feriado(check_in):
+        day_type = "holiday"
+    elif check_in.weekday() >= 5:
+        day_type = "weekend"
+    else:
+        day_type = "weekday"
+
+    return jsonify({
+        "status": "success",
+        "data": {
+            "subtotal": pricing.get("subtotal"),
+            "discount_amount": pricing.get("discount_amount", 0.0),
+            "discount_details": pricing.get("discount_details", {}),
+            "service_fee": pricing.get("service_fee", 0.0),
+            "total": pricing.get("total"),
+            "items_breakdown": pricing.get("items_breakdown", []),
+            "day_type": day_type,
+        },
+    }), 200
 
 
 # ---------------------------------------------------------------------------
