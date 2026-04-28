@@ -1713,6 +1713,87 @@ def tools_definition():
                 "required": ["source_name", "category_name", "customer_name", "check_in_date", "items"],
             },
         },
+        {
+            "name": "lookup_reservation",
+            "description": (
+                "Consulta reservas existentes no sistema Sistur. "
+                "Use quando o cliente quiser saber se tem reserva, verificar status, "
+                "checar check-in/check-out, pagamento ou itens reservados. "
+                "Passe apenas os parâmetros que o cliente informou — CPF e/ou ID da reserva. "
+                "Se ambos forem fornecidos, o servidor filtra pela combinação. "
+                "Nunca diga que o sistema está com problema antes de ter chamado esta função."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "cpf": {
+                        "type": "string",
+                        "description": (
+                            "CPF do cliente — somente números (ex: '12345678900') "
+                            "ou formatado (ex: '123.456.789-00'). "
+                            "Usar quando o cliente informar o CPF."
+                        ),
+                    },
+                    "reservation_id": {
+                        "type": "integer",
+                        "description": (
+                            "ID numérico da reserva. "
+                            "Usar quando o cliente mencionar o número ou código da reserva."
+                        ),
+                    },
+                },
+                "required": [],
+            },
+        },
+        {
+            "name": "create_reservation_draft",
+            "description": (
+                "Cria uma reserva preliminar ('rascunho') no sistema Sistur em nome do cliente. "
+                "SEMPRE simule o preço com check_availability_and_price antes de chamar esta função "
+                "e apresente o breakdown de desconto ao cliente (ex: 'O valor normal seria R$X. "
+                "Com desconto de antecipação de Y%, você paga R$Z.'). "
+                "Só chame após confirmação explícita do cliente. "
+                "Use get_items_catalog para obter item_id válidos antes de criar."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "customer_name": {
+                        "type": "string",
+                        "description": "Nome completo do cliente.",
+                    },
+                    "customer_cpf": {
+                        "type": "string",
+                        "description": (
+                            "CPF do cliente. Aceita formato com ou sem pontuação. "
+                            "Exemplo: '123.456.789-00' ou '12345678900'."
+                        ),
+                    },
+                    "item_id": {
+                        "type": "integer",
+                        "description": (
+                            "ID do item/tarifa a reservar (obtido via get_items_catalog). "
+                            "Para reservas com múltiplos itens, use create_reservation."
+                        ),
+                    },
+                    "date": {
+                        "type": "string",
+                        "description": (
+                            "Data de check-in no formato YYYY-MM-DD. "
+                            "Exemplo: '2026-07-15'."
+                        ),
+                    },
+                    "qty": {
+                        "type": "integer",
+                        "description": (
+                            "Quantidade do item. Padrão: 1. "
+                            "Exemplo: 2 para dois ingressos."
+                        ),
+                    },
+                },
+                "required": ["customer_name", "customer_cpf", "item_id", "date", "qty"],
+            },
+        },
     ]
 
     return jsonify({
