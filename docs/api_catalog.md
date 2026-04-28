@@ -1415,11 +1415,12 @@ o bot não precisa enviar valores monetários.
 | `source_name` | string | ✅ | Nome do venue (deve existir em `/locations`) |
 | `category_name` | string | ✅ | Nome da categoria dentro do venue |
 | `customer_name` | string | ✅ | Nome completo do cliente |
-| `customer_document` | string | ❌ | CPF ou CNPJ (com ou sem formatação) |
+| `customer_document` | string | ❌ | CPF com 11 dígitos (com ou sem formatação). 400 se dígitos ≠ 11. |
+| `customer_phone` | string | ❌ | Telefone do cliente. Gravado em `metadata_info.telefone`. |
 | `check_in_date` | string | ✅ | Data de check-in (YYYY-MM-DD) |
 | `check_out_date` | string | ❌ | Data de check-out (YYYY-MM-DD). Padrão: check_in + 1 dia |
-| `items` | array | ✅ | `[{"item_id": int, "quantity": int}]` — quantity padrão 1 |
-| `metadata_info` | object | ❌ | Metadados extras, ex: `{"telefone": "...", "canal": "whatsapp"}` |
+| `items` | array | ✅ | `[{"item_id": int, "quantity": int, "resource_id": int}]` — quantity e resource_id são opcionais |
+| `metadata_info` | object | ❌ | Metadados extras livres. `origem_canal` é injetado automaticamente como `"bot"`. |
 
 **Resposta (201 — Created):**
 ```json
@@ -1427,9 +1428,10 @@ o bot não precisa enviar valores monetários.
   "status": "success",
   "data": {
     "id": 42, "group_id": "550e8400-e29b-41d4-a716-446655440000", "version": 1,
-    "customer_name": "João Silva", "customer_document": "123.456.789-00",
+    "customer_name": "João Silva", "customer_document": "12345678900",
     "status": "PENDING", "origin": "WEB",
     "check_in_date": "2026-07-15", "check_out_date": "2026-07-16",
+    "day_type": "weekday",
     "expires_at": "2026-07-10T15:30:00+00:00",
     "pricing": {"subtotal": 240.00, "discount": 0.0, "service_fee": 0.0, "total": 240.00},
     "items": [
@@ -1464,6 +1466,8 @@ o bot não precisa enviar valores monetários.
 | 400 | — | `source_name` não encontrado ou inativo |
 | 400 | — | Data com formato inválido |
 | 400 | — | `check_out_date` ≤ `check_in_date` |
+| 400 | — | `customer_document` com quantidade de dígitos diferente de 11 |
+| 400 | — | `resource_id` no item não é inteiro |
 | 400 | — | item_id não encontrado |
 | 409 | `OVERBOOKING` | Recurso físico indisponível no período |
 | 500 | — | Erro interno inesperado |
@@ -1471,6 +1475,10 @@ o bot não precisa enviar valores monetários.
 **Regras de negócio:**
 - `source_name` deve existir como `ReservaSource` ativo (`deleted_at IS NULL`).
 - O preço de cada item é calculado via `ReservaPricingService` (tarifas feriado / fim de semana / dia útil, early-bird, taxa de serviço) — nunca enviado pelo bot.
+- `customer_phone` é gravado em `metadata_info.telefone`; `metadata_info.origem_canal` é sempre `"bot"`.
+- `customer_document` aceita CPF formatado (ex: `123.456.789-09`); apenas os dígitos são persistidos.
+- `resource_id` por item é opcional; quando informado, vincula o item a um ativo físico específico e participa da verificação de estoque pessimista.
+- `day_type` na resposta indica o tipo do dia de check-in: `"holiday"`, `"weekend"` ou `"weekday"`.
 - `origin` é sempre `"WEB"` para reservas criadas pelo bot.
 - `expires_at` = criado_em + 15 minutos (soft-lock sem template).
 - A verificação de estoque usa `WITH FOR UPDATE` (lock pessimista) para prevenir race conditions em alta concorrência.

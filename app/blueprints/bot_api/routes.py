@@ -964,16 +964,18 @@ def criar_reserva():
         source_name       (str, required):  Nome do venue (ex: "Cachoeira").
         category_name     (str, required):  Nome da categoria (ex: "Day Use").
         customer_name     (str, required):  Nome completo do cliente.
-        customer_document (str, optional):  CPF ou CNPJ (apenas dígitos ou formatado).
+        customer_document (str, optional):  CPF (11 dígitos, com ou sem formatação).
+        customer_phone    (str, optional):  Telefone do cliente. Gravado em metadata_info.telefone.
         check_in_date     (str, required):  Data de check-in (YYYY-MM-DD).
         check_out_date    (str, optional):  Data de check-out (YYYY-MM-DD).
                                             Padrão: check_in_date + 1 dia.
-        items             (array, required): [{item_id (int), quantity (int, padrão 1)}]
-        metadata_info     (object, optional): Metadados extras (ex: {"telefone": "..."}).
+        items             (array, required): [{item_id (int), quantity (int, padrão 1),
+                                               resource_id (int, opcional)}]
+        metadata_info     (object, optional): Metadados extras livres.
 
     Returns:
         201 — {status, data: {id, group_id, status, customer_name, check_in_date,
-                               check_out_date, expires_at, pricing, items}}
+                               check_out_date, day_type, expires_at, pricing, items}}
         400 — Parâmetro ausente ou inválido.
         409 — Overbooking: recurso físico indisponível no período solicitado.
                Body: {status, error_code, message, detail: {resource_name, conflicting_reservations}}
@@ -989,6 +991,13 @@ def criar_reserva():
         - Overbooking: status 409 com error_code "OVERBOOKING", resource_name e lista
           de conflicting_reservations com {reserva_id, customer_name, check_in, check_out, status}.
         - origin sempre "WEB" para reservas criadas pelo bot.
+        - customer_phone é gravado em metadata_info.telefone; metadata_info.origem_canal é
+          sempre "bot" para reservas criadas por este endpoint.
+        - customer_document aceita CPF formatado (ex: 123.456.789-09); apenas os dígitos
+          são persistidos. Retorna 400 se o total de dígitos for diferente de 11.
+        - resource_id por item é opcional; quando informado, vincula o item a um ativo físico
+          específico e participa da verificação de estoque.
+        - day_type na resposta indica o tipo do dia de check-in: "holiday", "weekend" ou "weekday".
         - expires_at: check_in_date + 15 minutos (soft-lock padrão sem template).
         - Reserva é registrada no log de auditoria (AuditService.log_create).
     """
@@ -1005,10 +1014,11 @@ def criar_reserva():
     category_name = (body.get("category_name") or "").strip()
     customer_name = (body.get("customer_name") or "").strip()
     customer_document = (body.get("customer_document") or "").strip() or None
+    customer_phone = (body.get("customer_phone") or "").strip() or None
     check_in_raw = (body.get("check_in_date") or "").strip()
     check_out_raw = (body.get("check_out_date") or "").strip()
     items_raw = body.get("items")
-    metadata_info = body.get("metadata_info") or {}
+    metadata_info = dict(body.get("metadata_info") or {})
 
     # Validate required fields
     if not source_name:
@@ -1024,6 +1034,16 @@ def criar_reserva():
             "status": "error",
             "message": "Campo 'items' é obrigatório e deve ser uma lista não vazia.",
         }), 400
+
+    # Validate CPF format when provided (exactly 11 digits after stripping formatting)
+    if customer_document is not None:
+        cpf_digits = "".join(c for c in customer_document if c.isdigit())
+        if len(cpf_digits) != 11:
+            return jsonify({
+                "status": "error",
+                "message": "Campo 'customer_document' deve ser um CPF válido com 11 dígitos.",
+            }), 400
+        customer_document = cpf_digits
 
     # Parse dates
     try:
@@ -1082,7 +1102,17 @@ def criar_reserva():
                 "status": "error",
                 "message": f"Item #{idx + 1}: 'quantity' deve ser um inteiro >= 1.",
             }), 400
-        items_list.append({"item_id": item_id, "quantity": quantity})
+        resource_id_raw = it.get("resource_id")
+        resource_id: int | None = None
+        if resource_id_raw is not None:
+            try:
+                resource_id = int(resource_id_raw)
+            except (ValueError, TypeError):
+                return jsonify({
+                    "status": "error",
+                    "message": f"Item #{idx + 1}: 'resource_id' deve ser um inteiro.",
+                }), 400
+        items_list.append({"item_id": item_id, "quantity": quantity, "resource_id": resource_id})
 
     # --- Pre-calculate pricing server-side ---
     # Resolve source and category to compute the correct price.
@@ -1131,6 +1161,7 @@ def criar_reserva():
                 "item_id": it["item_id"],
                 "quantity": it["quantity"],
                 "price_override": breakdown_map.get(it["item_id"], {}).get("item_total", 0.0),
+                "resource_id": it.get("resource_id"),
             }
             for it in items_list
         ]
@@ -1140,6 +1171,14 @@ def criar_reserva():
     except Exception:
         logger.exception("Erro ao calcular preço para reserva via bot.")
         return jsonify({"status": "error", "message": "Erro interno no servidor."}), 500
+
+    # Inject phone and channel marker into metadata before persisting.
+    final_metadata: dict | None = dict(metadata_info) if metadata_info else {}
+    if customer_phone:
+        final_metadata["telefone"] = customer_phone
+    final_metadata.setdefault("origem_canal", "bot")
+    if not final_metadata:
+        final_metadata = None
 
     # --- Create the reservation ---
     try:
@@ -1152,7 +1191,7 @@ def criar_reserva():
             check_in_date=check_in,
             check_out_date=check_out,
             items_payload=items_payload,
-            metadata_info=dict(metadata_info) if metadata_info else None,
+            metadata_info=final_metadata,
             ator_id=None,
         )
     except OverbookingError as exc:
@@ -1173,8 +1212,19 @@ def criar_reserva():
 
     # --- Serialize response ---
     from datetime import datetime as _dt
+    from app.services.calendar_service import CalendarService
+
     ci = reserva.check_in_date
     co = reserva.check_out_date
+
+    # Compute day_type for the check-in date: holiday > weekend > weekday.
+    ci_date = ci.date() if isinstance(ci, _dt) else ci
+    if ci_date and CalendarService.eh_feriado(ci_date):
+        day_type = "holiday"
+    elif ci_date and ci_date.weekday() >= 5:
+        day_type = "weekend"
+    else:
+        day_type = "weekday"
 
     items_out = [
         {
@@ -1205,6 +1255,7 @@ def criar_reserva():
             "check_out_date": (
                 co.date().isoformat() if isinstance(co, _dt) else (co.isoformat() if co else None)
             ),
+            "day_type": day_type,
             "expires_at": reserva.expires_at.isoformat() if reserva.expires_at else None,
             "pricing": {
                 "subtotal": float(reserva.subtotal_amount) if reserva.subtotal_amount is not None else None,
