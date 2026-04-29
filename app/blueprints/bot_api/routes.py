@@ -1487,8 +1487,7 @@ def cotar_reserva():
                         "message": (
                             f"Item '{item.name}' (id={item.id}) pertence à categoria "
                             f"'{item_cat}', não a '{category_name}'. "
-                            f"Consulte get_items_catalog com category_name='{category_name}' "
-                            f"para obter os item_ids corretos."
+                            f"Use os item_ids da categoria '{category_name}' para refazer a cotação."
                         ),
                     }), 400
 
