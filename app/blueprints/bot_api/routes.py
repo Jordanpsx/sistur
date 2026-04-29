@@ -30,12 +30,17 @@ POST /api/v1/bot/reservations/create
     Cria nova reserva com cálculo de preço server-side automático.
     Retorna 409 se o recurso físico estiver indisponível (overbooking).
 
+GET /api/v1/bot/now
+    Retorna data e hora atual de Brasília (GMT-3) com campo system_prompt_line
+    pronto para injeção no system prompt do agente n8n. Chamar ANTES do agente IA.
+
 GET /api/v1/bot/tools-definition
     Schema OpenAPI/Gemini Function Calling que ensina o Gemini a usar esta API.
 
 Exemplo n8n (HTTP Request node):
-    URL: https://<vps>/api/v1/bot/items
+    URL: https://<vps>/api/v1/bot/now
     Headers: X-Bot-Api-Key: {{ $env.SISTUR_BOT_API_KEY }}
+    → injete {{ $json.system_prompt_line }} como primeira linha do system prompt do agente
 """
 
 from __future__ import annotations
@@ -87,15 +92,21 @@ def _require_bot_api_key(f):
 def obter_contexto():
     """Retorna o contexto completo (estático + tempo real) para o AI Bot.
 
+    Inclui data e hora atual no fuso de Brasília (GMT-3) para que o agente
+    resolva datas implícitas do cliente (amanhã, dia X, próximo sábado etc.)
+    sem depender de relógio externo.
+
     Query Params:
         category (str): Slug da categoria configurada no painel Bot Intelligence.
 
     Returns:
-        200 — {status, data: {category, bot_identity, rules, live_info}}
+        200 — {status, data: {category, bot_identity, rules, live_info, current_datetime}}
         400 — Parâmetro ausente.
         404 — Categoria não configurada.
         500 — Erro interno.
     """
+    from datetime import datetime, timezone, timedelta
+
     from app.services.bot_context_service import BotContextService
 
     category = request.args.get("category", "").strip().lower()
@@ -112,7 +123,73 @@ def obter_contexto():
         logger.exception("Erro ao obter contexto para categoria '%s'.", category)
         return jsonify({"status": "error", "message": "Erro interno no servidor."}), 500
 
+    tz_brasilia = timezone(timedelta(hours=-3))
+    agora = datetime.now(tz_brasilia)
+    _dias_semana = [
+        "segunda-feira", "terça-feira", "quarta-feira",
+        "quinta-feira", "sexta-feira", "sábado", "domingo",
+    ]
+    contexto["current_datetime"] = {
+        "iso": agora.strftime("%Y-%m-%dT%H:%M:%S"),
+        "date": agora.strftime("%Y-%m-%d"),
+        "time": agora.strftime("%H:%M"),
+        "weekday": _dias_semana[agora.weekday()],
+        "timezone": "America/Sao_Paulo (GMT-3)",
+    }
+
     return jsonify({"status": "success", "data": contexto}), 200
+
+
+# ---------------------------------------------------------------------------
+# GET /api/v1/bot/now
+# ---------------------------------------------------------------------------
+
+@bp.route("/now", methods=["GET"])
+@_require_bot_api_key
+def agora():
+    """Retorna data e hora atual de Brasília (GMT-3) pronta para injeção no system prompt.
+
+    Endpoint leve chamado pelo n8n antes do agente IA. O campo 'system_prompt_line'
+    deve ser inserido como primeira linha do system prompt do agente para garantir
+    que o Gemini use a data real e não a data do treinamento.
+
+    Returns:
+        200 — {date, time, weekday, iso, system_prompt_line}
+    """
+    from datetime import datetime, timezone, timedelta
+
+    tz_brasilia = timezone(timedelta(hours=-3))
+    agora_brt = datetime.now(tz_brasilia)
+
+    _dias_semana = [
+        "segunda-feira", "terça-feira", "quarta-feira",
+        "quinta-feira", "sexta-feira", "sábado", "domingo",
+    ]
+    _meses = [
+        "janeiro", "fevereiro", "março", "abril", "maio", "junho",
+        "julho", "agosto", "setembro", "outubro", "novembro", "dezembro",
+    ]
+
+    dia = agora_brt.day
+    mes_nome = _meses[agora_brt.month - 1]
+    ano = agora_brt.year
+    dia_semana = _dias_semana[agora_brt.weekday()]
+    hora = agora_brt.strftime("%H:%M")
+
+    system_prompt_line = (
+        f"[SISTEMA] Data e hora atual: {dia_semana}, {dia} de {mes_nome} de {ano}, {hora} "
+        f"(fuso de Brasília, GMT-3). "
+        f"Use esta data como referência absoluta para qualquer cálculo de datas. "
+        f"NUNCA use sua memória de treinamento para inferir a data de hoje."
+    )
+
+    return jsonify({
+        "date": agora_brt.strftime("%Y-%m-%d"),
+        "time": hora,
+        "weekday": dia_semana,
+        "iso": agora_brt.strftime("%Y-%m-%dT%H:%M:%S"),
+        "system_prompt_line": system_prompt_line,
+    }), 200
 
 
 # ---------------------------------------------------------------------------
@@ -1474,7 +1551,14 @@ def tools_definition():
                 "taxa de serviço. "
                 "Use esta função quando o usuário perguntar 'qual o preço para o dia X', "
                 "'está disponível no final de semana', 'quanto custa para 2 pessoas em abril'. "
-                "SEMPRE obtenha o item_id correto usando get_items_catalog antes."
+                "SEMPRE obtenha o item_id correto usando get_items_catalog antes. "
+                "RESOLUÇÃO DE DATAS: converta datas implícitas para YYYY-MM-DD usando a "
+                "data de hoje fornecida pelo sistema antes de chamar esta função. "
+                "Exemplos: 'amanhã' = hoje+1, 'depois de amanhã' = hoje+2, "
+                "'semana que vem' = próxima segunda-feira, "
+                "'dia 20' = dia 20 deste mês se ainda não passou, caso contrário dia 20 do próximo mês, "
+                "'próximo sábado' = o sábado mais próximo após hoje, "
+                "'fim de semana' = o próximo sábado."
             ),
             "parameters": {
                 "type": "object",
@@ -1489,8 +1573,8 @@ def tools_definition():
                     "date": {
                         "type": "string",
                         "description": (
-                            "Data de check-in no formato YYYY-MM-DD. "
-                            "Exemplo: '2026-12-25' para Natal."
+                            "Data de check-in no formato YYYY-MM-DD após resolver datas implícitas. "
+                            "Exemplo: se hoje é 2026-04-29 e o cliente disse 'amanhã', envie '2026-04-30'."
                         ),
                     },
                     "checkout": {
@@ -1748,12 +1832,20 @@ def tools_definition():
         {
             "name": "create_reservation_draft",
             "description": (
-                "Cria uma reserva preliminar ('rascunho') no sistema Sistur em nome do cliente. "
-                "SEMPRE simule o preço com check_availability_and_price antes de chamar esta função "
-                "e apresente o breakdown de desconto ao cliente (ex: 'O valor normal seria R$X. "
-                "Com desconto de antecipação de Y%, você paga R$Z.'). "
-                "Só chame após confirmação explícita do cliente. "
-                "Use get_items_catalog para obter item_id válidos antes de criar."
+                "Cria uma pré-reserva com status PENDING no sistema Sistur em nome do cliente. "
+                "FLUXO OBRIGATÓRIO antes de chamar esta função: "
+                "1) Resolva a data implícita usando a data de hoje fornecida pelo sistema "
+                "   (ex: 'amanhã'=hoje+1, 'dia 20'=próximo dia 20, 'sábado'=próximo sábado). "
+                "2) Use check_availability_and_price para calcular o preço real. "
+                "3) Apresente o resumo completo ao cliente: nome, data, itens, quantidade e valor total. "
+                "   Exemplo: 'Perfeito! Aqui está o resumo da sua reserva:\n"
+                "   📅 Data: [data por extenso]\n"
+                "   🎫 Item: [nome do item] x [quantidade]\n"
+                "   💰 Valor: R$[total]\n"
+                "   Confirma a reserva?'. "
+                "4) Só chame esta função após o cliente confirmar explicitamente (ex: 'sim', 'confirmo', 'pode fazer'). "
+                "Se o recurso físico estiver indisponível, a API retornará erro 409 "
+                "com detalhes do conflito — informe o cliente e sugira outra data."
             ),
             "parameters": {
                 "type": "object",
@@ -1765,33 +1857,58 @@ def tools_definition():
                     "customer_cpf": {
                         "type": "string",
                         "description": (
-                            "CPF do cliente. Aceita formato com ou sem pontuação. "
-                            "Exemplo: '123.456.789-00' ou '12345678900'."
+                            "CPF do cliente somente dígitos (11 caracteres). "
+                            "Remova pontuação antes de enviar. "
+                            "Exemplo: '12345678901'."
                         ),
                     },
-                    "item_id": {
-                        "type": "integer",
-                        "description": (
-                            "ID do item/tarifa a reservar (obtido via get_items_catalog). "
-                            "Para reservas com múltiplos itens, use create_reservation."
-                        ),
-                    },
-                    "date": {
+                    "customer_phone": {
                         "type": "string",
                         "description": (
-                            "Data de check-in no formato YYYY-MM-DD. "
-                            "Exemplo: '2026-07-15'."
+                            "Telefone do cliente em qualquer formato. "
+                            "Exemplo: '11999999999' ou '+55 11 99999-9999'."
                         ),
                     },
-                    "qty": {
-                        "type": "integer",
+                    "items": {
+                        "type": "array",
                         "description": (
-                            "Quantidade do item. Padrão: 1. "
-                            "Exemplo: 2 para dois ingressos."
+                            "Lista de itens a reservar. "
+                            "Cada item deve ter item_id (obrigatório) e quantity (opcional, padrão 1). "
+                            "Obtenha item_id via get_items_catalog."
+                        ),
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "item_id": {
+                                    "type": "integer",
+                                    "description": "ID do item/tarifa (ReservaItem.id).",
+                                },
+                                "quantity": {
+                                    "type": "integer",
+                                    "description": "Quantidade. Padrão: 1.",
+                                },
+                            },
+                            "required": ["item_id"],
+                        },
+                    },
+                    "check_in": {
+                        "type": "string",
+                        "description": (
+                            "Data de check-in no formato YYYY-MM-DD após resolver datas implícitas. "
+                            "Use a data de hoje fornecida pelo sistema como referência. "
+                            "Exemplo: se hoje é 2026-04-29 e o cliente disse 'dia 5', envie '2026-05-05'."
+                        ),
+                    },
+                    "check_out": {
+                        "type": "string",
+                        "description": (
+                            "Data de check-out no formato YYYY-MM-DD. "
+                            "Opcional: se omitido, assume check_in + 1 dia. "
+                            "Para visitas de um dia, pode omitir."
                         ),
                     },
                 },
-                "required": ["customer_name", "customer_cpf", "item_id", "date", "qty"],
+                "required": ["customer_name", "customer_cpf", "customer_phone", "items", "check_in"],
             },
         },
     ]
@@ -1803,5 +1920,33 @@ def tools_definition():
             "Injete 'tools' no campo tools[] da requisição ao Gemini 1.5. "
             "Configure o n8n para mapear cada 'name' ao endpoint HTTP correspondente "
             "usando o header X-Bot-Api-Key."
+        ),
+        "system_instructions": (
+            "RELÓGIO DO SISTEMA: Sempre chame get_bot_context no início de cada conversa. "
+            "A resposta contém o campo 'current_datetime' com a data e hora exatas de Brasília (GMT-3): "
+            "  current_datetime.date    → data de hoje em YYYY-MM-DD  "
+            "  current_datetime.time    → hora atual em HH:MM  "
+            "  current_datetime.weekday → dia da semana por extenso  "
+            "Use esses valores como referência absoluta para qualquer cálculo de data. "
+            "Nunca assuma a data — sempre leia de current_datetime. "
+            "\n\n"
+            "RESOLUÇÃO DE DATAS IMPLÍCITAS: Converta a intenção do cliente para YYYY-MM-DD "
+            "usando current_datetime.date como 'hoje'. Regras:\n"
+            "• 'amanhã' → hoje + 1 dia\n"
+            "• 'depois de amanhã' → hoje + 2 dias\n"
+            "• 'dia X' (ex: 'dia 20') → dia X deste mês se X > dia de hoje, senão dia X do próximo mês\n"
+            "• 'próximo [dia da semana]' ou só '[dia da semana]' → o dia da semana mais próximo após hoje\n"
+            "• 'fim de semana' / 'sábado' / 'domingo' → o próximo sábado ou domingo\n"
+            "• 'semana que vem' → segunda-feira da próxima semana\n"
+            "• 'mês que vem' → mesmo dia do próximo mês\n"
+            "• Meses por extenso (ex: 'em junho') → dia 1 daquele mês, no ano correto\n"
+            "Se a data ainda estiver ambígua, pergunte ao cliente antes de prosseguir. "
+            "\n\n"
+            "FLUXO DE CONFIRMAÇÃO OBRIGATÓRIO antes de criar qualquer reserva:\n"
+            "1. Resolver a data implícita usando current_datetime\n"
+            "2. Calcular o preço via check_availability_and_price\n"
+            "3. Mostrar resumo completo ao cliente: data por extenso, itens, quantidade e valor total\n"
+            "4. Aguardar confirmação explícita do cliente (ex: 'sim', 'confirmo', 'pode fazer')\n"
+            "Só então chamar create_reservation_draft."
         ),
     }), 200
