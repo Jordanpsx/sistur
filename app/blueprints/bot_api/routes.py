@@ -1950,3 +1950,55 @@ def tools_definition():
             "Só então chamar create_reservation_draft."
         ),
     }), 200
+
+
+# ---------------------------------------------------------------------------
+# POST /api/v1/bot/transcriptions/log
+# ---------------------------------------------------------------------------
+
+@bp.route("/transcriptions/log", methods=["POST"])
+@_require_bot_api_key
+def log_transcription():
+    """Registra métricas de uma transcrição Whisper para análise futura.
+
+    Chamado automaticamente pelo n8n após cada transcrição de áudio.
+    Armazena latência, confiança e metadados para otimização do modelo.
+
+    Request JSON:
+        text_length (int): Número de caracteres transcritos.
+        language (str): Idioma detectado (ISO 639-1, ex: 'pt').
+        duration_seconds (float): Duração do áudio em segundos.
+        avg_logprob (float | null): Log-probabilidade média Whisper (proxy de confiança).
+        transcription_preview (str): Primeiros 100 chars da transcrição.
+
+    Returns:
+        200 — {status: 'success', id: <int>, confidence_pct: <float|null>}
+        400 — Payload inválido.
+        500 — Erro interno.
+    """
+    from app.extensions import db
+    from app.models.bot_transcription_log import BotTranscriptionLog
+
+    payload = request.get_json(silent=True) or {}
+
+    try:
+        entry = BotTranscriptionLog(
+            language=str(payload.get("language", ""))[:10] or None,
+            duration_seconds=float(payload["duration_seconds"]) if payload.get("duration_seconds") is not None else None,
+            text_length=int(payload["text_length"]) if payload.get("text_length") is not None else None,
+            avg_logprob=float(payload["avg_logprob"]) if payload.get("avg_logprob") is not None else None,
+            transcription_preview=str(payload.get("transcription_preview", ""))[:100] or None,
+        )
+        db.session.add(entry)
+        db.session.commit()
+        logger.info("bot_transcription_log: id=%s lang=%s dur=%.1fs conf=%s%%",
+                    entry.id, entry.language, entry.duration_seconds or 0, entry.confidence_pct)
+        return jsonify({
+            "status": "success",
+            "id": entry.id,
+            "confidence_pct": entry.confidence_pct,
+        }), 200
+    except Exception as exc:
+        db.session.rollback()
+        logger.error("log_transcription error: %s", exc)
+        return jsonify({"status": "error", "message": "Erro ao registrar transcrição."}), 500

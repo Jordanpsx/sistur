@@ -82,10 +82,27 @@ class BotContextService(BaseService):
 
         live_info = BotContextService._coletar_dados_tempo_real(category)
 
+        from datetime import datetime, timezone, timedelta
+        _dias = ["segunda-feira", "terça-feira", "quarta-feira",
+                 "quinta-feira", "sexta-feira", "sábado", "domingo"]
+        _meses = ["janeiro", "fevereiro", "março", "abril", "maio", "junho",
+                  "julho", "agosto", "setembro", "outubro", "novembro", "dezembro"]
+        agora = datetime.now(timezone(timedelta(hours=-3)))
+        date_line = (
+            f"[SISTEMA] Data e hora atual: {_dias[agora.weekday()]}, "
+            f"{agora.day} de {_meses[agora.month - 1]} de {agora.year}, "
+            f"{agora.strftime('%H:%M')} (fuso de Brasília, GMT-3). "
+            f"Use esta data como referência absoluta para qualquer cálculo de datas. "
+            f"NUNCA use sua memória de treinamento para inferir a data ou hora de hoje."
+        )
+
+        rules_text = registro.business_rules_text or ""
+        rules_com_data = date_line + "\n\n" + rules_text if rules_text else date_line
+
         return {
             "category": category,
             "bot_identity": identity,
-            "rules": registro.business_rules_text or "",
+            "rules": rules_com_data,
             "live_info": live_info,
         }
 
