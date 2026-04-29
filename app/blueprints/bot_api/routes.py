@@ -1464,6 +1464,34 @@ def cotar_reserva():
             .first()
         )
 
+        if category:
+            from app.models.reservas import ReservaItem
+            for it in items_list:
+                item = (
+                    db.session.query(ReservaItem)
+                    .filter(
+                        ReservaItem.id == it["item_id"],
+                        ReservaItem.deleted_at.is_(None),
+                    )
+                    .first()
+                )
+                if not item:
+                    return jsonify({
+                        "status": "error",
+                        "message": f"Item {it['item_id']} não encontrado.",
+                    }), 400
+                if item.category_id != category.id:
+                    item_cat = item.category.name if item.category else "?"
+                    return jsonify({
+                        "status": "error",
+                        "message": (
+                            f"Item '{item.name}' (id={item.id}) pertence à categoria "
+                            f"'{item_cat}', não a '{category_name}'. "
+                            f"Consulte get_items_catalog com category_name='{category_name}' "
+                            f"para obter os item_ids corretos."
+                        ),
+                    }), 400
+
         pricing = ReservaPricingService.calculate(
             source_id=source.id,
             check_in_date=check_in,
