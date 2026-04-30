@@ -8,7 +8,8 @@ Configurar a variável de ambiente ``BOT_API_KEY`` no .env da VPS.
 
 Rotas
 -----
-GET /api/v1/bot/context?category=<cat>
+GET /api/v1/bot/context?inbox_id=<id>   (preferencial — routing automático por venue)
+GET /api/v1/bot/context?category=<cat> (fallback — slug direto)
     Contexto estático + live-data da categoria (Level 2 Context).
 
 GET /api/v1/bot/items?source_id=<id>
@@ -29,6 +30,10 @@ GET /api/v1/bot/reservations/search
 POST /api/v1/bot/reservations/create
     Cria nova reserva com cálculo de preço server-side automático.
     Retorna 409 se o recurso físico estiver indisponível (overbooking).
+
+GET /api/v1/bot/categories
+    Lista de slugs de categorias ativas (ex: ["geral","reserva"]). Consumido pelo
+    n8n para popular o Redis e eliminar o array hardcoded de categorias válidas.
 
 GET /api/v1/bot/now
     Retorna data e hora atual de Brasília (GMT-3) com campo system_prompt_line
@@ -96,31 +101,49 @@ def obter_contexto():
     resolva datas implícitas do cliente (amanhã, dia X, próximo sábado etc.)
     sem depender de relógio externo.
 
+    Suporta dois modos de resolução de contexto:
+    - ``inbox_id`` (preferencial): resolve diretamente via venue → BotIntelligence,
+      sem classificação LLM.  Passar o ``inbox.id`` do payload Chatwoot.
+    - ``category`` (fallback): slug da categoria configurada no painel Bot Intelligence.
+
     Query Params:
-        category (str): Slug da categoria configurada no painel Bot Intelligence.
+        inbox_id (int, opcional): ID do inbox Chatwoot. Tem prioridade sobre ``category``.
+        category (str, opcional): Slug da categoria. Obrigatório se ``inbox_id`` ausente.
 
     Returns:
         200 — {status, data: {category, bot_identity, rules, live_info, current_datetime}}
-        400 — Parâmetro ausente.
-        404 — Categoria não configurada.
+        400 — Parâmetros ausentes ou inválidos.
+        404 — Categoria/inbox não configurado.
         500 — Erro interno.
     """
     from datetime import datetime, timezone, timedelta
 
     from app.services.bot_context_service import BotContextService
 
+    inbox_id_raw = request.args.get("inbox_id", "").strip()
     category = request.args.get("category", "").strip().lower()
-    if not category:
-        return jsonify({"status": "error", "message": "Parâmetro 'category' é obrigatório."}), 400
+
+    if not inbox_id_raw and not category:
+        return jsonify({
+            "status": "error",
+            "message": "Informe 'inbox_id' ou 'category'.",
+        }), 400
 
     try:
-        contexto = BotContextService.obter_contexto(category)
+        if inbox_id_raw:
+            try:
+                inbox_id = int(inbox_id_raw)
+            except ValueError:
+                return jsonify({"status": "error", "message": "'inbox_id' deve ser um inteiro."}), 400
+            contexto = BotContextService.obter_contexto_por_inbox(inbox_id)
+        else:
+            contexto = BotContextService.obter_contexto(category)
     except ValueError as exc:
         msg = str(exc)
-        status = 404 if "não encontrado" in msg else 400
+        status = 404 if "não encontrado" in msg or "não está vinculado" in msg or "Nenhum venue" in msg else 400
         return jsonify({"status": "error", "message": msg}), status
     except Exception:
-        logger.exception("Erro ao obter contexto para categoria '%s'.", category)
+        logger.exception("Erro ao obter contexto (inbox_id=%s category=%s).", inbox_id_raw, category)
         return jsonify({"status": "error", "message": "Erro interno no servidor."}), 500
 
     tz_brasilia = timezone(timedelta(hours=-3))
@@ -190,6 +213,43 @@ def agora():
         "iso": agora_brt.strftime("%Y-%m-%dT%H:%M:%S"),
         "system_prompt_line": system_prompt_line,
     }), 200
+
+
+# ---------------------------------------------------------------------------
+# GET /api/v1/bot/categories
+# ---------------------------------------------------------------------------
+
+@bp.route("/categories", methods=["GET"])
+@_require_bot_api_key
+def listar_categories():
+    """Retorna lista de slugs de categorias de bot ativas no Sistur.
+
+    Consumido pelo n8n para eliminar o array hardcoded de categorias válidas.
+    O n8n armazena o resultado no Redis (chave ``sistur:bot:valid_categories``)
+    e o lê a cada mensagem para validar a categoria classificada pelo LLM.
+
+    Returns:
+        200 — {status, data: {categories: [...slugs], count: int}}
+        500 — Erro interno.
+
+    Example response::
+
+        {
+          "status": "success",
+          "data": {
+            "categories": ["geral", "gastronomia", "reserva", "vinhedo"],
+            "count": 4
+          }
+        }
+    """
+    from app.services.bot_context_service import BotContextService
+
+    try:
+        slugs = BotContextService.listar_slugs()
+        return jsonify({"status": "success", "data": {"categories": slugs, "count": len(slugs)}}), 200
+    except Exception:
+        logger.exception("Erro ao listar categorias de bot.")
+        return jsonify({"status": "error", "message": "Erro interno no servidor."}), 500
 
 
 # ---------------------------------------------------------------------------
@@ -730,7 +790,9 @@ def sync_all():
         logger.exception("Erro ao agregar dados para sync-all.")
         return jsonify({"status": "error", "message": "Erro interno ao agregar dados."}), 500
 
-    success = ping_bulk(contexts, slugs, locations)
+    from app.services.bot_context_service import BotContextService
+    valid_cats = BotContextService.listar_slugs()
+    success = ping_bulk(contexts, slugs, locations, valid_categories=valid_cats)
     if not success:
         return jsonify({
             "status": "error",

@@ -114,13 +114,15 @@ def serialize_location(source) -> dict[str, Any]:
         source: Instância de ReservaSource.
 
     Returns:
-        Dicionário com id, name, display_name, slug.
+        Dicionário com id, name, display_name, slug, inbox_id, inbox_name.
     """
     return {
         "id": source.id,
         "name": source.name,
         "display_name": source.display_name or source.name,
         "slug": source.name,
+        "inbox_id": source.inbox_id,
+        "inbox_name": source.inbox_name,
     }
 
 
@@ -202,6 +204,7 @@ def ping_bulk(
     contexts: list[dict[str, Any]],
     slugs: list[dict[str, Any]],
     locations: list[dict[str, Any]],
+    valid_categories: list[str] | None = None,
 ) -> bool:
     """Envia payload bulk para o n8n com todos os dados ativos.
 
@@ -212,6 +215,9 @@ def ping_bulk(
         contexts: Lista serializada de todos os BotIntelligence ativos.
         slugs: Lista serializada de todos os ReservaItem com slug ativo.
         locations: Lista serializada de todos os ReservaSource ativos.
+        valid_categories: Lista de slugs de categorias válidas para o n8n
+            armazenar no Redis (chave ``sistur:bot:valid_categories``).
+            Se None, derivado dos contexts recebidos.
 
     Returns:
         True se o webhook respondeu com 2xx; False caso contrário.
@@ -220,6 +226,10 @@ def ping_bulk(
         logger.warning("N8N_SYNC_WEBHOOK não configurado — sync_all ignorado.")
         return False
 
+    cats = valid_categories if valid_categories is not None else sorted(
+        {c["category"] for c in contexts if c.get("category")}
+    )
+
     payload = {
         "action": "sync_all",
         "type": "bulk",
@@ -227,6 +237,7 @@ def ping_bulk(
             "contexts": contexts,
             "slugs": slugs,
             "locations": locations,
+            "valid_categories": cats,
             "totals": {
                 "contexts": len(contexts),
                 "slugs": len(slugs),

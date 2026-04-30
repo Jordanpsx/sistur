@@ -301,6 +301,23 @@ class ReservaSource(db.Model):
         nullable=False,
     )
 
+    # Campos de integração com Chatwoot — permitem roteamento automático de
+    # mensagens para o contexto de bot correto sem lógica hardcoded no n8n.
+    # inbox_id é o identificador numérico do inbox no Chatwoot.
+    # inbox_name é o nome legível como fallback (inboxes podem ser recriados).
+    inbox_id = db.Column(
+        db.Integer,
+        unique=True,
+        nullable=True,
+        index=True,
+        comment="ID do inbox Chatwoot vinculado a este venue (para routing automático)",
+    )
+    inbox_name = db.Column(
+        db.String(150),
+        nullable=True,
+        comment="Nome do inbox Chatwoot (fallback quando inbox_id não bate)",
+    )
+
     # Relationships
     categories = db.relationship(
         "ReservaCategory",
