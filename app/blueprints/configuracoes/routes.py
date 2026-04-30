@@ -855,6 +855,8 @@ def bot_index():
     from app.models.reservas import ReservaSource
     from app.services.bot_context_service import BotContextService
 
+    import json as _json
+
     registros = BotContextService.listar_todos()
     sources = (
         db.session.query(ReservaSource)
@@ -862,10 +864,18 @@ def bot_index():
         .order_by(ReservaSource.display_name)
         .all()
     )
+    identity_data: dict = {}
+    for reg in registros:
+        try:
+            identity_data[reg.category] = _json.loads(reg.identity_json) if reg.identity_json else {}
+        except (ValueError, TypeError):
+            identity_data[reg.category] = {}
+
     return render_template(
         "admin/configuracoes/bot_index.html",
         registros=registros,
         sources=sources,
+        identity_data=identity_data,
     )
 
 
@@ -903,15 +913,54 @@ def bot_editar(categoria: str):
         categoria: Slug da categoria a atualizar.
 
     Form fields:
-        identity_json (str): JSON com a personalidade do bot.
+        bot_name (str): Nome do bot.
+        bot_tone (str): Tom de comunicação (formal, casual, etc.).
+        bot_language (str): Código de idioma (ex: pt-BR).
+        bot_persona (str): Descrição da persona do bot.
+        bot_style_guide (str): Guia de estilo de comunicação.
+        bot_system_instructions (str): Instruções de sistema adicionais.
+        ai_temperature (float): Temperatura do modelo (0.0–1.0).
+        ai_memory_ttl (int): TTL da memória em horas (1–168).
+        ai_tools (list[str]): Ferramentas habilitadas.
+        ai_audio_brief (str): Presente se áudio rápido ativo.
         business_rules_text (str): Texto livre com regras de negócio.
+        location_ids (list[str]): IDs das locations vinculadas.
 
     Returns:
         Redirect para configuracoes.bot_index com mensagem de resultado.
     """
+    import json as _json
     from app.services.bot_context_service import BotContextService
 
-    identity_json = request.form.get("identity_json") or None
+    # Campos de identidade estruturados
+    raw_identity = {
+        "name": (request.form.get("bot_name") or "").strip(),
+        "tone": (request.form.get("bot_tone") or "").strip(),
+        "language": (request.form.get("bot_language") or "pt-BR").strip(),
+        "persona": (request.form.get("bot_persona") or "").strip(),
+        "style_guide": (request.form.get("bot_style_guide") or "").strip(),
+        "system_instructions": (request.form.get("bot_system_instructions") or "").strip(),
+    }
+    identity = {k: v for k, v in raw_identity.items() if v}
+
+    # Configurações de IA aninhadas em ai_config
+    try:
+        temperature = max(0.0, min(1.0, float(request.form.get("ai_temperature", 0.7))))
+    except (ValueError, TypeError):
+        temperature = 0.7
+    try:
+        memory_ttl = max(1, min(168, int(request.form.get("ai_memory_ttl", 24))))
+    except (ValueError, TypeError):
+        memory_ttl = 24
+    tools = request.form.getlist("ai_tools") or ["buscar_reservas", "criar_reserva", "cotar_reserva"]
+    identity["ai_config"] = {
+        "temperature": temperature,
+        "memory_ttl_hours": memory_ttl,
+        "active_tools": tools,
+        "audio_brief": "ai_audio_brief" in request.form,
+    }
+
+    identity_json = _json.dumps(identity, ensure_ascii=False)
     business_rules_text = request.form.get("business_rules_text") or None
     location_ids_raw = request.form.getlist("location_ids")
     location_ids = [int(x) for x in location_ids_raw if x.isdigit()]
@@ -929,6 +978,48 @@ def bot_editar(categoria: str):
         flash(str(exc), "erro")
 
     return redirect(url_for("configuracoes.bot_index"))
+
+
+@bp.route("/bot/status", methods=["GET"])
+@_login_required
+@_super_admin_required
+def bot_status():
+    """Retorna o estado atual da integração bot: reachability do n8n e categorias no Redis.
+
+    Chamado via AJAX pelo painel de Bot Intelligence para popular a barra de status.
+
+    Returns:
+        200 JSON — {n8n_ok (bool), n8n_url (str), categories (list[str]), webhook_configured (bool)}.
+    """
+    import os
+    from app.services.bot_context_service import BotContextService
+
+    webhook_url = os.environ.get("N8N_SYNC_WEBHOOK", "")
+    n8n_ok = False
+
+    if webhook_url:
+        try:
+            import requests as _req
+            # Deriva URL base do n8n a partir do webhook (remove path)
+            from urllib.parse import urlparse
+            parsed = urlparse(webhook_url)
+            health_url = f"{parsed.scheme}://{parsed.netloc}/healthz"
+            resp = _req.get(health_url, timeout=3)
+            n8n_ok = resp.status_code < 400
+        except Exception:
+            n8n_ok = False
+
+    try:
+        categories = BotContextService.listar_slugs()
+    except Exception:
+        categories = []
+
+    return jsonify({
+        "webhook_configured": bool(webhook_url),
+        "n8n_ok": n8n_ok,
+        "n8n_url": webhook_url,
+        "categories": categories,
+    }), 200
 
 
 @bp.route("/bot/sincronizar", methods=["POST"])
@@ -999,7 +1090,8 @@ def bot_sincronizar():
             "message": "Erro interno ao agregar dados.",
         }), 500
 
-    success = ping_bulk(contexts, slugs, locations)
+    valid_cats = sorted({c["category"] for c in contexts if c.get("category")})
+    success = ping_bulk(contexts, slugs, locations, valid_categories=valid_cats)
     if not success:
         return jsonify({
             "success": False,
