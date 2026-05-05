@@ -26,6 +26,20 @@ from app.models.ponto import TimeDay, TimeEntry
 from app.services.configuracao_service import ConfiguracaoService
 from app.services.ponto_service import GeofenceViolationError, PontoService
 
+
+def _to_local(dt) -> "datetime":
+    """Converte datetime UTC para o fuso configurado em system.timezone."""
+    from zoneinfo import ZoneInfo
+    if dt is None:
+        return dt
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    try:
+        tz_str = ConfiguracaoService.get("system.timezone", "America/Sao_Paulo") or "America/Sao_Paulo"
+        return dt.astimezone(ZoneInfo(tz_str))
+    except Exception:
+        return dt.astimezone(ZoneInfo("America/Sao_Paulo"))
+
 bp = Blueprint("ponto", __name__)
 
 
@@ -199,8 +213,9 @@ def registrar():
             current_lat=current_lat,
             current_lng=current_lng,
         )
+        hora_local = _to_local(entry.punch_time).strftime("%H:%M")
         flash(
-            f"Ponto registrado às {entry.punch_time.strftime('%H:%M')} — "
+            f"Ponto registrado às {hora_local} — "
             f"{entry.punch_type.value.replace('_', ' ').title()}.",
             "sucesso",
         )
@@ -309,7 +324,7 @@ def analise():
         for e in entries:
             key = e.punch_type.value
             if key not in by_type:
-                by_type[key] = e.punch_time.strftime("%H:%M")
+                by_type[key] = _to_local(e.punch_time).strftime("%H:%M")
         tabela_rows.append({
             "shift_date": d.shift_date,
             "dow": DOW_ABBR[d.shift_date.weekday()],
@@ -317,7 +332,7 @@ def analise():
             "lunch_start": by_type.get("lunch_start", "—"),
             "lunch_end":   by_type.get("lunch_end", "—"),
             "clock_out":   by_type.get("clock_out", "—"),
-            "extras":      [e.punch_time.strftime("%H:%M") for e in entries
+            "extras":      [_to_local(e.punch_time).strftime("%H:%M") for e in entries
                             if e.punch_type.value not in TYPE_ORDER],
             "minutos_trabalhados":  d.minutos_trabalhados,
             "saldo_calculado":      d.saldo_calculado_minutos,

@@ -269,7 +269,7 @@ class AvisoService(BaseService):
         from app.services.ponto_service import _get_expected_minutes
 
         # Converter UTC para hora local do negócio
-        tz_str = ConfiguracaoService.get("scheduler.timezone", "America/Sao_Paulo")
+        tz_str = ConfiguracaoService.get("system.timezone", "America/Sao_Paulo")
         try:
             tz = ZoneInfo(tz_str)
         except Exception:
@@ -442,7 +442,7 @@ class AvisoService(BaseService):
         from app.models.ponto import TimeDay, TimeEntry
         from app.services.configuracao_service import ConfiguracaoService
 
-        tz_str = ConfiguracaoService.get("scheduler.timezone", "America/Sao_Paulo")
+        tz_str = ConfiguracaoService.get("system.timezone", "America/Sao_Paulo")
         try:
             tz = ZoneInfo(tz_str)
         except Exception:

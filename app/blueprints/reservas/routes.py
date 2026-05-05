@@ -911,7 +911,7 @@ def api_criar():
         category_name: str — nome da categoria
         customer_name: str — nome do cliente
         customer_document: str — CPF ou CNPJ (opcional)
-        origin: str — "WEB" ou "BALCAO"
+        origin: str — "WEB", "BALCAO" ou "BOT"
         check_in_date: str — data de check-in (YYYY-MM-DD)
         check_out_date: str — data de check-out (YYYY-MM-DD, opcional)
         items: list — [{"item_id": int, "quantity": int, "price_override": str}]
@@ -4807,7 +4807,7 @@ def api_internal_ingest():
         category_name: str — nome da categoria
         customer_name: str — nome do cliente
         customer_document: str — CPF ou CNPJ (opcional)
-        origin: str — "WEB" ou "BALCAO"
+        origin: str — "WEB", "BALCAO" ou "BOT"
         check_in_date: str — data de check-in (YYYY-MM-DD)
         check_out_date: str — data de check-out (YYYY-MM-DD, opcional)
         items: list — [{"item_id": int, "quantity": int, "price_override": str}]

@@ -341,11 +341,12 @@
   (function () {
     const el = document.getElementById('chartOrigem');
     if (!el || !dadosOrigem.length) return;
-    const CORES = { WEB: '#0d9488', BALCAO: '#4f46e5' };
+    const CORES = { WEB: '#0d9488', BALCAO: '#4f46e5', BOT: '#f59e0b' };
+    const LABELS_ORIGEM = { WEB: 'WEB', BALCAO: 'BALCÃO', BOT: 'BOT' };
     new Chart(el, {
       type: 'doughnut',
       data: {
-        labels:   dadosOrigem.map(d => d.origem === 'BALCAO' ? 'BALCÃO' : d.origem),
+        labels:   dadosOrigem.map(d => LABELS_ORIGEM[d.origem] || d.origem),
         datasets: [{
           data:            dadosOrigem.map(d => d.count),
           backgroundColor: dadosOrigem.map(d => CORES[d.origem] || '#94a3b8'),

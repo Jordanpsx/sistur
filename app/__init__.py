@@ -84,58 +84,58 @@ def create_app(config_name: str = "default") -> Flask:
             pass
         return {"avisos_nao_lidos": 0, "ajustes_pendentes_count": 0}
 
-    # Timezone filter — converte datetime UTC para GMT-3 (Brasília) nos templates
+    def _get_system_tz():
+        """Retorna o ZoneInfo do fuso configurado em system.timezone, ou America/Sao_Paulo."""
+        from zoneinfo import ZoneInfo
+        try:
+            from app.services.configuracao_service import ConfiguracaoService
+            tz_str = ConfiguracaoService.get("system.timezone", "America/Sao_Paulo") or "America/Sao_Paulo"
+            return ZoneInfo(tz_str)
+        except Exception:
+            return ZoneInfo("America/Sao_Paulo")
+
+    # Timezone filter — converte datetime UTC para o fuso configurado nos templates
     @app.template_filter("to_brasilia_time")
     def to_brasilia_time(dt_value):
-        """Converte datetime UTC para GMT-3 (Brasília) para exibição no template.
+        """Converte datetime UTC para o fuso horário do sistema para exibição no template.
 
         Args:
             dt_value: datetime object (esperado em UTC).
 
         Returns:
-            String formatada em GMT-3 (HH:MM:SS) ou string original se inválida.
+            String formatada no fuso local (HH:MM:SS) ou string original se inválida.
         """
-        from datetime import datetime, timezone, timedelta
+        from datetime import datetime, timezone
         if not dt_value:
             return ""
         try:
-            # Se for string, tenta fazer parse
             if isinstance(dt_value, str):
                 dt_value = datetime.fromisoformat(dt_value)
-            # Garante que tem timezone (assume UTC se não tiver)
             if dt_value.tzinfo is None:
                 dt_value = dt_value.replace(tzinfo=timezone.utc)
-            # Converte para GMT-3
-            tz_brasilia = timezone(timedelta(hours=-3))
-            dt_brasilia = dt_value.astimezone(tz_brasilia)
-            return dt_brasilia.strftime("%H:%M:%S")
+            return dt_value.astimezone(_get_system_tz()).strftime("%H:%M:%S")
         except Exception:
             return str(dt_value)
 
     @app.template_filter("to_brasilia_datetime")
     def to_brasilia_datetime(dt_value):
-        """Converte datetime UTC para GMT-3 (Brasília) com data e hora.
+        """Converte datetime UTC para o fuso horário do sistema com data e hora.
 
         Args:
             dt_value: datetime object (esperado em UTC).
 
         Returns:
-            String formatada em GMT-3 (DD/MM/YYYY HH:MM:SS) ou string original se inválida.
+            String formatada no fuso local (DD/MM/YYYY HH:MM:SS) ou string original se inválida.
         """
-        from datetime import datetime, timezone, timedelta
+        from datetime import datetime, timezone
         if not dt_value:
             return ""
         try:
-            # Se for string, tenta fazer parse
             if isinstance(dt_value, str):
                 dt_value = datetime.fromisoformat(dt_value)
-            # Garante que tem timezone (assume UTC se não tiver)
             if dt_value.tzinfo is None:
                 dt_value = dt_value.replace(tzinfo=timezone.utc)
-            # Converte para GMT-3
-            tz_brasilia = timezone(timedelta(hours=-3))
-            dt_brasilia = dt_value.astimezone(tz_brasilia)
-            return dt_brasilia.strftime("%d/%m/%Y %H:%M:%S")
+            return dt_value.astimezone(_get_system_tz()).strftime("%d/%m/%Y %H:%M:%S")
         except Exception:
             return str(dt_value)
 
@@ -160,6 +160,7 @@ def create_app(config_name: str = "default") -> Flask:
         from app.models import payment  # noqa: F401  — sistur_payment_transactions
         from app.models import integration_log  # noqa: F401  — sistur_integration_logs
         from app.models import bot_intelligence  # noqa: F401  — sistur_bot_intelligence
+        from app.models import bot_transcription_log  # noqa: F401  — sistur_bot_transcription_logs
 
     # Seed padrões de status de reserva se a tabela existir mas estiver vazia.
     # Necessário porque o evento after_create do SQLAlchemy não dispara via Alembic.

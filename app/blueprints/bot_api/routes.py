@@ -8,7 +8,8 @@ Configurar a variável de ambiente ``BOT_API_KEY`` no .env da VPS.
 
 Rotas
 -----
-GET /api/v1/bot/context?category=<cat>
+GET /api/v1/bot/context?inbox_id=<id>   (preferencial — routing automático por venue)
+GET /api/v1/bot/context?category=<cat> (fallback — slug direto)
     Contexto estático + live-data da categoria (Level 2 Context).
 
 GET /api/v1/bot/items?source_id=<id>
@@ -30,12 +31,21 @@ POST /api/v1/bot/reservations/create
     Cria nova reserva com cálculo de preço server-side automático.
     Retorna 409 se o recurso físico estiver indisponível (overbooking).
 
+GET /api/v1/bot/categories
+    Lista de slugs de categorias ativas (ex: ["geral","reserva"]). Consumido pelo
+    n8n para popular o Redis e eliminar o array hardcoded de categorias válidas.
+
+GET /api/v1/bot/now
+    Retorna data e hora atual de Brasília (GMT-3) com campo system_prompt_line
+    pronto para injeção no system prompt do agente n8n. Chamar ANTES do agente IA.
+
 GET /api/v1/bot/tools-definition
     Schema OpenAPI/Gemini Function Calling que ensina o Gemini a usar esta API.
 
 Exemplo n8n (HTTP Request node):
-    URL: https://<vps>/api/v1/bot/items
+    URL: https://<vps>/api/v1/bot/now
     Headers: X-Bot-Api-Key: {{ $env.SISTUR_BOT_API_KEY }}
+    → injete {{ $json.system_prompt_line }} como primeira linha do system prompt do agente
 """
 
 from __future__ import annotations
@@ -87,32 +97,159 @@ def _require_bot_api_key(f):
 def obter_contexto():
     """Retorna o contexto completo (estático + tempo real) para o AI Bot.
 
+    Inclui data e hora atual no fuso de Brasília (GMT-3) para que o agente
+    resolva datas implícitas do cliente (amanhã, dia X, próximo sábado etc.)
+    sem depender de relógio externo.
+
+    Suporta dois modos de resolução de contexto:
+    - ``inbox_id`` (preferencial): resolve diretamente via venue → BotIntelligence,
+      sem classificação LLM.  Passar o ``inbox.id`` do payload Chatwoot.
+    - ``category`` (fallback): slug da categoria configurada no painel Bot Intelligence.
+
     Query Params:
-        category (str): Slug da categoria configurada no painel Bot Intelligence.
+        inbox_id (int, opcional): ID do inbox Chatwoot. Tem prioridade sobre ``category``.
+        category (str, opcional): Slug da categoria. Obrigatório se ``inbox_id`` ausente.
 
     Returns:
-        200 — {status, data: {category, bot_identity, rules, live_info}}
-        400 — Parâmetro ausente.
-        404 — Categoria não configurada.
+        200 — {status, data: {category, bot_identity, rules, live_info, current_datetime}}
+        400 — Parâmetros ausentes ou inválidos.
+        404 — Categoria/inbox não configurado.
         500 — Erro interno.
+    """
+    from datetime import datetime, timezone, timedelta
+
+    from app.services.bot_context_service import BotContextService
+
+    inbox_id_raw = request.args.get("inbox_id", "").strip()
+    category = request.args.get("category", "").strip().lower()
+
+    if not inbox_id_raw and not category:
+        return jsonify({
+            "status": "error",
+            "message": "Informe 'inbox_id' ou 'category'.",
+        }), 400
+
+    try:
+        if inbox_id_raw:
+            try:
+                inbox_id = int(inbox_id_raw)
+            except ValueError:
+                return jsonify({"status": "error", "message": "'inbox_id' deve ser um inteiro."}), 400
+            contexto = BotContextService.obter_contexto_por_inbox(inbox_id)
+        else:
+            contexto = BotContextService.obter_contexto(category)
+    except ValueError as exc:
+        msg = str(exc)
+        status = 404 if "não encontrado" in msg or "não está vinculado" in msg or "Nenhum venue" in msg else 400
+        return jsonify({"status": "error", "message": msg}), status
+    except Exception:
+        logger.exception("Erro ao obter contexto (inbox_id=%s category=%s).", inbox_id_raw, category)
+        return jsonify({"status": "error", "message": "Erro interno no servidor."}), 500
+
+    tz_brasilia = timezone(timedelta(hours=-3))
+    agora = datetime.now(tz_brasilia)
+    _dias_semana = [
+        "segunda-feira", "terça-feira", "quarta-feira",
+        "quinta-feira", "sexta-feira", "sábado", "domingo",
+    ]
+    contexto["current_datetime"] = {
+        "iso": agora.strftime("%Y-%m-%dT%H:%M:%S"),
+        "date": agora.strftime("%Y-%m-%d"),
+        "time": agora.strftime("%H:%M"),
+        "weekday": _dias_semana[agora.weekday()],
+        "timezone": "America/Sao_Paulo (GMT-3)",
+    }
+
+    return jsonify({"status": "success", "data": contexto}), 200
+
+
+# ---------------------------------------------------------------------------
+# GET /api/v1/bot/now
+# ---------------------------------------------------------------------------
+
+@bp.route("/now", methods=["GET"])
+@_require_bot_api_key
+def agora():
+    """Retorna data e hora atual de Brasília (GMT-3) pronta para injeção no system prompt.
+
+    Endpoint leve chamado pelo n8n antes do agente IA. O campo 'system_prompt_line'
+    deve ser inserido como primeira linha do system prompt do agente para garantir
+    que o Gemini use a data real e não a data do treinamento.
+
+    Returns:
+        200 — {date, time, weekday, iso, system_prompt_line}
+    """
+    from datetime import datetime, timezone, timedelta
+
+    tz_brasilia = timezone(timedelta(hours=-3))
+    agora_brt = datetime.now(tz_brasilia)
+
+    _dias_semana = [
+        "segunda-feira", "terça-feira", "quarta-feira",
+        "quinta-feira", "sexta-feira", "sábado", "domingo",
+    ]
+    _meses = [
+        "janeiro", "fevereiro", "março", "abril", "maio", "junho",
+        "julho", "agosto", "setembro", "outubro", "novembro", "dezembro",
+    ]
+
+    dia = agora_brt.day
+    mes_nome = _meses[agora_brt.month - 1]
+    ano = agora_brt.year
+    dia_semana = _dias_semana[agora_brt.weekday()]
+    hora = agora_brt.strftime("%H:%M")
+
+    system_prompt_line = (
+        f"[SISTEMA] Data e hora atual: {dia_semana}, {dia} de {mes_nome} de {ano}, {hora} "
+        f"(fuso de Brasília, GMT-3). "
+        f"Use esta data como referência absoluta para qualquer cálculo de datas. "
+        f"NUNCA use sua memória de treinamento para inferir a data de hoje."
+    )
+
+    return jsonify({
+        "date": agora_brt.strftime("%Y-%m-%d"),
+        "time": hora,
+        "weekday": dia_semana,
+        "iso": agora_brt.strftime("%Y-%m-%dT%H:%M:%S"),
+        "system_prompt_line": system_prompt_line,
+    }), 200
+
+
+# ---------------------------------------------------------------------------
+# GET /api/v1/bot/categories
+# ---------------------------------------------------------------------------
+
+@bp.route("/categories", methods=["GET"])
+@_require_bot_api_key
+def listar_categories():
+    """Retorna lista de slugs de categorias de bot ativas no Sistur.
+
+    Consumido pelo n8n para eliminar o array hardcoded de categorias válidas.
+    O n8n armazena o resultado no Redis (chave ``sistur:bot:valid_categories``)
+    e o lê a cada mensagem para validar a categoria classificada pelo LLM.
+
+    Returns:
+        200 — {status, data: {categories: [...slugs], count: int}}
+        500 — Erro interno.
+
+    Example response::
+
+        {
+          "status": "success",
+          "data": {
+            "categories": ["geral", "gastronomia", "reserva", "vinhedo"],
+            "count": 4
+          }
+        }
     """
     from app.services.bot_context_service import BotContextService
 
-    category = request.args.get("category", "").strip().lower()
-    if not category:
-        return jsonify({"status": "error", "message": "Parâmetro 'category' é obrigatório."}), 400
-
     try:
-        contexto = BotContextService.obter_contexto(category)
-    except ValueError as exc:
-        msg = str(exc)
-        status = 404 if "não encontrado" in msg else 400
-        return jsonify({"status": "error", "message": msg}), status
+        slugs = BotContextService.listar_slugs()
+        return jsonify({"status": "success", "data": {"categories": slugs, "count": len(slugs)}}), 200
     except Exception:
-        logger.exception("Erro ao obter contexto para categoria '%s'.", category)
+        logger.exception("Erro ao listar categorias de bot.")
         return jsonify({"status": "error", "message": "Erro interno no servidor."}), 500
-
-    return jsonify({"status": "success", "data": contexto}), 200
 
 
 # ---------------------------------------------------------------------------
@@ -653,7 +790,9 @@ def sync_all():
         logger.exception("Erro ao agregar dados para sync-all.")
         return jsonify({"status": "error", "message": "Erro interno ao agregar dados."}), 500
 
-    success = ping_bulk(contexts, slugs, locations)
+    from app.services.bot_context_service import BotContextService
+    valid_cats = BotContextService.listar_slugs()
+    success = ping_bulk(contexts, slugs, locations, valid_categories=valid_cats)
     if not success:
         return jsonify({
             "status": "error",
@@ -1065,7 +1204,11 @@ def criar_reserva():
     else:
         check_out = check_in + timedelta(days=1)
 
-    if check_out <= check_in:
+    if check_out == check_in:
+        # Day Use e modalidades de mesmo dia: auto-ajusta check_out para check_in + 1 dia
+        # pois o bot frequentemente envia datas iguais para reservas de um único dia.
+        check_out = check_in + timedelta(days=1)
+    elif check_out < check_in:
         return jsonify({
             "status": "error",
             "message": "'check_out_date' deve ser posterior a 'check_in_date'.",
@@ -1154,16 +1297,38 @@ def criar_reserva():
             category_id=category.id if category else None,
         )
 
-        # Build items_payload with price_override injected from server calculation.
+        # Build items_payload com price_override distribuído proporcionalmente a partir
+        # do pricing['total'] (que já inclui descontos e taxa de serviço).
+        # Usar item_total bruto causaria divergência no anti-fraude de ReservaService.criar()
+        # quando há desconto de antecedência ou taxa de serviço aplicados ao total.
         breakdown_map = {b["item_id"]: b for b in pricing.get("items_breakdown", [])}
+        subtotal = pricing.get("subtotal") or 0.0
+        total_final = pricing.get("total") or 0.0
+
+        if subtotal > 0:
+            # Distribui o total final proporcionalmente pelo peso de cada item no subtotal.
+            # O último item absorve o arredondamento para garantir sum(overrides) == total_final.
+            overrides: list[float] = []
+            acumulado = 0.0
+            for idx_it, it in enumerate(items_list):
+                item_subtotal = breakdown_map.get(it["item_id"], {}).get("item_total", 0.0)
+                if idx_it < len(items_list) - 1:
+                    share = round(item_subtotal / subtotal * total_final, 2)
+                    overrides.append(share)
+                    acumulado += share
+                else:
+                    overrides.append(round(total_final - acumulado, 2))
+        else:
+            overrides = [0.0] * len(items_list)
+
         items_payload = [
             {
                 "item_id": it["item_id"],
                 "quantity": it["quantity"],
-                "price_override": breakdown_map.get(it["item_id"], {}).get("item_total", 0.0),
+                "price_override": overrides[i],
                 "resource_id": it.get("resource_id"),
             }
-            for it in items_list
+            for i, it in enumerate(items_list)
         ]
 
     except ValueError as exc:
@@ -1269,6 +1434,159 @@ def criar_reserva():
 
 
 # ---------------------------------------------------------------------------
+# POST /api/v1/bot/reservations/quote
+# ---------------------------------------------------------------------------
+
+
+@bp.route("/reservations/quote", methods=["POST"])
+@_require_bot_api_key
+def cotar_reserva():
+    """Simula o preço de uma reserva sem criá-la — mesmo cálculo usado pelo /create.
+
+    Usa exatamente a mesma lógica de ReservaPricingService que o endpoint /create,
+    garantindo que o valor apresentado ao cliente é o que será cobrado de fato.
+    Útil para o bot apresentar o preço (com descontos) antes de confirmar a reserva.
+
+    Body JSON:
+        source_name   (str, required): Nome do venue (ex: "Cachoeira").
+        category_name (str, required): Nome da categoria (ex: "Day use").
+        check_in_date (str, required): Data de check-in (YYYY-MM-DD).
+        check_out_date(str, optional): Data de check-out (YYYY-MM-DD). Padrão: check_in + 1 dia.
+        items         (array, required): [{item_id (int), quantity (int)}]
+
+    Returns:
+        200 — {status, data: {subtotal, discount_amount, discount_details,
+                               service_fee, total, items_breakdown, day_type}}
+        400 — Parâmetro ausente ou inválido.
+        500 — Erro interno.
+    """
+    from datetime import date, timedelta
+
+    from app.extensions import db
+    from app.models.reservas import ReservaCategory, ReservaSource
+    from app.services.reserva_pricing_service import ReservaPricingService
+
+    body = request.get_json(silent=True)
+    if not body:
+        return jsonify({"status": "error", "message": "Body JSON ausente ou inválido."}), 400
+
+    source_name = (body.get("source_name") or "").strip()
+    category_name = (body.get("category_name") or "").strip()
+    check_in_raw = (body.get("check_in_date") or "").strip()
+    check_out_raw = (body.get("check_out_date") or "").strip()
+    items_raw = body.get("items")
+
+    if not source_name:
+        return jsonify({"status": "error", "message": "Campo 'source_name' é obrigatório."}), 400
+    if not category_name:
+        return jsonify({"status": "error", "message": "Campo 'category_name' é obrigatório."}), 400
+    if not check_in_raw:
+        return jsonify({"status": "error", "message": "Campo 'check_in_date' é obrigatório."}), 400
+    if not items_raw or not isinstance(items_raw, list) or not items_raw:
+        return jsonify({"status": "error", "message": "Campo 'items' é obrigatório e deve ser uma lista não vazia."}), 400
+
+    try:
+        check_in = date.fromisoformat(check_in_raw)
+        check_out = date.fromisoformat(check_out_raw) if check_out_raw else check_in + timedelta(days=1)
+        if check_out == check_in:
+            check_out = check_in + timedelta(days=1)
+        elif check_out < check_in:
+            return jsonify({"status": "error", "message": "'check_out_date' deve ser posterior a 'check_in_date'."}), 400
+    except ValueError:
+        return jsonify({"status": "error", "message": "Datas inválidas. Use o formato YYYY-MM-DD."}), 400
+
+    items_list = []
+    for idx, it in enumerate(items_raw):
+        item_id_raw = it.get("item_id")
+        if not item_id_raw:
+            return jsonify({"status": "error", "message": f"Item #{idx + 1}: campo 'item_id' é obrigatório."}), 400
+        try:
+            item_id = int(item_id_raw)
+        except (ValueError, TypeError):
+            return jsonify({"status": "error", "message": f"Item #{idx + 1}: 'item_id' deve ser um inteiro."}), 400
+        quantity = int(it.get("quantity", 1))
+        items_list.append({"item_id": item_id, "quantity": quantity})
+
+    try:
+        source = (
+            db.session.query(ReservaSource)
+            .filter(ReservaSource.name == source_name, ReservaSource.deleted_at.is_(None))
+            .first()
+        )
+        if not source:
+            return jsonify({"status": "error", "message": f"Venue '{source_name}' não encontrado."}), 400
+
+        category = (
+            db.session.query(ReservaCategory)
+            .filter(
+                ReservaCategory.source_id == source.id,
+                ReservaCategory.name == category_name,
+                ReservaCategory.deleted_at.is_(None),
+            )
+            .first()
+        )
+
+        if category:
+            from app.models.reservas import ReservaItem
+            for it in items_list:
+                item = (
+                    db.session.query(ReservaItem)
+                    .filter(
+                        ReservaItem.id == it["item_id"],
+                        ReservaItem.deleted_at.is_(None),
+                    )
+                    .first()
+                )
+                if not item:
+                    return jsonify({
+                        "status": "error",
+                        "message": f"Item {it['item_id']} não encontrado.",
+                    }), 400
+                if item.category_id != category.id:
+                    item_cat = item.category.name if item.category else "?"
+                    return jsonify({
+                        "status": "error",
+                        "message": (
+                            f"Item '{item.name}' (id={item.id}) pertence à categoria "
+                            f"'{item_cat}', não a '{category_name}'. "
+                            f"Use os item_ids da categoria '{category_name}' para refazer a cotação."
+                        ),
+                    }), 400
+
+        pricing = ReservaPricingService.calculate(
+            source_id=source.id,
+            check_in_date=check_in,
+            check_out_date=check_out,
+            items=items_list,
+            category_id=category.id if category else None,
+        )
+    except Exception:
+        logger.exception("Erro ao calcular cotação via bot.")
+        return jsonify({"status": "error", "message": "Erro interno no servidor."}), 500
+
+    from app.services.calendar_service import CalendarService
+    if CalendarService.eh_feriado(check_in):
+        day_type = "holiday"
+    elif check_in.weekday() >= 5:
+        day_type = "weekend"
+    else:
+        day_type = "weekday"
+
+    return jsonify({
+        "status": "success",
+        "data": {
+            "subtotal": pricing.get("subtotal"),
+            "discount_amount": pricing.get("discount_amount", 0.0),
+            "discount_details": pricing.get("discount_details", {}),
+            "service_fee": pricing.get("service_fee", 0.0),
+            "total": pricing.get("total"),
+            "items_breakdown": pricing.get("items_breakdown", []),
+            "day_type": day_type,
+        },
+    }), 200
+
+
+# ---------------------------------------------------------------------------
 # GET /api/v1/bot/tools-definition
 # ---------------------------------------------------------------------------
 
@@ -1322,7 +1640,14 @@ def tools_definition():
                 "taxa de serviço. "
                 "Use esta função quando o usuário perguntar 'qual o preço para o dia X', "
                 "'está disponível no final de semana', 'quanto custa para 2 pessoas em abril'. "
-                "SEMPRE obtenha o item_id correto usando get_items_catalog antes."
+                "SEMPRE obtenha o item_id correto usando get_items_catalog antes. "
+                "RESOLUÇÃO DE DATAS: converta datas implícitas para YYYY-MM-DD usando a "
+                "data de hoje fornecida pelo sistema antes de chamar esta função. "
+                "Exemplos: 'amanhã' = hoje+1, 'depois de amanhã' = hoje+2, "
+                "'semana que vem' = próxima segunda-feira, "
+                "'dia 20' = dia 20 deste mês se ainda não passou, caso contrário dia 20 do próximo mês, "
+                "'próximo sábado' = o sábado mais próximo após hoje, "
+                "'fim de semana' = o próximo sábado."
             ),
             "parameters": {
                 "type": "object",
@@ -1337,8 +1662,8 @@ def tools_definition():
                     "date": {
                         "type": "string",
                         "description": (
-                            "Data de check-in no formato YYYY-MM-DD. "
-                            "Exemplo: '2026-12-25' para Natal."
+                            "Data de check-in no formato YYYY-MM-DD após resolver datas implícitas. "
+                            "Exemplo: se hoje é 2026-04-29 e o cliente disse 'amanhã', envie '2026-04-30'."
                         ),
                     },
                     "checkout": {
@@ -1561,6 +1886,120 @@ def tools_definition():
                 "required": ["source_name", "category_name", "customer_name", "check_in_date", "items"],
             },
         },
+        {
+            "name": "lookup_reservation",
+            "description": (
+                "Consulta reservas existentes no sistema Sistur. "
+                "Use quando o cliente quiser saber se tem reserva, verificar status, "
+                "checar check-in/check-out, pagamento ou itens reservados. "
+                "Passe apenas os parâmetros que o cliente informou — CPF e/ou ID da reserva. "
+                "Se ambos forem fornecidos, o servidor filtra pela combinação. "
+                "Nunca diga que o sistema está com problema antes de ter chamado esta função."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "cpf": {
+                        "type": "string",
+                        "description": (
+                            "CPF do cliente — somente números (ex: '12345678900') "
+                            "ou formatado (ex: '123.456.789-00'). "
+                            "Usar quando o cliente informar o CPF."
+                        ),
+                    },
+                    "reservation_id": {
+                        "type": "integer",
+                        "description": (
+                            "ID numérico da reserva. "
+                            "Usar quando o cliente mencionar o número ou código da reserva."
+                        ),
+                    },
+                },
+                "required": [],
+            },
+        },
+        {
+            "name": "create_reservation_draft",
+            "description": (
+                "Cria uma pré-reserva com status PENDING no sistema Sistur em nome do cliente. "
+                "FLUXO OBRIGATÓRIO antes de chamar esta função: "
+                "1) Resolva a data implícita usando a data de hoje fornecida pelo sistema "
+                "   (ex: 'amanhã'=hoje+1, 'dia 20'=próximo dia 20, 'sábado'=próximo sábado). "
+                "2) Use check_availability_and_price para calcular o preço real. "
+                "3) Apresente o resumo completo ao cliente: nome, data, itens, quantidade e valor total. "
+                "   Exemplo: 'Perfeito! Aqui está o resumo da sua reserva:\n"
+                "   📅 Data: [data por extenso]\n"
+                "   🎫 Item: [nome do item] x [quantidade]\n"
+                "   💰 Valor: R$[total]\n"
+                "   Confirma a reserva?'. "
+                "4) Só chame esta função após o cliente confirmar explicitamente (ex: 'sim', 'confirmo', 'pode fazer'). "
+                "Se o recurso físico estiver indisponível, a API retornará erro 409 "
+                "com detalhes do conflito — informe o cliente e sugira outra data."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "customer_name": {
+                        "type": "string",
+                        "description": "Nome completo do cliente.",
+                    },
+                    "customer_cpf": {
+                        "type": "string",
+                        "description": (
+                            "CPF do cliente somente dígitos (11 caracteres). "
+                            "Remova pontuação antes de enviar. "
+                            "Exemplo: '12345678901'."
+                        ),
+                    },
+                    "customer_phone": {
+                        "type": "string",
+                        "description": (
+                            "Telefone do cliente em qualquer formato. "
+                            "Exemplo: '11999999999' ou '+55 11 99999-9999'."
+                        ),
+                    },
+                    "items": {
+                        "type": "array",
+                        "description": (
+                            "Lista de itens a reservar. "
+                            "Cada item deve ter item_id (obrigatório) e quantity (opcional, padrão 1). "
+                            "Obtenha item_id via get_items_catalog."
+                        ),
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "item_id": {
+                                    "type": "integer",
+                                    "description": "ID do item/tarifa (ReservaItem.id).",
+                                },
+                                "quantity": {
+                                    "type": "integer",
+                                    "description": "Quantidade. Padrão: 1.",
+                                },
+                            },
+                            "required": ["item_id"],
+                        },
+                    },
+                    "check_in": {
+                        "type": "string",
+                        "description": (
+                            "Data de check-in no formato YYYY-MM-DD após resolver datas implícitas. "
+                            "Use a data de hoje fornecida pelo sistema como referência. "
+                            "Exemplo: se hoje é 2026-04-29 e o cliente disse 'dia 5', envie '2026-05-05'."
+                        ),
+                    },
+                    "check_out": {
+                        "type": "string",
+                        "description": (
+                            "Data de check-out no formato YYYY-MM-DD. "
+                            "Opcional: se omitido, assume check_in + 1 dia. "
+                            "Para visitas de um dia, pode omitir."
+                        ),
+                    },
+                },
+                "required": ["customer_name", "customer_cpf", "customer_phone", "items", "check_in"],
+            },
+        },
     ]
 
     return jsonify({
@@ -1571,4 +2010,84 @@ def tools_definition():
             "Configure o n8n para mapear cada 'name' ao endpoint HTTP correspondente "
             "usando o header X-Bot-Api-Key."
         ),
+        "system_instructions": (
+            "RELÓGIO DO SISTEMA: Sempre chame get_bot_context no início de cada conversa. "
+            "A resposta contém o campo 'current_datetime' com a data e hora exatas de Brasília (GMT-3): "
+            "  current_datetime.date    → data de hoje em YYYY-MM-DD  "
+            "  current_datetime.time    → hora atual em HH:MM  "
+            "  current_datetime.weekday → dia da semana por extenso  "
+            "Use esses valores como referência absoluta para qualquer cálculo de data. "
+            "Nunca assuma a data — sempre leia de current_datetime. "
+            "\n\n"
+            "RESOLUÇÃO DE DATAS IMPLÍCITAS: Converta a intenção do cliente para YYYY-MM-DD "
+            "usando current_datetime.date como 'hoje'. Regras:\n"
+            "• 'amanhã' → hoje + 1 dia\n"
+            "• 'depois de amanhã' → hoje + 2 dias\n"
+            "• 'dia X' (ex: 'dia 20') → dia X deste mês se X > dia de hoje, senão dia X do próximo mês\n"
+            "• 'próximo [dia da semana]' ou só '[dia da semana]' → o dia da semana mais próximo após hoje\n"
+            "• 'fim de semana' / 'sábado' / 'domingo' → o próximo sábado ou domingo\n"
+            "• 'semana que vem' → segunda-feira da próxima semana\n"
+            "• 'mês que vem' → mesmo dia do próximo mês\n"
+            "• Meses por extenso (ex: 'em junho') → dia 1 daquele mês, no ano correto\n"
+            "Se a data ainda estiver ambígua, pergunte ao cliente antes de prosseguir. "
+            "\n\n"
+            "FLUXO DE CONFIRMAÇÃO OBRIGATÓRIO antes de criar qualquer reserva:\n"
+            "1. Resolver a data implícita usando current_datetime\n"
+            "2. Calcular o preço via check_availability_and_price\n"
+            "3. Mostrar resumo completo ao cliente: data por extenso, itens, quantidade e valor total\n"
+            "4. Aguardar confirmação explícita do cliente (ex: 'sim', 'confirmo', 'pode fazer')\n"
+            "Só então chamar create_reservation_draft."
+        ),
     }), 200
+
+
+# ---------------------------------------------------------------------------
+# POST /api/v1/bot/transcriptions/log
+# ---------------------------------------------------------------------------
+
+@bp.route("/transcriptions/log", methods=["POST"])
+@_require_bot_api_key
+def log_transcription():
+    """Registra métricas de uma transcrição Whisper para análise futura.
+
+    Chamado automaticamente pelo n8n após cada transcrição de áudio.
+    Armazena latência, confiança e metadados para otimização do modelo.
+
+    Request JSON:
+        text_length (int): Número de caracteres transcritos.
+        language (str): Idioma detectado (ISO 639-1, ex: 'pt').
+        duration_seconds (float): Duração do áudio em segundos.
+        avg_logprob (float | null): Log-probabilidade média Whisper (proxy de confiança).
+        transcription_preview (str): Primeiros 100 chars da transcrição.
+
+    Returns:
+        200 — {status: 'success', id: <int>, confidence_pct: <float|null>}
+        400 — Payload inválido.
+        500 — Erro interno.
+    """
+    from app.extensions import db
+    from app.models.bot_transcription_log import BotTranscriptionLog
+
+    payload = request.get_json(silent=True) or {}
+
+    try:
+        entry = BotTranscriptionLog(
+            language=str(payload.get("language", ""))[:10] or None,
+            duration_seconds=float(payload["duration_seconds"]) if payload.get("duration_seconds") is not None else None,
+            text_length=int(payload["text_length"]) if payload.get("text_length") is not None else None,
+            avg_logprob=float(payload["avg_logprob"]) if payload.get("avg_logprob") is not None else None,
+            transcription_preview=str(payload.get("transcription_preview", ""))[:100] or None,
+        )
+        db.session.add(entry)
+        db.session.commit()
+        logger.info("bot_transcription_log: id=%s lang=%s dur=%.1fs conf=%s%%",
+                    entry.id, entry.language, entry.duration_seconds or 0, entry.confidence_pct)
+        return jsonify({
+            "status": "success",
+            "id": entry.id,
+            "confidence_pct": entry.confidence_pct,
+        }), 200
+    except Exception as exc:
+        db.session.rollback()
+        logger.error("log_transcription error: %s", exc)
+        return jsonify({"status": "error", "message": "Erro ao registrar transcrição."}), 500

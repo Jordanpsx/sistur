@@ -82,12 +82,80 @@ class BotContextService(BaseService):
 
         live_info = BotContextService._coletar_dados_tempo_real(category)
 
+        from datetime import datetime, timezone, timedelta
+        _dias = ["segunda-feira", "terça-feira", "quarta-feira",
+                 "quinta-feira", "sexta-feira", "sábado", "domingo"]
+        _meses = ["janeiro", "fevereiro", "março", "abril", "maio", "junho",
+                  "julho", "agosto", "setembro", "outubro", "novembro", "dezembro"]
+        agora = datetime.now(timezone(timedelta(hours=-3)))
+        date_line = (
+            f"[SISTEMA] Data e hora atual: {_dias[agora.weekday()]}, "
+            f"{agora.day} de {_meses[agora.month - 1]} de {agora.year}, "
+            f"{agora.strftime('%H:%M')} (fuso de Brasília, GMT-3). "
+            f"Use esta data como referência absoluta para qualquer cálculo de datas. "
+            f"NUNCA use sua memória de treinamento para inferir a data ou hora de hoje."
+        )
+
+        rules_text = registro.business_rules_text or ""
+        rules_com_data = date_line + "\n\n" + rules_text if rules_text else date_line
+
         return {
             "category": category,
             "bot_identity": identity,
-            "rules": registro.business_rules_text or "",
+            "rules": rules_com_data,
             "live_info": live_info,
         }
+
+    @staticmethod
+    def obter_contexto_por_inbox(inbox_id: int) -> dict[str, Any]:
+        """Retorna o contexto completo resolvendo a categoria a partir do inbox_id Chatwoot.
+
+        Faz o routing inbox_id → ReservaSource → BotIntelligence sem classificação LLM —
+        o contexto correto é determinado pela associação configurada no painel Bot Intelligence.
+
+        Args:
+            inbox_id: ID do inbox Chatwoot (campo ``inbox_id`` do payload de mensagem).
+
+        Returns:
+            Dicionário com ``category``, ``bot_identity``, ``rules`` e ``live_info``.
+
+        Raises:
+            ValueError: Se não existir ReservaSource ativo com este inbox_id.
+            ValueError: Se o source encontrado não estiver vinculado a nenhum BotIntelligence.
+        """
+        from app.models.bot_intelligence import bot_intelligence_locations
+        from app.models.reservas import ReservaSource
+
+        source = (
+            db.session.query(ReservaSource)
+            .filter(
+                ReservaSource.inbox_id == inbox_id,
+                ReservaSource.deleted_at.is_(None),
+            )
+            .first()
+        )
+        if source is None:
+            raise ValueError(
+                f"Nenhum venue configurado para o inbox_id '{inbox_id}'. "
+                "Configure o inbox_id no painel Reservas."
+            )
+
+        registro = (
+            db.session.query(BotIntelligence)
+            .join(
+                bot_intelligence_locations,
+                BotIntelligence.id == bot_intelligence_locations.c.bot_intelligence_id,
+            )
+            .filter(bot_intelligence_locations.c.source_id == source.id)
+            .first()
+        )
+        if registro is None:
+            raise ValueError(
+                f"O venue '{source.name}' (inbox_id={inbox_id}) não está vinculado a "
+                "nenhuma categoria de Bot Intelligence. Configure a vinculação no painel."
+            )
+
+        return BotContextService.obter_contexto(registro.category)
 
     @staticmethod
     def _coletar_dados_tempo_real(category: str) -> dict[str, Any]:
@@ -124,14 +192,23 @@ class BotContextService(BaseService):
     def _live_reserva() -> dict[str, Any]:
         """Retorna fontes de reserva ativas e suas categorias/itens disponíveis.
 
+        Usa joinedload para evitar N+1 queries: busca fontes, categorias e itens
+        em uma única query com JOINs.
+
         Returns:
             Dicionário com lista de fontes ativas, cada uma com suas categorias
             e itens (nome, preço, tipo de cobrança).
         """
-        from app.models.reservas import ReservaSource
+        from sqlalchemy.orm import joinedload
+
+        from app.models.reservas import ReservaCategory, ReservaItem, ReservaSource
 
         fontes = (
             db.session.query(ReservaSource)
+            .options(
+                joinedload(ReservaSource.categories)
+                .joinedload(ReservaCategory.items)
+            )
             .filter(
                 ReservaSource.is_active.is_(True),
                 ReservaSource.deleted_at.is_(None),
@@ -345,6 +422,14 @@ class BotContextService(BaseService):
         )
 
         db.session.commit()
+
+        try:
+            from app.services.n8n_sync import ping, serialize_context
+            all_cats = BotContextService._listar_slugs()
+            ping("create", "context", {**serialize_context(registro), "valid_categories": all_cats})
+        except Exception:
+            pass
+
         return registro
 
     @staticmethod
@@ -433,6 +518,14 @@ class BotContextService(BaseService):
         )
 
         db.session.commit()
+
+        try:
+            from app.services.n8n_sync import ping, serialize_context
+            all_cats = BotContextService._listar_slugs()
+            ping("update", "context", {**serialize_context(registro), "valid_categories": all_cats})
+        except Exception:
+            pass
+
         return registro
 
     @staticmethod
@@ -465,6 +558,17 @@ class BotContextService(BaseService):
         db.session.delete(registro)
         db.session.commit()
 
+        try:
+            from app.services.n8n_sync import ping
+            all_cats = BotContextService._listar_slugs()
+            ping("delete", "context", {
+                "id": entity_id,
+                "category": category,
+                "valid_categories": all_cats,
+            })
+        except Exception:
+            pass
+
         AuditService.log_delete(
             "bot_intelligence",
             entity_id,
@@ -484,3 +588,31 @@ class BotContextService(BaseService):
             .order_by(BotIntelligence.category)
             .all()
         )
+
+    @staticmethod
+    def _listar_slugs() -> list[str]:
+        """Retorna lista de slugs de categorias ativas, ordenada alfabeticamente.
+
+        Método interno usado pelos pings pós-commit para incluir a lista atualizada
+        de categorias válidas no payload enviado ao n8n/Redis.
+
+        Returns:
+            Lista de strings com os slugs de todas as categorias persistidas.
+        """
+        rows = (
+            db.session.query(BotIntelligence.category)
+            .order_by(BotIntelligence.category)
+            .all()
+        )
+        return [r.category for r in rows]
+
+    @staticmethod
+    def listar_slugs() -> list[str]:
+        """Retorna lista pública de slugs de categorias ativas.
+
+        Consumido pelo endpoint GET /api/v1/bot/categories e pelo sync-all.
+
+        Returns:
+            Lista de strings com os slugs de todas as categorias persistidas.
+        """
+        return BotContextService._listar_slugs()

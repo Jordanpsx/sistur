@@ -76,9 +76,9 @@ def _calc_growth(atual: float, anterior: float) -> float | None:
         anterior: Valor do período anterior (base de comparação).
 
     Returns:
-        Percentual arredondado a 1 casa, ou None quando a base é zero.
+        Percentual arredondado a 1 casa, ou None quando a base é zero ou negativa.
     """
-    if anterior == 0:
+    if anterior <= 0:
         return None
     return round((atual - anterior) / anterior * 100, 1)
 
@@ -133,7 +133,28 @@ class AnalyticsService:
         prev_fim = data_inicio - timedelta(days=1)
         prev_inicio = prev_fim - timedelta(days=delta_dias - 1)
 
-        def _query(d_ini: date, d_fim: date):
+        def _query(d_ini: date, d_fim: date) -> dict:
+            # Separa em duas queries para evitar multiplicação de linhas:
+            # um LEFT JOIN com PaymentTransaction repetiria Reserva.total_amount
+            # N vezes quando há N transações por reserva, inflando a receita contratada.
+            base_filters = [
+                Reserva.deleted_at.is_(None),
+                _status_clause(statuses),
+                cast(Reserva.check_in_date, Date) >= d_ini,
+                cast(Reserva.check_in_date, Date) <= d_fim,
+            ]
+
+            # Query 1: contagens e receita contratada direto da tabela de reservas.
+            q_res = db.session.query(
+                func.count(Reserva.id).label("total_reservas"),
+                func.coalesce(func.sum(Reserva.total_amount), 0).label("receita_contratada"),
+            ).filter(*base_filters)
+            q_res = _apply_source(q_res, source_id)
+            row_res = q_res.one()
+
+            # Query 2: soma do ledger de pagamentos para as reservas do período.
+            # Filtra PaymentTransaction pelos group_ids das reservas já filtradas,
+            # garantindo que source_id e status_clause sejam respeitados.
             approved_amt = case(
                 (PaymentTransaction.status == TransactionStatus.APPROVED,
                  PaymentTransaction.amount),
@@ -144,52 +165,38 @@ class AnalyticsService:
                  PaymentTransaction.amount),
                 else_=0,
             )
+            group_ids_sq = db.session.query(Reserva.group_id).filter(*base_filters)
+            if source_id is not None:
+                group_ids_sq = group_ids_sq.filter(Reserva.source_id == source_id)
 
-            q = (
-                db.session.query(
-                    func.count(func.distinct(Reserva.id)).label("total_reservas"),
-                    func.coalesce(func.sum(Reserva.total_amount), 0)
-                        .label("receita_contratada"),
-                    func.coalesce(func.sum(approved_amt), 0)
-                        .label("soma_aprovada"),
-                    func.coalesce(func.sum(refunded_amt), 0)
-                        .label("soma_reembolsada"),
-                )
-                .outerjoin(
-                    PaymentTransaction,
-                    PaymentTransaction.reserva_group_id == Reserva.group_id,
-                )
-                .filter(
-                    Reserva.deleted_at.is_(None),
-                    _status_clause(statuses),
-                    cast(Reserva.check_in_date, Date) >= d_ini,
-                    cast(Reserva.check_in_date, Date) <= d_fim,
-                )
-            )
-            # Dedup: o LEFT JOIN com PaymentTransaction multiplica linhas de
-            # Reserva quando há múltiplas txns; SUM das aprovadas/reembolsadas
-            # a partir do mesmo grupo conta cada txn exatamente uma vez porque
-            # Reserva.group_id + status (non-ARCHIVED) resolvem em uma única
-            # linha por grupo após o filtro de status.
-            q = _apply_source(q, source_id)
-            return q.one()
+            row_txns = db.session.query(
+                func.coalesce(func.sum(approved_amt), 0).label("soma_aprovada"),
+                func.coalesce(func.sum(refunded_amt), 0).label("soma_reembolsada"),
+            ).filter(PaymentTransaction.reserva_group_id.in_(group_ids_sq)).one()
+
+            return {
+                "total_reservas":     row_res.total_reservas,
+                "receita_contratada": row_res.receita_contratada,
+                "soma_aprovada":      row_txns.soma_aprovada,
+                "soma_reembolsada":   row_txns.soma_reembolsada,
+            }
 
         atual = _query(data_inicio, data_fim)
         anterior = _query(prev_inicio, prev_fim)
 
-        def _extract(row):
-            contratada = float(row.receita_contratada or 0)
-            aprovada   = float(row.soma_aprovada or 0)
-            reembolsada = float(row.soma_reembolsada or 0)
-            recebida   = aprovada - reembolsada
-            count      = int(row.total_reservas or 0)
-            ticket     = (recebida / count) if count else 0.0
+        def _extract(row: dict):
+            contratada  = float(row["receita_contratada"] or 0)
+            aprovada    = float(row["soma_aprovada"] or 0)
+            reembolsada = float(row["soma_reembolsada"] or 0)
+            recebida    = aprovada - reembolsada
+            count       = int(row["total_reservas"] or 0)
+            ticket      = (recebida / count) if count else 0.0
             return {
-                "total_reservas":     count,
-                "receita_contratada": contratada,
-                "receita_recebida":   recebida,
+                "total_reservas":      count,
+                "receita_contratada":  contratada,
+                "receita_recebida":    recebida,
                 "receita_reembolsada": reembolsada,
-                "ticket_medio":       ticket,
+                "ticket_medio":        ticket,
             }
 
         a = _extract(atual)
@@ -432,6 +439,10 @@ class AnalyticsService:
                 cast(Reserva.check_in_date, Date) >= data_inicio,
                 cast(Reserva.check_in_date, Date) <= data_fim,
                 Reserva.criado_em.isnot(None),
+                # Exclui casos onde criado_em > check_in_date (reservas criadas
+                # retroativamente ou editadas depois do check-in — DATEDIFF negativo
+                # distorce o AVG para baixo ou até valores negativos).
+                func.datediff(Reserva.check_in_date, Reserva.criado_em) >= 0,
                 nao_walkin,
             )
         )
