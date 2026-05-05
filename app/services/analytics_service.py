@@ -333,6 +333,13 @@ class AnalyticsService:
     ) -> list[dict]:
         """Lista os itens/tarifas mais vendidos por receita no período informado.
 
+        Receita por linha = COALESCE(item_total, locked_price):
+          - item_total: snapshot calculado pelo servidor na criação (correto para todos
+            os billing_types, incluindo DAILY_PRORATED_HOURLY).
+          - locked_price: fallback para registros legados sem item_total — nesses casos
+            o valor já representa o total da linha (price_override enviado pelo frontend,
+            equivalente a unit_price × quantity × dias/horas).
+
         Args:
             data_inicio: Data inicial do filtro (inclusive).
             data_fim: Data final do filtro (inclusive).
@@ -344,14 +351,17 @@ class AnalyticsService:
               - item (str): Nome do item/tarifa.
               - categoria (str): Nome da categoria do item.
               - quantidade (int): Soma das quantidades vendidas.
-              - receita (float): Soma de item_total.
+              - receita (float): Soma de item_total (ou locked_price para registros legados).
         """
+        receita_efetiva = func.coalesce(
+            ReservaItemLink.item_total, ReservaItemLink.locked_price
+        )
         query = (
             db.session.query(
                 ReservaItem.name.label("item"),
                 ReservaCategory.name.label("categoria"),
                 func.sum(ReservaItemLink.quantity).label("quantidade"),
-                func.coalesce(func.sum(ReservaItemLink.item_total), 0).label("receita"),
+                func.coalesce(func.sum(receita_efetiva), 0).label("receita"),
             )
             .join(ReservaItem, ReservaItemLink.item_id == ReservaItem.id)
             .join(Reserva, ReservaItemLink.reserva_id == Reserva.id)
@@ -364,7 +374,7 @@ class AnalyticsService:
                 cast(Reserva.check_in_date, Date) <= data_fim,
             )
             .group_by(ReservaItem.id, ReservaItem.name, ReservaCategory.name)
-            .order_by(func.sum(ReservaItemLink.item_total).desc())
+            .order_by(func.sum(receita_efetiva).desc())
             .limit(limit)
         )
         rows = _apply_source(query, source_id).all()
