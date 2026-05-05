@@ -46,6 +46,7 @@ from app.services.configuracao_service import (
     CHAVE_EMPRESA_ENDERECO,
     CHAVE_MP_ACCESS_TOKEN,
     CHAVE_MP_PUBLIC_KEY,
+    CHAVE_SYSTEM_TIMEZONE,
     ConfiguracaoService,
 )
 from app.models.calendario import TipoEvento
@@ -206,6 +207,8 @@ def index():
         empresa_endereco=todas.get(CHAVE_EMPRESA_ENDERECO) or "",
         mp_access_token=todas.get(CHAVE_MP_ACCESS_TOKEN) or "",
         mp_public_key=todas.get(CHAVE_MP_PUBLIC_KEY) or "",
+        system_timezone=todas.get(CHAVE_SYSTEM_TIMEZONE) or "America/Sao_Paulo",
+        fusos_disponiveis=FUSOS_DISPONIVEIS,
         geofence_locations=geofence_locations,
         eventos_calendario=eventos_calendario,
     )
@@ -347,6 +350,62 @@ def salvar_mercadopago():
 
     flash("Credenciais do Mercado Pago salvas com sucesso.", "sucesso")
     return redirect(url_for("configuracoes.index") + "#tab-mercadopago")
+
+
+# ---------------------------------------------------------------------------
+# Fuso Horário do Sistema
+# ---------------------------------------------------------------------------
+
+# Fusos comuns para o seletor na UI
+FUSOS_DISPONIVEIS = [
+    ("America/Sao_Paulo",       "America/Sao_Paulo (Brasília, GMT-3)"),
+    ("America/Manaus",          "America/Manaus (AM, GMT-4)"),
+    ("America/Belem",           "America/Belem (PA/MA, GMT-3)"),
+    ("America/Fortaleza",       "America/Fortaleza (CE/RN, GMT-3)"),
+    ("America/Recife",          "America/Recife (PE, GMT-3)"),
+    ("America/Bahia",           "America/Bahia (BA, GMT-3)"),
+    ("America/Cuiaba",          "America/Cuiaba (MT, GMT-4)"),
+    ("America/Porto_Velho",     "America/Porto_Velho (RO, GMT-4)"),
+    ("America/Boa_Vista",       "America/Boa_Vista (RR, GMT-4)"),
+    ("America/Noronha",         "America/Noronha (Fernando de Noronha, GMT-2)"),
+    ("America/Rio_Branco",      "America/Rio_Branco (AC, GMT-5)"),
+    ("UTC",                     "UTC (Coordenado Universal)"),
+]
+
+
+@bp.route("/fuso-horario", methods=["POST"])
+@_login_required
+@_super_admin_required
+def salvar_fuso_horario():
+    """Salva o fuso horário global do sistema.
+
+    O fuso é aplicado a todos os módulos que exibem ou processam datas/horas:
+    Ponto Eletrônico, Reservas, Avisos/Agendador e filtros de template.
+
+    Form fields:
+        system_timezone (str): Identificador IANA do fuso (ex: America/Sao_Paulo).
+
+    Returns:
+        Redirect para o painel de configurações com flash de confirmação.
+
+    Raises:
+        HTTP 400: Se o fuso informado não for válido.
+    """
+    from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+    ator_id = _get_ator_id()
+    tz_str = (request.form.get("system_timezone") or "").strip()
+    if not tz_str:
+        flash("Informe um fuso horário válido.", "erro")
+        return redirect(url_for("configuracoes.index"))
+    try:
+        ZoneInfo(tz_str)
+    except (ZoneInfoNotFoundError, KeyError):
+        flash(f"Fuso horário inválido: {tz_str}", "erro")
+        return redirect(url_for("configuracoes.index"))
+
+    ConfiguracaoService.set(CHAVE_SYSTEM_TIMEZONE, tz_str, ator_id=ator_id)
+    flash(f"Fuso horário atualizado para {tz_str}.", "sucesso")
+    return redirect(url_for("configuracoes.index"))
 
 
 # ---------------------------------------------------------------------------

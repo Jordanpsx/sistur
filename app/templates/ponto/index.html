@@ -1306,9 +1306,8 @@
     formPonto.addEventListener('submit', function (e) {
       e.preventDefault();
 
-      // Injeta horário do cliente
-      const now = new Date();
-      const iso = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}T${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}:${String(now.getSeconds()).padStart(2, '0')}`;
+      // Injeta horário UTC do cliente (servidor interpreta como UTC antes de converter ao fuso local)
+      const iso = new Date().toISOString().slice(0, 19);
       document.getElementById('punch_time_input').value = iso;
 
       // Visual feedback

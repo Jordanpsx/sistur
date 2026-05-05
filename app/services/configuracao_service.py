@@ -37,6 +37,7 @@ CHAVE_EMPRESA_CNPJ          = "empresa.cnpj"
 CHAVE_EMPRESA_ENDERECO      = "empresa.endereco"
 CHAVE_MP_ACCESS_TOKEN       = "mercadopago.access_token"
 CHAVE_MP_PUBLIC_KEY         = "mercadopago.public_key"
+CHAVE_SYSTEM_TIMEZONE       = "system.timezone"
 
 # Metadados descritivos por chave — usados para popular a UI de configurações
 _METADADOS: dict[str, dict] = {
@@ -94,6 +95,11 @@ _METADADOS: dict[str, dict] = {
         "tipo": SettingType.string,
         "descricao": "Public Key do Mercado Pago (começa com APP_USR- ou TEST-). Usada pelo frontend para inicializar o MP Bricks.",
         "padrao": None,
+    },
+    CHAVE_SYSTEM_TIMEZONE: {
+        "tipo": SettingType.string,
+        "descricao": "Fuso horário do sistema (ex: America/Sao_Paulo). Usado em todos os módulos para exibição e agendamento.",
+        "padrao": "America/Sao_Paulo",
     },
 }
 
