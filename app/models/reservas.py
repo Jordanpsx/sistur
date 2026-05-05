@@ -186,8 +186,9 @@ class BillingType(str, enum.Enum):
 
 class ReservaOrigin(str, enum.Enum):
     """Origem do pedido de reserva."""
-    WEB = "WEB"
+    WEB    = "WEB"
     BALCAO = "BALCAO"
+    BOT    = "BOT"
 
 
 class ReservaStatus(str, enum.Enum):

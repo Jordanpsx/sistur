@@ -184,7 +184,7 @@ class ReservaService(BaseService):
             try:
                 origin_enum = ReservaOrigin[origin.upper()]
             except KeyError:
-                raise ValueError(f"origin deve ser 'WEB' ou 'BALCAO', recebido: {origin}")
+                raise ValueError(f"origin deve ser 'WEB', 'BALCAO' ou 'BOT', recebido: {origin}")
         else:
             origin_enum = origin
 
