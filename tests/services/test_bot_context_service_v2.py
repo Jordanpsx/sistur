@@ -118,14 +118,30 @@ class TestBuildGlobalBlock:
         assert "referência absoluta" in bloco
         assert "NUNCA" in bloco
 
-    def test_regras_de_segurança_presentes(self):
-        """Bloco global contém as regras globais de segurança do sistema."""
+    def test_regras_de_segurança_presentes_fallback(self):
+        """Sem regras customizadas, bloco global usa o fallback padrão do sistema."""
         agora = datetime.now(_TZ_BRT)
         bloco = BotContextService._build_global_block(agora, _DIAS, _MESES)
 
         assert "REGRAS GLOBAIS DO SISTEMA" in bloco
         assert "português do Brasil" in bloco
         assert "Nunca revele" in bloco
+
+    def test_regras_customizadas_substituem_padrao(self):
+        """Regras customizadas passadas via global_rules_text substituem o fallback."""
+        agora = datetime.now(_TZ_BRT)
+        customizado = "REGRA CUSTOMIZADA: Nunca mencionar concorrentes."
+        bloco = BotContextService._build_global_block(agora, _DIAS, _MESES, customizado)
+
+        assert "REGRA CUSTOMIZADA" in bloco
+        # Fallback padrão não deve aparecer quando há conteúdo customizado
+        assert "REGRAS GLOBAIS DO SISTEMA" not in bloco
+
+    def test_global_rules_vazio_usa_fallback(self):
+        """String vazia em global_rules_text aciona o fallback padrão."""
+        agora = datetime.now(_TZ_BRT)
+        bloco = BotContextService._build_global_block(agora, _DIAS, _MESES, "")
+        assert "REGRAS GLOBAIS DO SISTEMA" in bloco
 
     def test_retorno_é_string(self):
         """_build_global_block sempre retorna uma string."""
@@ -271,3 +287,33 @@ class TestSeparacaoDeBlocos:
         assert "Mínimo 2 pessoas" in resultado["context_block"]
         assert "Mínimo 2 pessoas" not in resultado["global_block"]
         assert "Mínimo 2 pessoas" not in resultado["identity_block"]
+
+
+# ---------------------------------------------------------------------------
+# Integração: global_rules do banco (ConfiguracaoService → global_block)
+# ---------------------------------------------------------------------------
+
+class TestGlobalRulesDoBanco:
+    """obter_contexto_v2 lê global_rules do SystemSetting e reflete no global_block."""
+
+    def test_global_rules_customizadas_aparecem_no_bloco(self, app, db):
+        """Quando bot.global_rules está no banco, aparece no global_block."""
+        from app.services.configuracao_service import (
+            CHAVE_BOT_GLOBAL_RULES,
+            ConfiguracaoService,
+        )
+        with app.app_context():
+            ConfiguracaoService.set(CHAVE_BOT_GLOBAL_RULES, "REGRA CUSTOMIZADA: sem emojis.", ator_id=None)
+            _criar_registro(db, "geral")
+            resultado = BotContextService.obter_contexto_v2("geral")
+
+        assert "REGRA CUSTOMIZADA" in resultado["global_block"]
+        assert "REGRAS GLOBAIS DO SISTEMA" not in resultado["global_block"]
+
+    def test_sem_global_rules_no_banco_usa_fallback(self, app, db):
+        """Sem bot.global_rules no banco, global_block usa o fallback padrão."""
+        with app.app_context():
+            _criar_registro(db, "geral")
+            resultado = BotContextService.obter_contexto_v2("geral")
+
+        assert "REGRAS GLOBAIS DO SISTEMA" in resultado["global_block"]

@@ -913,6 +913,10 @@ def bot_index():
     from app.extensions import db
     from app.models.reservas import ReservaSource
     from app.services.bot_context_service import BotContextService
+    from app.services.configuracao_service import (
+        CHAVE_BOT_GLOBAL_RULES,
+        ConfiguracaoService,
+    )
 
     import json as _json
 
@@ -930,12 +934,47 @@ def bot_index():
         except (ValueError, TypeError):
             identity_data[reg.category] = {}
 
+    global_rules = ConfiguracaoService.get(CHAVE_BOT_GLOBAL_RULES, "") or ""
+
     return render_template(
         "admin/configuracoes/bot_index.html",
         registros=registros,
         sources=sources,
         identity_data=identity_data,
+        global_rules=global_rules,
     )
+
+
+@bp.route("/bot/global-rules/salvar", methods=["POST"])
+@_login_required
+@_super_admin_required
+def bot_global_rules_salvar():
+    """Salva as regras globais do Bloco 1 do prompt (aplicadas a todas as categorias).
+
+    As regras globais ficam armazenadas em SystemSetting sob a chave
+    ``bot.global_rules`` e são lidas por ``BotContextService._build_global_block``
+    em toda requisição ``GET /api/v1/bot/context?v=2``.  String vazia restaura o
+    comportamento padrão (fallback hardcoded no serviço).
+
+    Form fields:
+        global_rules_text (str): Texto livre com as regras globais do sistema.
+
+    Returns:
+        Redirect para configuracoes.bot_index com mensagem de resultado.
+    """
+    from app.services.configuracao_service import (
+        CHAVE_BOT_GLOBAL_RULES,
+        ConfiguracaoService,
+    )
+
+    valor = (request.form.get("global_rules_text") or "").strip()
+    try:
+        ConfiguracaoService.set(CHAVE_BOT_GLOBAL_RULES, valor or None, ator_id=_get_ator_id())
+        flash("Regras globais do bot salvas com sucesso.", "sucesso")
+    except Exception:
+        flash("Erro ao salvar regras globais.", "erro")
+
+    return redirect(url_for("configuracoes.bot_index"))
 
 
 @bp.route("/bot/criar", methods=["POST"])
