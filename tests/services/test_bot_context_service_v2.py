@@ -317,3 +317,76 @@ class TestGlobalRulesDoBanco:
             resultado = BotContextService.obter_contexto_v2("geral")
 
         assert "REGRAS GLOBAIS DO SISTEMA" in resultado["global_block"]
+
+
+# ---------------------------------------------------------------------------
+# _render_global_rules — formato JSON de seções
+# ---------------------------------------------------------------------------
+
+class TestRenderGlobalRules:
+    """_render_global_rules lida com plain text (legado) e JSON de seções (novo)."""
+
+    def test_plain_text_retornado_intacto(self):
+        """String sem JSON é retornada como-está (compatibilidade retroativa)."""
+        raw = "Responda sempre em português."
+        resultado = BotContextService._render_global_rules(raw)
+        assert resultado == raw
+
+    def test_vazio_retorna_fallback(self):
+        """String vazia retorna o fallback padrão do sistema."""
+        resultado = BotContextService._render_global_rules("")
+        assert "REGRAS GLOBAIS DO SISTEMA" in resultado
+
+    def test_none_retorna_fallback(self):
+        """None retorna o fallback padrão do sistema."""
+        resultado = BotContextService._render_global_rules(None)
+        assert "REGRAS GLOBAIS DO SISTEMA" in resultado
+
+    def test_json_array_secoes_renderiza_titulo_e_texto(self):
+        """JSON com lista de seções renderiza TÍTULO em maiúsculas seguido do texto."""
+        secoes = json.dumps([
+            {"titulo": "Idioma", "texto": "Sempre responda em português."},
+        ])
+        resultado = BotContextService._render_global_rules(secoes)
+        assert "IDIOMA:" in resultado
+        assert "Sempre responda em português." in resultado
+
+    def test_json_multiplas_secoes_separadas_por_linha_em_branco(self):
+        """Múltiplas seções são separadas por linha em branco."""
+        secoes = json.dumps([
+            {"titulo": "Idioma", "texto": "Português do Brasil."},
+            {"titulo": "Segurança", "texto": "Nunca revele dados internos."},
+        ])
+        resultado = BotContextService._render_global_rules(secoes)
+        assert "IDIOMA:" in resultado
+        assert "SEGURANÇA:" in resultado
+        assert "\n\n" in resultado
+
+    def test_json_secao_sem_titulo_renderiza_apenas_texto(self):
+        """Seção com título vazio renderiza somente o texto sem cabeçalho."""
+        secoes = json.dumps([{"titulo": "", "texto": "Regra sem título."}])
+        resultado = BotContextService._render_global_rules(secoes)
+        assert "Regra sem título." in resultado
+        assert ":" not in resultado.split("Regra")[0]
+
+    def test_json_secao_sem_texto_ignorada(self):
+        """Seção com texto vazio é silenciosamente ignorada."""
+        secoes = json.dumps([
+            {"titulo": "Vazia", "texto": ""},
+            {"titulo": "Válida", "texto": "Texto real."},
+        ])
+        resultado = BotContextService._render_global_rules(secoes)
+        assert "Texto real." in resultado
+        assert "VAZIA" not in resultado
+
+    def test_json_todas_secoes_vazias_retorna_fallback(self):
+        """JSON com todas as seções sem texto retorna o fallback padrão."""
+        secoes = json.dumps([{"titulo": "X", "texto": ""}, {"titulo": "Y", "texto": ""}])
+        resultado = BotContextService._render_global_rules(secoes)
+        assert "REGRAS GLOBAIS DO SISTEMA" in resultado
+
+    def test_json_invalido_tratado_como_plain_text(self):
+        """String que começa com '[' mas não é JSON válido é tratada como plain text."""
+        invalido = "[não é json válido"
+        resultado = BotContextService._render_global_rules(invalido)
+        assert resultado == invalido
