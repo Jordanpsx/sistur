@@ -1,0 +1,273 @@
+# Copyright (c) 2026 Jordan Barbosa Machado — All Rights Reserved
+
+"""
+Testes para BotContextService — arquitetura de prompt em 3 blocos (v2).
+
+Cobre os novos métodos:
+- obter_contexto_v2
+- _build_global_block
+- _build_identity_block
+- _build_context_block
+"""
+
+import json
+from datetime import datetime, timezone, timedelta
+
+import pytest
+
+from app.models.bot_intelligence import BotIntelligence
+from app.services.bot_context_service import BotContextService
+
+
+# ---------------------------------------------------------------------------
+# Helpers
+# ---------------------------------------------------------------------------
+
+_TZ_BRT = timezone(timedelta(hours=-3))
+_DIAS = ["segunda-feira", "terça-feira", "quarta-feira",
+         "quinta-feira", "sexta-feira", "sábado", "domingo"]
+_MESES = ["janeiro", "fevereiro", "março", "abril", "maio", "junho",
+          "julho", "agosto", "setembro", "outubro", "novembro", "dezembro"]
+
+
+def _criar_registro(db, category: str, identity_json: str | None = None, rules: str | None = None):
+    """Persiste um BotIntelligence mínimo para uso nos testes."""
+    reg = BotIntelligence(
+        category=category,
+        identity_json=identity_json,
+        business_rules_text=rules,
+        last_updated=datetime.now(timezone.utc),
+    )
+    db.session.add(reg)
+    db.session.commit()
+    return reg
+
+
+# ---------------------------------------------------------------------------
+# obter_contexto_v2 — estrutura do retorno
+# ---------------------------------------------------------------------------
+
+class TestObterContextoV2Estrutura:
+    """obter_contexto_v2 retorna os 3 blocos + live_info + current_datetime."""
+
+    def test_chaves_presentes(self, app, db):
+        """Resultado contém todas as chaves esperadas pela arquitetura v2."""
+        with app.app_context():
+            _criar_registro(db, "geral")
+            resultado = BotContextService.obter_contexto_v2("geral")
+
+        assert set(resultado.keys()) == {
+            "category",
+            "global_block",
+            "identity_block",
+            "context_block",
+            "live_info",
+            "current_datetime",
+        }
+
+    def test_category_correto(self, app, db):
+        """Campo category reflete o slug solicitado."""
+        with app.app_context():
+            _criar_registro(db, "reserva")
+            resultado = BotContextService.obter_contexto_v2("reserva")
+
+        assert resultado["category"] == "reserva"
+
+    def test_current_datetime_campos(self, app, db):
+        """current_datetime contém iso, date, time, weekday e timezone."""
+        with app.app_context():
+            _criar_registro(db, "geral")
+            resultado = BotContextService.obter_contexto_v2("geral")
+
+        dt = resultado["current_datetime"]
+        assert "iso" in dt
+        assert "date" in dt
+        assert "time" in dt
+        assert "weekday" in dt
+        assert dt["timezone"] == "America/Sao_Paulo (GMT-3)"
+
+    def test_categoria_nao_encontrada(self, app, db):
+        """Lança ValueError quando a categoria não existir no banco."""
+        with app.app_context():
+            with pytest.raises(ValueError, match="Contexto não encontrado"):
+                BotContextService.obter_contexto_v2("inexistente")
+
+
+# ---------------------------------------------------------------------------
+# _build_global_block — conteúdo do Bloco 1
+# ---------------------------------------------------------------------------
+
+class TestBuildGlobalBlock:
+    """_build_global_block embute a data/hora e as regras globais fixas."""
+
+    def test_contém_data_hora(self):
+        """Bloco global contém a data e hora formatadas em pt-BR."""
+        agora = datetime(2026, 5, 5, 14, 30, tzinfo=_TZ_BRT)  # terça-feira
+        bloco = BotContextService._build_global_block(agora, _DIAS, _MESES)
+
+        assert "terça-feira" in bloco
+        assert "5 de maio de 2026" in bloco
+        assert "14:30" in bloco
+        assert "GMT-3" in bloco
+
+    def test_instrução_de_data_presente(self):
+        """Bloco global instrui o LLM a usar a data injetada como referência."""
+        agora = datetime.now(_TZ_BRT)
+        bloco = BotContextService._build_global_block(agora, _DIAS, _MESES)
+
+        assert "referência absoluta" in bloco
+        assert "NUNCA" in bloco
+
+    def test_regras_de_segurança_presentes(self):
+        """Bloco global contém as regras globais de segurança do sistema."""
+        agora = datetime.now(_TZ_BRT)
+        bloco = BotContextService._build_global_block(agora, _DIAS, _MESES)
+
+        assert "REGRAS GLOBAIS DO SISTEMA" in bloco
+        assert "português do Brasil" in bloco
+        assert "Nunca revele" in bloco
+
+    def test_retorno_é_string(self):
+        """_build_global_block sempre retorna uma string."""
+        agora = datetime.now(_TZ_BRT)
+        resultado = BotContextService._build_global_block(agora, _DIAS, _MESES)
+        assert isinstance(resultado, str)
+        assert len(resultado) > 0
+
+
+# ---------------------------------------------------------------------------
+# _build_identity_block — conteúdo do Bloco 2
+# ---------------------------------------------------------------------------
+
+class TestBuildIdentityBlock:
+    """_build_identity_block formata a persona a partir do identity_json."""
+
+    def test_system_instructions_incluídas(self):
+        """Bloco de identidade inclui o campo system_instructions."""
+        identity = {
+            "system_instructions": "Você é Sofia, anfitriã virtual.",
+            "style_guide": "Use linguagem acolhedora.",
+        }
+        bloco = BotContextService._build_identity_block(identity)
+
+        assert "Você é Sofia" in bloco
+
+    def test_style_guide_incluído(self):
+        """Bloco de identidade inclui o style_guide com cabeçalho."""
+        identity = {
+            "system_instructions": "Você é Sofia.",
+            "style_guide": "Use linguagem acolhedora.",
+        }
+        bloco = BotContextService._build_identity_block(identity)
+
+        assert "ESTILO DE COMUNICAÇÃO" in bloco
+        assert "Use linguagem acolhedora" in bloco
+
+    def test_dict_vazio_retorna_string_vazia(self):
+        """Identity dict vazio retorna string vazia sem exceção."""
+        bloco = BotContextService._build_identity_block({})
+        assert bloco == ""
+
+    def test_campos_ausentes_ignorados(self):
+        """Campos não reconhecidos no identity dict são silenciosamente ignorados."""
+        identity = {"name": "Sofia", "tone": "cordial"}
+        bloco = BotContextService._build_identity_block(identity)
+        # Sem system_instructions nem style_guide — deve retornar vazio
+        assert bloco == ""
+
+    def test_apenas_system_instructions(self):
+        """Retorno válido quando apenas system_instructions está presente."""
+        identity = {"system_instructions": "Você é Sofia."}
+        bloco = BotContextService._build_identity_block(identity)
+        assert "Você é Sofia." in bloco
+        assert "ESTILO DE COMUNICAÇÃO" not in bloco
+
+
+# ---------------------------------------------------------------------------
+# _build_context_block — conteúdo do Bloco 3
+# ---------------------------------------------------------------------------
+
+class TestBuildContextBlock:
+    """_build_context_block combina regras de negócio e dados em tempo real."""
+
+    def test_rules_incluídas(self):
+        """Bloco de contexto contém o business_rules_text."""
+        bloco = BotContextService._build_context_block(
+            "Aberto de 8h às 18h. Mínimo 2 pessoas.",
+            {},
+        )
+        assert "Aberto de 8h às 18h" in bloco
+
+    def test_live_info_incluído(self):
+        """Bloco de contexto serializa live_info como JSON legível."""
+        live = {"active_sources": [{"source_id": 1, "source_name": "Cachoeira"}]}
+        bloco = BotContextService._build_context_block(None, live)
+
+        assert "DADOS DO SISTEMA" in bloco
+        assert "Cachoeira" in bloco
+
+    def test_rules_e_live_info_separados(self):
+        """Regras e dados em tempo real são separados por linha em branco."""
+        bloco = BotContextService._build_context_block(
+            "Regra de teste.",
+            {"key": "value"},
+        )
+        assert "Regra de teste." in bloco
+        assert "DADOS DO SISTEMA" in bloco
+        # Separação garantida por dupla quebra de linha
+        assert "\n\n" in bloco
+
+    def test_tudo_none_retorna_string_vazia(self):
+        """Sem regras e sem live_info, retorna string vazia."""
+        bloco = BotContextService._build_context_block(None, {})
+        assert bloco == ""
+
+    def test_sem_datetime_no_contexto(self):
+        """Bloco de contexto NÃO contém a linha de data/hora (pertence ao global_block)."""
+        bloco = BotContextService._build_context_block(
+            "Regras de negócio aqui.",
+            {"active_sources": []},
+        )
+        # A string [SISTEMA] só deve aparecer no global_block
+        assert "[SISTEMA] Data e hora atual" not in bloco
+
+
+# ---------------------------------------------------------------------------
+# Separação de responsabilidades entre os blocos
+# ---------------------------------------------------------------------------
+
+class TestSeparacaoDeBlocos:
+    """Garante que datetime está apenas no global_block e nunca no context_block."""
+
+    def test_datetime_no_global_block(self, app, db):
+        """A data atual está no global_block e não se repete no context_block."""
+        identity = json.dumps({
+            "system_instructions": "Você é Sofia.",
+            "style_guide": "Tom acolhedor.",
+        })
+        with app.app_context():
+            _criar_registro(db, "geral", identity_json=identity, rules="Horário: 8h às 18h.")
+            resultado = BotContextService.obter_contexto_v2("geral")
+
+        assert "[SISTEMA] Data e hora atual" in resultado["global_block"]
+        assert "[SISTEMA] Data e hora atual" not in resultado["context_block"]
+
+    def test_persona_no_identity_block(self, app, db):
+        """A persona do bot está no identity_block e não nos outros blocos."""
+        identity = json.dumps({"system_instructions": "Você é Sofia, anfitriã."})
+        with app.app_context():
+            _criar_registro(db, "geral", identity_json=identity)
+            resultado = BotContextService.obter_contexto_v2("geral")
+
+        assert "Você é Sofia" in resultado["identity_block"]
+        assert "Você é Sofia" not in resultado["global_block"]
+
+    def test_regras_negocio_no_context_block(self, app, db):
+        """As regras de negócio estão no context_block e não nos outros blocos."""
+        with app.app_context():
+            _criar_registro(db, "geral", rules="Mínimo 2 pessoas por reserva.")
+            resultado = BotContextService.obter_contexto_v2("geral")
+
+        assert "Mínimo 2 pessoas" in resultado["context_block"]
+        assert "Mínimo 2 pessoas" not in resultado["global_block"]
+        assert "Mínimo 2 pessoas" not in resultado["identity_block"]

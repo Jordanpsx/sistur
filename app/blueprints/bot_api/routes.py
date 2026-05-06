@@ -106,12 +106,23 @@ def obter_contexto():
       sem classificação LLM.  Passar o ``inbox.id`` do payload Chatwoot.
     - ``category`` (fallback): slug da categoria configurada no painel Bot Intelligence.
 
+    Suporta duas versões de payload via parâmetro ``v``:
+    - ``v=1`` (padrão, retrocompatível): retorna ``bot_identity``, ``rules``, ``live_info``.
+    - ``v=2`` (arquitetura 3 blocos): retorna ``global_block``, ``identity_block``,
+      ``context_block``, ``live_info``.  O bloco global contém a data/hora e regras
+      fixas; o bloco de identidade contém a persona; o bloco de contexto contém
+      regras de negócio e dados em tempo real.  Esta versão habilita cache de prefixo
+      no LLM ao manter os blocos mais estáveis antes do bloco dinâmico.
+
     Query Params:
         inbox_id (int, opcional): ID do inbox Chatwoot. Tem prioridade sobre ``category``.
         category (str, opcional): Slug da categoria. Obrigatório se ``inbox_id`` ausente.
+        v (str, opcional): Versão do payload.  ``"1"`` (padrão) ou ``"2"``.
 
     Returns:
-        200 — {status, data: {category, bot_identity, rules, live_info, current_datetime}}
+        v=1 → 200 — {status, data: {category, bot_identity, rules, live_info, current_datetime}}
+        v=2 → 200 — {status, data: {category, global_block, identity_block, context_block,
+                                     live_info, current_datetime}}
         400 — Parâmetros ausentes ou inválidos.
         404 — Categoria/inbox não configurado.
         500 — Erro interno.
@@ -122,6 +133,7 @@ def obter_contexto():
 
     inbox_id_raw = request.args.get("inbox_id", "").strip()
     category = request.args.get("category", "").strip().lower()
+    versao = request.args.get("v", "1").strip()
 
     if not inbox_id_raw and not category:
         return jsonify({
@@ -130,35 +142,49 @@ def obter_contexto():
         }), 400
 
     try:
-        if inbox_id_raw:
-            try:
-                inbox_id = int(inbox_id_raw)
-            except ValueError:
-                return jsonify({"status": "error", "message": "'inbox_id' deve ser um inteiro."}), 400
-            contexto = BotContextService.obter_contexto_por_inbox(inbox_id)
+        if versao == "2":
+            # Arquitetura 3 blocos: global_block / identity_block / context_block.
+            # current_datetime já é embutido dentro de obter_contexto_v2.
+            if inbox_id_raw:
+                try:
+                    inbox_id = int(inbox_id_raw)
+                except ValueError:
+                    return jsonify({"status": "error", "message": "'inbox_id' deve ser um inteiro."}), 400
+                contexto = BotContextService.obter_contexto_v2_por_inbox(inbox_id)
+            else:
+                contexto = BotContextService.obter_contexto_v2(category)
         else:
-            contexto = BotContextService.obter_contexto(category)
+            # v=1 — payload legado; mantém backward compatibility total com n8n existente.
+            if inbox_id_raw:
+                try:
+                    inbox_id = int(inbox_id_raw)
+                except ValueError:
+                    return jsonify({"status": "error", "message": "'inbox_id' deve ser um inteiro."}), 400
+                contexto = BotContextService.obter_contexto_por_inbox(inbox_id)
+            else:
+                contexto = BotContextService.obter_contexto(category)
+
+            tz_brasilia = timezone(timedelta(hours=-3))
+            agora = datetime.now(tz_brasilia)
+            _dias_semana = [
+                "segunda-feira", "terça-feira", "quarta-feira",
+                "quinta-feira", "sexta-feira", "sábado", "domingo",
+            ]
+            contexto["current_datetime"] = {
+                "iso": agora.strftime("%Y-%m-%dT%H:%M:%S"),
+                "date": agora.strftime("%Y-%m-%d"),
+                "time": agora.strftime("%H:%M"),
+                "weekday": _dias_semana[agora.weekday()],
+                "timezone": "America/Sao_Paulo (GMT-3)",
+            }
+
     except ValueError as exc:
         msg = str(exc)
         status = 404 if "não encontrado" in msg or "não está vinculado" in msg or "Nenhum venue" in msg else 400
         return jsonify({"status": "error", "message": msg}), status
     except Exception:
-        logger.exception("Erro ao obter contexto (inbox_id=%s category=%s).", inbox_id_raw, category)
+        logger.exception("Erro ao obter contexto (inbox_id=%s category=%s v=%s).", inbox_id_raw, category, versao)
         return jsonify({"status": "error", "message": "Erro interno no servidor."}), 500
-
-    tz_brasilia = timezone(timedelta(hours=-3))
-    agora = datetime.now(tz_brasilia)
-    _dias_semana = [
-        "segunda-feira", "terça-feira", "quarta-feira",
-        "quinta-feira", "sexta-feira", "sábado", "domingo",
-    ]
-    contexto["current_datetime"] = {
-        "iso": agora.strftime("%Y-%m-%dT%H:%M:%S"),
-        "date": agora.strftime("%Y-%m-%d"),
-        "time": agora.strftime("%H:%M"),
-        "weekday": _dias_semana[agora.weekday()],
-        "timezone": "America/Sao_Paulo (GMT-3)",
-    }
 
     return jsonify({"status": "success", "data": contexto}), 200
 
