@@ -1082,11 +1082,11 @@
         </div>
         <div class="info-group">
           <div class="info-label">Criado em</div>
-          <div class="info-value" style="font-size: 0.875rem;">{{ reserva.criado_em.strftime('%d/%m/%Y %H:%M:%S') }}</div>
+          <div class="info-value" style="font-size: 0.875rem;">{{ reserva.criado_em|to_brasilia_datetime }}</div>
         </div>
         <div class="info-group">
           <div class="info-label">Atualizado em</div>
-          <div class="info-value" style="font-size: 0.875rem;">{{ reserva.atualizado_em.strftime('%d/%m/%Y %H:%M:%S') }}</div>
+          <div class="info-value" style="font-size: 0.875rem;">{{ reserva.atualizado_em|to_brasilia_datetime }}</div>
         </div>
       </div>
     </div>

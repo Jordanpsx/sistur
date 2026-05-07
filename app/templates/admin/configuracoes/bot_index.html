@@ -208,6 +208,35 @@
     /* ─── Section header ─── */
     .section-label { font-size: .6875rem; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; color: var(--text-light); margin-bottom: 8px; margin-top: 4px; }
 
+    /* ─── Global block card ─── */
+    .global-card { background: #fff; border: 1px solid var(--border); border-radius: 12px; overflow: hidden; margin-top: .75rem; }
+    .global-card-header { display: flex; align-items: center; gap: 10px; padding: 12px 14px; cursor: pointer; user-select: none; border-bottom: 1px solid transparent; transition: border-color .15s, background .15s; }
+    .global-card.open > .global-card-header { border-bottom-color: var(--border); background: #fafafa; }
+    .global-card-icon { width: 32px; height: 32px; border-radius: 8px; background: #fef3c7; display: flex; align-items: center; justify-content: center; font-size: 1rem; flex-shrink: 0; }
+    .global-card-info { flex: 1; min-width: 0; }
+    .global-card-title { font-size: .9375rem; font-weight: 700; color: var(--text); margin: 0; }
+    .global-card-subtitle { font-size: .75rem; color: var(--text-muted); margin-top: 2px; }
+    .global-badge { display: inline-flex; align-items: center; gap: 4px; padding: 3px 8px; background: #fef3c7; color: #92400e; border-radius: 5px; font-size: .6875rem; font-weight: 700; letter-spacing: .04em; flex-shrink: 0; }
+    .global-card-body { display: none; padding: 16px 14px 14px; }
+    .global-card.open .global-card-body { display: block; }
+    .global-hint { font-size: .8125rem; color: var(--text-muted); background: #fffbeb; border: 1px solid #fde68a; border-radius: 8px; padding: 10px 12px; margin-bottom: 14px; line-height: 1.5; }
+    .global-hint strong { color: #92400e; }
+
+    /* ─── Section cards (inside global block) ─── */
+    .sections-list { display: flex; flex-direction: column; gap: 10px; margin-bottom: 12px; }
+    .section-item { border: 1px solid var(--border); border-radius: 10px; background: #fafafa; overflow: hidden; }
+    .section-item-header { display: flex; align-items: center; gap: 8px; padding: 8px 10px 0; }
+    .section-num { display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; border-radius: 50%; background: #fef3c7; color: #92400e; font-size: .6875rem; font-weight: 800; flex-shrink: 0; }
+    .section-title-input { flex: 1; padding: 7px 10px; border: 1px solid #cbd5e1; border-radius: 7px; font-size: .8125rem; font-weight: 600; background: #fff; color: var(--text); min-height: 36px; font-family: 'Inter', sans-serif; }
+    .section-title-input:focus { outline: none; border-color: var(--amber); box-shadow: 0 0 0 3px rgba(217,119,6,.12); }
+    .section-title-input::placeholder { font-weight: 400; color: var(--text-light); }
+    .btn-remove-section { display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; border-radius: 6px; background: transparent; border: 1px solid var(--border); color: var(--text-muted); cursor: pointer; flex-shrink: 0; transition: all .12s; font-size: .875rem; }
+    .btn-remove-section:hover { background: var(--red-bg); border-color: #fca5a5; color: var(--red); }
+    .section-item textarea { width: 100%; padding: 8px 10px; border: none; border-top: 1px solid var(--border); margin-top: 8px; background: #fff; font-size: .8125rem; resize: vertical; min-height: 80px; font-family: 'Inter', sans-serif; color: var(--text); box-sizing: border-box; }
+    .section-item textarea:focus { outline: none; background: #fffbeb; }
+    .btn-add-section { display: inline-flex; align-items: center; gap: 6px; padding: 8px 14px; border: 1.5px dashed #cbd5e1; border-radius: 8px; background: transparent; color: var(--text-muted); font-size: .8125rem; font-weight: 600; cursor: pointer; transition: all .15s; width: 100%; justify-content: center; min-height: 40px; }
+    .btn-add-section:hover { border-color: var(--amber); color: #92400e; background: #fffbeb; }
+
     /* ─── Modal ─── */
     .modal-overlay { display: none; position: fixed; inset: 0; background: rgba(0,0,0,.45); z-index: 200; align-items: center; justify-content: center; padding: 1rem; }
     .modal-overlay.open { display: flex; }
@@ -280,6 +309,60 @@
 
 <!-- ─── Page ─── -->
 <main class="page">
+
+  <!-- ─── Bloco Global ─── -->
+  <div class="global-card" id="globalCard">
+    <div class="global-card-header" onclick="toggleGlobalCard()">
+      <div class="global-card-icon">🌐</div>
+      <div class="global-card-info">
+        <div class="global-card-title">Bloco Global — Regras Fixas do Sistema</div>
+        <div class="global-card-subtitle">Aplicadas a todas as categorias. Editável via UI, sem necessidade de deploy.</div>
+      </div>
+      <span class="global-badge">BLOCO 1</span>
+      <span class="expand-arrow" style="margin-left:6px;">▾</span>
+    </div>
+    <div class="global-card-body">
+      <div class="global-hint">
+        <strong>O que vai aqui:</strong> restrições universais de comportamento, idioma, segurança e formatação
+        que se aplicam ao bot em <em>todas</em> as categorias.<br>
+        Organize em seções nomeadas — cada título vira um cabeçalho no prompt. A data/hora de Brasília é sempre injetada automaticamente antes deste bloco.
+      </div>
+
+      <form method="POST" action="{{ url_for('configuracoes.bot_global_rules_salvar') }}" id="globalForm">
+
+        <!-- Seções renderizadas do banco -->
+        <div class="sections-list" id="sectionsList">
+          {% for sec in global_sections %}
+          <div class="section-item">
+            <div class="section-item-header">
+              <span class="section-num">{{ loop.index }}</span>
+              <input type="text" class="section-title-input" name="section_title[]"
+                     value="{{ sec.titulo }}" placeholder="Título da seção (ex: Idioma e Formatação)" />
+              <button type="button" class="btn-remove-section" title="Remover seção" onclick="removeSection(this)">×</button>
+            </div>
+            <textarea name="section_text[]" rows="4"
+                      placeholder="- Regra 1&#10;- Regra 2&#10;- Regra 3">{{ sec.texto }}</textarea>
+          </div>
+          {% endfor %}
+        </div>
+
+        <button type="button" class="btn-add-section" onclick="addSection()">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none"><path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/></svg>
+          Adicionar Seção
+        </button>
+
+        <div class="card-save-row" style="padding:0;margin-top:14px;border-top:none;background:transparent;display:flex;align-items:center;gap:10px;">
+          <button type="submit" class="btn-save">💾 Salvar Bloco Global</button>
+          {% if global_sections %}
+          <span style="font-size:.75rem;color:var(--green);font-weight:600;">● {{ global_sections|length }} seção(ões)</span>
+          {% else %}
+          <span style="font-size:.75rem;color:var(--text-light);">Usando padrão do sistema</span>
+          {% endif %}
+        </div>
+
+      </form>
+    </div>
+  </div>
 
   {% if registros %}
   <div class="cards-list">
@@ -542,7 +625,43 @@
 <div id="syncToast"></div>
 
 <script>
-// ── Card collapse / expand ──────────────────────────────────────────────────
+// ── Global block card ───────────────────────────────────────────────────────
+function toggleGlobalCard() {
+  document.getElementById('globalCard').classList.toggle('open');
+}
+
+// ── Global block sections ───────────────────────────────────────────────────
+function addSection() {
+  const list = document.getElementById('sectionsList');
+  const div = document.createElement('div');
+  div.className = 'section-item';
+  div.innerHTML =
+    '<div class="section-item-header">' +
+      '<span class="section-num"></span>' +
+      '<input type="text" class="section-title-input" name="section_title[]"' +
+             ' placeholder="Título da seção (ex: Idioma e Formatação)" />' +
+      '<button type="button" class="btn-remove-section" title="Remover seção"' +
+              ' onclick="removeSection(this)">×</button>' +
+    '</div>' +
+    '<textarea name="section_text[]" rows="4"' +
+              ' placeholder="- Regra 1&#10;- Regra 2&#10;- Regra 3"></textarea>';
+  list.appendChild(div);
+  renumberSections();
+  div.querySelector('input').focus();
+}
+
+function removeSection(btn) {
+  btn.closest('.section-item').remove();
+  renumberSections();
+}
+
+function renumberSections() {
+  document.querySelectorAll('#sectionsList .section-num').forEach(function(el, i) {
+    el.textContent = i + 1;
+  });
+}
+
+// ── Category card collapse / expand ─────────────────────────────────────────
 function toggleCard(cat) {
   const card = document.getElementById('card-' + cat);
   card.classList.toggle('open');

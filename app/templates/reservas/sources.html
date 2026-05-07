@@ -139,7 +139,7 @@
             {% endif %}
           </div>
           <div class="source-info">
-            Criado em {{ source.criado_em.strftime('%d/%m/%Y') }}
+            Criado em {{ (source.criado_em|to_brasilia_datetime)[:10] }}
           </div>
         </div>
         <div>

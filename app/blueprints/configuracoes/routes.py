@@ -913,6 +913,10 @@ def bot_index():
     from app.extensions import db
     from app.models.reservas import ReservaSource
     from app.services.bot_context_service import BotContextService
+    from app.services.configuracao_service import (
+        CHAVE_BOT_GLOBAL_RULES,
+        ConfiguracaoService,
+    )
 
     import json as _json
 
@@ -930,12 +934,68 @@ def bot_index():
         except (ValueError, TypeError):
             identity_data[reg.category] = {}
 
+    raw_rules = ConfiguracaoService.get(CHAVE_BOT_GLOBAL_RULES, "") or ""
+    try:
+        parsed = _json.loads(raw_rules) if raw_rules else []
+        if not isinstance(parsed, list):
+            # Texto puro legado — migra para uma única seção sem título
+            global_sections = [{"titulo": "", "texto": raw_rules}]
+        else:
+            global_sections = parsed
+    except (_json.JSONDecodeError, ValueError):
+        global_sections = [{"titulo": "", "texto": raw_rules}] if raw_rules else []
+
     return render_template(
         "admin/configuracoes/bot_index.html",
         registros=registros,
         sources=sources,
         identity_data=identity_data,
+        global_sections=global_sections,
     )
+
+
+@bp.route("/bot/global-rules/salvar", methods=["POST"])
+@_login_required
+@_super_admin_required
+def bot_global_rules_salvar():
+    """Salva as regras globais do Bloco 1 como array JSON de seções nomeadas.
+
+    Cada seção tem um título (vira cabeçalho no prompt) e um corpo de texto.
+    O array é serializado como JSON e gravado em ``SystemSetting[bot.global_rules]``.
+    Seções com título e texto ambos vazios são ignoradas.
+    Array vazio restaura o fallback padrão do serviço.
+
+    Form fields:
+        section_title[] (str[]): Títulos das seções (podem ser vazios).
+        section_text[]  (str[]): Textos das seções (paralelos a section_title[]).
+
+    Returns:
+        Redirect para configuracoes.bot_index com mensagem de resultado.
+    """
+    import json as _json
+
+    from app.services.configuracao_service import (
+        CHAVE_BOT_GLOBAL_RULES,
+        ConfiguracaoService,
+    )
+
+    titulos = request.form.getlist("section_title[]")
+    textos  = request.form.getlist("section_text[]")
+
+    secoes = [
+        {"titulo": t.strip(), "texto": tx.strip()}
+        for t, tx in zip(titulos, textos)
+        if t.strip() or tx.strip()
+    ]
+
+    valor = _json.dumps(secoes, ensure_ascii=False) if secoes else None
+    try:
+        ConfiguracaoService.set(CHAVE_BOT_GLOBAL_RULES, valor, ator_id=_get_ator_id())
+        flash(f"Bloco Global salvo — {len(secoes)} seção(ões) configurada(s).", "sucesso")
+    except Exception:
+        flash("Erro ao salvar regras globais.", "erro")
+
+    return redirect(url_for("configuracoes.bot_index"))
 
 
 @bp.route("/bot/criar", methods=["POST"])
