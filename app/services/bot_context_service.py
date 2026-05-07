@@ -508,6 +508,15 @@ class BotContextService(BaseService):
                 registro.business_rules_text, live_info, informativos
             )
 
+        # Extrai ai_config do identity_json sem afetar o identity_block (que ignora essa chave)
+        raw_ai_cfg = identity.get("ai_config", {}) if isinstance(identity, dict) else {}
+        ai_config = {
+            "temperature": float(raw_ai_cfg.get("temperature", 1.0)),
+            "memory_ttl_hours": int(raw_ai_cfg.get("memory_ttl_hours", 24)),
+            "active_tools": raw_ai_cfg.get("active_tools", []),
+            "audio_brief": bool(raw_ai_cfg.get("audio_brief", False)),
+        }
+
         return {
             "category": category,
             "intent": intent,
@@ -516,6 +525,7 @@ class BotContextService(BaseService):
             "context_block": context_block,
             "live_info": live_info,
             "current_datetime": current_datetime,
+            "ai_config": ai_config,
         }
 
     @staticmethod
@@ -791,16 +801,6 @@ class BotContextService(BaseService):
         style_guide = (identity.get("style_guide") or "").strip()
         if style_guide:
             parts.append(f"ESTILO DE COMUNICAÇÃO:\n{style_guide}")
-
-        parts.append(
-            "CONTINUIDADE DE VENDA:\n"
-            "Nunca encerre uma resposta de forma passiva. Ao final de cada mensagem, "
-            "faça uma pergunta direta para avançar a conversa — por exemplo: "
-            "'Para qual data você está planejando a visita?', "
-            "'Posso calcular o valor para você?', ou "
-            "'Deseja que eu verifique a disponibilidade?'. "
-            "Exceção: quando a reserva já foi confirmada ou o cliente despediu-se explicitamente."
-        )
 
         return "\n\n".join(parts)
 
