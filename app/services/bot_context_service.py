@@ -99,6 +99,18 @@ class BotContextService(BaseService):
         rules_text = registro.business_rules_text or ""
         rules_com_data = date_line + "\n\n" + rules_text if rules_text else date_line
 
+        # Injeta informativos com sync_bot=True no final das regras (v1)
+        informativos = BotContextService._listar_informativos_bot()
+        if informativos:
+            partes_info = []
+            for inf in informativos:
+                titulo = inf.title.upper() if inf.title else "INFORMATIVO"
+                corpo = (inf.content or "").strip()
+                if corpo:
+                    partes_info.append(f"{titulo}:\n{corpo}")
+            if partes_info:
+                rules_com_data += "\n\nINFORMATIVOS OFICIAIS:\n" + "\n\n".join(partes_info)
+
         return {
             "category": category,
             "bot_identity": identity,
@@ -432,12 +444,14 @@ class BotContextService(BaseService):
         )
         global_rules = ConfiguracaoService.get(CHAVE_BOT_GLOBAL_RULES, "") or ""
 
+        informativos = BotContextService._listar_informativos_bot()
+
         return {
             "category": category,
             "global_block": BotContextService._build_global_block(agora, _dias, _meses, global_rules),
             "identity_block": BotContextService._build_identity_block(identity),
             "context_block": BotContextService._build_context_block(
-                registro.business_rules_text, live_info
+                registro.business_rules_text, live_info, informativos
             ),
             "live_info": live_info,
             "current_datetime": current_datetime,
@@ -624,8 +638,9 @@ class BotContextService(BaseService):
     def _build_context_block(
         business_rules_text: str | None,
         live_info: dict[str, Any],
+        informativos: list | None = None,
     ) -> str:
-        """Monta o Bloco 3 (Contexto/Dinâmico): regras de negócio + dados em tempo real.
+        """Monta o Bloco 3 (Contexto/Dinâmico): regras de negócio + dados em tempo real + informativos.
 
         Este bloco é regenerado a cada requisição e nunca é cacheado, pois contém
         dados de preços, estoque e disponibilidade que mudam frequentemente.
@@ -637,6 +652,8 @@ class BotContextService(BaseService):
                 (campo ``business_rules_text`` do BotIntelligence).  Pode ser None.
             live_info: Dicionário com dados em tempo real retornado pelos handlers
                 ``_live_*``.  Vazio se a categoria não tiver handler registrado.
+            informativos: Lista de Informativo com sync_bot=True a injetar no contexto.
+                None ou lista vazia não adiciona nada ao bloco.
 
         Returns:
             String formatada para uso como terceira seção do system prompt do LLM.
@@ -657,7 +674,40 @@ class BotContextService(BaseService):
                 )
             parts.append("DADOS DO SISTEMA (tempo real):\n" + "\n\n".join(partes_live))
 
+        if informativos:
+            partes_info: list[str] = []
+            for inf in informativos:
+                titulo = inf.title.upper() if inf.title else "INFORMATIVO"
+                corpo = (inf.content or "").strip()
+                if corpo:
+                    partes_info.append(f"{titulo}:\n{corpo}")
+            if partes_info:
+                parts.append("INFORMATIVOS OFICIAIS:\n" + "\n\n".join(partes_info))
+
         return "\n\n".join(parts)
+
+    @staticmethod
+    def _listar_informativos_bot() -> list:
+        """Retorna Informativos marcados para injeção no contexto do Bot.
+
+        Método interno chamado pelos métodos obter_contexto para enriquecer
+        o prompt com snippets de informação gerenciados centralmente.
+
+        Returns:
+            Lista de Informativo onde sync_bot=True.  Lista vazia se não houver
+            nenhum configurado ou se o modelo ainda não estiver disponível.
+        """
+        try:
+            from app.models.informativo import Informativo
+            return (
+                db.session.query(Informativo)
+                .filter(Informativo.sync_bot.is_(True))
+                .order_by(Informativo.title)
+                .all()
+            )
+        except Exception:
+            logger.warning("Falha ao carregar informativos para o bot.", exc_info=True)
+            return []
 
     # ------------------------------------------------------------------
     # ESCRITA — Criar / Atualizar / Deletar

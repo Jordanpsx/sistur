@@ -1245,3 +1245,137 @@ def bot_deletar(categoria: str):
         flash(str(exc), "erro")
 
     return redirect(url_for("configuracoes.bot_index"))
+
+
+# ---------------------------------------------------------------------------
+# Informativos — Gerenciamento Centralizado de Informações
+# GET  /admin/configuracoes/informativos                    → painel CRUD
+# POST /admin/configuracoes/informativos/criar              → cria informativo
+# POST /admin/configuracoes/informativos/<id>/editar        → atualiza informativo
+# POST /admin/configuracoes/informativos/<id>/deletar       → remove informativo
+# ---------------------------------------------------------------------------
+
+@bp.route("/informativos", methods=["GET"])
+@_login_required
+@_super_admin_required
+def informativos_index():
+    """Exibe o painel de gerenciamento de Informativos.
+
+    Lista todos os snippets de informação com seus flags de sincronização
+    (WordPress e Bot).  Oferece interface CRUD completa.
+
+    Returns:
+        Renderização de admin/configuracoes/informativos_index.html com a
+        lista de todos os Informativos ordenados por título.
+    """
+    from app.services.informativo_service import InformativoService
+
+    registros = InformativoService.listar_todos()
+    return render_template(
+        "admin/configuracoes/informativos_index.html",
+        registros=registros,
+    )
+
+
+@bp.route("/informativos/criar", methods=["POST"])
+@_login_required
+@_super_admin_required
+def informativos_criar():
+    """Cria um novo Informativo a partir do formulário.
+
+    Form fields:
+        title (str): Título do snippet.
+        slug (str): Slug único (letras minúsculas, dígitos, hífen, underscore).
+        content (str): Corpo do conteúdo em texto livre / HTML.
+        sync_wordpress (str): Presente se o checkbox estiver marcado.
+        sync_bot (str): Presente se o checkbox estiver marcado.
+
+    Returns:
+        Redirect para configuracoes.informativos_index com mensagem de resultado.
+    """
+    from app.services.informativo_service import InformativoService
+
+    title = (request.form.get("title") or "").strip()
+    slug = (request.form.get("slug") or "").strip().lower()
+    content = request.form.get("content") or None
+    sync_wordpress = "sync_wordpress" in request.form
+    sync_bot = "sync_bot" in request.form
+
+    try:
+        InformativoService.criar(
+            title=title,
+            slug=slug,
+            content=content,
+            sync_wordpress=sync_wordpress,
+            sync_bot=sync_bot,
+            ator_id=_get_ator_id(),
+        )
+        flash(f"Informativo '{title}' criado com sucesso.", "sucesso")
+    except ValueError as exc:
+        flash(str(exc), "erro")
+
+    return redirect(url_for("configuracoes.informativos_index"))
+
+
+@bp.route("/informativos/<int:informativo_id>/editar", methods=["POST"])
+@_login_required
+@_super_admin_required
+def informativos_editar(informativo_id: int):
+    """Atualiza um Informativo existente a partir do formulário.
+
+    Args:
+        informativo_id: Chave primária do Informativo a atualizar.
+
+    Form fields:
+        title (str): Novo título.
+        content (str): Novo conteúdo.
+        sync_wordpress (str): Presente se o checkbox estiver marcado.
+        sync_bot (str): Presente se o checkbox estiver marcado.
+
+    Returns:
+        Redirect para configuracoes.informativos_index com mensagem de resultado.
+    """
+    from app.services.informativo_service import InformativoService
+
+    title = (request.form.get("title") or "").strip()
+    content = request.form.get("content") or None
+    sync_wordpress = "sync_wordpress" in request.form
+    sync_bot = "sync_bot" in request.form
+
+    try:
+        InformativoService.atualizar(
+            informativo_id=informativo_id,
+            title=title,
+            content=content,
+            sync_wordpress=sync_wordpress,
+            sync_bot=sync_bot,
+            ator_id=_get_ator_id(),
+        )
+        flash(f"Informativo salvo com sucesso.", "sucesso")
+    except ValueError as exc:
+        flash(str(exc), "erro")
+
+    return redirect(url_for("configuracoes.informativos_index"))
+
+
+@bp.route("/informativos/<int:informativo_id>/deletar", methods=["POST"])
+@_login_required
+@_super_admin_required
+def informativos_deletar(informativo_id: int):
+    """Remove permanentemente um Informativo.
+
+    Args:
+        informativo_id: Chave primária do Informativo a remover.
+
+    Returns:
+        Redirect para configuracoes.informativos_index com mensagem de resultado.
+    """
+    from app.services.informativo_service import InformativoService
+
+    try:
+        InformativoService.deletar(informativo_id=informativo_id, ator_id=_get_ator_id())
+        flash("Informativo removido.", "aviso")
+    except ValueError as exc:
+        flash(str(exc), "erro")
+
+    return redirect(url_for("configuracoes.informativos_index"))

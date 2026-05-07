@@ -1,0 +1,370 @@
+<!DOCTYPE html>
+<!--
+  Copyright (c) 2026 Jordan Barbosa Machado — All Rights Reserved
+  Admin — Informativos (Gerenciamento Centralizado de Informações)
+-->
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>{{ company_name }} | Informativos</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=DM+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --primary: #0d9488; --primary-dark: #0f766e; --primary-hero: #134e4a;
+      --info: #7c3aed; --info-dark: #6d28d9; --info-bg: #f5f3ff;
+      --bg-page: #f1f5f9;
+      --green: #059669; --green-bg: #d1fae5;
+      --red: #dc2626;   --red-bg: #fee2e2;
+      --amber: #d97706; --amber-bg: #fef3c7;
+      --card-bg: #ffffff;
+      --border: #e2e8f0;
+      --text: #1e293b; --text-muted: #64748b; --text-light: #94a3b8;
+    }
+    * { box-sizing: border-box; }
+    body { font-family: 'Inter', sans-serif; background: var(--bg-page); margin: 0; color: var(--text); }
+
+    /* ─── Topbar ─── */
+    .topbar { position: sticky; top: 0; z-index: 50; background: rgba(255,255,255,.95); backdrop-filter: blur(16px); border-bottom: 1px solid var(--border); }
+    .topbar-inner { max-width: 1100px; margin: 0 auto; padding: 0 1rem; height: 56px; display: flex; align-items: center; gap: 8px; }
+    .back-btn { display: inline-flex; align-items: center; gap: 6px; text-decoration: none; color: var(--text-muted); font-size: .875rem; font-weight: 500; padding: 8px 12px; border-radius: 8px; border: 1px solid var(--border); background: #fff; min-height: 44px; white-space: nowrap; }
+    .back-btn:hover { background: #f8fafc; }
+    .topbar-title { font-size: 1rem; font-weight: 700; color: #0f172a; flex: 1; white-space: nowrap; }
+    .topbar-actions { display: flex; align-items: center; gap: 8px; }
+
+    /* ─── Flash ─── */
+    .flash-area { max-width: 1100px; margin: 0 auto; padding: .75rem 1rem 0; }
+    .flash { padding: 10px 14px; border-radius: 8px; font-size: .875rem; font-weight: 500; margin-bottom: 6px; }
+    .flash.sucesso { background: var(--green-bg); color: var(--green); }
+    .flash.erro    { background: var(--red-bg);   color: var(--red); }
+    .flash.aviso   { background: var(--amber-bg); color: var(--amber); }
+
+    /* ─── Page ─── */
+    .page { max-width: 1100px; margin: 0 auto; padding: .75rem 1rem 5rem; }
+
+    /* ─── Buttons ─── */
+    .btn-new {
+      display: inline-flex; align-items: center; gap: 6px;
+      background: var(--info); color: #fff; border: none; border-radius: 8px; padding: 9px 14px;
+      font-size: .8125rem; font-weight: 700; cursor: pointer; min-height: 40px;
+      text-decoration: none;
+    }
+    .btn-new:hover { background: var(--info-dark); }
+    .btn-save {
+      display: inline-flex; align-items: center; gap: 6px;
+      background: var(--primary); color: #fff; border: none; border-radius: 8px;
+      padding: 9px 16px; font-size: .8125rem; font-weight: 700; cursor: pointer; min-height: 40px;
+    }
+    .btn-save:hover { background: var(--primary-dark); }
+    .btn-delete {
+      display: inline-flex; align-items: center; gap: 4px;
+      background: transparent; color: var(--red); border: 1px solid var(--red);
+      border-radius: 6px; padding: 6px 10px; font-size: .75rem; font-weight: 600;
+      cursor: pointer; min-height: 32px;
+    }
+    .btn-delete:hover { background: var(--red-bg); }
+
+    /* ─── Empty state ─── */
+    .empty-state { text-align: center; padding: 3rem 1rem; color: var(--text-muted); }
+    .empty-icon { font-size: 2.5rem; margin-bottom: .75rem; }
+    .empty-title { font-size: 1rem; font-weight: 600; color: var(--text); margin-bottom: .375rem; }
+    .empty-sub { font-size: .875rem; }
+
+    /* ─── Card ─── */
+    .card { background: var(--card-bg); border: 1px solid var(--border); border-radius: 12px; margin-bottom: 12px; overflow: hidden; }
+    .card-header { display: flex; align-items: center; gap: 12px; padding: 14px 16px; cursor: pointer; user-select: none; }
+    .card-header:hover { background: #f8fafc; }
+    .card-icon { width: 36px; height: 36px; border-radius: 8px; background: var(--info-bg); display: flex; align-items: center; justify-content: center; flex-shrink: 0; font-size: 1rem; }
+    .card-meta { flex: 1; min-width: 0; }
+    .card-title { font-size: .9375rem; font-weight: 700; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .card-sub { font-size: .75rem; color: var(--text-muted); margin-top: 2px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .badge { display: inline-flex; align-items: center; gap: 4px; padding: 2px 7px; border-radius: 20px; font-size: .6875rem; font-weight: 600; white-space: nowrap; }
+    .badge-wp  { background: #dbeafe; color: #1d4ed8; }
+    .badge-bot { background: var(--info-bg); color: var(--info); }
+    .badge-off { background: #f1f5f9; color: var(--text-light); }
+    .card-actions { display: flex; align-items: center; gap: 8px; }
+    .chevron { color: var(--text-light); font-size: .75rem; transition: transform .2s; }
+    .chevron.open { transform: rotate(180deg); }
+
+    /* ─── Card body (collapsible) ─── */
+    .card-body { display: none; border-top: 1px solid var(--border); padding: 20px 16px; }
+    .card-body.open { display: block; }
+
+    /* ─── Form ─── */
+    .form-grid { display: grid; grid-template-columns: 1fr; gap: 14px; }
+    @media (min-width: 640px) { .form-grid { grid-template-columns: 1fr 1fr; } }
+    .form-full { grid-column: 1 / -1; }
+    .field label { display: block; font-size: .8125rem; font-weight: 600; color: var(--text-muted); margin-bottom: 5px; }
+    .field input[type="text"],
+    .field textarea { width: 100%; border: 1px solid var(--border); border-radius: 8px; padding: 9px 12px; font-size: .875rem; font-family: inherit; color: var(--text); background: #fff; outline: none; }
+    .field input[type="text"]:focus,
+    .field textarea:focus { border-color: var(--info); box-shadow: 0 0 0 3px #ede9fe; }
+    .field textarea { min-height: 160px; resize: vertical; }
+    .field-slug input { font-family: 'DM Mono', monospace; font-size: .8125rem; }
+    .slug-hint { font-size: .7rem; color: var(--text-light); margin-top: 4px; }
+
+    /* ─── Toggles ─── */
+    .toggle-row { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; background: #f8fafc; }
+    .toggle-row input[type="checkbox"] { width: 16px; height: 16px; accent-color: var(--info); flex-shrink: 0; }
+    .toggle-label { font-size: .875rem; font-weight: 500; }
+    .toggle-desc { font-size: .75rem; color: var(--text-muted); margin-top: 1px; }
+
+    /* ─── Form footer ─── */
+    .form-footer { display: flex; align-items: center; justify-content: space-between; margin-top: 18px; flex-wrap: wrap; gap: 8px; }
+
+    /* ─── Modal ─── */
+    .modal-backdrop { display: none; position: fixed; inset: 0; background: rgba(0,0,0,.4); z-index: 100; align-items: center; justify-content: center; padding: 1rem; }
+    .modal-backdrop.open { display: flex; }
+    .modal { background: #fff; border-radius: 14px; width: 100%; max-width: 520px; box-shadow: 0 20px 60px rgba(0,0,0,.2); }
+    .modal-header { padding: 18px 20px 14px; border-bottom: 1px solid var(--border); display: flex; align-items: center; justify-content: space-between; }
+    .modal-title { font-size: 1rem; font-weight: 700; }
+    .modal-close { background: none; border: none; font-size: 1.25rem; cursor: pointer; color: var(--text-muted); padding: 4px; min-height: 36px; min-width: 36px; border-radius: 6px; }
+    .modal-close:hover { background: #f1f5f9; }
+    .modal-body { padding: 20px; }
+    .modal-footer { padding: 14px 20px; border-top: 1px solid var(--border); display: flex; gap: 8px; justify-content: flex-end; }
+    .btn-cancel { background: #f1f5f9; color: var(--text); border: none; border-radius: 8px; padding: 9px 16px; font-size: .875rem; font-weight: 600; cursor: pointer; min-height: 40px; }
+    .btn-cancel:hover { background: #e2e8f0; }
+
+    /* ─── Section title ─── */
+    .section-title { font-size: .6875rem; font-weight: 700; letter-spacing: .07em; text-transform: uppercase; color: var(--text-muted); margin: 1.25rem 0 .5rem; }
+  </style>
+</head>
+<body>
+
+<!-- ─── Topbar ─── -->
+<nav class="topbar" aria-label="Navegação">
+  <div class="topbar-inner">
+    <a href="{{ url_for('configuracoes.index') }}" class="back-btn">
+      ← Configurações
+    </a>
+    <span class="topbar-title">📋 Informativos</span>
+    <div class="topbar-actions">
+      <button class="btn-new" onclick="openModal()">+ Novo Informativo</button>
+    </div>
+  </div>
+</nav>
+
+<!-- ─── Flash messages ─── -->
+<div class="flash-area" role="alert">
+  {% with messages = get_flashed_messages(with_categories=true) %}
+    {% for cat, msg in messages %}
+      <div class="flash {{ cat }}">{{ msg }}</div>
+    {% endfor %}
+  {% endwith %}
+</div>
+
+<!-- ─── Main content ─── -->
+<main class="page">
+
+  {% if not registros %}
+  <div class="empty-state">
+    <div class="empty-icon">📋</div>
+    <div class="empty-title">Nenhum Informativo cadastrado</div>
+    <div class="empty-sub">Clique em "+ Novo Informativo" para criar o primeiro snippet de conteúdo.</div>
+  </div>
+
+  {% else %}
+  <p class="section-title">{{ registros | length }} informativo(s) cadastrado(s)</p>
+
+  {% for reg in registros %}
+  <div class="card">
+    <!-- Card header (clicável para expandir) -->
+    <div class="card-header" onclick="toggleCard({{ reg.id }})">
+      <div class="card-icon">📄</div>
+      <div class="card-meta">
+        <div class="card-title">{{ reg.title }}</div>
+        <div class="card-sub">
+          <code style="font-family:'DM Mono',monospace;font-size:.7rem;color:var(--text-muted)">{{ reg.slug }}</code>
+          {% if reg.sync_wordpress %}
+            <span class="badge badge-wp">🌐 WordPress</span>
+          {% else %}
+            <span class="badge badge-off">WordPress off</span>
+          {% endif %}
+          {% if reg.sync_bot %}
+            <span class="badge badge-bot">🤖 Bot</span>
+          {% else %}
+            <span class="badge badge-off">Bot off</span>
+          {% endif %}
+          <span style="color:var(--text-light);font-size:.7rem">
+            Atualizado {{ reg.updated_at | to_brasilia_datetime }}
+          </span>
+        </div>
+      </div>
+      <div class="card-actions">
+        <span class="chevron" id="chevron-{{ reg.id }}">▼</span>
+      </div>
+    </div>
+
+    <!-- Card body (form de edição) -->
+    <div class="card-body" id="body-{{ reg.id }}">
+      <form method="POST" action="{{ url_for('configuracoes.informativos_editar', informativo_id=reg.id) }}">
+        <div class="form-grid">
+          <!-- Título -->
+          <div class="field form-full">
+            <label for="title-{{ reg.id }}">Título</label>
+            <input type="text" id="title-{{ reg.id }}" name="title"
+                   value="{{ reg.title }}" required maxlength="200" />
+          </div>
+
+          <!-- Conteúdo -->
+          <div class="field form-full">
+            <label for="content-{{ reg.id }}">Conteúdo (texto livre / HTML)</label>
+            <textarea id="content-{{ reg.id }}" name="content"
+                      placeholder="Digite o conteúdo do informativo...">{{ reg.content or '' }}</textarea>
+          </div>
+
+          <!-- Sincronização WordPress -->
+          <div class="field">
+            <label>Sincronização WordPress</label>
+            <div class="toggle-row">
+              <input type="checkbox" id="sw-{{ reg.id }}" name="sync_wordpress"
+                     {% if reg.sync_wordpress %}checked{% endif %} />
+              <div>
+                <div class="toggle-label">Enviar para WordPress</div>
+                <div class="toggle-desc">Atualiza a página com o slug "{{ reg.slug }}" a cada salvar.</div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Sincronização Bot -->
+          <div class="field">
+            <label>Contexto do Bot</label>
+            <div class="toggle-row">
+              <input type="checkbox" id="sb-{{ reg.id }}" name="sync_bot"
+                     {% if reg.sync_bot %}checked{% endif %} />
+              <div>
+                <div class="toggle-label">Injetar no AI Bot</div>
+                <div class="toggle-desc">Inclui este conteúdo no contexto dinâmico do bot.</div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Rodapé do formulário -->
+        <div class="form-footer">
+          <!-- Botão de deleção (form separado para garantir POST correto) -->
+          <form method="POST"
+                action="{{ url_for('configuracoes.informativos_deletar', informativo_id=reg.id) }}"
+                onsubmit="return confirm('Remover o Informativo \"{{ reg.title }}\"? Esta ação não pode ser desfeita.');"
+                style="margin:0">
+            <button type="submit" class="btn-delete">🗑 Remover</button>
+          </form>
+          <button type="submit" class="btn-save">Salvar alterações</button>
+        </div>
+      </form>
+    </div>
+  </div>
+  {% endfor %}
+  {% endif %}
+
+</main>
+
+<!-- ─── Modal: Novo Informativo ─── -->
+<div class="modal-backdrop" id="modalBackdrop" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+  <div class="modal">
+    <div class="modal-header">
+      <span class="modal-title" id="modalTitle">Novo Informativo</span>
+      <button class="modal-close" onclick="closeModal()" aria-label="Fechar">✕</button>
+    </div>
+    <form method="POST" action="{{ url_for('configuracoes.informativos_criar') }}">
+      <div class="modal-body">
+        <div class="form-grid">
+          <div class="field form-full">
+            <label for="new-title">Título *</label>
+            <input type="text" id="new-title" name="title" required maxlength="200"
+                   placeholder="Ex: Termos de Uso" />
+          </div>
+          <div class="field form-full field-slug">
+            <label for="new-slug">Slug *</label>
+            <input type="text" id="new-slug" name="slug" required maxlength="100"
+                   pattern="[a-z0-9_-]+" title="Apenas letras minúsculas, dígitos, hífen ou underscore"
+                   placeholder="Ex: termos-de-uso" />
+            <div class="slug-hint">Apenas letras minúsculas, dígitos, hífen ou underscore. Deve coincidir com o slug da página WordPress de destino.</div>
+          </div>
+          <div class="field form-full">
+            <label for="new-content">Conteúdo (opcional)</label>
+            <textarea id="new-content" name="content"
+                      placeholder="Digite o conteúdo inicial..."></textarea>
+          </div>
+          <div class="field">
+            <label>Sincronização WordPress</label>
+            <div class="toggle-row">
+              <input type="checkbox" id="new-sw" name="sync_wordpress" />
+              <div>
+                <div class="toggle-label">Enviar para WordPress</div>
+                <div class="toggle-desc">Requer página com o mesmo slug no WordPress.</div>
+              </div>
+            </div>
+          </div>
+          <div class="field">
+            <label>Contexto do Bot</label>
+            <div class="toggle-row">
+              <input type="checkbox" id="new-sb" name="sync_bot" />
+              <div>
+                <div class="toggle-label">Injetar no AI Bot</div>
+                <div class="toggle-desc">Inclui no contexto dinâmico do bot automaticamente.</div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn-cancel" onclick="closeModal()">Cancelar</button>
+        <button type="submit" class="btn-save">Criar Informativo</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<script>
+  /* ─── Modal ─── */
+  function openModal() {
+    document.getElementById('modalBackdrop').classList.add('open');
+    document.getElementById('new-title').focus();
+  }
+  function closeModal() {
+    document.getElementById('modalBackdrop').classList.remove('open');
+  }
+  document.getElementById('modalBackdrop').addEventListener('click', function(e) {
+    if (e.target === this) closeModal();
+  });
+  document.addEventListener('keydown', function(e) {
+    if (e.key === 'Escape') closeModal();
+  });
+
+  /* ─── Auto-slug from title (modal only) ─── */
+  document.getElementById('new-title').addEventListener('input', function() {
+    const slugField = document.getElementById('new-slug');
+    if (!slugField._userEdited) {
+      slugField.value = this.value
+        .toLowerCase()
+        .normalize('NFD').replace(/[̀-ͯ]/g, '')
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-+|-+$/g, '');
+    }
+  });
+  document.getElementById('new-slug').addEventListener('input', function() {
+    this._userEdited = this.value.length > 0;
+  });
+
+  /* ─── Collapsible cards ─── */
+  function toggleCard(id) {
+    const body = document.getElementById('body-' + id);
+    const chevron = document.getElementById('chevron-' + id);
+    body.classList.toggle('open');
+    chevron.classList.toggle('open');
+  }
+
+  /* ─── Auto-open card after flash (reopen the last edited card on redirect) ─── */
+  const urlParams = new URLSearchParams(window.location.search);
+  const openId = urlParams.get('open');
+  if (openId) {
+    const body = document.getElementById('body-' + openId);
+    const chevron = document.getElementById('chevron-' + openId);
+    if (body) { body.classList.add('open'); chevron.classList.add('open'); }
+  }
+</script>
+</body>
+</html>

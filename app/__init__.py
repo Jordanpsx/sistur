@@ -161,6 +161,7 @@ def create_app(config_name: str = "default") -> Flask:
         from app.models import integration_log  # noqa: F401  — sistur_integration_logs
         from app.models import bot_intelligence  # noqa: F401  — sistur_bot_intelligence
         from app.models import bot_transcription_log  # noqa: F401  — sistur_bot_transcription_logs
+        from app.models import informativo  # noqa: F401  — sistur_informativos
 
     # Seed padrões de status de reserva se a tabela existir mas estiver vazia.
     # Necessário porque o evento after_create do SQLAlchemy não dispara via Alembic.
