@@ -15,6 +15,15 @@
 {% endblock %}
 
 {% block page_actions %}
+<button onclick="openSlugsModal()"
+        class="inline-flex items-center gap-1.5 px-3.5 py-2 bg-white hover:bg-slate-50
+               border border-slate-200 text-slate-600 text-sm font-semibold rounded-lg transition-colors">
+  <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+    <path stroke-linecap="round" stroke-linejoin="round"
+          d="M13.19 8.688a4.5 4.5 0 011.242 7.244l-4.5 4.5a4.5 4.5 0 01-6.364-6.364l1.757-1.757m13.35-.622l1.757-1.757a4.5 4.5 0 00-6.364-6.364l-4.5 4.5a4.5 4.5 0 001.242 7.244" />
+  </svg>
+  Ver Slugs
+</button>
 <button onclick="openModal()"
         class="inline-flex items-center gap-1.5 px-3.5 py-2 bg-violet-600 hover:bg-violet-700
                text-white text-sm font-semibold rounded-lg transition-colors">
@@ -195,6 +204,73 @@
 {% endfor %}
 {% endif %}
 
+<!-- ─── Modal: Ver Slugs ─── -->
+<div class="modal-backdrop" id="slugsModalBackdrop" role="dialog" aria-modal="true">
+  <div class="modal" style="max-width:520px">
+    <div class="modal-header">
+      <span class="modal-title">🔗 Slugs cadastrados</span>
+      <button class="modal-close" onclick="closeSlugsModal()" aria-label="Fechar">✕</button>
+    </div>
+    <div class="modal-body" style="padding:16px 20px">
+      {% if not registros %}
+      <p style="color:#94a3b8;font-size:.875rem;text-align:center;padding:1rem 0">
+        Nenhum informativo cadastrado ainda.
+      </p>
+      {% else %}
+      <p style="font-size:.8125rem;color:#64748b;margin-bottom:12px">
+        Use estes slugs para vincular páginas no WordPress. Clique em qualquer slug para copiar.
+      </p>
+      <div style="display:flex;flex-direction:column;gap:8px">
+        {% for reg in registros %}
+        <div style="display:flex;align-items:center;gap:10px;padding:10px 12px;
+                    background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px">
+          <div style="flex:1;min-width:0">
+            <div style="font-size:.8125rem;font-weight:600;color:#1e293b;
+                        white-space:nowrap;overflow:hidden;text-overflow:ellipsis">
+              {{ reg.title }}
+            </div>
+            <code id="slug-text-{{ reg.id }}"
+                  style="font-family:monospace;font-size:.75rem;color:#7c3aed">
+              {{ reg.slug }}
+            </code>
+          </div>
+          <div style="display:flex;align-items:center;gap:6px;flex-shrink:0">
+            {% if reg.sync_wordpress %}
+            <span style="font-size:.65rem;font-weight:600;padding:2px 6px;border-radius:20px;
+                         background:#dbeafe;color:#1d4ed8">WP</span>
+            {% endif %}
+            {% if reg.sync_bot %}
+            <span style="font-size:.65rem;font-weight:600;padding:2px 6px;border-radius:20px;
+                         background:#f5f3ff;color:#7c3aed">Bot</span>
+            {% endif %}
+            <button onclick="copySlug('{{ reg.slug }}', this)"
+                    title="Copiar slug"
+                    style="display:inline-flex;align-items:center;gap:4px;padding:5px 9px;
+                           background:#fff;border:1px solid #e2e8f0;border-radius:6px;
+                           font-size:.75rem;font-weight:600;color:#64748b;cursor:pointer;
+                           transition:all .15s">
+              <svg width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
+                <path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1"></path>
+              </svg>
+              Copiar
+            </button>
+          </div>
+        </div>
+        {% endfor %}
+      </div>
+      {% endif %}
+    </div>
+    <div class="modal-footer" style="justify-content:flex-end">
+      <button onclick="closeSlugsModal()"
+              class="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700
+                     text-sm font-semibold rounded-lg transition-colors">
+        Fechar
+      </button>
+    </div>
+  </div>
+</div>
+
 <!-- ─── Modal: Novo Informativo ─── -->
 <div class="modal-backdrop" id="modalBackdrop" role="dialog" aria-modal="true">
   <div class="modal">
@@ -309,7 +385,34 @@
   /* Editor do modal */
   initQuill('editor-new', 'Digite o conteúdo inicial...');
 
-  /* Modal */
+  /* Modal: Ver Slugs */
+  function openSlugsModal() {
+    document.getElementById('slugsModalBackdrop').classList.add('open');
+  }
+  function closeSlugsModal() {
+    document.getElementById('slugsModalBackdrop').classList.remove('open');
+  }
+  document.getElementById('slugsModalBackdrop').addEventListener('click', function(e) {
+    if (e.target === this) closeSlugsModal();
+  });
+
+  function copySlug(slug, btn) {
+    navigator.clipboard.writeText(slug).then(function() {
+      const original = btn.innerHTML;
+      btn.innerHTML = '✓ Copiado';
+      btn.style.background = '#d1fae5';
+      btn.style.color = '#059669';
+      btn.style.borderColor = '#6ee7b7';
+      setTimeout(function() {
+        btn.innerHTML = original;
+        btn.style.background = '';
+        btn.style.color = '';
+        btn.style.borderColor = '';
+      }, 2000);
+    });
+  }
+
+  /* Modal: Novo Informativo */
   function openModal() {
     document.getElementById('modalBackdrop').classList.add('open');
     setTimeout(() => document.getElementById('new-title').focus(), 50);
