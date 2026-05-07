@@ -337,6 +337,12 @@
           <span class="text-base w-5 text-center leading-none">⚠️</span>
           Avisos de Recursos
         </a>
+        <a href="{{ url_for('configuracoes.informativos_index') }}"
+           class="r-nav-item {{ 'r-nav-active' if _is_informativos is defined and _is_informativos else '' }}
+                  flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium mt-0.5">
+          <span class="text-base w-5 text-center leading-none">📋</span>
+          Informações
+        </a>
       </div>
 
     </nav>
