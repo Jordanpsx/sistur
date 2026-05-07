@@ -11,9 +11,13 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=DM+Mono:wght@400;500&display=swap" rel="stylesheet" />
+
+  <!-- Quill rich-text editor -->
+  <link href="https://cdn.quilljs.com/1.3.7/quill.snow.css" rel="stylesheet" />
+
   <style>
     :root {
-      --primary: #0d9488; --primary-dark: #0f766e; --primary-hero: #134e4a;
+      --primary: #0d9488; --primary-dark: #0f766e;
       --info: #7c3aed; --info-dark: #6d28d9; --info-bg: #f5f3ff;
       --bg-page: #f1f5f9;
       --green: #059669; --green-bg: #d1fae5;
@@ -45,26 +49,14 @@
     .page { max-width: 1100px; margin: 0 auto; padding: .75rem 1rem 5rem; }
 
     /* ─── Buttons ─── */
-    .btn-new {
-      display: inline-flex; align-items: center; gap: 6px;
-      background: var(--info); color: #fff; border: none; border-radius: 8px; padding: 9px 14px;
-      font-size: .8125rem; font-weight: 700; cursor: pointer; min-height: 40px;
-      text-decoration: none;
-    }
-    .btn-new:hover { background: var(--info-dark); }
-    .btn-save {
-      display: inline-flex; align-items: center; gap: 6px;
-      background: var(--primary); color: #fff; border: none; border-radius: 8px;
-      padding: 9px 16px; font-size: .8125rem; font-weight: 700; cursor: pointer; min-height: 40px;
-    }
+    .btn-new  { display: inline-flex; align-items: center; gap: 6px; background: var(--info); color: #fff; border: none; border-radius: 8px; padding: 9px 14px; font-size: .8125rem; font-weight: 700; cursor: pointer; min-height: 40px; }
+    .btn-new:hover  { background: var(--info-dark); }
+    .btn-save { display: inline-flex; align-items: center; gap: 6px; background: var(--primary); color: #fff; border: none; border-radius: 8px; padding: 9px 16px; font-size: .8125rem; font-weight: 700; cursor: pointer; min-height: 40px; }
     .btn-save:hover { background: var(--primary-dark); }
-    .btn-delete {
-      display: inline-flex; align-items: center; gap: 4px;
-      background: transparent; color: var(--red); border: 1px solid var(--red);
-      border-radius: 6px; padding: 6px 10px; font-size: .75rem; font-weight: 600;
-      cursor: pointer; min-height: 32px;
-    }
+    .btn-delete { display: inline-flex; align-items: center; gap: 4px; background: transparent; color: var(--red); border: 1px solid var(--red); border-radius: 6px; padding: 6px 10px; font-size: .75rem; font-weight: 600; cursor: pointer; min-height: 32px; }
     .btn-delete:hover { background: var(--red-bg); }
+    .btn-cancel { background: #f1f5f9; color: var(--text); border: none; border-radius: 8px; padding: 9px 16px; font-size: .875rem; font-weight: 600; cursor: pointer; min-height: 40px; }
+    .btn-cancel:hover { background: #e2e8f0; }
 
     /* ─── Empty state ─── */
     .empty-state { text-align: center; padding: 3rem 1rem; color: var(--text-muted); }
@@ -88,22 +80,38 @@
     .chevron { color: var(--text-light); font-size: .75rem; transition: transform .2s; }
     .chevron.open { transform: rotate(180deg); }
 
-    /* ─── Card body (collapsible) ─── */
+    /* ─── Card body ─── */
     .card-body { display: none; border-top: 1px solid var(--border); padding: 20px 16px; }
     .card-body.open { display: block; }
 
-    /* ─── Form ─── */
+    /* ─── Form layout ─── */
     .form-grid { display: grid; grid-template-columns: 1fr; gap: 14px; }
     @media (min-width: 640px) { .form-grid { grid-template-columns: 1fr 1fr; } }
     .form-full { grid-column: 1 / -1; }
     .field label { display: block; font-size: .8125rem; font-weight: 600; color: var(--text-muted); margin-bottom: 5px; }
-    .field input[type="text"],
-    .field textarea { width: 100%; border: 1px solid var(--border); border-radius: 8px; padding: 9px 12px; font-size: .875rem; font-family: inherit; color: var(--text); background: #fff; outline: none; }
-    .field input[type="text"]:focus,
-    .field textarea:focus { border-color: var(--info); box-shadow: 0 0 0 3px #ede9fe; }
-    .field textarea { min-height: 160px; resize: vertical; }
+    .field input[type="text"] { width: 100%; border: 1px solid var(--border); border-radius: 8px; padding: 9px 12px; font-size: .875rem; font-family: inherit; color: var(--text); background: #fff; outline: none; }
+    .field input[type="text"]:focus { border-color: var(--info); box-shadow: 0 0 0 3px #ede9fe; }
     .field-slug input { font-family: 'DM Mono', monospace; font-size: .8125rem; }
     .slug-hint { font-size: .7rem; color: var(--text-light); margin-top: 4px; }
+
+    /* ─── Quill editor overrides ─── */
+    .ql-wrapper { border: 1px solid var(--border); border-radius: 8px; overflow: hidden; background: #fff; }
+    .ql-wrapper:focus-within { border-color: var(--info); box-shadow: 0 0 0 3px #ede9fe; }
+    .ql-wrapper .ql-toolbar { border: none; border-bottom: 1px solid var(--border); background: #f8fafc; padding: 6px 8px; flex-wrap: wrap; }
+    .ql-wrapper .ql-container { border: none; font-family: 'Inter', sans-serif; font-size: .875rem; }
+    .ql-wrapper .ql-editor { min-height: 220px; padding: 12px 14px; color: var(--text); }
+    .ql-wrapper .ql-editor.ql-blank::before { color: var(--text-light); font-style: normal; }
+    /* Toolbar button colours */
+    .ql-wrapper .ql-toolbar .ql-stroke { stroke: var(--text-muted); }
+    .ql-wrapper .ql-toolbar .ql-fill  { fill:   var(--text-muted); }
+    .ql-wrapper .ql-toolbar button:hover .ql-stroke,
+    .ql-wrapper .ql-toolbar .ql-picker-label:hover .ql-stroke { stroke: var(--info); }
+    .ql-wrapper .ql-toolbar button:hover .ql-fill,
+    .ql-wrapper .ql-toolbar .ql-picker-label:hover .ql-fill  { fill:   var(--info); }
+    .ql-wrapper .ql-toolbar button.ql-active .ql-stroke { stroke: var(--info); }
+    .ql-wrapper .ql-toolbar button.ql-active .ql-fill  { fill:   var(--info); }
+    .ql-wrapper .ql-toolbar .ql-picker-label { color: var(--text-muted); }
+    .ql-wrapper .ql-toolbar .ql-picker-options { border-color: var(--border); border-radius: 6px; box-shadow: 0 4px 12px rgba(0,0,0,.1); }
 
     /* ─── Toggles ─── */
     .toggle-row { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; background: #f8fafc; }
@@ -115,19 +123,17 @@
     .form-footer { display: flex; align-items: center; justify-content: space-between; margin-top: 18px; flex-wrap: wrap; gap: 8px; }
 
     /* ─── Modal ─── */
-    .modal-backdrop { display: none; position: fixed; inset: 0; background: rgba(0,0,0,.4); z-index: 100; align-items: center; justify-content: center; padding: 1rem; }
+    .modal-backdrop { display: none; position: fixed; inset: 0; background: rgba(0,0,0,.45); z-index: 100; align-items: flex-start; justify-content: center; padding: 3rem 1rem 2rem; overflow-y: auto; }
     .modal-backdrop.open { display: flex; }
-    .modal { background: #fff; border-radius: 14px; width: 100%; max-width: 520px; box-shadow: 0 20px 60px rgba(0,0,0,.2); }
+    .modal { background: #fff; border-radius: 14px; width: 100%; max-width: 720px; box-shadow: 0 20px 60px rgba(0,0,0,.2); }
     .modal-header { padding: 18px 20px 14px; border-bottom: 1px solid var(--border); display: flex; align-items: center; justify-content: space-between; }
     .modal-title { font-size: 1rem; font-weight: 700; }
     .modal-close { background: none; border: none; font-size: 1.25rem; cursor: pointer; color: var(--text-muted); padding: 4px; min-height: 36px; min-width: 36px; border-radius: 6px; }
     .modal-close:hover { background: #f1f5f9; }
     .modal-body { padding: 20px; }
     .modal-footer { padding: 14px 20px; border-top: 1px solid var(--border); display: flex; gap: 8px; justify-content: flex-end; }
-    .btn-cancel { background: #f1f5f9; color: var(--text); border: none; border-radius: 8px; padding: 9px 16px; font-size: .875rem; font-weight: 600; cursor: pointer; min-height: 40px; }
-    .btn-cancel:hover { background: #e2e8f0; }
 
-    /* ─── Section title ─── */
+    /* ─── Section label ─── */
     .section-title { font-size: .6875rem; font-weight: 700; letter-spacing: .07em; text-transform: uppercase; color: var(--text-muted); margin: 1.25rem 0 .5rem; }
   </style>
 </head>
@@ -136,9 +142,7 @@
 <!-- ─── Topbar ─── -->
 <nav class="topbar" aria-label="Navegação">
   <div class="topbar-inner">
-    <a href="{{ url_for('configuracoes.index') }}" class="back-btn">
-      ← Configurações
-    </a>
+    <a href="{{ url_for('configuracoes.index') }}" class="back-btn">← Configurações</a>
     <span class="topbar-title">📋 Informativos</span>
     <div class="topbar-actions">
       <button class="btn-new" onclick="openModal()">+ Novo Informativo</button>
@@ -170,26 +174,17 @@
 
   {% for reg in registros %}
   <div class="card">
-    <!-- Card header (clicável para expandir) -->
     <div class="card-header" onclick="toggleCard({{ reg.id }})">
       <div class="card-icon">📄</div>
       <div class="card-meta">
         <div class="card-title">{{ reg.title }}</div>
         <div class="card-sub">
           <code style="font-family:'DM Mono',monospace;font-size:.7rem;color:var(--text-muted)">{{ reg.slug }}</code>
-          {% if reg.sync_wordpress %}
-            <span class="badge badge-wp">🌐 WordPress</span>
-          {% else %}
-            <span class="badge badge-off">WordPress off</span>
-          {% endif %}
-          {% if reg.sync_bot %}
-            <span class="badge badge-bot">🤖 Bot</span>
-          {% else %}
-            <span class="badge badge-off">Bot off</span>
-          {% endif %}
-          <span style="color:var(--text-light);font-size:.7rem">
-            Atualizado {{ reg.updated_at | to_brasilia_datetime }}
-          </span>
+          {% if reg.sync_wordpress %}<span class="badge badge-wp">🌐 WordPress</span>
+          {% else %}<span class="badge badge-off">WordPress off</span>{% endif %}
+          {% if reg.sync_bot %}<span class="badge badge-bot">🤖 Bot</span>
+          {% else %}<span class="badge badge-off">Bot off</span>{% endif %}
+          <span style="color:var(--text-light);font-size:.7rem">Atualizado {{ reg.updated_at | to_brasilia_datetime }}</span>
         </div>
       </div>
       <div class="card-actions">
@@ -197,25 +192,28 @@
       </div>
     </div>
 
-    <!-- Card body (form de edição) -->
+    <!-- Form de edição -->
     <div class="card-body" id="body-{{ reg.id }}">
-      <form method="POST" action="{{ url_for('configuracoes.informativos_editar', informativo_id=reg.id) }}">
+      <form method="POST" action="{{ url_for('configuracoes.informativos_editar', informativo_id=reg.id) }}"
+            onsubmit="syncEditor('editor-{{ reg.id }}', 'content-{{ reg.id }}')">
         <div class="form-grid">
-          <!-- Título -->
+
           <div class="field form-full">
             <label for="title-{{ reg.id }}">Título</label>
             <input type="text" id="title-{{ reg.id }}" name="title"
                    value="{{ reg.title }}" required maxlength="200" />
           </div>
 
-          <!-- Conteúdo -->
+          <!-- Editor rico -->
           <div class="field form-full">
-            <label for="content-{{ reg.id }}">Conteúdo (texto livre / HTML)</label>
-            <textarea id="content-{{ reg.id }}" name="content"
-                      placeholder="Digite o conteúdo do informativo...">{{ reg.content or '' }}</textarea>
+            <label>Conteúdo</label>
+            <div class="ql-wrapper">
+              <div id="editor-{{ reg.id }}">{{ reg.content | safe if reg.content else '' }}</div>
+            </div>
+            <!-- Hidden input recebe o HTML do Quill no submit -->
+            <input type="hidden" id="content-{{ reg.id }}" name="content" />
           </div>
 
-          <!-- Sincronização WordPress -->
           <div class="field">
             <label>Sincronização WordPress</label>
             <div class="toggle-row">
@@ -228,7 +226,6 @@
             </div>
           </div>
 
-          <!-- Sincronização Bot -->
           <div class="field">
             <label>Contexto do Bot</label>
             <div class="toggle-row">
@@ -242,9 +239,7 @@
           </div>
         </div>
 
-        <!-- Rodapé do formulário -->
         <div class="form-footer">
-          <!-- Botão de deleção (form separado para garantir POST correto) -->
           <form method="POST"
                 action="{{ url_for('configuracoes.informativos_deletar', informativo_id=reg.id) }}"
                 onsubmit="return confirm('Remover o Informativo \"{{ reg.title }}\"? Esta ação não pode ser desfeita.');"
@@ -268,26 +263,34 @@
       <span class="modal-title" id="modalTitle">Novo Informativo</span>
       <button class="modal-close" onclick="closeModal()" aria-label="Fechar">✕</button>
     </div>
-    <form method="POST" action="{{ url_for('configuracoes.informativos_criar') }}">
+    <form method="POST" action="{{ url_for('configuracoes.informativos_criar') }}"
+          onsubmit="syncEditor('editor-new', 'content-new')">
       <div class="modal-body">
         <div class="form-grid">
+
           <div class="field form-full">
             <label for="new-title">Título *</label>
             <input type="text" id="new-title" name="title" required maxlength="200"
                    placeholder="Ex: Termos de Uso" />
           </div>
+
           <div class="field form-full field-slug">
             <label for="new-slug">Slug *</label>
             <input type="text" id="new-slug" name="slug" required maxlength="100"
                    pattern="[a-z0-9_-]+" title="Apenas letras minúsculas, dígitos, hífen ou underscore"
                    placeholder="Ex: termos-de-uso" />
-            <div class="slug-hint">Apenas letras minúsculas, dígitos, hífen ou underscore. Deve coincidir com o slug da página WordPress de destino.</div>
+            <div class="slug-hint">Letras minúsculas, dígitos, hífen ou underscore. Deve coincidir com o slug da página WordPress de destino.</div>
           </div>
+
+          <!-- Editor rico no modal -->
           <div class="field form-full">
-            <label for="new-content">Conteúdo (opcional)</label>
-            <textarea id="new-content" name="content"
-                      placeholder="Digite o conteúdo inicial..."></textarea>
+            <label>Conteúdo (opcional)</label>
+            <div class="ql-wrapper">
+              <div id="editor-new"></div>
+            </div>
+            <input type="hidden" id="content-new" name="content" />
           </div>
+
           <div class="field">
             <label>Sincronização WordPress</label>
             <div class="toggle-row">
@@ -298,6 +301,7 @@
               </div>
             </div>
           </div>
+
           <div class="field">
             <label>Contexto do Bot</label>
             <div class="toggle-row">
@@ -318,11 +322,53 @@
   </div>
 </div>
 
+<!-- Quill JS -->
+<script src="https://cdn.quilljs.com/1.3.7/quill.min.js"></script>
 <script>
+  /* ─── Toolbar padrão (estilo WordPress) ─── */
+  const TOOLBAR = [
+    [{ header: [1, 2, 3, false] }],
+    ['bold', 'italic', 'underline', 'strike'],
+    [{ list: 'ordered' }, { list: 'bullet' }],
+    ['blockquote', 'code-block'],
+    [{ align: [] }],
+    ['link'],
+    ['clean'],
+  ];
+
+  /* Mapa de instâncias Quill: editorDivId → instância */
+  const _quills = {};
+
+  function initQuill(divId, placeholder) {
+    const q = new Quill('#' + divId, {
+      theme: 'snow',
+      placeholder: placeholder || 'Digite o conteúdo...',
+      modules: { toolbar: TOOLBAR },
+    });
+    _quills[divId] = q;
+    return q;
+  }
+
+  /* Copia o HTML do Quill para o hidden input antes do submit */
+  function syncEditor(editorId, hiddenId) {
+    const q = _quills[editorId];
+    if (q) {
+      document.getElementById(hiddenId).value = q.root.innerHTML;
+    }
+  }
+
+  /* ─── Inicializa editores dos cards existentes ─── */
+  {% for reg in registros %}
+  initQuill('editor-{{ reg.id }}', 'Digite o conteúdo do informativo...');
+  {% endfor %}
+
+  /* ─── Inicializa editor do modal ─── */
+  initQuill('editor-new', 'Digite o conteúdo inicial...');
+
   /* ─── Modal ─── */
   function openModal() {
     document.getElementById('modalBackdrop').classList.add('open');
-    document.getElementById('new-title').focus();
+    setTimeout(() => document.getElementById('new-title').focus(), 50);
   }
   function closeModal() {
     document.getElementById('modalBackdrop').classList.remove('open');
@@ -334,7 +380,7 @@
     if (e.key === 'Escape') closeModal();
   });
 
-  /* ─── Auto-slug from title (modal only) ─── */
+  /* ─── Auto-slug no modal ─── */
   document.getElementById('new-title').addEventListener('input', function() {
     const slugField = document.getElementById('new-slug');
     if (!slugField._userEdited) {
@@ -351,19 +397,8 @@
 
   /* ─── Collapsible cards ─── */
   function toggleCard(id) {
-    const body = document.getElementById('body-' + id);
-    const chevron = document.getElementById('chevron-' + id);
-    body.classList.toggle('open');
-    chevron.classList.toggle('open');
-  }
-
-  /* ─── Auto-open card after flash (reopen the last edited card on redirect) ─── */
-  const urlParams = new URLSearchParams(window.location.search);
-  const openId = urlParams.get('open');
-  if (openId) {
-    const body = document.getElementById('body-' + openId);
-    const chevron = document.getElementById('chevron-' + openId);
-    if (body) { body.classList.add('open'); chevron.classList.add('open'); }
+    document.getElementById('body-' + id).classList.toggle('open');
+    document.getElementById('chevron-' + id).classList.toggle('open');
   }
 </script>
 </body>
