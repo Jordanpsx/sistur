@@ -1,266 +1,205 @@
-<!DOCTYPE html>
-<!--
+{% extends 'reservas/reservas_base.html' %}
+{#
   Copyright (c) 2026 Jordan Barbosa Machado — All Rights Reserved
   Admin — Informativos (Gerenciamento Centralizado de Informações)
--->
-<html lang="pt-BR">
-<head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>{{ company_name }} | Informativos</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=DM+Mono:wght@400;500&display=swap" rel="stylesheet" />
+#}
 
-  <!-- Quill rich-text editor -->
-  <link href="https://cdn.quilljs.com/1.3.7/quill.snow.css" rel="stylesheet" />
+{% block html_title %}Informações{% endblock %}
 
-  <style>
-    :root {
-      --primary: #0d9488; --primary-dark: #0f766e;
-      --info: #7c3aed; --info-dark: #6d28d9; --info-bg: #f5f3ff;
-      --bg-page: #f1f5f9;
-      --green: #059669; --green-bg: #d1fae5;
-      --red: #dc2626;   --red-bg: #fee2e2;
-      --amber: #d97706; --amber-bg: #fef3c7;
-      --card-bg: #ffffff;
-      --border: #e2e8f0;
-      --text: #1e293b; --text-muted: #64748b; --text-light: #94a3b8;
-    }
-    * { box-sizing: border-box; }
-    body { font-family: 'Inter', sans-serif; background: var(--bg-page); margin: 0; color: var(--text); }
+{% block page_title %}Informações{% endblock %}
 
-    /* ─── Topbar ─── */
-    .topbar { position: sticky; top: 0; z-index: 50; background: rgba(255,255,255,.95); backdrop-filter: blur(16px); border-bottom: 1px solid var(--border); }
-    .topbar-inner { max-width: 1100px; margin: 0 auto; padding: 0 1rem; height: 56px; display: flex; align-items: center; gap: 8px; }
-    .back-btn { display: inline-flex; align-items: center; gap: 6px; text-decoration: none; color: var(--text-muted); font-size: .875rem; font-weight: 500; padding: 8px 12px; border-radius: 8px; border: 1px solid var(--border); background: #fff; min-height: 44px; white-space: nowrap; }
-    .back-btn:hover { background: #f8fafc; }
-    .topbar-title { font-size: 1rem; font-weight: 700; color: #0f172a; flex: 1; white-space: nowrap; }
-    .topbar-actions { display: flex; align-items: center; gap: 8px; }
+{% block page_subtitle %}
+<p class="text-xs text-slate-400 mt-0.5 hidden sm:block">
+  Avisos e termos de uso exibidos durante o processo de reserva
+</p>
+{% endblock %}
 
-    /* ─── Flash ─── */
-    .flash-area { max-width: 1100px; margin: 0 auto; padding: .75rem 1rem 0; }
-    .flash { padding: 10px 14px; border-radius: 8px; font-size: .875rem; font-weight: 500; margin-bottom: 6px; }
-    .flash.sucesso { background: var(--green-bg); color: var(--green); }
-    .flash.erro    { background: var(--red-bg);   color: var(--red); }
-    .flash.aviso   { background: var(--amber-bg); color: var(--amber); }
+{% block page_actions %}
+<button onclick="openModal()"
+        class="inline-flex items-center gap-1.5 px-3.5 py-2 bg-violet-600 hover:bg-violet-700
+               text-white text-sm font-semibold rounded-lg transition-colors">
+  <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24">
+    <path stroke-linecap="round" stroke-linejoin="round" d="M12 4.5v15m7.5-7.5h-15" />
+  </svg>
+  Novo Informativo
+</button>
+{% endblock %}
 
-    /* ─── Page ─── */
-    .page { max-width: 1100px; margin: 0 auto; padding: .75rem 1rem 5rem; }
+{% block reservas_content %}
 
-    /* ─── Buttons ─── */
-    .btn-new  { display: inline-flex; align-items: center; gap: 6px; background: var(--info); color: #fff; border: none; border-radius: 8px; padding: 9px 14px; font-size: .8125rem; font-weight: 700; cursor: pointer; min-height: 40px; }
-    .btn-new:hover  { background: var(--info-dark); }
-    .btn-save { display: inline-flex; align-items: center; gap: 6px; background: var(--primary); color: #fff; border: none; border-radius: 8px; padding: 9px 16px; font-size: .8125rem; font-weight: 700; cursor: pointer; min-height: 40px; }
-    .btn-save:hover { background: var(--primary-dark); }
-    .btn-delete { display: inline-flex; align-items: center; gap: 4px; background: transparent; color: var(--red); border: 1px solid var(--red); border-radius: 6px; padding: 6px 10px; font-size: .75rem; font-weight: 600; cursor: pointer; min-height: 32px; }
-    .btn-delete:hover { background: var(--red-bg); }
-    .btn-cancel { background: #f1f5f9; color: var(--text); border: none; border-radius: 8px; padding: 9px 16px; font-size: .875rem; font-weight: 600; cursor: pointer; min-height: 40px; }
-    .btn-cancel:hover { background: #e2e8f0; }
+<!-- Quill CSS -->
+<link href="https://cdn.quilljs.com/1.3.7/quill.snow.css" rel="stylesheet" />
+<style>
+  /* ─── Card ─── */
+  .inf-card { background:#fff; border:1px solid #e2e8f0; border-radius:12px; margin-bottom:10px; overflow:hidden; }
+  .inf-header { display:flex; align-items:center; gap:12px; padding:14px 16px; cursor:pointer; user-select:none; }
+  .inf-header:hover { background:#f8fafc; }
+  .inf-icon { width:36px; height:36px; border-radius:8px; background:#f5f3ff; display:flex; align-items:center; justify-content:center; flex-shrink:0; font-size:1rem; }
+  .inf-meta { flex:1; min-width:0; }
+  .inf-title { font-size:.9375rem; font-weight:700; color:#1e293b; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .inf-sub { font-size:.75rem; color:#64748b; margin-top:2px; display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+  .badge { display:inline-flex; align-items:center; gap:3px; padding:2px 7px; border-radius:20px; font-size:.6875rem; font-weight:600; white-space:nowrap; }
+  .badge-wp  { background:#dbeafe; color:#1d4ed8; }
+  .badge-bot { background:#f5f3ff; color:#7c3aed; }
+  .badge-off { background:#f1f5f9; color:#94a3b8; }
+  .chevron { color:#94a3b8; font-size:.75rem; transition:transform .2s; }
+  .chevron.open { transform:rotate(180deg); }
 
-    /* ─── Empty state ─── */
-    .empty-state { text-align: center; padding: 3rem 1rem; color: var(--text-muted); }
-    .empty-icon { font-size: 2.5rem; margin-bottom: .75rem; }
-    .empty-title { font-size: 1rem; font-weight: 600; color: var(--text); margin-bottom: .375rem; }
-    .empty-sub { font-size: .875rem; }
+  /* ─── Collapsible body ─── */
+  .inf-body { display:none; border-top:1px solid #e2e8f0; padding:20px 16px; }
+  .inf-body.open { display:block; }
 
-    /* ─── Card ─── */
-    .card { background: var(--card-bg); border: 1px solid var(--border); border-radius: 12px; margin-bottom: 12px; overflow: hidden; }
-    .card-header { display: flex; align-items: center; gap: 12px; padding: 14px 16px; cursor: pointer; user-select: none; }
-    .card-header:hover { background: #f8fafc; }
-    .card-icon { width: 36px; height: 36px; border-radius: 8px; background: var(--info-bg); display: flex; align-items: center; justify-content: center; flex-shrink: 0; font-size: 1rem; }
-    .card-meta { flex: 1; min-width: 0; }
-    .card-title { font-size: .9375rem; font-weight: 700; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    .card-sub { font-size: .75rem; color: var(--text-muted); margin-top: 2px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-    .badge { display: inline-flex; align-items: center; gap: 4px; padding: 2px 7px; border-radius: 20px; font-size: .6875rem; font-weight: 600; white-space: nowrap; }
-    .badge-wp  { background: #dbeafe; color: #1d4ed8; }
-    .badge-bot { background: var(--info-bg); color: var(--info); }
-    .badge-off { background: #f1f5f9; color: var(--text-light); }
-    .card-actions { display: flex; align-items: center; gap: 8px; }
-    .chevron { color: var(--text-light); font-size: .75rem; transition: transform .2s; }
-    .chevron.open { transform: rotate(180deg); }
+  /* ─── Form ─── */
+  .form-grid { display:grid; grid-template-columns:1fr; gap:14px; }
+  @media(min-width:640px){ .form-grid { grid-template-columns:1fr 1fr; } }
+  .form-full { grid-column:1/-1; }
+  .field label { display:block; font-size:.8125rem; font-weight:600; color:#64748b; margin-bottom:5px; }
+  .field input[type="text"] { width:100%; border:1px solid #e2e8f0; border-radius:8px; padding:9px 12px; font-size:.875rem; font-family:inherit; color:#1e293b; background:#fff; outline:none; }
+  .field input[type="text"]:focus { border-color:#7c3aed; box-shadow:0 0 0 3px #ede9fe; }
+  .slug-hint { font-size:.7rem; color:#94a3b8; margin-top:4px; }
+  .toggle-row { display:flex; align-items:center; gap:10px; padding:10px 12px; border:1px solid #e2e8f0; border-radius:8px; background:#f8fafc; }
+  .toggle-row input[type="checkbox"] { width:16px; height:16px; accent-color:#7c3aed; flex-shrink:0; }
+  .toggle-label { font-size:.875rem; font-weight:500; color:#1e293b; }
+  .toggle-desc { font-size:.75rem; color:#64748b; margin-top:1px; }
+  .form-footer { display:flex; align-items:center; justify-content:space-between; margin-top:18px; flex-wrap:wrap; gap:8px; }
 
-    /* ─── Card body ─── */
-    .card-body { display: none; border-top: 1px solid var(--border); padding: 20px 16px; }
-    .card-body.open { display: block; }
+  /* ─── Quill ─── */
+  .ql-wrapper { border:1px solid #e2e8f0; border-radius:8px; overflow:hidden; background:#fff; }
+  .ql-wrapper:focus-within { border-color:#7c3aed; box-shadow:0 0 0 3px #ede9fe; }
+  .ql-wrapper .ql-toolbar { border:none; border-bottom:1px solid #e2e8f0; background:#f8fafc; padding:6px 8px; }
+  .ql-wrapper .ql-container { border:none; font-family:'Inter',sans-serif; font-size:.875rem; }
+  .ql-wrapper .ql-editor { min-height:240px; padding:12px 14px; color:#1e293b; }
+  .ql-wrapper .ql-editor.ql-blank::before { color:#94a3b8; font-style:normal; }
+  .ql-wrapper .ql-toolbar .ql-stroke { stroke:#64748b; }
+  .ql-wrapper .ql-toolbar .ql-fill  { fill:#64748b; }
+  .ql-wrapper .ql-toolbar button:hover .ql-stroke { stroke:#7c3aed; }
+  .ql-wrapper .ql-toolbar button:hover .ql-fill  { fill:#7c3aed; }
+  .ql-wrapper .ql-toolbar button.ql-active .ql-stroke { stroke:#7c3aed; }
+  .ql-wrapper .ql-toolbar button.ql-active .ql-fill  { fill:#7c3aed; }
+  .ql-wrapper .ql-toolbar .ql-picker-label { color:#64748b; }
 
-    /* ─── Form layout ─── */
-    .form-grid { display: grid; grid-template-columns: 1fr; gap: 14px; }
-    @media (min-width: 640px) { .form-grid { grid-template-columns: 1fr 1fr; } }
-    .form-full { grid-column: 1 / -1; }
-    .field label { display: block; font-size: .8125rem; font-weight: 600; color: var(--text-muted); margin-bottom: 5px; }
-    .field input[type="text"] { width: 100%; border: 1px solid var(--border); border-radius: 8px; padding: 9px 12px; font-size: .875rem; font-family: inherit; color: var(--text); background: #fff; outline: none; }
-    .field input[type="text"]:focus { border-color: var(--info); box-shadow: 0 0 0 3px #ede9fe; }
-    .field-slug input { font-family: 'DM Mono', monospace; font-size: .8125rem; }
-    .slug-hint { font-size: .7rem; color: var(--text-light); margin-top: 4px; }
+  /* ─── Modal ─── */
+  .modal-backdrop { display:none; position:fixed; inset:0; background:rgba(0,0,0,.45); z-index:200; align-items:flex-start; justify-content:center; padding:3rem 1rem 2rem; overflow-y:auto; }
+  .modal-backdrop.open { display:flex; }
+  .modal { background:#fff; border-radius:14px; width:100%; max-width:740px; box-shadow:0 20px 60px rgba(0,0,0,.2); }
+  .modal-header { padding:18px 20px 14px; border-bottom:1px solid #e2e8f0; display:flex; align-items:center; justify-content:space-between; }
+  .modal-title { font-size:1rem; font-weight:700; color:#1e293b; }
+  .modal-close { background:none; border:none; font-size:1.25rem; cursor:pointer; color:#64748b; padding:4px; min-height:36px; min-width:36px; border-radius:6px; }
+  .modal-close:hover { background:#f1f5f9; }
+  .modal-body { padding:20px; }
+  .modal-footer { padding:14px 20px; border-top:1px solid #e2e8f0; display:flex; gap:8px; justify-content:flex-end; }
+</style>
 
-    /* ─── Quill editor overrides ─── */
-    .ql-wrapper { border: 1px solid var(--border); border-radius: 8px; overflow: hidden; background: #fff; }
-    .ql-wrapper:focus-within { border-color: var(--info); box-shadow: 0 0 0 3px #ede9fe; }
-    .ql-wrapper .ql-toolbar { border: none; border-bottom: 1px solid var(--border); background: #f8fafc; padding: 6px 8px; flex-wrap: wrap; }
-    .ql-wrapper .ql-container { border: none; font-family: 'Inter', sans-serif; font-size: .875rem; }
-    .ql-wrapper .ql-editor { min-height: 220px; padding: 12px 14px; color: var(--text); }
-    .ql-wrapper .ql-editor.ql-blank::before { color: var(--text-light); font-style: normal; }
-    /* Toolbar button colours */
-    .ql-wrapper .ql-toolbar .ql-stroke { stroke: var(--text-muted); }
-    .ql-wrapper .ql-toolbar .ql-fill  { fill:   var(--text-muted); }
-    .ql-wrapper .ql-toolbar button:hover .ql-stroke,
-    .ql-wrapper .ql-toolbar .ql-picker-label:hover .ql-stroke { stroke: var(--info); }
-    .ql-wrapper .ql-toolbar button:hover .ql-fill,
-    .ql-wrapper .ql-toolbar .ql-picker-label:hover .ql-fill  { fill:   var(--info); }
-    .ql-wrapper .ql-toolbar button.ql-active .ql-stroke { stroke: var(--info); }
-    .ql-wrapper .ql-toolbar button.ql-active .ql-fill  { fill:   var(--info); }
-    .ql-wrapper .ql-toolbar .ql-picker-label { color: var(--text-muted); }
-    .ql-wrapper .ql-toolbar .ql-picker-options { border-color: var(--border); border-radius: 6px; box-shadow: 0 4px 12px rgba(0,0,0,.1); }
-
-    /* ─── Toggles ─── */
-    .toggle-row { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; background: #f8fafc; }
-    .toggle-row input[type="checkbox"] { width: 16px; height: 16px; accent-color: var(--info); flex-shrink: 0; }
-    .toggle-label { font-size: .875rem; font-weight: 500; }
-    .toggle-desc { font-size: .75rem; color: var(--text-muted); margin-top: 1px; }
-
-    /* ─── Form footer ─── */
-    .form-footer { display: flex; align-items: center; justify-content: space-between; margin-top: 18px; flex-wrap: wrap; gap: 8px; }
-
-    /* ─── Modal ─── */
-    .modal-backdrop { display: none; position: fixed; inset: 0; background: rgba(0,0,0,.45); z-index: 100; align-items: flex-start; justify-content: center; padding: 3rem 1rem 2rem; overflow-y: auto; }
-    .modal-backdrop.open { display: flex; }
-    .modal { background: #fff; border-radius: 14px; width: 100%; max-width: 720px; box-shadow: 0 20px 60px rgba(0,0,0,.2); }
-    .modal-header { padding: 18px 20px 14px; border-bottom: 1px solid var(--border); display: flex; align-items: center; justify-content: space-between; }
-    .modal-title { font-size: 1rem; font-weight: 700; }
-    .modal-close { background: none; border: none; font-size: 1.25rem; cursor: pointer; color: var(--text-muted); padding: 4px; min-height: 36px; min-width: 36px; border-radius: 6px; }
-    .modal-close:hover { background: #f1f5f9; }
-    .modal-body { padding: 20px; }
-    .modal-footer { padding: 14px 20px; border-top: 1px solid var(--border); display: flex; gap: 8px; justify-content: flex-end; }
-
-    /* ─── Section label ─── */
-    .section-title { font-size: .6875rem; font-weight: 700; letter-spacing: .07em; text-transform: uppercase; color: var(--text-muted); margin: 1.25rem 0 .5rem; }
-  </style>
-</head>
-<body>
-
-<!-- ─── Topbar ─── -->
-<nav class="topbar" aria-label="Navegação">
-  <div class="topbar-inner">
-    <a href="{{ url_for('configuracoes.index') }}" class="back-btn">← Configurações</a>
-    <span class="topbar-title">📋 Informativos</span>
-    <div class="topbar-actions">
-      <button class="btn-new" onclick="openModal()">+ Novo Informativo</button>
-    </div>
-  </div>
-</nav>
-
-<!-- ─── Flash messages ─── -->
-<div class="flash-area" role="alert">
-  {% with messages = get_flashed_messages(with_categories=true) %}
-    {% for cat, msg in messages %}
-      <div class="flash {{ cat }}">{{ msg }}</div>
-    {% endfor %}
-  {% endwith %}
+{% if not registros %}
+<!-- Estado vazio -->
+<div class="bg-white rounded-xl border border-slate-200 shadow-sm py-16 text-center">
+  <div class="text-5xl mb-4">📋</div>
+  <p class="text-slate-700 font-semibold">Nenhum Informativo cadastrado</p>
+  <p class="text-slate-400 text-sm mt-1 mb-6">Clique em "+ Novo Informativo" para começar.</p>
+  <button onclick="openModal()"
+          class="inline-flex items-center gap-1.5 px-4 py-2.5 bg-violet-600 hover:bg-violet-700
+                 text-white text-sm font-semibold rounded-lg transition-colors">
+    ➕ Criar Primeiro Informativo
+  </button>
 </div>
 
-<!-- ─── Main content ─── -->
-<main class="page">
+{% else %}
 
-  {% if not registros %}
-  <div class="empty-state">
-    <div class="empty-icon">📋</div>
-    <div class="empty-title">Nenhum Informativo cadastrado</div>
-    <div class="empty-sub">Clique em "+ Novo Informativo" para criar o primeiro snippet de conteúdo.</div>
-  </div>
+<p class="text-xs font-bold uppercase tracking-widest text-slate-400 mb-3">
+  {{ registros | length }} informativo(s) cadastrado(s)
+</p>
 
-  {% else %}
-  <p class="section-title">{{ registros | length }} informativo(s) cadastrado(s)</p>
-
-  {% for reg in registros %}
-  <div class="card">
-    <div class="card-header" onclick="toggleCard({{ reg.id }})">
-      <div class="card-icon">📄</div>
-      <div class="card-meta">
-        <div class="card-title">{{ reg.title }}</div>
-        <div class="card-sub">
-          <code style="font-family:'DM Mono',monospace;font-size:.7rem;color:var(--text-muted)">{{ reg.slug }}</code>
-          {% if reg.sync_wordpress %}<span class="badge badge-wp">🌐 WordPress</span>
-          {% else %}<span class="badge badge-off">WordPress off</span>{% endif %}
-          {% if reg.sync_bot %}<span class="badge badge-bot">🤖 Bot</span>
-          {% else %}<span class="badge badge-off">Bot off</span>{% endif %}
-          <span style="color:var(--text-light);font-size:.7rem">Atualizado {{ reg.updated_at | to_brasilia_datetime }}</span>
-        </div>
-      </div>
-      <div class="card-actions">
-        <span class="chevron" id="chevron-{{ reg.id }}">▼</span>
+{% for reg in registros %}
+<div class="inf-card">
+  <!-- Cabeçalho colapsável -->
+  <div class="inf-header" onclick="toggleCard({{ reg.id }})">
+    <div class="inf-icon">📄</div>
+    <div class="inf-meta">
+      <div class="inf-title">{{ reg.title }}</div>
+      <div class="inf-sub">
+        <code style="font-family:monospace;font-size:.7rem;color:#64748b">{{ reg.slug }}</code>
+        {% if reg.sync_wordpress %}<span class="badge badge-wp">🌐 WordPress</span>
+        {% else %}<span class="badge badge-off">WordPress off</span>{% endif %}
+        {% if reg.sync_bot %}<span class="badge badge-bot">🤖 Bot</span>
+        {% else %}<span class="badge badge-off">Bot off</span>{% endif %}
+        <span style="color:#94a3b8;font-size:.7rem">Atualizado {{ reg.updated_at | to_brasilia_datetime }}</span>
       </div>
     </div>
-
-    <!-- Form de edição -->
-    <div class="card-body" id="body-{{ reg.id }}">
-      <form method="POST" action="{{ url_for('configuracoes.informativos_editar', informativo_id=reg.id) }}"
-            onsubmit="syncEditor('editor-{{ reg.id }}', 'content-{{ reg.id }}')">
-        <div class="form-grid">
-
-          <div class="field form-full">
-            <label for="title-{{ reg.id }}">Título</label>
-            <input type="text" id="title-{{ reg.id }}" name="title"
-                   value="{{ reg.title }}" required maxlength="200" />
-          </div>
-
-          <!-- Editor rico -->
-          <div class="field form-full">
-            <label>Conteúdo</label>
-            <div class="ql-wrapper">
-              <div id="editor-{{ reg.id }}">{{ reg.content | safe if reg.content else '' }}</div>
-            </div>
-            <!-- Hidden input recebe o HTML do Quill no submit -->
-            <input type="hidden" id="content-{{ reg.id }}" name="content" />
-          </div>
-
-          <div class="field">
-            <label>Sincronização WordPress</label>
-            <div class="toggle-row">
-              <input type="checkbox" id="sw-{{ reg.id }}" name="sync_wordpress"
-                     {% if reg.sync_wordpress %}checked{% endif %} />
-              <div>
-                <div class="toggle-label">Enviar para WordPress</div>
-                <div class="toggle-desc">Atualiza a página com o slug "{{ reg.slug }}" a cada salvar.</div>
-              </div>
-            </div>
-          </div>
-
-          <div class="field">
-            <label>Contexto do Bot</label>
-            <div class="toggle-row">
-              <input type="checkbox" id="sb-{{ reg.id }}" name="sync_bot"
-                     {% if reg.sync_bot %}checked{% endif %} />
-              <div>
-                <div class="toggle-label">Injetar no AI Bot</div>
-                <div class="toggle-desc">Inclui este conteúdo no contexto dinâmico do bot.</div>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <div class="form-footer">
-          <form method="POST"
-                action="{{ url_for('configuracoes.informativos_deletar', informativo_id=reg.id) }}"
-                onsubmit="return confirm('Remover o Informativo \"{{ reg.title }}\"? Esta ação não pode ser desfeita.');"
-                style="margin:0">
-            <button type="submit" class="btn-delete">🗑 Remover</button>
-          </form>
-          <button type="submit" class="btn-save">Salvar alterações</button>
-        </div>
-      </form>
-    </div>
+    <span class="chevron" id="chevron-{{ reg.id }}">▼</span>
   </div>
-  {% endfor %}
-  {% endif %}
 
-</main>
+  <!-- Formulário de edição -->
+  <div class="inf-body" id="body-{{ reg.id }}">
+    <form method="POST"
+          action="{{ url_for('configuracoes.informativos_editar', informativo_id=reg.id) }}"
+          onsubmit="syncEditor('editor-{{ reg.id }}', 'content-{{ reg.id }}')">
+      <div class="form-grid">
+
+        <div class="field form-full">
+          <label for="title-{{ reg.id }}">Título</label>
+          <input type="text" id="title-{{ reg.id }}" name="title"
+                 value="{{ reg.title }}" required maxlength="200" />
+        </div>
+
+        <div class="field form-full">
+          <label>Conteúdo</label>
+          <div class="ql-wrapper">
+            <div id="editor-{{ reg.id }}">{{ reg.content | safe if reg.content else '' }}</div>
+          </div>
+          <input type="hidden" id="content-{{ reg.id }}" name="content" />
+        </div>
+
+        <div class="field">
+          <label>Sincronização WordPress</label>
+          <div class="toggle-row">
+            <input type="checkbox" name="sync_wordpress" {% if reg.sync_wordpress %}checked{% endif %} />
+            <div>
+              <div class="toggle-label">Enviar para WordPress</div>
+              <div class="toggle-desc">Atualiza a página "{{ reg.slug }}" a cada salvar.</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="field">
+          <label>Contexto do Bot</label>
+          <div class="toggle-row">
+            <input type="checkbox" name="sync_bot" {% if reg.sync_bot %}checked{% endif %} />
+            <div>
+              <div class="toggle-label">Injetar no AI Bot</div>
+              <div class="toggle-desc">Inclui no contexto dinâmico do bot.</div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="form-footer">
+        <form method="POST"
+              action="{{ url_for('configuracoes.informativos_deletar', informativo_id=reg.id) }}"
+              onsubmit="return confirm('Remover \"{{ reg.title }}\"? Esta ação não pode ser desfeita.');"
+              style="margin:0">
+          <button type="submit"
+                  class="inline-flex items-center gap-1.5 px-3 py-2 border border-red-300
+                         text-red-600 text-sm font-semibold rounded-lg hover:bg-red-50 transition-colors">
+            🗑 Remover
+          </button>
+        </form>
+        <button type="submit"
+                class="inline-flex items-center gap-1.5 px-4 py-2 bg-teal-600 hover:bg-teal-700
+                       text-white text-sm font-semibold rounded-lg transition-colors">
+          Salvar alterações
+        </button>
+      </div>
+    </form>
+  </div>
+</div>
+{% endfor %}
+{% endif %}
 
 <!-- ─── Modal: Novo Informativo ─── -->
-<div class="modal-backdrop" id="modalBackdrop" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+<div class="modal-backdrop" id="modalBackdrop" role="dialog" aria-modal="true">
   <div class="modal">
     <div class="modal-header">
-      <span class="modal-title" id="modalTitle">Novo Informativo</span>
+      <span class="modal-title">Novo Informativo</span>
       <button class="modal-close" onclick="closeModal()" aria-label="Fechar">✕</button>
     </div>
     <form method="POST" action="{{ url_for('configuracoes.informativos_criar') }}"
@@ -271,18 +210,18 @@
           <div class="field form-full">
             <label for="new-title">Título *</label>
             <input type="text" id="new-title" name="title" required maxlength="200"
-                   placeholder="Ex: Termos de Uso" />
+                   placeholder="Ex: Termo de Uso — Camping" />
           </div>
 
-          <div class="field form-full field-slug">
+          <div class="field form-full">
             <label for="new-slug">Slug *</label>
             <input type="text" id="new-slug" name="slug" required maxlength="100"
-                   pattern="[a-z0-9_-]+" title="Apenas letras minúsculas, dígitos, hífen ou underscore"
-                   placeholder="Ex: termos-de-uso" />
+                   pattern="[a-z0-9_-]+" style="font-family:monospace;font-size:.8125rem"
+                   title="Apenas letras minúsculas, dígitos, hífen ou underscore"
+                   placeholder="Ex: termo-de-uso-camping" />
             <div class="slug-hint">Letras minúsculas, dígitos, hífen ou underscore. Deve coincidir com o slug da página WordPress de destino.</div>
           </div>
 
-          <!-- Editor rico no modal -->
           <div class="field form-full">
             <label>Conteúdo (opcional)</label>
             <div class="ql-wrapper">
@@ -294,7 +233,7 @@
           <div class="field">
             <label>Sincronização WordPress</label>
             <div class="toggle-row">
-              <input type="checkbox" id="new-sw" name="sync_wordpress" />
+              <input type="checkbox" name="sync_wordpress" />
               <div>
                 <div class="toggle-label">Enviar para WordPress</div>
                 <div class="toggle-desc">Requer página com o mesmo slug no WordPress.</div>
@@ -305,27 +244,36 @@
           <div class="field">
             <label>Contexto do Bot</label>
             <div class="toggle-row">
-              <input type="checkbox" id="new-sb" name="sync_bot" />
+              <input type="checkbox" name="sync_bot" />
               <div>
                 <div class="toggle-label">Injetar no AI Bot</div>
-                <div class="toggle-desc">Inclui no contexto dinâmico do bot automaticamente.</div>
+                <div class="toggle-desc">Inclui no contexto dinâmico do bot.</div>
               </div>
             </div>
           </div>
         </div>
       </div>
       <div class="modal-footer">
-        <button type="button" class="btn-cancel" onclick="closeModal()">Cancelar</button>
-        <button type="submit" class="btn-save">Criar Informativo</button>
+        <button type="button" onclick="closeModal()"
+                class="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700
+                       text-sm font-semibold rounded-lg transition-colors">
+          Cancelar
+        </button>
+        <button type="submit"
+                class="px-4 py-2 bg-violet-600 hover:bg-violet-700 text-white
+                       text-sm font-semibold rounded-lg transition-colors">
+          Criar Informativo
+        </button>
       </div>
     </form>
   </div>
 </div>
 
-<!-- Quill JS -->
+{% endblock %}
+
+{% block extra_js %}
 <script src="https://cdn.quilljs.com/1.3.7/quill.min.js"></script>
 <script>
-  /* ─── Toolbar padrão (estilo WordPress) ─── */
   const TOOLBAR = [
     [{ header: [1, 2, 3, false] }],
     ['bold', 'italic', 'underline', 'strike'],
@@ -336,7 +284,6 @@
     ['clean'],
   ];
 
-  /* Mapa de instâncias Quill: editorDivId → instância */
   const _quills = {};
 
   function initQuill(divId, placeholder) {
@@ -349,23 +296,20 @@
     return q;
   }
 
-  /* Copia o HTML do Quill para o hidden input antes do submit */
   function syncEditor(editorId, hiddenId) {
     const q = _quills[editorId];
-    if (q) {
-      document.getElementById(hiddenId).value = q.root.innerHTML;
-    }
+    if (q) document.getElementById(hiddenId).value = q.root.innerHTML;
   }
 
-  /* ─── Inicializa editores dos cards existentes ─── */
+  /* Inicializa editores dos cards existentes */
   {% for reg in registros %}
   initQuill('editor-{{ reg.id }}', 'Digite o conteúdo do informativo...');
   {% endfor %}
 
-  /* ─── Inicializa editor do modal ─── */
+  /* Editor do modal */
   initQuill('editor-new', 'Digite o conteúdo inicial...');
 
-  /* ─── Modal ─── */
+  /* Modal */
   function openModal() {
     document.getElementById('modalBackdrop').classList.add('open');
     setTimeout(() => document.getElementById('new-title').focus(), 50);
@@ -380,11 +324,11 @@
     if (e.key === 'Escape') closeModal();
   });
 
-  /* ─── Auto-slug no modal ─── */
+  /* Auto-slug no modal */
   document.getElementById('new-title').addEventListener('input', function() {
-    const slugField = document.getElementById('new-slug');
-    if (!slugField._userEdited) {
-      slugField.value = this.value
+    const s = document.getElementById('new-slug');
+    if (!s._userEdited) {
+      s.value = this.value
         .toLowerCase()
         .normalize('NFD').replace(/[̀-ͯ]/g, '')
         .replace(/[^a-z0-9]+/g, '-')
@@ -395,11 +339,10 @@
     this._userEdited = this.value.length > 0;
   });
 
-  /* ─── Collapsible cards ─── */
+  /* Collapsible cards */
   function toggleCard(id) {
     document.getElementById('body-' + id).classList.toggle('open');
     document.getElementById('chevron-' + id).classList.toggle('open');
   }
 </script>
-</body>
-</html>
+{% endblock %}
