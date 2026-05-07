@@ -118,11 +118,19 @@ def obter_contexto():
         inbox_id (int, opcional): ID do inbox Chatwoot. Tem prioridade sobre ``category``.
         category (str, opcional): Slug da categoria. Obrigatório se ``inbox_id`` ausente.
         v (str, opcional): Versão do payload.  ``"1"`` (padrão) ou ``"2"``.
+        intent (str, opcional): Intenção da mensagem do cliente.  ``"information"`` (padrão),
+            ``"transactional"`` ou ``"social"``.  Para ``v=2``, mensagens ``social`` omitem
+            dados de negócio e tempo real, reduzindo o contexto a global + identidade.
+        sections (str, opcional): Quando ``"terms_only"``, retorna somente os Informativos
+            marcados com sync_bot=True.  Projetado para uso como ferramenta do AI Agent
+            (n8n tool ``consultar_termos``): o agente só chama este endpoint quando o
+            cliente pergunta sobre condições, políticas, regras ou termos.
 
     Returns:
         v=1 → 200 — {status, data: {category, bot_identity, rules, live_info, current_datetime}}
         v=2 → 200 — {status, data: {category, global_block, identity_block, context_block,
                                      live_info, current_datetime}}
+        sections=terms_only → 200 — {status, data: {category, sections, terms_block}}
         400 — Parâmetros ausentes ou inválidos.
         404 — Categoria/inbox não configurado.
         500 — Erro interno.
@@ -134,12 +142,34 @@ def obter_contexto():
     inbox_id_raw = request.args.get("inbox_id", "").strip()
     category = request.args.get("category", "").strip().lower()
     versao = request.args.get("v", "1").strip()
+    intent = request.args.get("intent", "information").strip().lower()
+    sections = request.args.get("sections", "").strip().lower()
 
     if not inbox_id_raw and not category:
         return jsonify({
             "status": "error",
             "message": "Informe 'inbox_id' ou 'category'.",
         }), 400
+
+    # --- sections=terms_only: resposta leve só com informativos -----------------
+    if sections == "terms_only":
+        try:
+            if inbox_id_raw:
+                try:
+                    inbox_id = int(inbox_id_raw)
+                except ValueError:
+                    return jsonify({"status": "error", "message": "'inbox_id' deve ser um inteiro."}), 400
+                terms = BotContextService.obter_termos_por_inbox(inbox_id)
+            else:
+                terms = BotContextService.obter_termos(category)
+        except ValueError as exc:
+            msg = str(exc)
+            status_code = 404 if "não encontrado" in msg or "não está vinculado" in msg or "Nenhum venue" in msg else 400
+            return jsonify({"status": "error", "message": msg}), status_code
+        except Exception:
+            logger.exception("Erro ao obter termos (inbox_id=%s category=%s).", inbox_id_raw, category)
+            return jsonify({"status": "error", "message": "Erro interno no servidor."}), 500
+        return jsonify({"status": "success", "data": terms}), 200
 
     try:
         if versao == "2":
@@ -150,9 +180,9 @@ def obter_contexto():
                     inbox_id = int(inbox_id_raw)
                 except ValueError:
                     return jsonify({"status": "error", "message": "'inbox_id' deve ser um inteiro."}), 400
-                contexto = BotContextService.obter_contexto_v2_por_inbox(inbox_id)
+                contexto = BotContextService.obter_contexto_v2_por_inbox(inbox_id, intent=intent)
             else:
-                contexto = BotContextService.obter_contexto_v2(category)
+                contexto = BotContextService.obter_contexto_v2(category, intent=intent)
         else:
             # v=1 — payload legado; mantém backward compatibility total com n8n existente.
             if inbox_id_raw:
