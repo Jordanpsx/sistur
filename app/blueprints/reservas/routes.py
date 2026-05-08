@@ -5602,17 +5602,19 @@ def chat_abrir_contato():
     # Normaliza: só dígitos
     digits = _re.sub(r"\D", "", tel)
 
-    # Gera candidatos de busca em ordem de especificidade
+    # Gera candidatos de busca — do mais específico ao mais genérico.
+    # Tenta com e sem código do país +55, e sufixo de 9 dígitos (WhatsApp BR
+    # às vezes indexa só os últimos 8-9 dígitos do número).
     candidates: list[str] = []
     if digits.startswith("55") and len(digits) >= 12:
-        # já tem código do país → tenta sem e com
-        candidates.append(digits)          # 5561993672885
-        candidates.append(digits[2:])      # 61993672885
+        candidates.extend([digits, digits[2:]])            # 5561993… | 61993…
     elif len(digits) >= 10:
-        candidates.append("55" + digits)   # acrescenta +55
-        candidates.append(digits)
+        candidates.extend(["55" + digits, digits])         # +55 prefixado | bruto
     else:
         candidates.append(digits)
+    # Sufixo curto (últimos 9 dígitos) como último recurso
+    if len(digits) > 9:
+        candidates.append(digits[-9:])
 
     def _cw_search(query: str) -> list[dict]:
         """Chama GET /api/v1/accounts/{id}/contacts/search?q=QUERY."""
@@ -5626,7 +5628,7 @@ def chat_abrir_contato():
             "Content-Type": "application/json",
         })
         try:
-            with _urllib.urlopen(req, timeout=4) as resp:
+            with _urllib.urlopen(req, timeout=5) as resp:
                 data = _json.loads(resp.read())
                 return data.get("payload", {}).get("contacts", [])
         except Exception:
@@ -5643,7 +5645,7 @@ def chat_abrir_contato():
             "Content-Type": "application/json",
         })
         try:
-            with _urllib.urlopen(req, timeout=4) as resp:
+            with _urllib.urlopen(req, timeout=5) as resp:
                 data = _json.loads(resp.read())
                 return data.get("payload", [])
         except Exception:
@@ -5658,15 +5660,21 @@ def chat_abrir_contato():
             break
 
     if not contact:
-        # Não encontrou — abre o Chatwoot padrão
-        return render_template("reservas/chat.html", chatwoot_url=_CHATWOOT_URL)
+        # Não encontrou → abre a página de Contatos (não Conversas) e exibe
+        # banner amarelo com o número pronto para copiar e buscar manualmente.
+        fallback_url = f"{_CHATWOOT_URL}/app/accounts/{account_id}/contacts"
+        return render_template(
+            "reservas/chat.html",
+            chatwoot_url=fallback_url,
+            contact_not_found=True,
+            tel_display=tel,
+        )
 
     contact_id = contact.get("id")
 
     # Tenta abrir a conversa mais recente
     conversations = _cw_conversations(contact_id)
     if conversations:
-        # Ordena por id desc e pega a mais recente
         latest = sorted(conversations, key=lambda c: c.get("id", 0), reverse=True)[0]
         conv_id = latest.get("id")
         chatwoot_url = (
