@@ -208,7 +208,7 @@
       'reservas.admin_avisos_editar', 'reservas.admin_avisos_deletar'
   ] %}
   {% set _is_consumo_itens = (ep == 'reservas.consumo_itens') %}
-  {% set _is_chat = (ep == 'reservas.chat') %}
+  {% set _is_chat = ep in ['reservas.chat', 'reservas.chat_abrir_contato'] %}
 
   <aside id="r-sidebar"
          class="fixed inset-y-0 left-0 z-40 w-64 bg-slate-900 flex flex-col

@@ -5556,28 +5556,126 @@ def chat():
     Mantém a sidebar do módulo totalmente funcional, permitindo que o atendente
     navegue entre as seções de reservas sem perder o contexto do chat.
 
-    Query params:
-        q (str, opcional): Número de telefone para pré-filtrar a busca de contatos
-            no Chatwoot. Quando presente, abre a página de contatos já com a busca
-            aplicada. Dígitos não-numéricos (espaços, traços, parênteses) são
-            removidos antes de montar a URL.
-
     Returns:
-        Template reservas/chat.html com o iframe apontando para o Chatwoot
-        (ou para a busca de contatos quando q é fornecido).
+        Template reservas/chat.html com o iframe apontando para o Chatwoot.
     """
-    import re as _re
-    q = request.args.get("q", "").strip()
-    if q:
-        # Normaliza: mantém apenas dígitos e '+' (prefixo internacional)
-        q_clean = _re.sub(r"[^\d+]", "", q)
-        chatwoot_url = (
-            f"{_CHATWOOT_URL}/app/accounts/1/contacts"
-            f"?q={q_clean}"
-        )
-    else:
-        chatwoot_url = _CHATWOOT_URL
     return render_template(
         "reservas/chat.html",
-        chatwoot_url=chatwoot_url,
+        chatwoot_url=_CHATWOOT_URL,
     )
+
+
+@bp.route("/chat/abrir-contato", methods=["GET"])
+@login_required
+@require_permission("reservas", "view")
+def chat_abrir_contato():
+    """Busca o contato no Chatwoot pelo telefone e abre direto no perfil/conversa.
+
+    Chama a API do Chatwoot para localizar o contato. Tenta múltiplas
+    normalizações do número (com/sem código do país +55) para maximizar
+    a chance de encontrar.
+
+    Se encontrar o contato → abre /app/accounts/{id}/contacts/{contact_id}
+    Se o contato tiver conversas → abre a conversa mais recente diretamente
+    Se não encontrar ou API não configurada → abre o Chatwoot padrão
+
+    Query params:
+        tel (str): Número de telefone (aceita qualquer formato).
+
+    Returns:
+        Template reservas/chat.html com a URL resolvida do Chatwoot.
+    """
+    import re as _re
+    import urllib.request as _urllib
+    import urllib.parse as _urlparse
+    import json as _json
+    from flask import current_app
+
+    tel = request.args.get("tel", "").strip()
+    api_token = current_app.config.get("CHATWOOT_API_TOKEN", "")
+    account_id = current_app.config.get("CHATWOOT_ACCOUNT_ID", "1")
+
+    # Fallback imediato se não houver telefone ou token
+    if not tel or not api_token:
+        return render_template("reservas/chat.html", chatwoot_url=_CHATWOOT_URL)
+
+    # Normaliza: só dígitos
+    digits = _re.sub(r"\D", "", tel)
+
+    # Gera candidatos de busca em ordem de especificidade
+    candidates: list[str] = []
+    if digits.startswith("55") and len(digits) >= 12:
+        # já tem código do país → tenta sem e com
+        candidates.append(digits)          # 5561993672885
+        candidates.append(digits[2:])      # 61993672885
+    elif len(digits) >= 10:
+        candidates.append("55" + digits)   # acrescenta +55
+        candidates.append(digits)
+    else:
+        candidates.append(digits)
+
+    def _cw_search(query: str) -> list[dict]:
+        """Chama GET /api/v1/accounts/{id}/contacts/search?q=QUERY."""
+        encoded = _urlparse.quote(query)
+        url = (
+            f"{_CHATWOOT_URL}/api/v1/accounts/{account_id}"
+            f"/contacts/search?q={encoded}&include_contacts=true&page=1"
+        )
+        req = _urllib.Request(url, headers={
+            "api_access_token": api_token,
+            "Content-Type": "application/json",
+        })
+        try:
+            with _urllib.urlopen(req, timeout=4) as resp:
+                data = _json.loads(resp.read())
+                return data.get("payload", {}).get("contacts", [])
+        except Exception:
+            return []
+
+    def _cw_conversations(contact_id: int) -> list[dict]:
+        """Retorna as conversas de um contato, ordenadas por id desc."""
+        url = (
+            f"{_CHATWOOT_URL}/api/v1/accounts/{account_id}"
+            f"/contacts/{contact_id}/conversations"
+        )
+        req = _urllib.Request(url, headers={
+            "api_access_token": api_token,
+            "Content-Type": "application/json",
+        })
+        try:
+            with _urllib.urlopen(req, timeout=4) as resp:
+                data = _json.loads(resp.read())
+                return data.get("payload", [])
+        except Exception:
+            return []
+
+    # Tenta cada candidato até encontrar
+    contact = None
+    for candidate in candidates:
+        results = _cw_search(candidate)
+        if results:
+            contact = results[0]
+            break
+
+    if not contact:
+        # Não encontrou — abre o Chatwoot padrão
+        return render_template("reservas/chat.html", chatwoot_url=_CHATWOOT_URL)
+
+    contact_id = contact.get("id")
+
+    # Tenta abrir a conversa mais recente
+    conversations = _cw_conversations(contact_id)
+    if conversations:
+        # Ordena por id desc e pega a mais recente
+        latest = sorted(conversations, key=lambda c: c.get("id", 0), reverse=True)[0]
+        conv_id = latest.get("id")
+        chatwoot_url = (
+            f"{_CHATWOOT_URL}/app/accounts/{account_id}/conversations/{conv_id}"
+        )
+    else:
+        # Contato existe mas sem conversas → vai para o perfil
+        chatwoot_url = (
+            f"{_CHATWOOT_URL}/app/accounts/{account_id}/contacts/{contact_id}"
+        )
+
+    return render_template("reservas/chat.html", chatwoot_url=chatwoot_url)
