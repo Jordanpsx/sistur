@@ -430,6 +430,30 @@
           <div class="info-value">{{ reserva.customer_document }}</div>
         </div>
         {% endif %}
+        {% set _tel = (reserva.metadata_info.get('telefone', '') if reserva.metadata_info else '') | trim %}
+        {% if _tel %}
+        <div class="info-group">
+          <div class="info-label">Telefone</div>
+          <div class="info-value">
+            <a href="{{ url_for('reservas.chat', q=_tel) }}"
+               title="Abrir chat com {{ _tel }}"
+               style="display:inline-flex;align-items:center;gap:6px;color:#0d9488;
+                      font-weight:600;text-decoration:none;">
+              <svg style="width:14px;height:14px;flex-shrink:0;" fill="none" stroke="currentColor"
+                   stroke-width="2" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round"
+                      d="M2.25 6.338c0-.966.66-1.838 1.607-2.076l1.734-.434a1.875 1.875 0
+                         011.87.87l.924 1.848a1.875 1.875 0 01-.43 2.256l-.484.404a.75.75
+                         0 00-.206.904 11.25 11.25 0 004.636 4.636.75.75 0
+                         00.904-.206l.404-.484a1.875 1.875 0 012.256-.43l1.848.924a1.875
+                         1.875 0 01.87 1.87l-.434 1.734A1.875 1.875 0
+                         0117.662 21.75C9.13 21.75 2.25 14.87 2.25 6.338z"/>
+              </svg>
+              {{ _tel }}
+            </a>
+          </div>
+        </div>
+        {% endif %}
       </div>
     </div>
 
