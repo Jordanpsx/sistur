@@ -63,6 +63,8 @@ class TestObterContextoV2Estrutura:
             "context_block",
             "live_info",
             "current_datetime",
+            "intent",
+            "ai_config",
         }
 
     def test_category_correto(self, app, db):
