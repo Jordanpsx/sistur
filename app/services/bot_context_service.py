@@ -505,7 +505,13 @@ class BotContextService(BaseService):
             live_info = BotContextService._coletar_dados_tempo_real(category)
             # Remove valores nulos/vazios para evitar "EMPRESA: null" no prompt
             live_info = {k: v for k, v in live_info.items() if v is not None and v != ""}
-            informativos = BotContextService._listar_informativos_bot()
+            # Informativos injetados apenas quando a intenção é explicitamente sobre
+            # regras, políticas ou termos — poupa ~800-1600 tokens nas demais mensagens
+            informativos = (
+                BotContextService._listar_informativos_bot()
+                if intent == "terms_query"
+                else []
+            )
             context_block = BotContextService._build_context_block(
                 registro.business_rules_text, live_info, informativos
             )
