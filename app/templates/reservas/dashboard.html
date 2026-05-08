@@ -641,6 +641,10 @@
     {% if not lk.deleted_at %}{% set ns.has_items = true %}{% endif %}
   {% endfor %}
 
+  {# Phone number from metadata_info #}
+  {% set _tel = (r.metadata_info.get('telefone', '') if r.metadata_info else '') | trim %}
+  {% set ns.has_expandable = ns.has_items or (_tel != '') %}
+
   {# Category abbreviation/icon for compact mode #}
   {% set _cat = entry.category_name %}
   {% set _cat_lower = _cat.lower() %}
@@ -691,13 +695,13 @@
               style="background-color:{{ _badge_bg }};color:{{ _badge_fg }};">
           {{ _badge_text }}
         </span>
-        {% if ns.has_items %}
+        {% if ns.has_expandable %}
         <button type="button"
                 class="card-toggle-btn w-4 h-4 flex items-center justify-center
                        text-slate-400 hover:text-slate-600 rounded transition-colors shrink-0"
                 aria-expanded="false"
                 data-target="card-body-{{ r.id }}"
-                title="Ver itens alocados">
+                title="Ver detalhes">
           <svg class="w-3 h-3 transition-transform duration-150 card-chevron"
                fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24">
             <path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7"/>
@@ -708,7 +712,7 @@
     </div>
 
     {# ── Expanded body (hidden by default) ── #}
-    {% if ns.has_items %}
+    {% if ns.has_expandable %}
     <div id="card-body-{{ r.id }}"
          class="week-card-body hidden border-t px-2 pb-2 pt-1.5 space-y-0.5"
          style="border-color:{{ card_color }}33;">
@@ -729,6 +733,28 @@
       </div>
       {% endif %}
       {% endfor %}
+
+      {# Phone number — link opens Chatwoot contact search inside the module #}
+      {% if _tel %}
+      <div class="flex items-center gap-1 pt-0.5 mt-0.5" style="border-top:1px solid {{ card_color }}22;">
+        <svg class="w-2.5 h-2.5 shrink-0 text-slate-400" fill="none" stroke="currentColor"
+             stroke-width="2" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round"
+                d="M2.25 6.338c0-.966.66-1.838 1.607-2.076l1.734-.434a1.875 1.875 0
+                   011.87.87l.924 1.848a1.875 1.875 0 01-.43 2.256l-.484.404a.75.75
+                   0 00-.206.904 11.25 11.25 0 004.636 4.636.75.75 0
+                   00.904-.206l.404-.484a1.875 1.875 0 012.256-.43l1.848.924a1.875
+                   1.875 0 01.87 1.87l-.434 1.734A1.875 1.875 0
+                   0117.662 21.75C9.13 21.75 2.25 14.87 2.25 6.338z"/>
+        </svg>
+        <a href="{{ url_for('reservas.chat', q=_tel) }}"
+           class="text-[9px] font-medium text-teal-600 hover:text-teal-700
+                  hover:underline transition-colors leading-tight"
+           title="Abrir chat com {{ _tel }}">
+          {{ _tel }}
+        </a>
+      </div>
+      {% endif %}
     </div>
     {% endif %}
 

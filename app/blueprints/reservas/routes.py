@@ -5556,10 +5556,28 @@ def chat():
     Mantém a sidebar do módulo totalmente funcional, permitindo que o atendente
     navegue entre as seções de reservas sem perder o contexto do chat.
 
+    Query params:
+        q (str, opcional): Número de telefone para pré-filtrar a busca de contatos
+            no Chatwoot. Quando presente, abre a página de contatos já com a busca
+            aplicada. Dígitos não-numéricos (espaços, traços, parênteses) são
+            removidos antes de montar a URL.
+
     Returns:
-        Template reservas/chat.html com o iframe apontando para o Chatwoot.
+        Template reservas/chat.html com o iframe apontando para o Chatwoot
+        (ou para a busca de contatos quando q é fornecido).
     """
+    import re as _re
+    q = request.args.get("q", "").strip()
+    if q:
+        # Normaliza: mantém apenas dígitos e '+' (prefixo internacional)
+        q_clean = _re.sub(r"[^\d+]", "", q)
+        chatwoot_url = (
+            f"{_CHATWOOT_URL}/app/accounts/1/contacts"
+            f"?q={q_clean}"
+        )
+    else:
+        chatwoot_url = _CHATWOOT_URL
     return render_template(
         "reservas/chat.html",
-        chatwoot_url=_CHATWOOT_URL,
+        chatwoot_url=chatwoot_url,
     )
