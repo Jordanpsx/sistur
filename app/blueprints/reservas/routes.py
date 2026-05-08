@@ -5538,3 +5538,28 @@ def consumo_itens_detalhe(item_id: int):
         })
 
     return _jsonify({"item_name": item.name, "reservations": resultado}), 200
+
+
+# ─────────────────────────────────────────────────────────────
+# Chat — Chatwoot embutido dentro do módulo de Reservas
+# ─────────────────────────────────────────────────────────────
+
+_CHATWOOT_URL = "https://atendimento.cachoeiradogirassol.com.br"
+
+
+@bp.route("/chat", methods=["GET"])
+@login_required
+@require_permission("reservas", "view")
+def chat():
+    """Renderiza o painel Chatwoot embutido em iframe dentro do layout de Reservas.
+
+    Mantém a sidebar do módulo totalmente funcional, permitindo que o atendente
+    navegue entre as seções de reservas sem perder o contexto do chat.
+
+    Returns:
+        Template reservas/chat.html com o iframe apontando para o Chatwoot.
+    """
+    return render_template(
+        "reservas/chat.html",
+        chatwoot_url=_CHATWOOT_URL,
+    )

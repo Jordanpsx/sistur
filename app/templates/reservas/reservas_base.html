@@ -208,6 +208,7 @@
       'reservas.admin_avisos_editar', 'reservas.admin_avisos_deletar'
   ] %}
   {% set _is_consumo_itens = (ep == 'reservas.consumo_itens') %}
+  {% set _is_chat = (ep == 'reservas.chat') %}
 
   <aside id="r-sidebar"
          class="fixed inset-y-0 left-0 z-40 w-64 bg-slate-900 flex flex-col
@@ -249,6 +250,12 @@
                   flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium mt-0.5">
           <span class="text-base w-5 text-center leading-none">⚙️</span>
           Predefinições
+        </a>
+        <a href="{{ url_for('reservas.chat') }}"
+           class="r-nav-item {{ 'r-nav-active' if _is_chat else '' }}
+                  flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium mt-0.5">
+          <span class="text-base w-5 text-center leading-none">💬</span>
+          Chat
         </a>
       </div>
 
@@ -405,7 +412,7 @@
     </header>
 
     <!-- ── Main content ── -->
-    <main class="flex-1 p-5 lg:p-7">
+    <main class="{% block main_class %}flex-1 p-5 lg:p-7{% endblock %}">
 
       <!-- Auto-render flash messages from Flask's flash() -->
       {% with messages = get_flashed_messages(with_categories=true) %}

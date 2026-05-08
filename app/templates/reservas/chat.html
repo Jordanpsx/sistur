@@ -1,0 +1,99 @@
+{% extends "reservas/reservas_base.html" %}
+{#
+  Copyright (c) 2026 Jordan Barbosa Machado — All Rights Reserved
+  Reservas — Chat (Chatwoot iframe embutido)
+#}
+
+{% block html_title %}Chat — Atendimento{% endblock %}
+{% block page_title %}Chat{% endblock %}
+{% block page_subtitle %}
+  <p class="text-xs text-slate-400 leading-tight mt-0.5">Atendimento via Chatwoot</p>
+{% endblock %}
+
+{% block page_actions %}
+  <a href="{{ chatwoot_url }}" target="_blank" rel="noopener noreferrer"
+     class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200
+            text-xs font-medium text-slate-500 hover:bg-slate-50 hover:text-slate-700
+            transition-colors">
+    <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2"
+         viewBox="0 0 24 24">
+      <path stroke-linecap="round" stroke-linejoin="round"
+            d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14"/>
+    </svg>
+    Abrir em aba
+  </a>
+{% endblock %}
+
+{# Remove padding — iframe must fill the entire content area #}
+{% block main_class %}flex-1 p-0 flex flex-col{% endblock %}
+
+{% block reservas_content %}
+<div class="relative flex-1" style="height: calc(100vh - 64px);">
+
+  <!-- Loading overlay -->
+  <div id="chatLoadingOverlay"
+       class="absolute inset-0 bg-slate-100 flex flex-col items-center justify-center gap-4 z-10
+              transition-opacity duration-300">
+    <div class="w-9 h-9 rounded-full border-[3px] border-slate-200 border-t-teal-500
+                animate-spin"></div>
+    <span class="text-sm text-slate-400">Carregando atendimento…</span>
+  </div>
+
+  <!-- Erro de iframe bloqueado -->
+  <div id="chatErrorMsg"
+       class="absolute inset-0 hidden flex-col items-center justify-center gap-3 p-8 text-center z-10">
+    <span class="text-4xl">🔒</span>
+    <h3 class="text-base font-semibold text-slate-700">Não foi possível carregar o painel</h3>
+    <p class="text-sm text-slate-400 max-w-sm leading-relaxed">
+      O navegador bloqueou o iframe. Abra o Chatwoot diretamente em uma nova aba.
+    </p>
+    <a href="{{ chatwoot_url }}" target="_blank" rel="noopener noreferrer"
+       class="mt-2 inline-flex items-center gap-2 px-5 py-2 rounded-lg bg-teal-600 text-white
+              text-sm font-medium hover:bg-teal-700 transition-colors">
+      <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2"
+           viewBox="0 0 24 24">
+        <path stroke-linecap="round" stroke-linejoin="round"
+              d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14"/>
+      </svg>
+      Abrir Chatwoot
+    </a>
+  </div>
+
+  <iframe
+    id="chatwootFrame"
+    src="{{ chatwoot_url }}"
+    allow="microphone; camera; clipboard-write"
+    title="Chatwoot — Painel de Atendimento"
+    class="absolute inset-0 w-full h-full border-0 block">
+  </iframe>
+
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+  (function () {
+    const frame   = document.getElementById('chatwootFrame');
+    const overlay = document.getElementById('chatLoadingOverlay');
+    const errEl   = document.getElementById('chatErrorMsg');
+
+    function hideOverlay() {
+      overlay.style.opacity = '0';
+      overlay.style.pointerEvents = 'none';
+      clearTimeout(timer);
+    }
+
+    frame.addEventListener('load', hideOverlay);
+
+    // 12s timeout — se ainda não carregou, provavelmente foi bloqueado
+    const timer = setTimeout(() => {
+      if (overlay.style.opacity !== '0') {
+        overlay.classList.add('hidden');
+        errEl.classList.remove('hidden');
+        errEl.classList.add('flex');
+        frame.style.display = 'none';
+      }
+    }, 12000);
+  })();
+</script>
+{% endblock %}
