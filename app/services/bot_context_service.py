@@ -503,12 +503,11 @@ class BotContextService(BaseService):
             context_block = ""
         else:
             live_info = BotContextService._coletar_dados_tempo_real(category)
-            # Remove valores nulos para evitar "EMPRESA: null" no prompt
+            # Remove valores nulos/vazios para evitar "EMPRESA: null" no prompt
             live_info = {k: v for k, v in live_info.items() if v is not None and v != ""}
-            # Informativos são servidos sob demanda via sections=terms_only (consultar_termos tool)
-            # Não injetar no context_block padrão para evitar bloat de tokens
+            informativos = BotContextService._listar_informativos_bot()
             context_block = BotContextService._build_context_block(
-                registro.business_rules_text, live_info
+                registro.business_rules_text, live_info, informativos
             )
 
         # Extrai ai_config do identity_json sem afetar o identity_block (que ignora essa chave)
