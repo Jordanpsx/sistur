@@ -5915,6 +5915,7 @@ def relatorio_dia(date_str: str):
         Renderização de reservas/relatorio_dia.html.
     """
     from sqlalchemy.orm import selectinload as _sl
+    from sqlalchemy import or_ as _or
 
     try:
         dia = date.fromisoformat(date_str)
@@ -5922,6 +5923,7 @@ def relatorio_dia(date_str: str):
         abort(404)
 
     aba = request.args.get("aba", "total")
+    q   = request.args.get("q", "").strip()
 
     dt_inicio = datetime(dia.year, dia.month, dia.day, 0, 0, 0)
     dt_fim    = datetime(dia.year, dia.month, dia.day, 23, 59, 59, 999999)
@@ -5933,12 +5935,38 @@ def relatorio_dia(date_str: str):
         cfg.internal_name for cfg in status_configs if cfg.show_on_dashboard
     ] or ["PAID", "PENDING"]
 
+    # Condição de busca livre (nome, CPF, telefone, #ID)
+    from sqlalchemy import func as _func_rd
+    search_cond = None
+    if q:
+        like_q = f"%{q}%"
+        q_id = q.lstrip("#")
+        or_parts = [
+            Reserva.customer_name.ilike(like_q),
+            Reserva.customer_document.ilike(like_q),
+            _func_rd.COALESCE(
+                _func_rd.JSON_UNQUOTE(_func_rd.JSON_EXTRACT(Reserva.metadata_info, "$.telefone")),
+                ""
+            ).like(like_q),
+        ]
+        if q_id.isdigit():
+            or_parts.append(Reserva.id == int(q_id))
+        search_cond = _or(*or_parts)
+
     # ── Aba TOTAL: apenas check-ins do dia ──────────────────────────────────
     reservas_total = []
     resumo_total: list[dict] = []   # [{item_id, item_name, emoji_label, total_qty}]
     whatsapp_text = ""
 
     if aba == "total":
+        _total_filters = [
+            Reserva.deleted_at.is_(None),
+            Reserva.status.in_(statuses_validos),
+            Reserva.check_in_date >= dt_inicio,
+            Reserva.check_in_date <= dt_fim,
+        ]
+        if search_cond is not None:
+            _total_filters.append(search_cond)
         reservas_total = (
             db.session.query(Reserva)
             .options(
@@ -5947,12 +5975,7 @@ def relatorio_dia(date_str: str):
                     _sl(ReservaItemLink.entregue_por),
                 )
             )
-            .filter(
-                Reserva.deleted_at.is_(None),
-                Reserva.status.in_(statuses_validos),
-                Reserva.check_in_date >= dt_inicio,
-                Reserva.check_in_date <= dt_fim,
-            )
+            .filter(*_total_filters)
             .order_by(Reserva.check_in_date, Reserva.criado_em)
             .all()
         )
@@ -5988,6 +6011,20 @@ def relatorio_dia(date_str: str):
     resumo_pendentes: list[dict] = []     # agregado por item
 
     if aba == "pendentes":
+        _pend_filters = [
+            Reserva.deleted_at.is_(None),
+            Reserva.status.in_(statuses_validos),
+            Reserva.check_in_date <= dt_fim,
+            db.or_(
+                db.and_(
+                    Reserva.check_out_date.is_(None),
+                    Reserva.check_in_date >= dt_inicio,
+                ),
+                Reserva.check_out_date >= dt_inicio,
+            ),
+        ]
+        if search_cond is not None:
+            _pend_filters.append(search_cond)
         _query = (
             db.session.query(Reserva)
             .options(
@@ -5996,18 +6033,7 @@ def relatorio_dia(date_str: str):
                     _sl(ReservaItemLink.entregue_por),
                 )
             )
-            .filter(
-                Reserva.deleted_at.is_(None),
-                Reserva.status.in_(statuses_validos),
-                Reserva.check_in_date <= dt_fim,
-                db.or_(
-                    db.and_(
-                        Reserva.check_out_date.is_(None),
-                        Reserva.check_in_date >= dt_inicio,
-                    ),
-                    Reserva.check_out_date >= dt_inicio,
-                ),
-            )
+            .filter(*_pend_filters)
             .order_by(Reserva.check_in_date, Reserva.criado_em)
             .all()
         )
@@ -6055,6 +6081,7 @@ def relatorio_dia(date_str: str):
         dia_ant=dia_ant,
         dia_prox=dia_prox,
         aba=aba,
+        q=q,
         reservas_total=reservas_total,
         resumo_total=resumo_total,
         whatsapp_text=whatsapp_text,

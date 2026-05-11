@@ -22,8 +22,8 @@
 {% block reservas_content %}
 
 {# ── Navegação de datas ──────────────────────────────────────────────────── #}
-<div class="flex items-center justify-between mb-5">
-  <a href="{{ url_for('reservas.relatorio_dia', date_str=dia_ant.isoformat(), aba=aba) }}"
+<div class="flex items-center justify-between mb-4">
+  <a href="{{ url_for('reservas.relatorio_dia', date_str=dia_ant.isoformat(), aba=aba, q=q) }}"
      class="flex items-center gap-1.5 px-3.5 py-2 text-sm font-semibold text-slate-500
             bg-white border border-slate-200 rounded-lg hover:bg-slate-50 transition-colors">
     <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24">
@@ -42,7 +42,7 @@
     </span>
   </div>
 
-  <a href="{{ url_for('reservas.relatorio_dia', date_str=dia_prox.isoformat(), aba=aba) }}"
+  <a href="{{ url_for('reservas.relatorio_dia', date_str=dia_prox.isoformat(), aba=aba, q=q) }}"
      class="flex items-center gap-1.5 px-3.5 py-2 text-sm font-semibold text-slate-500
             bg-white border border-slate-200 rounded-lg hover:bg-slate-50 transition-colors">
     {{ dia_prox.strftime('%d/%m') }}
@@ -52,9 +52,42 @@
   </a>
 </div>
 
+{# ── Busca ────────────────────────────────────────────────────────────────── #}
+<form method="GET" action="{{ url_for('reservas.relatorio_dia', date_str=dia.isoformat()) }}"
+      class="mb-4">
+  <input type="hidden" name="aba" value="{{ aba }}" />
+  <div class="relative">
+    <svg class="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 pointer-events-none"
+         fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+      <circle cx="11" cy="11" r="7"/><path d="M21 21l-4.35-4.35" stroke-linecap="round"/>
+    </svg>
+    <input type="text" name="q"
+           value="{{ q }}"
+           placeholder="Buscar por nome, CPF, telefone ou #ID da reserva…"
+           class="r-input pl-9 {% if q %}pr-9{% endif %}" />
+    {% if q %}
+    <a href="{{ url_for('reservas.relatorio_dia', date_str=dia.isoformat(), aba=aba) }}"
+       class="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 transition-colors"
+       title="Limpar busca">
+      <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+        <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/>
+      </svg>
+    </a>
+    {% endif %}
+  </div>
+  {% if q %}
+  <div class="mt-2 flex items-center gap-2 px-3 py-2 bg-teal-50 border border-teal-200 rounded-lg text-sm">
+    <svg class="w-4 h-4 text-teal-500 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+      <circle cx="11" cy="11" r="7"/><path d="M21 21l-4.35-4.35" stroke-linecap="round"/>
+    </svg>
+    <span class="text-teal-700">Buscando por <strong>{{ q }}</strong></span>
+  </div>
+  {% endif %}
+</form>
+
 {# ── Abas principais ─────────────────────────────────────────────────────── #}
 <div class="flex gap-1 mb-5 bg-slate-100 p-1 rounded-xl">
-  <a href="{{ url_for('reservas.relatorio_dia', date_str=dia.isoformat(), aba='total') }}"
+  <a href="{{ url_for('reservas.relatorio_dia', date_str=dia.isoformat(), aba='total', q=q) }}"
      class="flex-1 flex items-center justify-center gap-2 py-2.5 rounded-lg text-sm font-semibold
             transition-colors {{ 'bg-white text-slate-800 shadow-sm' if aba == 'total' else 'text-slate-500 hover:text-slate-700' }}">
     <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
@@ -63,7 +96,7 @@
     </svg>
     Relatório Total
   </a>
-  <a href="{{ url_for('reservas.relatorio_dia', date_str=dia.isoformat(), aba='pendentes') }}"
+  <a href="{{ url_for('reservas.relatorio_dia', date_str=dia.isoformat(), aba='pendentes', q=q) }}"
      class="flex-1 flex items-center justify-center gap-2 py-2.5 rounded-lg text-sm font-semibold
             transition-colors {{ 'bg-white text-slate-800 shadow-sm' if aba == 'pendentes' else 'text-slate-500 hover:text-slate-700' }}">
     <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
@@ -230,12 +263,12 @@
   {% set sub_aba = request.args.get('sub', 'por_reserva') %}
 
   <div class="flex gap-1 mb-5 bg-slate-100 p-1 rounded-lg">
-    <a href="{{ url_for('reservas.relatorio_dia', date_str=dia.isoformat(), aba='pendentes', sub='por_reserva') }}"
+    <a href="{{ url_for('reservas.relatorio_dia', date_str=dia.isoformat(), aba='pendentes', sub='por_reserva', q=q) }}"
        class="flex-1 text-center py-2 rounded-md text-xs font-bold transition-colors
               {{ 'bg-white text-slate-800 shadow-sm' if sub_aba == 'por_reserva' else 'text-slate-500 hover:text-slate-700' }}">
       Por Reserva
     </a>
-    <a href="{{ url_for('reservas.relatorio_dia', date_str=dia.isoformat(), aba='pendentes', sub='por_dia') }}"
+    <a href="{{ url_for('reservas.relatorio_dia', date_str=dia.isoformat(), aba='pendentes', sub='por_dia', q=q) }}"
        class="flex-1 text-center py-2 rounded-md text-xs font-bold transition-colors
               {{ 'bg-white text-slate-800 shadow-sm' if sub_aba == 'por_dia' else 'text-slate-500 hover:text-slate-700' }}">
       Por Item
