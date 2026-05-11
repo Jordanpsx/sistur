@@ -5544,7 +5544,10 @@ def consumo_itens_detalhe(item_id: int):
 # Chat — Chatwoot embutido dentro do módulo de Reservas
 # ─────────────────────────────────────────────────────────────
 
+# URL pública — usada apenas para o iframe exibido no browser do usuário
 _CHATWOOT_URL = "https://atendimento.cachoeiradogirassol.com.br"
+# URL interna — usada para chamadas server-side à API do Chatwoot (evita 401 via proxy HTTPS)
+_CHATWOOT_API_URL = "http://chatwoot-rails-1:3000"
 
 
 @bp.route("/chat", methods=["GET"])
@@ -5629,10 +5632,10 @@ def chat_abrir_contato():
             candidates.append(suf8)
 
     def _cw_search(query: str) -> list[dict]:
-        """Chama GET /api/v1/accounts/{id}/contacts/search?q=QUERY."""
+        """Chama GET /api/v1/accounts/{id}/contacts/search?q=QUERY via rede interna."""
         encoded = _urlparse.quote(query)
         url = (
-            f"{_CHATWOOT_URL}/api/v1/accounts/{account_id}"
+            f"{_CHATWOOT_API_URL}/api/v1/accounts/{account_id}"
             f"/contacts/search?q={encoded}&include_contacts=true&page=1"
         )
         req = _urllib.Request(url, headers={
@@ -5642,14 +5645,16 @@ def chat_abrir_contato():
         try:
             with _urllib.urlopen(req, timeout=5) as resp:
                 data = _json.loads(resp.read())
-                return data.get("payload", {}).get("contacts", [])
+                # payload é uma lista direta na API v1 de busca de contatos
+                payload = data.get("payload", [])
+                return payload if isinstance(payload, list) else payload.get("contacts", [])
         except Exception:
             return []
 
     def _cw_conversations(contact_id: int) -> list[dict]:
-        """Retorna as conversas de um contato, ordenadas por id desc."""
+        """Retorna as conversas de um contato via rede interna."""
         url = (
-            f"{_CHATWOOT_URL}/api/v1/accounts/{account_id}"
+            f"{_CHATWOOT_API_URL}/api/v1/accounts/{account_id}"
             f"/contacts/{contact_id}/conversations"
         )
         req = _urllib.Request(url, headers={
