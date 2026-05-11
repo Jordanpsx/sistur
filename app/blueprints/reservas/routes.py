@@ -589,6 +589,27 @@ def detalhe(reserva_id: int):
     )
 
 
+@bp.route("/<int:reserva_id>/nota-relatorio", methods=["POST"])
+@login_required
+@require_permission("reservas", "edit")
+def salvar_nota_relatorio(reserva_id: int):
+    """Salva a nota de relatório de uma reserva (AJAX, sem criar nova versão).
+
+    Form fields:
+        nota: str — texto da nota (vazio para apagar)
+
+    Returns:
+        200 JSON {"ok": true} em caso de sucesso.
+        400 JSON {"erro": "..."} em caso de falha.
+    """
+    nota = request.form.get("nota", "").strip()
+    try:
+        ReservaService.salvar_nota_relatorio(reserva_id, nota, ator_id=_get_ator_id())
+    except ValueError as exc:
+        return jsonify({"erro": str(exc)}), 400
+    return jsonify({"ok": True})
+
+
 @bp.route("/<int:reserva_id>/notas", methods=["POST"])
 @login_required
 @require_permission("reservas", "edit")
@@ -6009,6 +6030,7 @@ def relatorio_dia(date_str: str):
     # ── Aba PENDENTES: reservas que cobrem o dia com itens não entregues ────
     reservas_pendentes: list[dict] = []   # [{"reserva": r, "links_pendentes": [...], "links_entregues": [...]}]
     resumo_pendentes: list[dict] = []     # agregado por item
+    whatsapp_pendentes_text = ""
 
     if aba == "pendentes":
         _pend_filters = [
@@ -6075,6 +6097,22 @@ def relatorio_dia(date_str: str):
 
         resumo_pendentes = sorted(_agg_pend.values(), key=lambda x: -x["total_pendente"])
 
+        # Gera texto WhatsApp para pendentes (por reserva)
+        _day_names_p = ["Segunda", "Terça", "Quarta", "Quinta", "Sexta", "Sábado", "Domingo"]
+        _wa_lines = [f"⏳ *Pendentes — {_day_names_p[dia.weekday()]}, {dia.strftime('%d/%m')}*\n"]
+        for _entry in reservas_pendentes:
+            _r = _entry["reserva"]
+            _pending = _entry["links_pendentes"]
+            if not _pending:
+                continue
+            _wa_lines.append(f"*{_r.customer_name}* (#{_r.id})")
+            for _lk in _pending:
+                if _lk.item:
+                    _e = _lk.item.emoji_label or "▫️"
+                    _wa_lines.append(f"  {_e} x{_lk.quantity}  {_lk.item.name}")
+        _wa_lines.append("\n_Gerado pelo SISTUR_")
+        whatsapp_pendentes_text = "\n".join(_wa_lines)
+
     # Dias adjacentes para navegação
     dia_ant = dia - timedelta(days=1)
     dia_prox = dia + timedelta(days=1)
@@ -6091,6 +6129,7 @@ def relatorio_dia(date_str: str):
         whatsapp_text=whatsapp_text,
         reservas_pendentes=reservas_pendentes,
         resumo_pendentes=resumo_pendentes,
+        whatsapp_pendentes_text=whatsapp_pendentes_text,
         status_config_map=status_config_map,
     )
 

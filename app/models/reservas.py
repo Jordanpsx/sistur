@@ -761,6 +761,8 @@ class Reserva(db.Model):
     visualizada_em = db.Column(db.DateTime, nullable=True, default=None)
     # Anotações internas do operador (copiadas entre versões)
     notas_operador = db.Column(db.Text, nullable=True)
+    # Nota visível no relatório diário (copiada entre versões)
+    nota_relatorio = db.Column(db.Text, nullable=True)
     agreed_notices_json = db.Column(db.JSON, nullable=True, default=None)
     # Sinaliza que esta reserva (PENDING) entraria em conflito com reservas já pagas
     # se confirmada. Não bloqueia a criação — serve de alerta visual para o operador.

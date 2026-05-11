@@ -181,6 +181,14 @@
           </a>
         </div>
 
+        {# Nota de relatório #}
+        {% if r.nota_relatorio %}
+        <div class="px-4 py-2.5 border-b border-slate-50 flex items-start gap-2 bg-amber-50/60">
+          <span class="text-base leading-none shrink-0 mt-0.5">📌</span>
+          <p class="text-xs text-amber-800 leading-relaxed">{{ r.nota_relatorio }}</p>
+        </div>
+        {% endif %}
+
         {# Lista de itens #}
         {% if ns.ativos %}
         <ul class="divide-y divide-slate-50">
@@ -284,6 +292,22 @@
   </div>
 
   {% elif sub_aba == 'por_reserva' %}
+  {# Botão WhatsApp pendentes #}
+  {% if whatsapp_pendentes_text %}
+  <div class="flex justify-end mb-3">
+    <button type="button" id="btn-copiar-wa-pend"
+            onclick="copiarWhatsAppPendentes()"
+            class="inline-flex items-center gap-2 px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700
+                   text-white text-xs font-bold rounded-lg transition-colors">
+      <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="currentColor">
+        <path d="M17.472 14.382c-.297-.149-1.758-.867-2.03-.967-.273-.099-.471-.148-.67.15-.197.297-.767.966-.94 1.164-.173.199-.347.223-.644.075-.297-.15-1.255-.463-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.298-.347.446-.52.149-.174.198-.298.298-.497.099-.198.05-.371-.025-.52-.075-.149-.669-1.612-.916-2.207-.242-.579-.487-.5-.669-.51-.173-.008-.371-.01-.57-.01-.198 0-.52.074-.792.372-.272.297-1.04 1.016-1.04 2.479 0 1.462 1.065 2.875 1.213 3.074.149.198 2.096 3.2 5.077 4.487.709.306 1.262.489 1.694.625.712.227 1.36.195 1.871.118.571-.085 1.758-.719 2.006-1.413.248-.694.248-1.289.173-1.413-.074-.124-.272-.198-.57-.347z"/>
+        <path d="M11.999 2.003A9.994 9.994 0 002 12c0 1.761.46 3.408 1.26 4.845L2 22l5.33-1.238A9.97 9.97 0 0012 22c5.522 0 10-4.478 10-10S17.522 2.003 12 2.003zm0 18.003a7.97 7.97 0 01-4.098-1.13l-.293-.175-3.162.733.758-3.07-.19-.31A7.964 7.964 0 014 12c0-4.418 3.582-8 8-8 4.418 0 8 3.582 8 8s-3.582 8-7.999 8z"/>
+      </svg>
+      Copiar Pendentes para WhatsApp
+    </button>
+    <textarea id="wa-pend-text" class="sr-only" readonly>{{ whatsapp_pendentes_text }}</textarea>
+  </div>
+  {% endif %}
   {# ── Por Reserva ──────────────────────────────────────────────────────── #}
   <div class="space-y-3" id="reservas-pendentes-list">
     {% for entry in reservas_pendentes %}
@@ -333,6 +357,14 @@
         <a href="{{ url_for('reservas.detalhe', reserva_id=r.id) }}"
            class="text-xs font-semibold text-teal-600 hover:underline shrink-0">#{{ r.id }}</a>
       </div>
+
+      {# Nota de relatório #}
+      {% if r.nota_relatorio %}
+      <div class="px-4 py-2 border-t border-slate-50 flex items-start gap-2 bg-amber-50/60">
+        <span class="text-sm leading-none shrink-0 mt-0.5">📌</span>
+        <p class="text-xs text-amber-800 leading-relaxed">{{ r.nota_relatorio }}</p>
+      </div>
+      {% endif %}
 
       {# Itens entregues (dobráveis) #}
       {% if entry.links_entregues %}
@@ -462,6 +494,39 @@
     btn.classList.replace('bg-emerald-600', 'bg-emerald-700');
     setTimeout(function () {
       btn.innerHTML = original;
+      btn.classList.replace('bg-emerald-700', 'bg-emerald-600');
+    }, 2000);
+  }
+
+  // ── Copiar pendentes para WhatsApp ──────────────────────────────────────
+  window.copiarWhatsAppPendentes = function () {
+    const txt = document.getElementById('wa-pend-text');
+    if (!txt) return;
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(txt.value).then(_flashCopyPend).catch(function () {
+        _fallbackCopyPend(txt);
+      });
+    } else {
+      _fallbackCopyPend(txt);
+    }
+  };
+
+  function _fallbackCopyPend(el) {
+    el.removeAttribute('class');
+    el.select();
+    document.execCommand('copy');
+    el.classList.add('sr-only');
+    _flashCopyPend();
+  }
+
+  function _flashCopyPend() {
+    const btn = document.getElementById('btn-copiar-wa-pend');
+    if (!btn) return;
+    const orig = btn.innerHTML;
+    btn.innerHTML = '<svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4.5 12.75l6 6 9-13.5"/></svg> Copiado!';
+    btn.classList.replace('bg-emerald-600', 'bg-emerald-700');
+    setTimeout(function () {
+      btn.innerHTML = orig;
       btn.classList.replace('bg-emerald-700', 'bg-emerald-600');
     }, 2000);
   }
