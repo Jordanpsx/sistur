@@ -519,6 +519,9 @@ class ReservaItem(db.Model):
     billing_type: Como cobrar (FIXED=preço fixo; PER_DAY=diária; PER_HOUR=por hora;
                   DAILY_PRORATED_HOURLY=diária + pró-rata horário para estadas variáveis).
     requires_deposit: Se requer depósito/caução para reservação.
+    is_entry_ticket: Se True, cada unidade vendida deste item representa uma pessoa entrando
+                     no local. Usado para calcular contadores de "pessoas esperadas" e
+                     "novas entradas" na visão semanal do dashboard sem lógica hardcoded.
     group_id: Grupo de visualização admin (opcional). Exibe como '[Grupo] - Nome' no painel.
     deleted_at: soft-delete timestamp — ativo = deleted_at IS NULL.
     """
@@ -546,6 +549,7 @@ class ReservaItem(db.Model):
     price_holiday = db.Column(db.Numeric(10, 2), nullable=True)   # Holiday override (highest priority)
     billing_type = db.Column(db.Enum(BillingType), nullable=False)
     requires_deposit = db.Column(db.Boolean, default=False, nullable=False)
+    is_entry_ticket = db.Column(db.Boolean, nullable=False, default=False, server_default="0")
     deleted_at = db.Column(db.DateTime, nullable=True, default=None)
     criado_em = db.Column(
         db.DateTime,

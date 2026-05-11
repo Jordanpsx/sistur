@@ -570,6 +570,18 @@
         R$ {{ "%.2f"|format(week_total_revenue|float) }}
       </span>
       {% endif %}
+      {% if week_total_tickets_novos > 0 %}
+      <span class="hidden sm:inline-flex items-center gap-1.5 text-xs font-semibold
+                   text-violet-700 bg-violet-50 border border-violet-200 rounded-lg px-3 py-1.5"
+            title="Total de novas entradas (tickets) na semana">
+        <svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="2"
+             viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round"
+                d="M15.75 6a3.75 3.75 0 11-7.5 0 3.75 3.75 0 017.5 0zM4.501 20.118a7.5 7.5 0 0114.998 0A17.933 17.933 0 0112 21.75c-2.676 0-5.216-.584-7.499-1.632z" />
+        </svg>
+        {{ week_total_tickets_novos }} entrada{{ 's' if week_total_tickets_novos != 1 else '' }}
+      </span>
+      {% endif %}
       {# Navigation #}
       <nav class="flex items-center gap-1" aria-label="Navegação de semana">
         <a href="{{ url_for('reservas.index', week_offset=week_offset - 1) }}"
@@ -829,6 +841,12 @@
                 R${{ "%.0f"|format(day.revenue|float) }}
               </span>
               {% endif %}
+              {% if day.tickets_total > 0 %}
+              <span class="text-[8px] font-bold text-violet-700 leading-none"
+                    title="{{ day.tickets_total }} pessoas / {{ day.tickets_novos }} novas entradas">
+                👤{{ day.tickets_total }}
+              </span>
+              {% endif %}
               {% if day.count > 0 %}
               <span class="text-[9px] font-bold text-white bg-teal-500 rounded-full
                            w-3.5 h-3.5 flex items-center justify-center leading-none shrink-0">
@@ -859,6 +877,36 @@
             {% if day.revenue > 0 %}
             <div class="text-[10px] font-semibold text-green-600 mt-0.5 leading-none">
               R$ {{ "%.0f"|format(day.revenue|float) }}
+            </div>
+            {% endif %}
+            {% if day.tickets_total > 0 %}
+            <div class="flex items-center gap-1 mt-1 flex-wrap">
+              <span class="inline-flex items-center gap-0.5 text-[10px] font-semibold
+                           text-violet-700 bg-violet-50 border border-violet-200
+                           rounded px-1.5 py-0.5 leading-none"
+                    title="Total de pessoas presentes neste dia">
+                <svg class="w-2.5 h-2.5 shrink-0" fill="none" stroke="currentColor"
+                     stroke-width="2" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round"
+                        d="M15.75 6a3.75 3.75 0 11-7.5 0 3.75 3.75 0 017.5 0zM4.501 20.118a7.5 7.5 0 0114.998 0A17.933 17.933 0 0112 21.75c-2.676 0-5.216-.584-7.499-1.632z" />
+                </svg>
+                {{ day.tickets_total }}
+              </span>
+              {% if day.tickets_novos > 0 and day.tickets_novos < day.tickets_total %}
+              <span class="inline-flex items-center gap-0.5 text-[10px] font-semibold
+                           text-emerald-700 bg-emerald-50 border border-emerald-200
+                           rounded px-1.5 py-0.5 leading-none"
+                    title="Novas entradas hoje">
+                +{{ day.tickets_novos }}
+              </span>
+              {% elif day.tickets_novos > 0 %}
+              <span class="inline-flex items-center gap-0.5 text-[10px] font-semibold
+                           text-emerald-700 bg-emerald-50 border border-emerald-200
+                           rounded px-1.5 py-0.5 leading-none"
+                    title="Novas entradas hoje">
+                +{{ day.tickets_novos }} novo{{ 's' if day.tickets_novos != 1 else '' }}
+              </span>
+              {% endif %}
             </div>
             {% endif %}
           </div>

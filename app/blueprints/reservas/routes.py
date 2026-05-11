@@ -260,6 +260,7 @@ def index():
     days_data = []
     week_total_count = 0
     week_total_revenue = Decimal("0")
+    week_total_tickets_novos = 0
 
     # Carrega configuracao dinamica de status para labels e cores
     status_configs = db.session.query(ReservaStatusConfig).all()
@@ -378,14 +379,37 @@ def index():
             day_checkins = sum(
                 1 for e in enriched if e["day_type"] in ("checkin", "unico")
             )
+            # Contadores de tickets de entrada:
+            # tickets_novos — apenas check-ins do dia (novas entradas)
+            # tickets_total — todas as reservas presentes no dia (pessoas no local)
+            tickets_novos = sum(
+                link.quantity
+                for e in enriched
+                if e["day_type"] in ("checkin", "unico")
+                for link in e["reserva"].items
+                if link.deleted_at is None
+                and link.item is not None
+                and link.item.is_entry_ticket
+            )
+            tickets_total = sum(
+                link.quantity
+                for e in enriched
+                for link in e["reserva"].items
+                if link.deleted_at is None
+                and link.item is not None
+                and link.item.is_entry_ticket
+            )
             week_total_count += day_checkins
             week_total_revenue += day_revenue
+            week_total_tickets_novos += tickets_novos
             days_data.append({
                 "date": day_date,
                 "is_today": day_date == today,
                 "reservas": enriched,
                 "count": day_checkins,
                 "revenue": day_revenue,
+                "tickets_novos": tickets_novos,
+                "tickets_total": tickets_total,
             })
     return render_template(
         "reservas/dashboard.html",
@@ -404,6 +428,7 @@ def index():
         week_offset=week_offset,
         week_total_count=week_total_count,
         week_total_revenue=week_total_revenue,
+        week_total_tickets_novos=week_total_tickets_novos,
         today=today,
         # visão de lista
         reservas_lista=reservas_lista,
@@ -4032,6 +4057,7 @@ def admin_criar_item():
     price_input = request.form.get("price", "").strip()
     billing_type = request.form.get("billing_type", "").strip()
     requires_deposit = request.form.get("requires_deposit") == "on"
+    is_entry_ticket = request.form.get("is_entry_ticket") == "on"
     internal_slug = request.form.get("internal_slug", "").strip() or None
     price_weekday_input = request.form.get("price_weekday", "").strip() or None
     price_weekend_input = request.form.get("price_weekend", "").strip() or None
@@ -4174,7 +4200,8 @@ def admin_criar_item():
         price_weekend=price_weekend,
         price_holiday=price_holiday,
         billing_type=billing_type,
-        requires_deposit=requires_deposit
+        requires_deposit=requires_deposit,
+        is_entry_ticket=is_entry_ticket,
     )
     db.session.add(item)
     db.session.commit()
@@ -4228,6 +4255,7 @@ def admin_editar_item(item_id):
     price_input = request.form.get("price", "").strip()
     billing_type = request.form.get("billing_type", "").strip()
     requires_deposit = request.form.get("requires_deposit") == "on"
+    is_entry_ticket = request.form.get("is_entry_ticket") == "on"
     internal_slug = request.form.get("internal_slug", "").strip() or None
     price_weekday_input = request.form.get("price_weekday", "").strip() or None
     price_weekend_input = request.form.get("price_weekend", "").strip() or None
@@ -4371,6 +4399,7 @@ def admin_editar_item(item_id):
     item.price_holiday = price_holiday
     item.billing_type = billing_type
     item.requires_deposit = requires_deposit
+    item.is_entry_ticket = is_entry_ticket
     db.session.commit()
 
 

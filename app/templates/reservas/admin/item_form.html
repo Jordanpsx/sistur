@@ -198,7 +198,7 @@
       </div>
 
       <!-- Requires deposit checkbox -->
-      <div class="mb-6">
+      <div class="mb-4">
         <label class="r-check-wrap" for="requires_deposit">
           <input type="checkbox"
                  id="requires_deposit"
@@ -206,6 +206,22 @@
                  {% if item and item.requires_deposit %}checked{% endif %} />
           <span>Requer depósito / caução para confirmar a reserva</span>
         </label>
+      </div>
+
+      <!-- Entry ticket checkbox -->
+      <div class="mb-6">
+        <label class="r-check-wrap" for="is_entry_ticket">
+          <input type="checkbox"
+                 id="is_entry_ticket"
+                 name="is_entry_ticket"
+                 {% if item and item.is_entry_ticket %}checked{% endif %} />
+          <span>Este item é um ticket de entrada?</span>
+        </label>
+        <p class="r-hint mt-1 ml-6">
+          Quando marcado, cada unidade vendida deste item conta como uma pessoa.
+          Isso alimenta os contadores <em>Pessoas Presentes</em> e <em>Novas Entradas</em>
+          na visão semanal do dashboard.
+        </p>
       </div>
 
       <div class="flex items-center gap-3">
