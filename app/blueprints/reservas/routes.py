@@ -6099,17 +6099,20 @@ def relatorio_dia(date_str: str):
 
         # Gera texto WhatsApp para pendentes (por reserva)
         _day_names_p = ["Segunda", "Terça", "Quarta", "Quinta", "Sexta", "Sábado", "Domingo"]
-        _wa_lines = [f"⏳ *Pendentes — {_day_names_p[dia.weekday()]}, {dia.strftime('%d/%m')}*\n"]
+        _wa_lines = [f"⏳ *Pendentes — {_day_names_p[dia.weekday()]}, {dia.strftime('%d/%m')}*"]
         for _entry in reservas_pendentes:
             _r = _entry["reserva"]
             _pending = _entry["links_pendentes"]
             if not _pending:
                 continue
+            _wa_lines.append("")
             _wa_lines.append(f"*{_r.customer_name}* (#{_r.id})")
             for _lk in _pending:
                 if _lk.item:
                     _e = _lk.item.emoji_label or "▫️"
                     _wa_lines.append(f"  {_e} x{_lk.quantity}  {_lk.item.name}")
+            if _r.nota_relatorio:
+                _wa_lines.append(f"  📌 {_r.nota_relatorio}")
         _wa_lines.append("\n_Gerado pelo SISTUR_")
         whatsapp_pendentes_text = "\n".join(_wa_lines)
 
