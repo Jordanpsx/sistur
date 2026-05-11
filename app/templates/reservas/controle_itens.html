@@ -14,37 +14,73 @@
 
 {% block reservas_content %}
 
-{# ── Filtro de período ───────────────────────────────────────────────────── #}
+{# ── Filtros ─────────────────────────────────────────────────────────────── #}
 <div class="bg-white border border-slate-200 rounded-xl p-4 mb-5">
-  <p class="text-[11px] font-bold text-slate-400 uppercase tracking-widest mb-3">Filtrar período</p>
-  <form method="GET" action="{{ url_for('reservas.controle_itens') }}" class="flex flex-wrap gap-3 items-end">
+  <form method="GET" action="{{ url_for('reservas.controle_itens') }}" id="filter-form">
     <input type="hidden" name="view" value="{{ view_mode }}" id="hidden-view" />
-    <div class="flex flex-col gap-1 flex-1 min-w-[150px]">
-      <label for="start_date" class="r-label">Data inicial</label>
-      <input type="date" id="start_date" name="start_date"
-             value="{{ start_date.isoformat() }}" class="r-input" />
+
+    {# Busca livre #}
+    <div class="mb-3">
+      <label for="q" class="r-label">Buscar reserva</label>
+      <div class="relative">
+        <svg class="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 pointer-events-none"
+             fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+          <circle cx="11" cy="11" r="7"/><path d="M21 21l-4.35-4.35" stroke-linecap="round"/>
+        </svg>
+        <input type="text" id="q" name="q"
+               value="{{ q }}"
+               placeholder="Nome, CPF, telefone ou #ID da reserva…"
+               class="r-input pl-9 {% if q %}pr-9{% endif %}" />
+        {% if q %}
+        <a href="{{ url_for('reservas.controle_itens', start_date=start_date.isoformat(), end_date=end_date.isoformat(), view=view_mode) }}"
+           class="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600
+                  transition-colors" title="Limpar busca">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/>
+          </svg>
+        </a>
+        {% endif %}
+      </div>
     </div>
-    <div class="flex flex-col gap-1 flex-1 min-w-[150px]">
-      <label for="end_date" class="r-label">Data final</label>
-      <input type="date" id="end_date" name="end_date"
-             value="{{ end_date.isoformat() }}" class="r-input" />
+
+    {# Período #}
+    <div class="flex flex-wrap gap-3 items-end">
+      <div class="flex flex-col gap-1 flex-1 min-w-[140px]">
+        <label for="start_date" class="r-label">Data inicial</label>
+        <input type="date" id="start_date" name="start_date"
+               value="{{ start_date.isoformat() }}" class="r-input" />
+      </div>
+      <div class="flex flex-col gap-1 flex-1 min-w-[140px]">
+        <label for="end_date" class="r-label">Data final</label>
+        <input type="date" id="end_date" name="end_date"
+               value="{{ end_date.isoformat() }}" class="r-input" />
+      </div>
+      <button type="submit"
+              class="inline-flex items-center gap-2 bg-teal-600 hover:bg-teal-700
+                     text-white font-bold text-sm rounded-lg px-5 py-2.5 min-h-[44px]
+                     transition-colors shrink-0">
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+          <circle cx="11" cy="11" r="7"/><path d="M21 21l-4.35-4.35" stroke-linecap="round"/>
+        </svg>
+        Consultar
+      </button>
     </div>
-    <button type="submit"
-            class="inline-flex items-center gap-2 bg-teal-600 hover:bg-teal-700
-                   text-white font-bold text-sm rounded-lg px-5 py-2.5 min-h-[44px]
-                   transition-colors shrink-0">
-      <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-        <circle cx="11" cy="11" r="7" stroke="currentColor" stroke-width="2"/>
-        <path d="M21 21l-4.35-4.35" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
-      </svg>
-      Consultar
-    </button>
   </form>
+
+  {# Banner de busca ativa #}
+  {% if q %}
+  <div class="mt-3 flex items-center gap-2 px-3 py-2 bg-teal-50 border border-teal-200 rounded-lg text-sm">
+    <svg class="w-4 h-4 text-teal-500 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+      <circle cx="11" cy="11" r="7"/><path d="M21 21l-4.35-4.35" stroke-linecap="round"/>
+    </svg>
+    <span class="text-teal-700">Buscando por <strong>{{ q }}</strong></span>
+  </div>
+  {% endif %}
 </div>
 
 {# ── Abas de visualização ────────────────────────────────────────────────── #}
 <div class="flex gap-1 mb-5 bg-slate-100 p-1 rounded-xl">
-  <a href="{{ url_for('reservas.controle_itens', start_date=start_date.isoformat(), end_date=end_date.isoformat(), view='por_dia') }}"
+  <a href="{{ url_for('reservas.controle_itens', start_date=start_date.isoformat(), end_date=end_date.isoformat(), view='por_dia', q=q) }}"
      class="flex-1 flex items-center justify-center gap-2 py-2.5 rounded-lg text-sm font-semibold
             transition-colors {{ 'bg-white text-slate-800 shadow-sm' if view_mode == 'por_dia' else 'text-slate-500 hover:text-slate-700' }}">
     <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
@@ -53,7 +89,7 @@
     </svg>
     Por Item
   </a>
-  <a href="{{ url_for('reservas.controle_itens', start_date=start_date.isoformat(), end_date=end_date.isoformat(), view='por_reserva') }}"
+  <a href="{{ url_for('reservas.controle_itens', start_date=start_date.isoformat(), end_date=end_date.isoformat(), view='por_reserva', q=q) }}"
      class="flex-1 flex items-center justify-center gap-2 py-2.5 rounded-lg text-sm font-semibold
             transition-colors {{ 'bg-white text-slate-800 shadow-sm' if view_mode == 'por_reserva' else 'text-slate-500 hover:text-slate-700' }}">
     <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">

@@ -5616,13 +5616,14 @@ def controle_itens():
     Returns:
         Renderização de reservas/controle_itens.html.
     """
-    from sqlalchemy import func as _func
+    from sqlalchemy import func as _func, or_
     from sqlalchemy.orm import selectinload as _sl
 
     hoje = date.today()
     start_raw = request.args.get("start_date", "").strip()
     end_raw   = request.args.get("end_date", "").strip()
     view_mode = request.args.get("view", "por_dia")
+    q         = request.args.get("q", "").strip()
 
     try:
         start_date = date.fromisoformat(start_raw) if start_raw else hoje
@@ -5646,9 +5647,36 @@ def controle_itens():
         cfg.internal_name for cfg in status_configs if cfg.show_on_dashboard
     ] or ["PAID", "PENDING"]
 
+    # Condição de busca livre (nome, CPF, telefone, #ID)
+    search_cond = None
+    if q:
+        like_q = f"%{q}%"
+        q_id = q.lstrip("#")
+        or_parts = [
+            Reserva.customer_name.ilike(like_q),
+            Reserva.customer_document.ilike(like_q),
+            _func.COALESCE(
+                _func.JSON_UNQUOTE(_func.JSON_EXTRACT(Reserva.metadata_info, "$.telefone")),
+                ""
+            ).like(like_q),
+        ]
+        if q_id.isdigit():
+            or_parts.append(Reserva.id == int(q_id))
+        search_cond = or_(*or_parts)
+
     # Dados para visão "Por Dia" (agregado)
     itens_agregados = []
     if view_mode == "por_dia":
+        base_filters = [
+            ReservaItemLink.deleted_at.is_(None),
+            Reserva.deleted_at.is_(None),
+            ReservaItem.deleted_at.is_(None),
+            Reserva.status.in_(statuses_validos),
+            Reserva.check_in_date >= dt_inicio,
+            Reserva.check_in_date <= dt_fim,
+        ]
+        if search_cond is not None:
+            base_filters.append(search_cond)
         rows = (
             db.session.query(
                 ReservaItem.id.label("item_id"),
@@ -5661,14 +5689,7 @@ def controle_itens():
             )
             .join(ReservaItemLink, ReservaItemLink.item_id == ReservaItem.id)
             .join(Reserva, Reserva.id == ReservaItemLink.reserva_id)
-            .filter(
-                ReservaItemLink.deleted_at.is_(None),
-                Reserva.deleted_at.is_(None),
-                ReservaItem.deleted_at.is_(None),
-                Reserva.status.in_(statuses_validos),
-                Reserva.check_in_date >= dt_inicio,
-                Reserva.check_in_date <= dt_fim,
-            )
+            .filter(*base_filters)
             .group_by(ReservaItem.id, ReservaItem.name, ReservaItem.emoji_label)
             .order_by(_func.sum(ReservaItemLink.quantity).desc(), ReservaItem.name)
             .all()
@@ -5688,6 +5709,14 @@ def controle_itens():
     # Dados para visão "Por Reserva"
     reservas_com_itens = []
     if view_mode == "por_reserva":
+        reserva_filters = [
+            Reserva.deleted_at.is_(None),
+            Reserva.status.in_(statuses_validos),
+            Reserva.check_in_date >= dt_inicio,
+            Reserva.check_in_date <= dt_fim,
+        ]
+        if search_cond is not None:
+            reserva_filters.append(search_cond)
         reservas_com_itens = (
             db.session.query(Reserva)
             .options(
@@ -5696,12 +5725,7 @@ def controle_itens():
                     _sl(ReservaItemLink.entregue_por),
                 )
             )
-            .filter(
-                Reserva.deleted_at.is_(None),
-                Reserva.status.in_(statuses_validos),
-                Reserva.check_in_date >= dt_inicio,
-                Reserva.check_in_date <= dt_fim,
-            )
+            .filter(*reserva_filters)
             .order_by(Reserva.check_in_date, Reserva.criado_em)
             .all()
         )
@@ -5721,6 +5745,7 @@ def controle_itens():
         end_date=end_date,
         view_mode=view_mode,
         status_config_map=status_config_map,
+        q=q,
     )
 
 
