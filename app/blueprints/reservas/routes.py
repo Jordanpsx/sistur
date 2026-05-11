@@ -5603,18 +5603,30 @@ def chat_abrir_contato():
     digits = _re.sub(r"\D", "", tel)
 
     # Gera candidatos de busca — do mais específico ao mais genérico.
-    # Tenta com e sem código do país +55, e sufixo de 9 dígitos (WhatsApp BR
-    # às vezes indexa só os últimos 8-9 dígitos do número).
+    # Problema: sistur salva DDD+9+8dígitos (ex: 61993672885, 11 dígitos),
+    # mas o Chatwoot indexa sem o "9" de discagem (ex: 6193672885, 10 dígitos).
+    # Por isso geramos variantes com e sem o dígito 9 após o DDD.
     candidates: list[str] = []
-    if digits.startswith("55") and len(digits) >= 12:
-        candidates.extend([digits, digits[2:]])            # 5561993… | 61993…
-    elif len(digits) >= 10:
-        candidates.extend(["55" + digits, digits])         # +55 prefixado | bruto
-    else:
-        candidates.append(digits)
-    # Sufixo curto (últimos 9 dígitos) como último recurso
-    if len(digits) > 9:
-        candidates.append(digits[-9:])
+
+    # Remove +55 se presente para trabalhar com o número local
+    local = digits[2:] if digits.startswith("55") and len(digits) >= 12 else digits
+
+    # Variante sem o "9" de discagem: DDD(2) + remove pos[2] se for "9" e total=11
+    local_sem9 = (local[:2] + local[3:]) if len(local) == 11 and local[2] == "9" else None
+
+    # Constrói lista de candidatos em ordem: mais específico primeiro
+    seen: list[str] = []
+    for variant in ([local, local_sem9] if local_sem9 else [local]):
+        if variant and variant not in seen:
+            seen.append(variant)
+            candidates.append("55" + variant)   # com código do país
+            candidates.append(variant)           # sem código do país
+
+    # Sufixo dos últimos 8 dígitos — formato que o Chatwoot frequentemente usa
+    if len(local) >= 8:
+        suf8 = local[-8:]
+        if suf8 not in seen:
+            candidates.append(suf8)
 
     def _cw_search(query: str) -> list[dict]:
         """Chama GET /api/v1/accounts/{id}/contacts/search?q=QUERY."""
