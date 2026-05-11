@@ -6040,7 +6040,11 @@ def relatorio_dia(date_str: str):
 
         _agg_pend: dict[int, dict] = {}
         for r in _query:
-            links_ativos = [lk for lk in r.items if lk.deleted_at is None]
+            # Tickets de entrada são excluídos dos pendentes — só válidos antes da entrada
+            links_ativos = [
+                lk for lk in r.items
+                if lk.deleted_at is None and not (lk.item and lk.item.is_entry_ticket)
+            ]
             links_pend   = [lk for lk in links_ativos if lk.entregue_em is None]
             links_entg   = [lk for lk in links_ativos if lk.entregue_em is not None]
 
