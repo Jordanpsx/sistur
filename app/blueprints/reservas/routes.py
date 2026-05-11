@@ -4058,6 +4058,7 @@ def admin_criar_item():
     billing_type = request.form.get("billing_type", "").strip()
     requires_deposit = request.form.get("requires_deposit") == "on"
     is_entry_ticket = request.form.get("is_entry_ticket") == "on"
+    emoji_label = request.form.get("emoji_label", "").strip() or None
     internal_slug = request.form.get("internal_slug", "").strip() or None
     price_weekday_input = request.form.get("price_weekday", "").strip() or None
     price_weekend_input = request.form.get("price_weekend", "").strip() or None
@@ -4202,6 +4203,7 @@ def admin_criar_item():
         billing_type=billing_type,
         requires_deposit=requires_deposit,
         is_entry_ticket=is_entry_ticket,
+        emoji_label=emoji_label,
     )
     db.session.add(item)
     db.session.commit()
@@ -4256,6 +4258,7 @@ def admin_editar_item(item_id):
     billing_type = request.form.get("billing_type", "").strip()
     requires_deposit = request.form.get("requires_deposit") == "on"
     is_entry_ticket = request.form.get("is_entry_ticket") == "on"
+    emoji_label = request.form.get("emoji_label", "").strip() or None
     internal_slug = request.form.get("internal_slug", "").strip() or None
     price_weekday_input = request.form.get("price_weekday", "").strip() or None
     price_weekend_input = request.form.get("price_weekend", "").strip() or None
@@ -4400,6 +4403,7 @@ def admin_editar_item(item_id):
     item.billing_type = billing_type
     item.requires_deposit = requires_deposit
     item.is_entry_ticket = is_entry_ticket
+    item.emoji_label = emoji_label
     db.session.commit()
 
 
@@ -5567,6 +5571,462 @@ def consumo_itens_detalhe(item_id: int):
         })
 
     return _jsonify({"item_name": item.name, "reservations": resultado}), 200
+
+
+# Redirect de compatibilidade — URL antiga redirecionada para a nova
+@bp.route("/consumo-itens", methods=["GET"])
+@login_required
+def consumo_itens_redirect():
+    """Redireciona a URL legada /consumo-itens para /controle-itens."""
+    return redirect(url_for("reservas.controle_itens", **request.args), 301)
+
+
+@bp.route("/consumo-itens/<int:item_id>/reservas-detalhe", methods=["GET"])
+@login_required
+def consumo_itens_detalhe_redirect(item_id: int):
+    """Redireciona a URL legada de drill-down para o novo endpoint."""
+    return redirect(
+        url_for("reservas.controle_itens_detalhe", item_id=item_id, **request.args), 301
+    )
+
+
+# ─────────────────────────────────────────────────────────────
+# Controle de Itens — gestão de entrega por período
+# ─────────────────────────────────────────────────────────────
+
+
+@bp.route("/controle-itens", methods=["GET"])
+@login_required
+@require_permission("reservas", "view")
+def controle_itens():
+    """Exibe o controle de itens por período com visão agregada e por reserva.
+
+    Substituiu /consumo-itens com suporte a confirmação de entrega.
+
+    Query params:
+        start_date (str): Data inicial YYYY-MM-DD. Default: hoje.
+        end_date   (str): Data final YYYY-MM-DD. Default: igual a start_date.
+        view       (str): Modo de exibição — 'por_dia' (padrão) ou 'por_reserva'.
+
+    Returns:
+        Renderização de reservas/controle_itens.html.
+    """
+    from sqlalchemy import func as _func
+    from sqlalchemy.orm import selectinload as _sl
+
+    hoje = date.today()
+    start_raw = request.args.get("start_date", "").strip()
+    end_raw   = request.args.get("end_date", "").strip()
+    view_mode = request.args.get("view", "por_dia")
+
+    try:
+        start_date = date.fromisoformat(start_raw) if start_raw else hoje
+    except ValueError:
+        start_date = hoje
+
+    try:
+        end_date = date.fromisoformat(end_raw) if end_raw else start_date
+    except ValueError:
+        end_date = start_date
+
+    if end_date < start_date:
+        start_date, end_date = end_date, start_date
+
+    dt_inicio = datetime(start_date.year, start_date.month, start_date.day, 0, 0, 0)
+    dt_fim    = datetime(end_date.year,   end_date.month,   end_date.day,   23, 59, 59, 999999)
+
+    # Statuses válidos (respeita show_on_dashboard como o dashboard semanal)
+    status_configs = db.session.query(ReservaStatusConfig).all()
+    statuses_validos = [
+        cfg.internal_name for cfg in status_configs if cfg.show_on_dashboard
+    ] or ["PAID", "PENDING"]
+
+    # Dados para visão "Por Dia" (agregado)
+    itens_agregados = []
+    if view_mode == "por_dia":
+        rows = (
+            db.session.query(
+                ReservaItem.id.label("item_id"),
+                ReservaItem.name.label("item_name"),
+                ReservaItem.emoji_label.label("emoji_label"),
+                _func.sum(ReservaItemLink.quantity).label("total_qty"),
+                _func.sum(
+                    db.case((ReservaItemLink.entregue_em.isnot(None), ReservaItemLink.quantity), else_=0)
+                ).label("total_entregue"),
+            )
+            .join(ReservaItemLink, ReservaItemLink.item_id == ReservaItem.id)
+            .join(Reserva, Reserva.id == ReservaItemLink.reserva_id)
+            .filter(
+                ReservaItemLink.deleted_at.is_(None),
+                Reserva.deleted_at.is_(None),
+                ReservaItem.deleted_at.is_(None),
+                Reserva.status.in_(statuses_validos),
+                Reserva.check_in_date >= dt_inicio,
+                Reserva.check_in_date <= dt_fim,
+            )
+            .group_by(ReservaItem.id, ReservaItem.name, ReservaItem.emoji_label)
+            .order_by(_func.sum(ReservaItemLink.quantity).desc(), ReservaItem.name)
+            .all()
+        )
+        itens_agregados = [
+            {
+                "item_id": r.item_id,
+                "item_name": r.item_name,
+                "emoji_label": r.emoji_label or "",
+                "total_qty": int(r.total_qty),
+                "total_entregue": int(r.total_entregue or 0),
+                "total_pendente": int(r.total_qty) - int(r.total_entregue or 0),
+            }
+            for r in rows
+        ]
+
+    # Dados para visão "Por Reserva"
+    reservas_com_itens = []
+    if view_mode == "por_reserva":
+        reservas_com_itens = (
+            db.session.query(Reserva)
+            .options(
+                _sl(Reserva.items).options(
+                    _sl(ReservaItemLink.item),
+                    _sl(ReservaItemLink.entregue_por),
+                )
+            )
+            .filter(
+                Reserva.deleted_at.is_(None),
+                Reserva.status.in_(statuses_validos),
+                Reserva.check_in_date >= dt_inicio,
+                Reserva.check_in_date <= dt_fim,
+            )
+            .order_by(Reserva.check_in_date, Reserva.criado_em)
+            .all()
+        )
+        # Filtra só reservas com pelo menos um item ativo
+        reservas_com_itens = [
+            r for r in reservas_com_itens
+            if any(lk.deleted_at is None for lk in r.items)
+        ]
+
+    status_config_map = {s.internal_name: s for s in status_configs}
+
+    return render_template(
+        "reservas/controle_itens.html",
+        itens_agregados=itens_agregados,
+        reservas_com_itens=reservas_com_itens,
+        start_date=start_date,
+        end_date=end_date,
+        view_mode=view_mode,
+        status_config_map=status_config_map,
+    )
+
+
+@bp.route("/controle-itens/<int:item_id>/reservas-detalhe", methods=["GET"])
+@login_required
+@require_permission("reservas", "view")
+def controle_itens_detalhe(item_id: int):
+    """Retorna JSON com as reservas individuais que contêm um item no período.
+
+    Mesmo comportamento do legado consumo_itens_detalhe, agora sob a nova URL.
+
+    Query params:
+        start_date (str): Data inicial YYYY-MM-DD.
+        end_date   (str): Data final YYYY-MM-DD.
+
+    Returns:
+        JSON: {item_name, reservations: [{reserva_id, customer_name, check_in_date,
+               status, quantity, entregue_em, detail_url}]}
+    """
+    from flask import jsonify as _jfy
+
+    item = db.session.query(ReservaItem).filter(
+        ReservaItem.id == item_id,
+        ReservaItem.deleted_at.is_(None),
+    ).first()
+    if not item:
+        return _jfy({"erro": f"Item {item_id} não encontrado."}), 404
+
+    start_raw = request.args.get("start_date", "").strip()
+    end_raw   = request.args.get("end_date", "").strip()
+
+    if not start_raw or not end_raw:
+        return _jfy({"erro": "start_date e end_date são obrigatórios."}), 400
+
+    try:
+        start_date = date.fromisoformat(start_raw)
+        end_date   = date.fromisoformat(end_raw)
+    except ValueError:
+        return _jfy({"erro": "Formato inválido. Use YYYY-MM-DD."}), 400
+
+    if end_date < start_date:
+        start_date, end_date = end_date, start_date
+
+    dt_inicio = datetime(start_date.year, start_date.month, start_date.day, 0, 0, 0)
+    dt_fim    = datetime(end_date.year,   end_date.month,   end_date.day,   23, 59, 59, 999999)
+
+    links = (
+        db.session.query(
+            Reserva.id.label("reserva_id"),
+            Reserva.customer_name.label("customer_name"),
+            Reserva.check_in_date.label("check_in_date"),
+            Reserva.status.label("status"),
+            ReservaItemLink.id.label("link_id"),
+            ReservaItemLink.quantity.label("quantity"),
+            ReservaItemLink.entregue_em.label("entregue_em"),
+        )
+        .join(ReservaItemLink, ReservaItemLink.reserva_id == Reserva.id)
+        .filter(
+            ReservaItemLink.item_id == item_id,
+            ReservaItemLink.deleted_at.is_(None),
+            Reserva.deleted_at.is_(None),
+            Reserva.status.notin_(_STATUSES_EXCLUIDOS_VIEW),
+            Reserva.check_in_date >= dt_inicio,
+            Reserva.check_in_date <= dt_fim,
+        )
+        .order_by(Reserva.check_in_date.desc())
+        .all()
+    )
+
+    resultado = []
+    for lk in links:
+        nome = (lk.customer_name or "").strip() or "Balcão"
+        status_val = lk.status.value if hasattr(lk.status, "value") else str(lk.status)
+        resultado.append({
+            "reserva_id": lk.reserva_id,
+            "link_id": lk.link_id,
+            "customer_name": nome,
+            "check_in_date": lk.check_in_date.date().isoformat() if lk.check_in_date else None,
+            "status": status_val,
+            "quantity": lk.quantity,
+            "entregue_em": lk.entregue_em.isoformat() if lk.entregue_em else None,
+            "detail_url": url_for("reservas.detalhe", reserva_id=lk.reserva_id),
+        })
+
+    return _jfy({"item_name": item.name, "reservations": resultado}), 200
+
+
+@bp.route("/controle-itens/link/<int:link_id>/entregar", methods=["POST"])
+@login_required
+@require_permission("reservas", "edit")
+def marcar_item_entregue(link_id: int):
+    """Alterna o estado de entrega de um ReservaItemLink (toggle).
+
+    Se não entregue → marca com timestamp e operador.
+    Se já entregue → reverte para pendente (desfaz a marcação).
+
+    Args:
+        link_id: ID do ReservaItemLink.
+
+    Returns:
+        JSON: {ok, action ('marked'|'unmarked'), entregue_em}
+    """
+    from datetime import timezone as _tz
+    from app.core.audit import AuditService
+
+    link = db.session.get(ReservaItemLink, link_id)
+    if not link or link.deleted_at is not None:
+        return jsonify({"erro": "Item não encontrado."}), 404
+
+    ator_id = session.get("funcionario_id")
+    anterior = link.entregue_em.isoformat() if link.entregue_em else None
+
+    if link.entregue_em is not None:
+        link.entregue_em = None
+        link.entregue_por_id = None
+        action = "unmarked"
+    else:
+        link.entregue_em = datetime.now(_tz.utc)
+        link.entregue_por_id = ator_id
+        action = "marked"
+
+    AuditService.log_update(
+        "reservas",
+        entity_id=link.id,
+        previous_state={"entregue_em": anterior},
+        new_state={"entregue_em": link.entregue_em.isoformat() if link.entregue_em else None},
+        actor_id=ator_id,
+    )
+    db.session.commit()
+
+    return jsonify({
+        "ok": True,
+        "action": action,
+        "entregue_em": link.entregue_em.isoformat() if link.entregue_em else None,
+    })
+
+
+# ─────────────────────────────────────────────────────────────
+# Relatório Diário — visão operacional por data
+# ─────────────────────────────────────────────────────────────
+
+
+@bp.route("/relatorio-dia/<date_str>", methods=["GET"])
+@login_required
+@require_permission("reservas", "view")
+def relatorio_dia(date_str: str):
+    """Relatório operacional de um dia específico.
+
+    Duas abas:
+      - "total": itens por check-in do dia (multi-dia: só conta no check-in).
+        Inclui visão por reserva e resumo agregado com texto WhatsApp.
+      - "pendentes": itens ainda não entregues em reservas presentes no dia
+        (multi-dia: permanece até ser marcado como entregue).
+
+    Args:
+        date_str: Data no formato YYYY-MM-DD.
+
+    Query params:
+        aba (str): 'total' (padrão) ou 'pendentes'.
+
+    Returns:
+        Renderização de reservas/relatorio_dia.html.
+    """
+    from sqlalchemy.orm import selectinload as _sl
+
+    try:
+        dia = date.fromisoformat(date_str)
+    except ValueError:
+        abort(404)
+
+    aba = request.args.get("aba", "total")
+
+    dt_inicio = datetime(dia.year, dia.month, dia.day, 0, 0, 0)
+    dt_fim    = datetime(dia.year, dia.month, dia.day, 23, 59, 59, 999999)
+
+    # Statuses que aparecem no dashboard semanal (mesma regra)
+    status_configs = db.session.query(ReservaStatusConfig).all()
+    status_config_map = {s.internal_name: s for s in status_configs}
+    statuses_validos = [
+        cfg.internal_name for cfg in status_configs if cfg.show_on_dashboard
+    ] or ["PAID", "PENDING"]
+
+    # ── Aba TOTAL: apenas check-ins do dia ──────────────────────────────────
+    reservas_total = []
+    resumo_total: list[dict] = []   # [{item_id, item_name, emoji_label, total_qty}]
+    whatsapp_text = ""
+
+    if aba == "total":
+        reservas_total = (
+            db.session.query(Reserva)
+            .options(
+                _sl(Reserva.items).options(
+                    _sl(ReservaItemLink.item),
+                    _sl(ReservaItemLink.entregue_por),
+                )
+            )
+            .filter(
+                Reserva.deleted_at.is_(None),
+                Reserva.status.in_(statuses_validos),
+                Reserva.check_in_date >= dt_inicio,
+                Reserva.check_in_date <= dt_fim,
+            )
+            .order_by(Reserva.check_in_date, Reserva.criado_em)
+            .all()
+        )
+        # Monta resumo agregado
+        _agg: dict[int, dict] = {}
+        for r in reservas_total:
+            for lk in r.items:
+                if lk.deleted_at is not None or lk.item is None:
+                    continue
+                iid = lk.item.id
+                if iid not in _agg:
+                    _agg[iid] = {
+                        "item_id": iid,
+                        "item_name": lk.item.name,
+                        "emoji_label": lk.item.emoji_label or "",
+                        "total_qty": 0,
+                    }
+                _agg[iid]["total_qty"] += lk.quantity
+        resumo_total = sorted(_agg.values(), key=lambda x: -x["total_qty"])
+
+        # Gera texto WhatsApp
+        _day_names = ["Segunda", "Terça", "Quarta", "Quinta", "Sexta", "Sábado", "Domingo"]
+        _lines = [f"📅 *{_day_names[dia.weekday()]}, {dia.strftime('%d/%m')}*\n"]
+        for it in resumo_total:
+            _emoji = it["emoji_label"] or "▫️"
+            _name  = it["item_name"]
+            _lines.append(f"{_emoji} x{it['total_qty']}  {_name}")
+        _lines.append("\n_Gerado pelo SISTUR_")
+        whatsapp_text = "\n".join(_lines)
+
+    # ── Aba PENDENTES: reservas que cobrem o dia com itens não entregues ────
+    reservas_pendentes: list[dict] = []   # [{"reserva": r, "links_pendentes": [...], "links_entregues": [...]}]
+    resumo_pendentes: list[dict] = []     # agregado por item
+
+    if aba == "pendentes":
+        _query = (
+            db.session.query(Reserva)
+            .options(
+                _sl(Reserva.items).options(
+                    _sl(ReservaItemLink.item),
+                    _sl(ReservaItemLink.entregue_por),
+                )
+            )
+            .filter(
+                Reserva.deleted_at.is_(None),
+                Reserva.status.in_(statuses_validos),
+                Reserva.check_in_date <= dt_fim,
+                db.or_(
+                    db.and_(
+                        Reserva.check_out_date.is_(None),
+                        Reserva.check_in_date >= dt_inicio,
+                    ),
+                    Reserva.check_out_date >= dt_inicio,
+                ),
+            )
+            .order_by(Reserva.check_in_date, Reserva.criado_em)
+            .all()
+        )
+
+        _agg_pend: dict[int, dict] = {}
+        for r in _query:
+            links_ativos = [lk for lk in r.items if lk.deleted_at is None]
+            links_pend   = [lk for lk in links_ativos if lk.entregue_em is None]
+            links_entg   = [lk for lk in links_ativos if lk.entregue_em is not None]
+
+            if not links_ativos:
+                continue
+
+            reservas_pendentes.append({
+                "reserva": r,
+                "links_pendentes": links_pend,
+                "links_entregues": links_entg,
+                "total_links": len(links_ativos),
+                "pct_entregue": int(len(links_entg) / len(links_ativos) * 100) if links_ativos else 0,
+            })
+
+            # Agrega para resumo por item (apenas pendentes)
+            for lk in links_pend:
+                if lk.item is None:
+                    continue
+                iid = lk.item.id
+                if iid not in _agg_pend:
+                    _agg_pend[iid] = {
+                        "item_id": iid,
+                        "item_name": lk.item.name,
+                        "emoji_label": lk.item.emoji_label or "",
+                        "total_pendente": 0,
+                    }
+                _agg_pend[iid]["total_pendente"] += lk.quantity
+
+        resumo_pendentes = sorted(_agg_pend.values(), key=lambda x: -x["total_pendente"])
+
+    # Dias adjacentes para navegação
+    dia_ant = dia - timedelta(days=1)
+    dia_prox = dia + timedelta(days=1)
+
+    return render_template(
+        "reservas/relatorio_dia.html",
+        dia=dia,
+        dia_ant=dia_ant,
+        dia_prox=dia_prox,
+        aba=aba,
+        reservas_total=reservas_total,
+        resumo_total=resumo_total,
+        whatsapp_text=whatsapp_text,
+        reservas_pendentes=reservas_pendentes,
+        resumo_pendentes=resumo_pendentes,
+        status_config_map=status_config_map,
+    )
 
 
 # ─────────────────────────────────────────────────────────────

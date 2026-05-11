@@ -197,6 +197,24 @@
         </p>
       </div>
 
+      <!-- Emoji label -->
+      <div class="mb-5">
+        <label class="r-label" for="emoji_label">
+          Emoji do Item <span class="text-slate-400 font-normal">(opcional)</span>
+        </label>
+        <input type="text"
+               id="emoji_label"
+               name="emoji_label"
+               class="r-input w-24 text-2xl text-center"
+               value="{{ item.emoji_label if item and item.emoji_label else '' }}"
+               placeholder="🍖"
+               maxlength="10" />
+        <p class="r-hint">
+          Emoji exibido no relatório simplificado e no controle de itens
+          (ex: 🍖 🥤 💧 🏕️). Cole ou digite o emoji diretamente no campo.
+        </p>
+      </div>
+
       <!-- Requires deposit checkbox -->
       <div class="mb-4">
         <label class="r-check-wrap" for="requires_deposit">

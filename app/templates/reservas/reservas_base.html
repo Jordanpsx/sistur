@@ -207,7 +207,7 @@
       'reservas.admin_avisos_lista', 'reservas.admin_avisos_criar',
       'reservas.admin_avisos_editar', 'reservas.admin_avisos_deletar'
   ] %}
-  {% set _is_consumo_itens = (ep == 'reservas.consumo_itens') %}
+  {% set _is_consumo_itens = (ep in ['reservas.controle_itens', 'reservas.consumo_itens']) %}
   {% set _is_chat = ep in ['reservas.chat', 'reservas.chat_abrir_contato'] %}
 
   <aside id="r-sidebar"
@@ -276,11 +276,11 @@
           <span class="text-base w-5 text-center leading-none">🗺️</span>
           Mapa de Ativos
         </a>
-        <a href="{{ url_for('reservas.consumo_itens') }}"
+        <a href="{{ url_for('reservas.controle_itens') }}"
            class="r-nav-item {{ 'r-nav-active' if _is_consumo_itens else '' }}
                   flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium mt-0.5">
           <span class="text-base w-5 text-center leading-none">📦</span>
-          Consumo de Itens
+          Controle de Itens
         </a>
       </div>
 
