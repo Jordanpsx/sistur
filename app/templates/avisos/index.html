@@ -706,6 +706,22 @@
     });
   </script>
 
+  <script>
+  // Linkifica #NNNN → link para a reserva em títulos e mensagens de avisos
+  (function () {
+    var BASE = '{{ url_for("reservas.detalhe", reserva_id=0) }}'.replace('/0', '/');
+    var re = /#(\d+)/g;
+    document.querySelectorAll('.aviso-titulo, .aviso-mensagem').forEach(function (el) {
+      if (!re.test(el.textContent)) return;
+      re.lastIndex = 0;
+      el.innerHTML = el.innerHTML.replace(/#(\d+)/g, function (_, id) {
+        return '<a href="' + BASE + id + '" target="_blank" '
+          + 'style="color:#0d9488;font-weight:600;text-decoration:none;">#' + id + '</a>';
+      });
+    });
+  })();
+  </script>
+
 </body>
 
 </html>

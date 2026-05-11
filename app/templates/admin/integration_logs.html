@@ -1129,7 +1129,9 @@
                                 <!-- Reserva ID -->
                                 <td class="td-reserva">
                                     {% if log.reserva_id %}
-                                    #{{ log.reserva_id }}
+                                    <a href="{{ url_for('reservas.detalhe', reserva_id=log.reserva_id) }}"
+                                       style="color:#0d9488;font-weight:600;text-decoration:none;"
+                                       target="_blank">#{{ log.reserva_id }}</a>
                                     {% else %}
                                     <span style="color:#e2e8f0;">—</span>
                                     {% endif %}
