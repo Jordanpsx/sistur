@@ -5463,6 +5463,11 @@ def consumo_itens():
             Reserva.deleted_at.is_(None),
             ReservaItem.deleted_at.is_(None),
             Reserva.status.notin_(_STATUSES_EXCLUIDOS_VIEW),
+            Reserva.status.in_([
+                cfg.internal_name
+                for cfg in db.session.query(ReservaStatusConfig).all()
+                if cfg.show_on_dashboard
+            ] or ["PAID", "EM_USO"]),
             Reserva.check_in_date >= dt_inicio,
             Reserva.check_in_date <= dt_fim,
         )
@@ -5762,6 +5767,11 @@ def controle_itens_detalhe(item_id: int):
     dt_inicio = datetime(start_date.year, start_date.month, start_date.day, 0, 0, 0)
     dt_fim    = datetime(end_date.year,   end_date.month,   end_date.day,   23, 59, 59, 999999)
 
+    status_configs = db.session.query(ReservaStatusConfig).all()
+    statuses_validos = [
+        cfg.internal_name for cfg in status_configs if cfg.show_on_dashboard
+    ] or ["PAID", "EM_USO"]
+
     links = (
         db.session.query(
             Reserva.id.label("reserva_id"),
@@ -5777,7 +5787,7 @@ def controle_itens_detalhe(item_id: int):
             ReservaItemLink.item_id == item_id,
             ReservaItemLink.deleted_at.is_(None),
             Reserva.deleted_at.is_(None),
-            Reserva.status.notin_(_STATUSES_EXCLUIDOS_VIEW),
+            Reserva.status.in_(statuses_validos),
             Reserva.check_in_date >= dt_inicio,
             Reserva.check_in_date <= dt_fim,
         )
