@@ -2964,7 +2964,15 @@ def admin_criar_source():
                 error=f"Já existe um local com o identificador '{name}'. Escolha um nome diferente."
             ), 400
 
-        source = ReservaSource(name=name, display_name=display_name)
+        report_name = request.form.get("report_name", "").strip() or None
+        report_logo = request.form.get("report_logo", "").strip() or None
+
+        source = ReservaSource(
+            name=name,
+            display_name=display_name,
+            report_name=report_name,
+            report_logo=report_logo,
+        )
         db.session.add(source)
         db.session.commit()
 
@@ -3002,8 +3010,11 @@ def admin_editar_source(source_id):
                 error="Nome de exibição é obrigatório."
             ), 400
 
-        # Apenas display_name é editável — name (identificador de sistema) permanece imutável.
+        # Apenas display_name e campos de relatório são editáveis —
+        # name (identificador de sistema) permanece imutável.
         source.display_name = display_name
+        source.report_name = request.form.get("report_name", "").strip() or None
+        source.report_logo = request.form.get("report_logo", "").strip() or None
         db.session.commit()
 
         flash(f"Local '{display_name}' atualizado com sucesso.", "success")
