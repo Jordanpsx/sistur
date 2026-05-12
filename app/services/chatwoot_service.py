@@ -22,6 +22,7 @@ import json
 import logging
 import os
 import re
+import urllib.error
 import urllib.parse
 import urllib.request
 from datetime import datetime, timezone
@@ -108,6 +109,15 @@ class ChatwootService:
         try:
             with urllib.request.urlopen(req, timeout=10) as resp:
                 return json.loads(resp.read())
+        except urllib.error.HTTPError as exc:
+            try:
+                body = json.loads(exc.read())
+                logger.debug("ChatwootService POST %s HTTP %d: %s", path, exc.code, body)
+                return body
+            except Exception:
+                pass
+            logger.warning("ChatwootService POST %s falhou: %s", path, exc)
+            return None
         except Exception as exc:
             logger.warning("ChatwootService POST %s falhou: %s", path, exc)
             return None
@@ -215,12 +225,15 @@ class ChatwootService:
             f"/api/v1/accounts/{account_id}/contacts",
             {"name": nome, "phone_number": phone_e164},
         )
-        if resultado and resultado.get("id"):
+        contato = resultado
+        if resultado and not resultado.get("id"):
+            contato = (resultado.get("payload") or {}).get("contact") or resultado
+        if contato and contato.get("id"):
             logger.info(
-                "ChatwootService: contato criado id=%d nome=%r tel=%s",
-                resultado["id"], nome, phone_e164,
+                "ChatwootService: contato id=%d nome=%r tel=%s",
+                contato["id"], nome, phone_e164,
             )
-            return resultado
+            return contato
         logger.warning(
             "ChatwootService: falha ao criar contato nome=%r tel=%s — %s",
             nome, phone_e164, resultado,
