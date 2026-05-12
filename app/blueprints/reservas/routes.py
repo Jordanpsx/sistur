@@ -2924,13 +2924,46 @@ def admin_listar_sources():
     )
 
 
+def _chatwoot_inboxes() -> list[dict]:
+    """Busca a lista de inboxes disponíveis no Chatwoot via API interna.
+
+    Usado para popular o seletor de inbox no formulário de sources.
+
+    Returns:
+        Lista de dicts com id e name de cada inbox, ou lista vazia em caso de erro.
+    """
+    import json as _json
+    import urllib.request as _urllib
+    from flask import current_app
+
+    api_token = current_app.config.get("CHATWOOT_API_TOKEN", "")
+    account_id = current_app.config.get("CHATWOOT_ACCOUNT_ID", "1")
+    if not api_token:
+        return []
+
+    url = f"{_CHATWOOT_API_URL}/api/v1/accounts/{account_id}/inboxes"
+    req = _urllib.Request(url, headers={
+        "api_access_token": api_token,
+        "Content-Type": "application/json",
+    })
+    try:
+        with _urllib.urlopen(req, timeout=5) as resp:
+            data = _json.loads(resp.read())
+            return [
+                {"id": i["id"], "name": i["name"]}
+                for i in data.get("payload", [])
+            ]
+    except Exception:
+        return []
+
+
 @bp.route("/admin/sources/novo", methods=["GET", "POST"])
 @login_required
 @require_permission("reservas", "create")
 def admin_criar_source():
     """Cria uma nova ReservaSource (venue).
 
-    GET: Renderiza formulário em branco
+    GET: Renderiza formulário em branco com lista de inboxes do Chatwoot
     POST: Processa submissão do formulário
 
     Returns:
@@ -2944,6 +2977,7 @@ def admin_criar_source():
             return render_template(
                 "reservas/admin/source_form.html",
                 source=None,
+                chatwoot_inboxes=_chatwoot_inboxes(),
                 error="Nome de exibição é obrigatório."
             ), 400
 
@@ -2961,15 +2995,19 @@ def admin_criar_source():
             return render_template(
                 "reservas/admin/source_form.html",
                 source=None,
+                chatwoot_inboxes=_chatwoot_inboxes(),
                 error=f"Já existe um local com o identificador '{name}'. Escolha um nome diferente."
             ), 400
 
+        inbox_id_raw = request.form.get("inbox_id", "").strip()
+        inbox_id = int(inbox_id_raw) if inbox_id_raw.isdigit() else None
         report_name = request.form.get("report_name", "").strip() or None
         report_logo = request.form.get("report_logo", "").strip() or None
 
         source = ReservaSource(
             name=name,
             display_name=display_name,
+            inbox_id=inbox_id,
             report_name=report_name,
             report_logo=report_logo,
         )
@@ -2979,7 +3017,11 @@ def admin_criar_source():
         flash(f"Local '{display_name}' criado com sucesso.", "success")
         return __import__('flask').redirect(__import__('flask').url_for("reservas.admin_listar_sources"))
 
-    return render_template("reservas/admin/source_form.html", source=None)
+    return render_template(
+        "reservas/admin/source_form.html",
+        source=None,
+        chatwoot_inboxes=_chatwoot_inboxes(),
+    )
 
 
 @bp.route("/admin/sources/<int:source_id>/editar", methods=["GET", "POST"])
@@ -3007,12 +3049,15 @@ def admin_editar_source(source_id):
             return render_template(
                 "reservas/admin/source_form.html",
                 source=source,
+                chatwoot_inboxes=_chatwoot_inboxes(),
                 error="Nome de exibição é obrigatório."
             ), 400
 
-        # Apenas display_name e campos de relatório são editáveis —
+        # Apenas display_name, inbox e campos de relatório são editáveis —
         # name (identificador de sistema) permanece imutável.
+        inbox_id_raw = request.form.get("inbox_id", "").strip()
         source.display_name = display_name
+        source.inbox_id = int(inbox_id_raw) if inbox_id_raw.isdigit() else None
         source.report_name = request.form.get("report_name", "").strip() or None
         source.report_logo = request.form.get("report_logo", "").strip() or None
         db.session.commit()
@@ -3020,7 +3065,11 @@ def admin_editar_source(source_id):
         flash(f"Local '{display_name}' atualizado com sucesso.", "success")
         return __import__('flask').redirect(__import__('flask').url_for("reservas.admin_listar_sources"))
 
-    return render_template("reservas/admin/source_form.html", source=source)
+    return render_template(
+        "reservas/admin/source_form.html",
+        source=source,
+        chatwoot_inboxes=_chatwoot_inboxes(),
+    )
 
 
 @bp.route("/admin/sources/<int:source_id>/deletar", methods=["POST"])

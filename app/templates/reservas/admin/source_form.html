@@ -66,7 +66,34 @@
       </div>
       {% endif %}
 
-      {# ── Separador ────────────────────────────────────────────────────────── #}
+      {# ── Separador — Chatwoot ─────────────────────────────────────────────── #}
+      <div class="border-t border-slate-200 my-5"></div>
+      <p class="text-xs font-semibold uppercase tracking-wide text-slate-400 mb-4">
+        Integração Chatwoot
+      </p>
+
+      {# ── Inbox ID ─────────────────────────────────────────────────────────── #}
+      <div class="mb-5">
+        <label class="r-label" for="inbox_id">Inbox do Chatwoot</label>
+        <select id="inbox_id" name="inbox_id" class="r-input">
+          <option value="">— Nenhum (comprovante desativado) —</option>
+          {% for inbox in chatwoot_inboxes %}
+          <option value="{{ inbox.id }}"
+            {% if source and source.inbox_id == inbox.id %}selected{% endif %}>
+            #{{ inbox.id }} — {{ inbox.name }}
+          </option>
+          {% endfor %}
+          {% if not chatwoot_inboxes %}
+          <option disabled>Não foi possível carregar os inboxes</option>
+          {% endif %}
+        </select>
+        <p class="r-hint">
+          Inbox pelo qual o comprovante de pagamento será enviado ao cliente via WhatsApp.
+          O inbox deve estar conectado ao número WhatsApp deste venue.
+        </p>
+      </div>
+
+      {# ── Separador — Relatório ─────────────────────────────────────────────── #}
       <div class="border-t border-slate-200 my-5"></div>
       <p class="text-xs font-semibold uppercase tracking-wide text-slate-400 mb-4">
         Identidade Visual do Relatório
