@@ -6229,18 +6229,15 @@ def chat():
 @login_required
 @require_permission("reservas", "view")
 def chat_abrir_contato():
-    """Busca o contato no Chatwoot pelo telefone e abre direto no perfil/conversa.
+    """Busca ou cria o contato no Chatwoot pelo telefone e abre direto na conversa.
 
-    Chama a API do Chatwoot para localizar o contato. Tenta múltiplas
-    normalizações do número (com/sem código do país +55) para maximizar
-    a chance de encontrar.
-
-    Se encontrar o contato → abre /app/accounts/{id}/contacts/{contact_id}
-    Se o contato tiver conversas → abre a conversa mais recente diretamente
-    Se não encontrar ou API não configurada → abre o Chatwoot padrão
+    Tenta localizar o contato por múltiplas normalizações do número. Se não
+    encontrar, cria o contato com o nome da reserva. Depois abre a conversa
+    mais recente ou o perfil do contato.
 
     Query params:
         tel (str): Número de telefone (aceita qualquer formato).
+        nome (str): Nome do cliente para criar o contato caso não exista.
 
     Returns:
         Template reservas/chat.html com a URL resolvida do Chatwoot.
@@ -6252,6 +6249,7 @@ def chat_abrir_contato():
     from flask import current_app
 
     tel = request.args.get("tel", "").strip()
+    nome = request.args.get("nome", "").strip()
     api_token = current_app.config.get("CHATWOOT_API_TOKEN", "")
     account_id = current_app.config.get("CHATWOOT_ACCOUNT_ID", "1")
 
@@ -6262,12 +6260,6 @@ def chat_abrir_contato():
     # Normaliza: só dígitos
     digits = _re.sub(r"\D", "", tel)
 
-    # Gera candidatos de busca — do mais específico ao mais genérico.
-    # Problema: sistur salva DDD+9+8dígitos (ex: 61993672885, 11 dígitos),
-    # mas o Chatwoot indexa sem o "9" de discagem (ex: 6193672885, 10 dígitos).
-    # Por isso geramos variantes com e sem o dígito 9 após o DDD.
-    candidates: list[str] = []
-
     # Remove +55 se presente para trabalhar com o número local
     local = digits[2:] if digits.startswith("55") and len(digits) >= 12 else digits
 
@@ -6276,13 +6268,13 @@ def chat_abrir_contato():
 
     # Constrói lista de candidatos em ordem: mais específico primeiro
     seen: list[str] = []
+    candidates: list[str] = []
     for variant in ([local, local_sem9] if local_sem9 else [local]):
         if variant and variant not in seen:
             seen.append(variant)
-            candidates.append("55" + variant)   # com código do país
-            candidates.append(variant)           # sem código do país
+            candidates.append("55" + variant)
+            candidates.append(variant)
 
-    # Sufixo dos últimos 8 dígitos — formato que o Chatwoot frequentemente usa
     if len(local) >= 8:
         suf8 = local[-8:]
         if suf8 not in seen:
@@ -6302,11 +6294,32 @@ def chat_abrir_contato():
         try:
             with _urllib.urlopen(req, timeout=5) as resp:
                 data = _json.loads(resp.read())
-                # payload é uma lista direta na API v1 de busca de contatos
                 payload = data.get("payload", [])
                 return payload if isinstance(payload, list) else payload.get("contacts", [])
         except Exception:
             return []
+
+    def _cw_criar_contato(contact_nome: str, phone: str) -> dict | None:
+        """Cria um contato no Chatwoot e retorna o objeto criado."""
+        # Normaliza para E.164 (+55XXXXXXXXXXX)
+        d = _re.sub(r"\D", "", phone)
+        if not d.startswith("55"):
+            d = "55" + d
+        e164 = "+" + d
+        payload_bytes = _json.dumps({
+            "name": contact_nome or e164,
+            "phone_number": e164,
+        }).encode()
+        url = f"{_CHATWOOT_API_URL}/api/v1/accounts/{account_id}/contacts"
+        req = _urllib.Request(url, data=payload_bytes, headers={
+            "api_access_token": api_token,
+            "Content-Type": "application/json",
+        })
+        try:
+            with _urllib.urlopen(req, timeout=5) as resp:
+                return _json.loads(resp.read())
+        except Exception:
+            return None
 
     def _cw_conversations(contact_id: int) -> list[dict]:
         """Retorna as conversas de um contato via rede interna."""
@@ -6334,8 +6347,14 @@ def chat_abrir_contato():
             break
 
     if not contact:
-        # Não encontrou → abre a página de Contatos (não Conversas) e exibe
-        # banner amarelo com o número pronto para copiar e buscar manualmente.
+        # Não encontrou → cria o contato com nome e telefone da reserva
+        created = _cw_criar_contato(nome, tel)
+        if created:
+            # A API de criação pode retornar o contato direto ou aninhado em "contact"
+            contact = created.get("contact", created)
+
+    if not contact or not contact.get("id"):
+        # Criação também falhou → fallback para a lista de contatos
         fallback_url = f"{_CHATWOOT_URL}/app/accounts/{account_id}/contacts"
         return render_template(
             "reservas/chat.html",
