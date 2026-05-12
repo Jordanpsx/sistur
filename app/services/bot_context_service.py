@@ -33,6 +33,17 @@ logger = logging.getLogger(__name__)
 # Máximo 50 caracteres — igual ao VARCHAR(50) do banco.
 _SLUG_RE = re.compile(r'^[a-z0-9_-]{1,50}$')
 
+# Regex de limpeza HTML — compilados uma vez no nível do módulo.
+_HTML_TAG_RE = re.compile(r'<[^>]+>')
+_HTML_ENTITY_RE = re.compile(r'&[a-zA-Z]+;|&#\d+;')
+_HTML_ENTITY_MAP = {
+    '&nbsp;': ' ', '&amp;': '&', '&lt;': '<',
+    '&gt;': '>', '&quot;': '"', '&apos;': "'",
+    '&#39;': "'",
+}
+_MULTI_SPACE_RE = re.compile(r'[ \t]+')
+_MULTI_NEWLINE_RE = re.compile(r'\n{3,}')
+
 
 class BotContextService(BaseService):
     """Serviço de contexto para o módulo de integração de AI Bot.
@@ -96,8 +107,20 @@ class BotContextService(BaseService):
             f"NUNCA use sua memória de treinamento para inferir a data ou hora de hoje."
         )
 
-        rules_text = registro.business_rules_text or ""
+        rules_text = BotContextService._strip_html(registro.business_rules_text or "")
         rules_com_data = date_line + "\n\n" + rules_text if rules_text else date_line
+
+        # Injeta informativos com sync_bot=True no final das regras (v1)
+        informativos = BotContextService._listar_informativos_bot()
+        if informativos:
+            partes_info = []
+            for inf in informativos:
+                titulo = inf.title.upper() if inf.title else "INFORMATIVO"
+                corpo = BotContextService._strip_html(inf.content or "")
+                if corpo:
+                    partes_info.append(f"{titulo}:\n{corpo}")
+            if partes_info:
+                rules_com_data += "\n\nINFORMATIVOS OFICIAIS:\n" + "\n\n".join(partes_info)
 
         return {
             "category": category,
@@ -365,11 +388,47 @@ class BotContextService(BaseService):
         }
 
     # ------------------------------------------------------------------
+    # Utilitários internos
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def _strip_html(text: str) -> str:
+        """Remove tags HTML e normaliza espaços em texto livre antes de injetar no prompt.
+
+        Campos como ``business_rules_text`` e conteúdo de Informativos podem ser
+        editados via rich-text no painel admin, gerando HTML (``<p>``, ``<strong>``,
+        ``<br>``, etc.) que aumenta a contagem de tokens sem acrescentar semântica
+        para o LLM.  Este método elimina esse ruído de forma segura.
+
+        Operações aplicadas em ordem:
+        1. Substitui tags HTML por espaço simples.
+        2. Resolve entidades HTML comuns (``&nbsp;``, ``&amp;``, etc.).
+        3. Normaliza sequências de espaços/tabs em espaço único.
+        4. Colapsa três ou mais quebras de linha consecutivas em duas.
+
+        Args:
+            text: String possivelmente contendo marcação HTML.
+
+        Returns:
+            String sem tags, com entidades resolvidas e espaços normalizados.
+            Retorna string vazia se ``text`` for falsy.
+        """
+        if not text:
+            return text
+        clean = _HTML_TAG_RE.sub(' ', text)
+        for entity, replacement in _HTML_ENTITY_MAP.items():
+            clean = clean.replace(entity, replacement)
+        clean = _HTML_ENTITY_RE.sub(' ', clean)
+        clean = _MULTI_SPACE_RE.sub(' ', clean)
+        clean = _MULTI_NEWLINE_RE.sub('\n\n', clean)
+        return clean.strip()
+
+    # ------------------------------------------------------------------
     # V2 — Arquitetura de Prompt em 3 Blocos
     # ------------------------------------------------------------------
 
     @staticmethod
-    def obter_contexto_v2(category: str) -> dict[str, Any]:
+    def obter_contexto_v2(category: str, intent: str = "information") -> dict[str, Any]:
         """Retorna o contexto estruturado em 3 blocos para o AI Bot (versão 2).
 
         Diferença em relação a ``obter_contexto``: separa o prompt em blocos
@@ -378,12 +437,20 @@ class BotContextService(BaseService):
         primeiro; o ``identity_block`` (persona) raramente muda; o
         ``context_block`` (regras + dados em tempo real) é sempre dinâmico.
 
+        Quando ``intent == "social"`` (saudações, despedidas, conversa genérica),
+        o bloco de contexto e dados em tempo real são omitidos — o LLM recebe
+        apenas os blocos global e de identidade, reduzindo o consumo de tokens
+        em ~60 % para esse tipo de mensagem.
+
         Args:
             category: Slug da categoria (qualquer string persistida no banco).
+            intent: Intenção classificada da mensagem do cliente.
+                ``"information"`` (padrão) ou ``"transactional"`` carregam contexto
+                completo; ``"social"`` omite regras de negócio e dados em tempo real.
 
         Returns:
             Dicionário com ``category``, ``global_block``, ``identity_block``,
-            ``context_block``, ``live_info`` e ``current_datetime``.
+            ``context_block``, ``live_info``, ``current_datetime`` e ``intent``.
 
         Raises:
             ValueError: Se não existir registro para a categoria informada.
@@ -391,6 +458,7 @@ class BotContextService(BaseService):
         from datetime import timedelta
 
         category = category.strip().lower()
+        intent = intent.strip().lower()
 
         registro = (
             db.session.query(BotIntelligence)
@@ -409,8 +477,6 @@ class BotContextService(BaseService):
                 identity = json.loads(registro.identity_json)
             except json.JSONDecodeError:
                 logger.warning("identity_json inválido para categoria '%s'.", category)
-
-        live_info = BotContextService._coletar_dados_tempo_real(category)
 
         _dias = ["segunda-feira", "terça-feira", "quarta-feira",
                  "quinta-feira", "sexta-feira", "sábado", "domingo"]
@@ -432,19 +498,46 @@ class BotContextService(BaseService):
         )
         global_rules = ConfiguracaoService.get(CHAVE_BOT_GLOBAL_RULES, "") or ""
 
+        if intent == "social":
+            live_info: dict[str, Any] = {}
+            context_block = ""
+        else:
+            live_info = BotContextService._coletar_dados_tempo_real(category)
+            # Remove valores nulos/vazios para evitar "EMPRESA: null" no prompt
+            live_info = {k: v for k, v in live_info.items() if v is not None and v != ""}
+            # Informativos injetados apenas quando a intenção é explicitamente sobre
+            # regras, políticas ou termos — poupa ~800-1600 tokens nas demais mensagens
+            informativos = (
+                BotContextService._listar_informativos_bot()
+                if intent == "terms_query"
+                else []
+            )
+            context_block = BotContextService._build_context_block(
+                registro.business_rules_text, live_info, informativos
+            )
+
+        # Extrai ai_config do identity_json sem afetar o identity_block (que ignora essa chave)
+        raw_ai_cfg = identity.get("ai_config", {}) if isinstance(identity, dict) else {}
+        ai_config = {
+            "temperature": float(raw_ai_cfg.get("temperature", 1.0)),
+            "memory_ttl_hours": int(raw_ai_cfg.get("memory_ttl_hours", 24)),
+            "active_tools": raw_ai_cfg.get("active_tools", []),
+            "audio_brief": bool(raw_ai_cfg.get("audio_brief", False)),
+        }
+
         return {
             "category": category,
+            "intent": intent,
             "global_block": BotContextService._build_global_block(agora, _dias, _meses, global_rules),
             "identity_block": BotContextService._build_identity_block(identity),
-            "context_block": BotContextService._build_context_block(
-                registro.business_rules_text, live_info
-            ),
+            "context_block": context_block,
             "live_info": live_info,
             "current_datetime": current_datetime,
+            "ai_config": ai_config,
         }
 
     @staticmethod
-    def obter_contexto_v2_por_inbox(inbox_id: int) -> dict[str, Any]:
+    def obter_contexto_v2_por_inbox(inbox_id: int, intent: str = "information") -> dict[str, Any]:
         """Retorna o contexto v2 resolvendo a categoria a partir do inbox_id Chatwoot.
 
         Equivalente a ``obter_contexto_por_inbox`` mas retorna a estrutura
@@ -452,10 +545,12 @@ class BotContextService(BaseService):
 
         Args:
             inbox_id: ID do inbox Chatwoot (campo ``inbox.id`` do payload de mensagem).
+            intent: Intenção classificada da mensagem do cliente.  Repassado a
+                ``obter_contexto_v2``; ``"social"`` omite dados de negócio.
 
         Returns:
             Dicionário com ``category``, ``global_block``, ``identity_block``,
-            ``context_block``, ``live_info`` e ``current_datetime``.
+            ``context_block``, ``live_info``, ``current_datetime`` e ``intent``.
 
         Raises:
             ValueError: Se não existir ReservaSource ativo com este inbox_id.
@@ -493,7 +588,104 @@ class BotContextService(BaseService):
                 "nenhuma categoria de Bot Intelligence. Configure a vinculação no painel."
             )
 
-        return BotContextService.obter_contexto_v2(registro.category)
+        return BotContextService.obter_contexto_v2(registro.category, intent=intent)
+
+    @staticmethod
+    def obter_termos(category: str) -> dict[str, Any]:
+        """Retorna somente os Informativos (sync_bot=True) para uso como ferramenta do AI Agent.
+
+        Projetado para o parâmetro ``sections=terms_only`` do endpoint de contexto.
+        O agente deve chamar este método apenas quando o cliente pergunta sobre
+        condições, políticas, cancelamento, regras ou termos — nunca em fluxo normal.
+
+        Args:
+            category: Slug da categoria (qualquer string persistida no banco).
+
+        Returns:
+            Dicionário com ``category``, ``sections`` e ``terms_block`` (texto formatado
+            com todos os Informativos, ou mensagem padrão se não houver nenhum).
+
+        Raises:
+            ValueError: Se não existir registro para a categoria informada.
+        """
+        category = category.strip().lower()
+
+        registro = (
+            db.session.query(BotIntelligence)
+            .filter_by(category=category)
+            .first()
+        )
+        if registro is None:
+            raise ValueError(
+                f"Contexto não encontrado para a categoria '{category}'. "
+                "Configure-o em /admin/configuracoes/bot."
+            )
+
+        informativos = BotContextService._listar_informativos_bot()
+        partes: list[str] = []
+        for inf in informativos:
+            titulo = inf.title.upper() if inf.title else "INFORMATIVO"
+            corpo = BotContextService._strip_html(inf.content or "")
+            if corpo:
+                partes.append(f"{titulo}:\n{corpo}")
+
+        terms_block = "\n\n".join(partes) if partes else "Nenhuma política ou termo configurado para esta categoria."
+
+        return {
+            "category": category,
+            "sections": "terms_only",
+            "terms_block": terms_block,
+        }
+
+    @staticmethod
+    def obter_termos_por_inbox(inbox_id: int) -> dict[str, Any]:
+        """Retorna somente os Informativos resolvendo a categoria a partir do inbox_id Chatwoot.
+
+        Equivalente a ``obter_termos`` mas resolve o venue pelo inbox_id.
+
+        Args:
+            inbox_id: ID do inbox Chatwoot (campo ``inbox.id`` do payload de mensagem).
+
+        Returns:
+            Dicionário com ``category``, ``sections`` e ``terms_block``.
+
+        Raises:
+            ValueError: Se não existir ReservaSource ativo com este inbox_id.
+            ValueError: Se o source encontrado não estiver vinculado a nenhum BotIntelligence.
+        """
+        from app.models.bot_intelligence import bot_intelligence_locations
+        from app.models.reservas import ReservaSource
+
+        source = (
+            db.session.query(ReservaSource)
+            .filter(
+                ReservaSource.inbox_id == inbox_id,
+                ReservaSource.deleted_at.is_(None),
+            )
+            .first()
+        )
+        if source is None:
+            raise ValueError(
+                f"Nenhum venue configurado para o inbox_id '{inbox_id}'. "
+                "Configure o inbox_id no painel Reservas."
+            )
+
+        registro = (
+            db.session.query(BotIntelligence)
+            .join(
+                bot_intelligence_locations,
+                BotIntelligence.id == bot_intelligence_locations.c.bot_intelligence_id,
+            )
+            .filter(bot_intelligence_locations.c.source_id == source.id)
+            .first()
+        )
+        if registro is None:
+            raise ValueError(
+                f"O venue '{source.name}' (inbox_id={inbox_id}) não está vinculado a "
+                "nenhuma categoria de Bot Intelligence. Configure a vinculação no painel."
+            )
+
+        return BotContextService.obter_termos(registro.category)
 
     # Conteúdo padrão do bloco global usado como fallback quando o banco não tem
     # nenhum valor configurado para CHAVE_BOT_GLOBAL_RULES.
@@ -624,8 +816,9 @@ class BotContextService(BaseService):
     def _build_context_block(
         business_rules_text: str | None,
         live_info: dict[str, Any],
+        informativos: list | None = None,
     ) -> str:
-        """Monta o Bloco 3 (Contexto/Dinâmico): regras de negócio + dados em tempo real.
+        """Monta o Bloco 3 (Contexto/Dinâmico): regras de negócio + dados em tempo real + informativos.
 
         Este bloco é regenerado a cada requisição e nunca é cacheado, pois contém
         dados de preços, estoque e disponibilidade que mudam frequentemente.
@@ -637,6 +830,8 @@ class BotContextService(BaseService):
                 (campo ``business_rules_text`` do BotIntelligence).  Pode ser None.
             live_info: Dicionário com dados em tempo real retornado pelos handlers
                 ``_live_*``.  Vazio se a categoria não tiver handler registrado.
+            informativos: Lista de Informativo com sync_bot=True a injetar no contexto.
+                None ou lista vazia não adiciona nada ao bloco.
 
         Returns:
             String formatada para uso como terceira seção do system prompt do LLM.
@@ -644,7 +839,7 @@ class BotContextService(BaseService):
         """
         parts: list[str] = []
 
-        rules = (business_rules_text or "").strip()
+        rules = BotContextService._strip_html(business_rules_text or "")
         if rules:
             parts.append(rules)
 
@@ -657,7 +852,40 @@ class BotContextService(BaseService):
                 )
             parts.append("DADOS DO SISTEMA (tempo real):\n" + "\n\n".join(partes_live))
 
+        if informativos:
+            partes_info: list[str] = []
+            for inf in informativos:
+                titulo = inf.title.upper() if inf.title else "INFORMATIVO"
+                corpo = BotContextService._strip_html(inf.content or "")
+                if corpo:
+                    partes_info.append(f"{titulo}:\n{corpo}")
+            if partes_info:
+                parts.append("INFORMATIVOS OFICIAIS:\n" + "\n\n".join(partes_info))
+
         return "\n\n".join(parts)
+
+    @staticmethod
+    def _listar_informativos_bot() -> list:
+        """Retorna Informativos marcados para injeção no contexto do Bot.
+
+        Método interno chamado pelos métodos obter_contexto para enriquecer
+        o prompt com snippets de informação gerenciados centralmente.
+
+        Returns:
+            Lista de Informativo onde sync_bot=True.  Lista vazia se não houver
+            nenhum configurado ou se o modelo ainda não estiver disponível.
+        """
+        try:
+            from app.models.informativo import Informativo
+            return (
+                db.session.query(Informativo)
+                .filter(Informativo.sync_bot.is_(True))
+                .order_by(Informativo.title)
+                .all()
+            )
+        except Exception:
+            logger.warning("Falha ao carregar informativos para o bot.", exc_info=True)
+            return []
 
     # ------------------------------------------------------------------
     # ESCRITA — Criar / Atualizar / Deletar

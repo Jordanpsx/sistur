@@ -25,6 +25,10 @@ class Config:
     # Formato: "UTC-3" ou "America/Sao_Paulo" (IANA timezone)
     TIMEZONE = os.environ.get("TIMEZONE", "America/Sao_Paulo")  # GMT-3 (Brasília)
 
+    # Chatwoot API — usado para busca de contatos pelo backend
+    CHATWOOT_API_TOKEN = os.environ.get("CHATWOOT_API_TOKEN", "")
+    CHATWOOT_ACCOUNT_ID = os.environ.get("CHATWOOT_ACCOUNT_ID", "1")
+
 
 class DevelopmentConfig(Config):
     DEBUG = True

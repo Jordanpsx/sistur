@@ -609,6 +609,33 @@ class ReservaService(BaseService):
         db.session.commit()
 
     @classmethod
+    def salvar_nota_relatorio(cls, reserva_id: int, nota: str, ator_id: int | None = None) -> None:
+        """Salva ou atualiza a nota de relatório de uma reserva.
+
+        Não cria nova versão — atualiza a coluna diretamente.
+
+        Args:
+            reserva_id: ID da reserva.
+            nota: Texto da nota (pode ser vazio para apagar).
+            ator_id: ID do operador (para auditoria).
+
+        Raises:
+            ValueError: Se reserva não encontrada.
+        """
+        reserva = db.session.get(Reserva, reserva_id)
+        if not reserva or reserva.deleted_at is not None:
+            raise ValueError("Reserva não encontrada.")
+        reserva.nota_relatorio = nota.strip() or None
+        AuditService.log_update(
+            "reservas",
+            entity_id=reserva_id,
+            previous_state={"nota_relatorio": None},
+            new_state={"nota_relatorio": reserva.nota_relatorio},
+            actor_id=ator_id,
+        )
+        db.session.commit()
+
+    @classmethod
     def detalhe(cls, reserva_id: int) -> Reserva:
         """Retorna os detalhes completos de uma reserva específica.
 
@@ -821,7 +848,8 @@ class ReservaService(BaseService):
             service_fee_amount=Decimal(str(pricing["service_fee"])) if pricing else reserva_anterior.service_fee_amount,
             total_amount=novo_total,
             criado_por_id=ator_id,
-            notas_operador=reserva_anterior.notas_operador,  # preserva notas entre versões
+            notas_operador=reserva_anterior.notas_operador,
+            nota_relatorio=reserva_anterior.nota_relatorio,  # preserva nota de relatório entre versões
         )
         # Determinar status: usar override manual ou herdar anterior
         if status:

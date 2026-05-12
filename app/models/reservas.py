@@ -519,6 +519,11 @@ class ReservaItem(db.Model):
     billing_type: Como cobrar (FIXED=preço fixo; PER_DAY=diária; PER_HOUR=por hora;
                   DAILY_PRORATED_HOURLY=diária + pró-rata horário para estadas variáveis).
     requires_deposit: Se requer depósito/caução para reservação.
+    is_entry_ticket: Se True, cada unidade vendida deste item representa uma pessoa entrando
+                     no local. Usado para calcular contadores de "pessoas esperadas" e
+                     "novas entradas" na visão semanal do dashboard sem lógica hardcoded.
+    emoji_label: Emoji associado ao item para o relatório simplificado (ex: "🍖", "💧").
+                 Nullable — itens sem emoji usam o nome como fallback no relatório WhatsApp.
     group_id: Grupo de visualização admin (opcional). Exibe como '[Grupo] - Nome' no painel.
     deleted_at: soft-delete timestamp — ativo = deleted_at IS NULL.
     """
@@ -546,6 +551,8 @@ class ReservaItem(db.Model):
     price_holiday = db.Column(db.Numeric(10, 2), nullable=True)   # Holiday override (highest priority)
     billing_type = db.Column(db.Enum(BillingType), nullable=False)
     requires_deposit = db.Column(db.Boolean, default=False, nullable=False)
+    is_entry_ticket = db.Column(db.Boolean, nullable=False, default=False, server_default="0")
+    emoji_label = db.Column(db.String(10), nullable=True)
     deleted_at = db.Column(db.DateTime, nullable=True, default=None)
     criado_em = db.Column(
         db.DateTime,
@@ -754,6 +761,8 @@ class Reserva(db.Model):
     visualizada_em = db.Column(db.DateTime, nullable=True, default=None)
     # Anotações internas do operador (copiadas entre versões)
     notas_operador = db.Column(db.Text, nullable=True)
+    # Nota visível no relatório diário (copiada entre versões)
+    nota_relatorio = db.Column(db.Text, nullable=True)
     agreed_notices_json = db.Column(db.JSON, nullable=True, default=None)
     # Sinaliza que esta reserva (PENDING) entraria em conflito com reservas já pagas
     # se confirmada. Não bloqueia a criação — serve de alerta visual para o operador.
@@ -850,6 +859,14 @@ class ReservaItemLink(db.Model):
     # Pricing breakdown from ReservaPricingService (server-calculated snapshot)
     unit_price = db.Column(db.Numeric(10, 2), nullable=True)
     item_total = db.Column(db.Numeric(10, 2), nullable=True)
+    # Controle de entrega — preenchido quando o operador confirma que o item foi entregue
+    entregue_em = db.Column(db.DateTime, nullable=True, default=None)
+    entregue_por_id = db.Column(
+        db.Integer,
+        db.ForeignKey("sistur_funcionarios.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
     deleted_at = db.Column(db.DateTime, nullable=True, default=None)
 
     __table_args__ = (
@@ -862,6 +879,7 @@ class ReservaItemLink(db.Model):
     reserva = db.relationship("Reserva", back_populates="items")
     item = db.relationship("ReservaItem", lazy="select")
     resource = db.relationship("ReservaResource", back_populates="links", lazy="select")
+    entregue_por = db.relationship("Funcionario", foreign_keys=[entregue_por_id], lazy="select")
 
     def __repr__(self) -> str:
         return (

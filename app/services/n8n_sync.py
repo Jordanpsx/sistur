@@ -175,6 +175,25 @@ def _dispatch(payload: dict[str, Any], timeout: int) -> None:
         )
 
 
+def serialize_informativo(informativo) -> dict[str, Any]:
+    """Serializa um Informativo para o payload de ping.
+
+    Args:
+        informativo: Instância de Informativo.
+
+    Returns:
+        Dicionário com id, title, slug, sync_wordpress, sync_bot, updated_at.
+    """
+    return {
+        "id": informativo.id,
+        "title": informativo.title,
+        "slug": informativo.slug,
+        "sync_wordpress": informativo.sync_wordpress,
+        "sync_bot": informativo.sync_bot,
+        "updated_at": informativo.updated_at.isoformat() if informativo.updated_at else None,
+    }
+
+
 # ---------------------------------------------------------------------------
 # API pública — chamada pelos event listeners e pelo endpoint sync-all
 # ---------------------------------------------------------------------------

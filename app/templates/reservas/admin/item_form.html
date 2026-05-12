@@ -197,8 +197,26 @@
         </p>
       </div>
 
+      <!-- Emoji label -->
+      <div class="mb-5">
+        <label class="r-label" for="emoji_label">
+          Emoji do Item <span class="text-slate-400 font-normal">(opcional)</span>
+        </label>
+        <input type="text"
+               id="emoji_label"
+               name="emoji_label"
+               class="r-input w-24 text-2xl text-center"
+               value="{{ item.emoji_label if item and item.emoji_label else '' }}"
+               placeholder="🍖"
+               maxlength="10" />
+        <p class="r-hint">
+          Emoji exibido no relatório simplificado e no controle de itens
+          (ex: 🍖 🥤 💧 🏕️). Cole ou digite o emoji diretamente no campo.
+        </p>
+      </div>
+
       <!-- Requires deposit checkbox -->
-      <div class="mb-6">
+      <div class="mb-4">
         <label class="r-check-wrap" for="requires_deposit">
           <input type="checkbox"
                  id="requires_deposit"
@@ -206,6 +224,22 @@
                  {% if item and item.requires_deposit %}checked{% endif %} />
           <span>Requer depósito / caução para confirmar a reserva</span>
         </label>
+      </div>
+
+      <!-- Entry ticket checkbox -->
+      <div class="mb-6">
+        <label class="r-check-wrap" for="is_entry_ticket">
+          <input type="checkbox"
+                 id="is_entry_ticket"
+                 name="is_entry_ticket"
+                 {% if item and item.is_entry_ticket %}checked{% endif %} />
+          <span>Este item é um ticket de entrada?</span>
+        </label>
+        <p class="r-hint mt-1 ml-6">
+          Quando marcado, cada unidade vendida deste item conta como uma pessoa.
+          Isso alimenta os contadores <em>Pessoas Presentes</em> e <em>Novas Entradas</em>
+          na visão semanal do dashboard.
+        </p>
       </div>
 
       <div class="flex items-center gap-3">

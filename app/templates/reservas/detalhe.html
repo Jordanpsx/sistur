@@ -430,6 +430,30 @@
           <div class="info-value">{{ reserva.customer_document }}</div>
         </div>
         {% endif %}
+        {% set _tel = (reserva.metadata_info.get('telefone', '') if reserva.metadata_info else '') | trim %}
+        {% if _tel %}
+        <div class="info-group">
+          <div class="info-label">Telefone</div>
+          <div class="info-value">
+            <a href="{{ url_for('reservas.chat_abrir_contato', tel=_tel) }}"
+               title="Abrir chat com {{ _tel }}"
+               style="display:inline-flex;align-items:center;gap:6px;color:#0d9488;
+                      font-weight:600;text-decoration:none;">
+              <svg style="width:14px;height:14px;flex-shrink:0;" fill="none" stroke="currentColor"
+                   stroke-width="2" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round"
+                      d="M2.25 6.338c0-.966.66-1.838 1.607-2.076l1.734-.434a1.875 1.875 0
+                         011.87.87l.924 1.848a1.875 1.875 0 01-.43 2.256l-.484.404a.75.75
+                         0 00-.206.904 11.25 11.25 0 004.636 4.636.75.75 0
+                         00.904-.206l.404-.484a1.875 1.875 0 012.256-.43l1.848.924a1.875
+                         1.875 0 01.87 1.87l-.434 1.734A1.875 1.875 0
+                         0117.662 21.75C9.13 21.75 2.25 14.87 2.25 6.338z"/>
+              </svg>
+              {{ _tel }}
+            </a>
+          </div>
+        </div>
+        {% endif %}
       </div>
     </div>
 
@@ -1055,6 +1079,30 @@
       </div>
     </div>
 
+    <!-- Nota para o Relatório -->
+    <div class="card" style="margin-bottom: 1.5rem;">
+      <h2 class="section-title">📋 Acrescentar ao Relatório</h2>
+      <p style="font-size: 0.8rem; color: #64748b; margin-bottom: 0.75rem;">
+        Texto visível nos cards do relatório diário. Ideal para observações relevantes
+        para a operação do dia (ex: "cliente chegará após as 14h", "churrasco extra confirmado").
+      </p>
+      <textarea id="nota-relatorio-textarea" rows="3"
+                style="width: 100%; padding: 0.625rem 0.75rem; border: 1px solid #cbd5e1;
+                       border-radius: 8px; font-size: 0.875rem; color: #334155;
+                       resize: vertical; font-family: inherit; line-height: 1.5;
+                       background: #f8fafc;"
+                placeholder="Ex: cliente chegará após as 14h, precisa de mesa na sombra…">{{ reserva.nota_relatorio or '' }}</textarea>
+      <div style="display: flex; align-items: center; gap: 0.75rem; margin-top: 0.5rem;">
+        <button id="btn-salvar-nota-rel" type="button" onclick="salvarNotaRelatorio()"
+                style="padding: 0.4rem 1rem; background: #475569; color: #fff;
+                       border: none; border-radius: 8px; font-size: 0.8125rem;
+                       font-weight: 600; cursor: pointer;">
+          Salvar nota
+        </button>
+        <span id="nota-rel-feedback" style="font-size: 0.8rem; color: #64748b; display:none;"></span>
+      </div>
+    </div>
+
     <!-- Informações Técnicas -->
     <div class="card">
       <h2 class="section-title">📋 Informações Técnicas</h2>
@@ -1145,6 +1193,41 @@ function salvarNotas() {
   .finally(function(){
     btn.disabled = false;
     btn.textContent = 'Salvar anotação';
+  });
+}
+
+function salvarNotaRelatorio() {
+  var nota = document.getElementById('nota-relatorio-textarea').value;
+  var fb = document.getElementById('nota-rel-feedback');
+  var btn = document.getElementById('btn-salvar-nota-rel');
+  btn.disabled = true;
+  btn.textContent = 'Salvando…';
+  var fd = new FormData();
+  fd.append('nota', nota);
+  fetch('{{ url_for("reservas.salvar_nota_relatorio", reserva_id=reserva.id) }}', {
+    method: 'POST', body: fd,
+    headers: {'X-Requested-With': 'XMLHttpRequest'}
+  })
+  .then(function(r){ return r.json(); })
+  .then(function(data){
+    fb.style.display = 'inline';
+    if (data.ok) {
+      fb.textContent = '✓ Salvo';
+      fb.style.color = '#15803d';
+    } else {
+      fb.textContent = data.erro || 'Erro ao salvar.';
+      fb.style.color = '#b91c1c';
+    }
+    setTimeout(function(){ fb.style.display = 'none'; }, 3000);
+  })
+  .catch(function(){
+    fb.style.display = 'inline';
+    fb.textContent = 'Erro de conexão.';
+    fb.style.color = '#b91c1c';
+  })
+  .finally(function(){
+    btn.disabled = false;
+    btn.textContent = 'Salvar nota';
   });
 }
 </script>

@@ -260,6 +260,7 @@ def index():
     days_data = []
     week_total_count = 0
     week_total_revenue = Decimal("0")
+    week_total_tickets_novos = 0
 
     # Carrega configuracao dinamica de status para labels e cores
     status_configs = db.session.query(ReservaStatusConfig).all()
@@ -378,14 +379,37 @@ def index():
             day_checkins = sum(
                 1 for e in enriched if e["day_type"] in ("checkin", "unico")
             )
+            # Contadores de tickets de entrada:
+            # tickets_novos — apenas check-ins do dia (novas entradas)
+            # tickets_total — todas as reservas presentes no dia (pessoas no local)
+            tickets_novos = sum(
+                link.quantity
+                for e in enriched
+                if e["day_type"] in ("checkin", "unico")
+                for link in e["reserva"].items
+                if link.deleted_at is None
+                and link.item is not None
+                and link.item.is_entry_ticket
+            )
+            tickets_total = sum(
+                link.quantity
+                for e in enriched
+                for link in e["reserva"].items
+                if link.deleted_at is None
+                and link.item is not None
+                and link.item.is_entry_ticket
+            )
             week_total_count += day_checkins
             week_total_revenue += day_revenue
+            week_total_tickets_novos += tickets_novos
             days_data.append({
                 "date": day_date,
                 "is_today": day_date == today,
                 "reservas": enriched,
                 "count": day_checkins,
                 "revenue": day_revenue,
+                "tickets_novos": tickets_novos,
+                "tickets_total": tickets_total,
             })
     return render_template(
         "reservas/dashboard.html",
@@ -404,6 +428,7 @@ def index():
         week_offset=week_offset,
         week_total_count=week_total_count,
         week_total_revenue=week_total_revenue,
+        week_total_tickets_novos=week_total_tickets_novos,
         today=today,
         # visão de lista
         reservas_lista=reservas_lista,
@@ -562,6 +587,27 @@ def detalhe(reserva_id: int):
         transactions=transactions,
         ativos_disponiveis=ativos_disponiveis,
     )
+
+
+@bp.route("/<int:reserva_id>/nota-relatorio", methods=["POST"])
+@login_required
+@require_permission("reservas", "edit")
+def salvar_nota_relatorio(reserva_id: int):
+    """Salva a nota de relatório de uma reserva (AJAX, sem criar nova versão).
+
+    Form fields:
+        nota: str — texto da nota (vazio para apagar)
+
+    Returns:
+        200 JSON {"ok": true} em caso de sucesso.
+        400 JSON {"erro": "..."} em caso de falha.
+    """
+    nota = request.form.get("nota", "").strip()
+    try:
+        ReservaService.salvar_nota_relatorio(reserva_id, nota, ator_id=_get_ator_id())
+    except ValueError as exc:
+        return jsonify({"erro": str(exc)}), 400
+    return jsonify({"ok": True})
 
 
 @bp.route("/<int:reserva_id>/notas", methods=["POST"])
@@ -4032,6 +4078,8 @@ def admin_criar_item():
     price_input = request.form.get("price", "").strip()
     billing_type = request.form.get("billing_type", "").strip()
     requires_deposit = request.form.get("requires_deposit") == "on"
+    is_entry_ticket = request.form.get("is_entry_ticket") == "on"
+    emoji_label = request.form.get("emoji_label", "").strip() or None
     internal_slug = request.form.get("internal_slug", "").strip() or None
     price_weekday_input = request.form.get("price_weekday", "").strip() or None
     price_weekend_input = request.form.get("price_weekend", "").strip() or None
@@ -4174,7 +4222,9 @@ def admin_criar_item():
         price_weekend=price_weekend,
         price_holiday=price_holiday,
         billing_type=billing_type,
-        requires_deposit=requires_deposit
+        requires_deposit=requires_deposit,
+        is_entry_ticket=is_entry_ticket,
+        emoji_label=emoji_label,
     )
     db.session.add(item)
     db.session.commit()
@@ -4228,6 +4278,8 @@ def admin_editar_item(item_id):
     price_input = request.form.get("price", "").strip()
     billing_type = request.form.get("billing_type", "").strip()
     requires_deposit = request.form.get("requires_deposit") == "on"
+    is_entry_ticket = request.form.get("is_entry_ticket") == "on"
+    emoji_label = request.form.get("emoji_label", "").strip() or None
     internal_slug = request.form.get("internal_slug", "").strip() or None
     price_weekday_input = request.form.get("price_weekday", "").strip() or None
     price_weekend_input = request.form.get("price_weekend", "").strip() or None
@@ -4371,6 +4423,8 @@ def admin_editar_item(item_id):
     item.price_holiday = price_holiday
     item.billing_type = billing_type
     item.requires_deposit = requires_deposit
+    item.is_entry_ticket = is_entry_ticket
+    item.emoji_label = emoji_label
     db.session.commit()
 
 
@@ -5430,6 +5484,11 @@ def consumo_itens():
             Reserva.deleted_at.is_(None),
             ReservaItem.deleted_at.is_(None),
             Reserva.status.notin_(_STATUSES_EXCLUIDOS_VIEW),
+            Reserva.status.in_([
+                cfg.internal_name
+                for cfg in db.session.query(ReservaStatusConfig).all()
+                if cfg.show_on_dashboard
+            ] or ["PAID", "EM_USO"]),
             Reserva.check_in_date >= dt_inicio,
             Reserva.check_in_date <= dt_fim,
         )
@@ -5538,3 +5597,707 @@ def consumo_itens_detalhe(item_id: int):
         })
 
     return _jsonify({"item_name": item.name, "reservations": resultado}), 200
+
+
+# Redirect de compatibilidade — URL antiga redirecionada para a nova
+@bp.route("/consumo-itens", methods=["GET"])
+@login_required
+def consumo_itens_redirect():
+    """Redireciona a URL legada /consumo-itens para /controle-itens."""
+    return redirect(url_for("reservas.controle_itens", **request.args), 301)
+
+
+@bp.route("/consumo-itens/<int:item_id>/reservas-detalhe", methods=["GET"])
+@login_required
+def consumo_itens_detalhe_redirect(item_id: int):
+    """Redireciona a URL legada de drill-down para o novo endpoint."""
+    return redirect(
+        url_for("reservas.controle_itens_detalhe", item_id=item_id, **request.args), 301
+    )
+
+
+# ─────────────────────────────────────────────────────────────
+# Controle de Itens — gestão de entrega por período
+# ─────────────────────────────────────────────────────────────
+
+
+@bp.route("/controle-itens", methods=["GET"])
+@login_required
+@require_permission("reservas", "view")
+def controle_itens():
+    """Exibe o controle de itens por período com visão agregada e por reserva.
+
+    Substituiu /consumo-itens com suporte a confirmação de entrega.
+
+    Query params:
+        start_date (str): Data inicial YYYY-MM-DD. Default: hoje.
+        end_date   (str): Data final YYYY-MM-DD. Default: igual a start_date.
+        view       (str): Modo de exibição — 'por_dia' (padrão) ou 'por_reserva'.
+
+    Returns:
+        Renderização de reservas/controle_itens.html.
+    """
+    from sqlalchemy import func as _func, or_
+    from sqlalchemy.orm import selectinload as _sl
+
+    hoje = date.today()
+    start_raw = request.args.get("start_date", "").strip()
+    end_raw   = request.args.get("end_date", "").strip()
+    view_mode = request.args.get("view", "por_dia")
+    q         = request.args.get("q", "").strip()
+
+    try:
+        start_date = date.fromisoformat(start_raw) if start_raw else hoje
+    except ValueError:
+        start_date = hoje
+
+    try:
+        end_date = date.fromisoformat(end_raw) if end_raw else start_date
+    except ValueError:
+        end_date = start_date
+
+    if end_date < start_date:
+        start_date, end_date = end_date, start_date
+
+    dt_inicio = datetime(start_date.year, start_date.month, start_date.day, 0, 0, 0)
+    dt_fim    = datetime(end_date.year,   end_date.month,   end_date.day,   23, 59, 59, 999999)
+
+    # Statuses válidos (respeita show_on_dashboard como o dashboard semanal)
+    status_configs = db.session.query(ReservaStatusConfig).all()
+    statuses_validos = [
+        cfg.internal_name for cfg in status_configs if cfg.show_on_dashboard
+    ] or ["PAID", "PENDING"]
+
+    # Condição de busca livre (nome, CPF, telefone, #ID)
+    search_cond = None
+    if q:
+        like_q = f"%{q}%"
+        q_id = q.lstrip("#")
+        or_parts = [
+            Reserva.customer_name.ilike(like_q),
+            Reserva.customer_document.ilike(like_q),
+            _func.COALESCE(
+                _func.JSON_UNQUOTE(_func.JSON_EXTRACT(Reserva.metadata_info, "$.telefone")),
+                ""
+            ).like(like_q),
+        ]
+        if q_id.isdigit():
+            or_parts.append(Reserva.id == int(q_id))
+        search_cond = or_(*or_parts)
+
+    # Dados para visão "Por Dia" (agregado)
+    itens_agregados = []
+    if view_mode == "por_dia":
+        base_filters = [
+            ReservaItemLink.deleted_at.is_(None),
+            Reserva.deleted_at.is_(None),
+            ReservaItem.deleted_at.is_(None),
+            Reserva.status.in_(statuses_validos),
+            Reserva.check_in_date >= dt_inicio,
+            Reserva.check_in_date <= dt_fim,
+        ]
+        if search_cond is not None:
+            base_filters.append(search_cond)
+        rows = (
+            db.session.query(
+                ReservaItem.id.label("item_id"),
+                ReservaItem.name.label("item_name"),
+                ReservaItem.emoji_label.label("emoji_label"),
+                _func.sum(ReservaItemLink.quantity).label("total_qty"),
+                _func.sum(
+                    db.case((ReservaItemLink.entregue_em.isnot(None), ReservaItemLink.quantity), else_=0)
+                ).label("total_entregue"),
+            )
+            .join(ReservaItemLink, ReservaItemLink.item_id == ReservaItem.id)
+            .join(Reserva, Reserva.id == ReservaItemLink.reserva_id)
+            .filter(*base_filters)
+            .group_by(ReservaItem.id, ReservaItem.name, ReservaItem.emoji_label)
+            .order_by(_func.sum(ReservaItemLink.quantity).desc(), ReservaItem.name)
+            .all()
+        )
+        itens_agregados = [
+            {
+                "item_id": r.item_id,
+                "item_name": r.item_name,
+                "emoji_label": r.emoji_label or "",
+                "total_qty": int(r.total_qty),
+                "total_entregue": int(r.total_entregue or 0),
+                "total_pendente": int(r.total_qty) - int(r.total_entregue or 0),
+            }
+            for r in rows
+        ]
+
+    # Dados para visão "Por Reserva"
+    reservas_com_itens = []
+    if view_mode == "por_reserva":
+        reserva_filters = [
+            Reserva.deleted_at.is_(None),
+            Reserva.status.in_(statuses_validos),
+            Reserva.check_in_date >= dt_inicio,
+            Reserva.check_in_date <= dt_fim,
+        ]
+        if search_cond is not None:
+            reserva_filters.append(search_cond)
+        reservas_com_itens = (
+            db.session.query(Reserva)
+            .options(
+                _sl(Reserva.items).options(
+                    _sl(ReservaItemLink.item),
+                    _sl(ReservaItemLink.entregue_por),
+                )
+            )
+            .filter(*reserva_filters)
+            .order_by(Reserva.check_in_date, Reserva.criado_em)
+            .all()
+        )
+        # Filtra só reservas com pelo menos um item ativo
+        reservas_com_itens = [
+            r for r in reservas_com_itens
+            if any(lk.deleted_at is None for lk in r.items)
+        ]
+
+    status_config_map = {s.internal_name: s for s in status_configs}
+
+    return render_template(
+        "reservas/controle_itens.html",
+        itens_agregados=itens_agregados,
+        reservas_com_itens=reservas_com_itens,
+        start_date=start_date,
+        end_date=end_date,
+        view_mode=view_mode,
+        status_config_map=status_config_map,
+        q=q,
+    )
+
+
+@bp.route("/controle-itens/<int:item_id>/reservas-detalhe", methods=["GET"])
+@login_required
+@require_permission("reservas", "view")
+def controle_itens_detalhe(item_id: int):
+    """Retorna JSON com as reservas individuais que contêm um item no período.
+
+    Mesmo comportamento do legado consumo_itens_detalhe, agora sob a nova URL.
+
+    Query params:
+        start_date (str): Data inicial YYYY-MM-DD.
+        end_date   (str): Data final YYYY-MM-DD.
+
+    Returns:
+        JSON: {item_name, reservations: [{reserva_id, customer_name, check_in_date,
+               status, quantity, entregue_em, detail_url}]}
+    """
+    from flask import jsonify as _jfy
+
+    item = db.session.query(ReservaItem).filter(
+        ReservaItem.id == item_id,
+        ReservaItem.deleted_at.is_(None),
+    ).first()
+    if not item:
+        return _jfy({"erro": f"Item {item_id} não encontrado."}), 404
+
+    start_raw = request.args.get("start_date", "").strip()
+    end_raw   = request.args.get("end_date", "").strip()
+
+    if not start_raw or not end_raw:
+        return _jfy({"erro": "start_date e end_date são obrigatórios."}), 400
+
+    try:
+        start_date = date.fromisoformat(start_raw)
+        end_date   = date.fromisoformat(end_raw)
+    except ValueError:
+        return _jfy({"erro": "Formato inválido. Use YYYY-MM-DD."}), 400
+
+    if end_date < start_date:
+        start_date, end_date = end_date, start_date
+
+    dt_inicio = datetime(start_date.year, start_date.month, start_date.day, 0, 0, 0)
+    dt_fim    = datetime(end_date.year,   end_date.month,   end_date.day,   23, 59, 59, 999999)
+
+    status_configs = db.session.query(ReservaStatusConfig).all()
+    statuses_validos = [
+        cfg.internal_name for cfg in status_configs if cfg.show_on_dashboard
+    ] or ["PAID", "EM_USO"]
+
+    links = (
+        db.session.query(
+            Reserva.id.label("reserva_id"),
+            Reserva.customer_name.label("customer_name"),
+            Reserva.check_in_date.label("check_in_date"),
+            Reserva.status.label("status"),
+            ReservaItemLink.id.label("link_id"),
+            ReservaItemLink.quantity.label("quantity"),
+            ReservaItemLink.entregue_em.label("entregue_em"),
+        )
+        .join(ReservaItemLink, ReservaItemLink.reserva_id == Reserva.id)
+        .filter(
+            ReservaItemLink.item_id == item_id,
+            ReservaItemLink.deleted_at.is_(None),
+            Reserva.deleted_at.is_(None),
+            Reserva.status.in_(statuses_validos),
+            Reserva.check_in_date >= dt_inicio,
+            Reserva.check_in_date <= dt_fim,
+        )
+        .order_by(Reserva.check_in_date.desc())
+        .all()
+    )
+
+    resultado = []
+    for lk in links:
+        nome = (lk.customer_name or "").strip() or "Balcão"
+        status_val = lk.status.value if hasattr(lk.status, "value") else str(lk.status)
+        resultado.append({
+            "reserva_id": lk.reserva_id,
+            "link_id": lk.link_id,
+            "customer_name": nome,
+            "check_in_date": lk.check_in_date.date().isoformat() if lk.check_in_date else None,
+            "status": status_val,
+            "quantity": lk.quantity,
+            "entregue_em": lk.entregue_em.isoformat() if lk.entregue_em else None,
+            "detail_url": url_for("reservas.detalhe", reserva_id=lk.reserva_id),
+        })
+
+    return _jfy({"item_name": item.name, "reservations": resultado}), 200
+
+
+@bp.route("/controle-itens/link/<int:link_id>/entregar", methods=["POST"])
+@login_required
+@require_permission("reservas", "edit")
+def marcar_item_entregue(link_id: int):
+    """Alterna o estado de entrega de um ReservaItemLink (toggle).
+
+    Se não entregue → marca com timestamp e operador.
+    Se já entregue → reverte para pendente (desfaz a marcação).
+
+    Args:
+        link_id: ID do ReservaItemLink.
+
+    Returns:
+        JSON: {ok, action ('marked'|'unmarked'), entregue_em}
+    """
+    from datetime import timezone as _tz
+    from app.core.audit import AuditService
+
+    link = db.session.get(ReservaItemLink, link_id)
+    if not link or link.deleted_at is not None:
+        return jsonify({"erro": "Item não encontrado."}), 404
+
+    ator_id = session.get("funcionario_id")
+    anterior = link.entregue_em.isoformat() if link.entregue_em else None
+
+    if link.entregue_em is not None:
+        link.entregue_em = None
+        link.entregue_por_id = None
+        action = "unmarked"
+    else:
+        link.entregue_em = datetime.now(_tz.utc)
+        link.entregue_por_id = ator_id
+        action = "marked"
+
+    AuditService.log_update(
+        "reservas",
+        entity_id=link.id,
+        previous_state={"entregue_em": anterior},
+        new_state={"entregue_em": link.entregue_em.isoformat() if link.entregue_em else None},
+        actor_id=ator_id,
+    )
+    db.session.commit()
+
+    return jsonify({
+        "ok": True,
+        "action": action,
+        "entregue_em": link.entregue_em.isoformat() if link.entregue_em else None,
+    })
+
+
+# ─────────────────────────────────────────────────────────────
+# Relatório Diário — visão operacional por data
+# ─────────────────────────────────────────────────────────────
+
+
+@bp.route("/relatorio-dia/<date_str>", methods=["GET"])
+@login_required
+@require_permission("reservas", "view")
+def relatorio_dia(date_str: str):
+    """Relatório operacional de um dia específico.
+
+    Duas abas:
+      - "total": itens por check-in do dia (multi-dia: só conta no check-in).
+        Inclui visão por reserva e resumo agregado com texto WhatsApp.
+      - "pendentes": itens ainda não entregues em reservas presentes no dia
+        (multi-dia: permanece até ser marcado como entregue).
+
+    Args:
+        date_str: Data no formato YYYY-MM-DD.
+
+    Query params:
+        aba (str): 'total' (padrão) ou 'pendentes'.
+
+    Returns:
+        Renderização de reservas/relatorio_dia.html.
+    """
+    from sqlalchemy.orm import selectinload as _sl
+    from sqlalchemy import or_ as _or
+
+    try:
+        dia = date.fromisoformat(date_str)
+    except ValueError:
+        abort(404)
+
+    aba = request.args.get("aba", "total")
+    q   = request.args.get("q", "").strip()
+
+    dt_inicio = datetime(dia.year, dia.month, dia.day, 0, 0, 0)
+    dt_fim    = datetime(dia.year, dia.month, dia.day, 23, 59, 59, 999999)
+
+    # Statuses que aparecem no dashboard semanal (mesma regra)
+    status_configs = db.session.query(ReservaStatusConfig).all()
+    status_config_map = {s.internal_name: s for s in status_configs}
+    statuses_validos = [
+        cfg.internal_name for cfg in status_configs if cfg.show_on_dashboard
+    ] or ["PAID", "PENDING"]
+
+    # Condição de busca livre (nome, CPF, telefone, #ID)
+    from sqlalchemy import func as _func_rd
+    search_cond = None
+    if q:
+        like_q = f"%{q}%"
+        q_id = q.lstrip("#")
+        or_parts = [
+            Reserva.customer_name.ilike(like_q),
+            Reserva.customer_document.ilike(like_q),
+            _func_rd.COALESCE(
+                _func_rd.JSON_UNQUOTE(_func_rd.JSON_EXTRACT(Reserva.metadata_info, "$.telefone")),
+                ""
+            ).like(like_q),
+        ]
+        if q_id.isdigit():
+            or_parts.append(Reserva.id == int(q_id))
+        search_cond = _or(*or_parts)
+
+    # ── Aba TOTAL: apenas check-ins do dia ──────────────────────────────────
+    reservas_total = []
+    resumo_total: list[dict] = []   # [{item_id, item_name, emoji_label, total_qty}]
+    whatsapp_text = ""
+
+    if aba == "total":
+        _total_filters = [
+            Reserva.deleted_at.is_(None),
+            Reserva.status.in_(statuses_validos),
+            Reserva.check_in_date >= dt_inicio,
+            Reserva.check_in_date <= dt_fim,
+        ]
+        if search_cond is not None:
+            _total_filters.append(search_cond)
+        reservas_total = (
+            db.session.query(Reserva)
+            .options(
+                _sl(Reserva.items).options(
+                    _sl(ReservaItemLink.item),
+                    _sl(ReservaItemLink.entregue_por),
+                )
+            )
+            .filter(*_total_filters)
+            .order_by(Reserva.check_in_date, Reserva.criado_em)
+            .all()
+        )
+        # Monta resumo agregado
+        _agg: dict[int, dict] = {}
+        for r in reservas_total:
+            for lk in r.items:
+                if lk.deleted_at is not None or lk.item is None:
+                    continue
+                iid = lk.item.id
+                if iid not in _agg:
+                    _agg[iid] = {
+                        "item_id": iid,
+                        "item_name": lk.item.name,
+                        "emoji_label": lk.item.emoji_label or "",
+                        "total_qty": 0,
+                    }
+                _agg[iid]["total_qty"] += lk.quantity
+        resumo_total = sorted(_agg.values(), key=lambda x: -x["total_qty"])
+
+        # Gera texto WhatsApp
+        _day_names = ["Segunda", "Terça", "Quarta", "Quinta", "Sexta", "Sábado", "Domingo"]
+        _lines = [f"📅 *{_day_names[dia.weekday()]}, {dia.strftime('%d/%m')}*\n"]
+        for it in resumo_total:
+            _emoji = it["emoji_label"] or "▫️"
+            _name  = it["item_name"]
+            _lines.append(f"{_emoji} x{it['total_qty']}  {_name}")
+        _lines.append("\n_Gerado pelo SISTUR_")
+        whatsapp_text = "\n".join(_lines)
+
+    # ── Aba PENDENTES: reservas que cobrem o dia com itens não entregues ────
+    reservas_pendentes: list[dict] = []   # [{"reserva": r, "links_pendentes": [...], "links_entregues": [...]}]
+    resumo_pendentes: list[dict] = []     # agregado por item
+    whatsapp_pendentes_text = ""
+
+    if aba == "pendentes":
+        _pend_filters = [
+            Reserva.deleted_at.is_(None),
+            Reserva.status.in_(statuses_validos),
+            Reserva.check_in_date <= dt_fim,
+            db.or_(
+                db.and_(
+                    Reserva.check_out_date.is_(None),
+                    Reserva.check_in_date >= dt_inicio,
+                ),
+                Reserva.check_out_date >= dt_inicio,
+            ),
+        ]
+        if search_cond is not None:
+            _pend_filters.append(search_cond)
+        _query = (
+            db.session.query(Reserva)
+            .options(
+                _sl(Reserva.items).options(
+                    _sl(ReservaItemLink.item),
+                    _sl(ReservaItemLink.entregue_por),
+                )
+            )
+            .filter(*_pend_filters)
+            .order_by(Reserva.check_in_date, Reserva.criado_em)
+            .all()
+        )
+
+        _agg_pend: dict[int, dict] = {}
+        for r in _query:
+            # Tickets de entrada são excluídos dos pendentes — só válidos antes da entrada
+            links_ativos = [
+                lk for lk in r.items
+                if lk.deleted_at is None and not (lk.item and lk.item.is_entry_ticket)
+            ]
+            links_pend   = [lk for lk in links_ativos if lk.entregue_em is None]
+            links_entg   = [lk for lk in links_ativos if lk.entregue_em is not None]
+
+            if not links_ativos:
+                continue
+
+            reservas_pendentes.append({
+                "reserva": r,
+                "links_pendentes": links_pend,
+                "links_entregues": links_entg,
+                "total_links": len(links_ativos),
+                "pct_entregue": int(len(links_entg) / len(links_ativos) * 100) if links_ativos else 0,
+            })
+
+            # Agrega para resumo por item (apenas pendentes)
+            for lk in links_pend:
+                if lk.item is None:
+                    continue
+                iid = lk.item.id
+                if iid not in _agg_pend:
+                    _agg_pend[iid] = {
+                        "item_id": iid,
+                        "item_name": lk.item.name,
+                        "emoji_label": lk.item.emoji_label or "",
+                        "total_pendente": 0,
+                    }
+                _agg_pend[iid]["total_pendente"] += lk.quantity
+
+        resumo_pendentes = sorted(_agg_pend.values(), key=lambda x: -x["total_pendente"])
+
+        # Gera texto WhatsApp para pendentes (por reserva)
+        _day_names_p = ["Segunda", "Terça", "Quarta", "Quinta", "Sexta", "Sábado", "Domingo"]
+        _wa_lines = [f"⏳ *Pendentes — {_day_names_p[dia.weekday()]}, {dia.strftime('%d/%m')}*"]
+        for _entry in reservas_pendentes:
+            _r = _entry["reserva"]
+            _pending = _entry["links_pendentes"]
+            if not _pending:
+                continue
+            _wa_lines.append("")
+            _wa_lines.append(f"*{_r.customer_name}* (#{_r.id})")
+            for _lk in _pending:
+                if _lk.item:
+                    _e = _lk.item.emoji_label or "▫️"
+                    _wa_lines.append(f"  {_e} x{_lk.quantity}  {_lk.item.name}")
+            if _r.nota_relatorio:
+                _wa_lines.append(f"  📌 {_r.nota_relatorio}")
+        _wa_lines.append("\n_Gerado pelo SISTUR_")
+        whatsapp_pendentes_text = "\n".join(_wa_lines)
+
+    # Dias adjacentes para navegação
+    dia_ant = dia - timedelta(days=1)
+    dia_prox = dia + timedelta(days=1)
+
+    return render_template(
+        "reservas/relatorio_dia.html",
+        dia=dia,
+        dia_ant=dia_ant,
+        dia_prox=dia_prox,
+        aba=aba,
+        q=q,
+        reservas_total=reservas_total,
+        resumo_total=resumo_total,
+        whatsapp_text=whatsapp_text,
+        reservas_pendentes=reservas_pendentes,
+        resumo_pendentes=resumo_pendentes,
+        whatsapp_pendentes_text=whatsapp_pendentes_text,
+        status_config_map=status_config_map,
+    )
+
+
+# ─────────────────────────────────────────────────────────────
+# Chat — Chatwoot embutido dentro do módulo de Reservas
+# ─────────────────────────────────────────────────────────────
+
+# URL pública — usada apenas para o iframe exibido no browser do usuário
+_CHATWOOT_URL = "https://atendimento.cachoeiradogirassol.com.br"
+# URL interna — usada para chamadas server-side à API do Chatwoot (evita 401 via proxy HTTPS)
+_CHATWOOT_API_URL = "http://chatwoot-rails-1:3000"
+
+
+@bp.route("/chat", methods=["GET"])
+@login_required
+@require_permission("reservas", "view")
+def chat():
+    """Renderiza o painel Chatwoot embutido em iframe dentro do layout de Reservas.
+
+    Mantém a sidebar do módulo totalmente funcional, permitindo que o atendente
+    navegue entre as seções de reservas sem perder o contexto do chat.
+
+    Returns:
+        Template reservas/chat.html com o iframe apontando para o Chatwoot.
+    """
+    return render_template(
+        "reservas/chat.html",
+        chatwoot_url=_CHATWOOT_URL,
+    )
+
+
+@bp.route("/chat/abrir-contato", methods=["GET"])
+@login_required
+@require_permission("reservas", "view")
+def chat_abrir_contato():
+    """Busca o contato no Chatwoot pelo telefone e abre direto no perfil/conversa.
+
+    Chama a API do Chatwoot para localizar o contato. Tenta múltiplas
+    normalizações do número (com/sem código do país +55) para maximizar
+    a chance de encontrar.
+
+    Se encontrar o contato → abre /app/accounts/{id}/contacts/{contact_id}
+    Se o contato tiver conversas → abre a conversa mais recente diretamente
+    Se não encontrar ou API não configurada → abre o Chatwoot padrão
+
+    Query params:
+        tel (str): Número de telefone (aceita qualquer formato).
+
+    Returns:
+        Template reservas/chat.html com a URL resolvida do Chatwoot.
+    """
+    import re as _re
+    import urllib.request as _urllib
+    import urllib.parse as _urlparse
+    import json as _json
+    from flask import current_app
+
+    tel = request.args.get("tel", "").strip()
+    api_token = current_app.config.get("CHATWOOT_API_TOKEN", "")
+    account_id = current_app.config.get("CHATWOOT_ACCOUNT_ID", "1")
+
+    # Fallback imediato se não houver telefone ou token
+    if not tel or not api_token:
+        return render_template("reservas/chat.html", chatwoot_url=_CHATWOOT_URL)
+
+    # Normaliza: só dígitos
+    digits = _re.sub(r"\D", "", tel)
+
+    # Gera candidatos de busca — do mais específico ao mais genérico.
+    # Problema: sistur salva DDD+9+8dígitos (ex: 61993672885, 11 dígitos),
+    # mas o Chatwoot indexa sem o "9" de discagem (ex: 6193672885, 10 dígitos).
+    # Por isso geramos variantes com e sem o dígito 9 após o DDD.
+    candidates: list[str] = []
+
+    # Remove +55 se presente para trabalhar com o número local
+    local = digits[2:] if digits.startswith("55") and len(digits) >= 12 else digits
+
+    # Variante sem o "9" de discagem: DDD(2) + remove pos[2] se for "9" e total=11
+    local_sem9 = (local[:2] + local[3:]) if len(local) == 11 and local[2] == "9" else None
+
+    # Constrói lista de candidatos em ordem: mais específico primeiro
+    seen: list[str] = []
+    for variant in ([local, local_sem9] if local_sem9 else [local]):
+        if variant and variant not in seen:
+            seen.append(variant)
+            candidates.append("55" + variant)   # com código do país
+            candidates.append(variant)           # sem código do país
+
+    # Sufixo dos últimos 8 dígitos — formato que o Chatwoot frequentemente usa
+    if len(local) >= 8:
+        suf8 = local[-8:]
+        if suf8 not in seen:
+            candidates.append(suf8)
+
+    def _cw_search(query: str) -> list[dict]:
+        """Chama GET /api/v1/accounts/{id}/contacts/search?q=QUERY via rede interna."""
+        encoded = _urlparse.quote(query)
+        url = (
+            f"{_CHATWOOT_API_URL}/api/v1/accounts/{account_id}"
+            f"/contacts/search?q={encoded}&include_contacts=true&page=1"
+        )
+        req = _urllib.Request(url, headers={
+            "api_access_token": api_token,
+            "Content-Type": "application/json",
+        })
+        try:
+            with _urllib.urlopen(req, timeout=5) as resp:
+                data = _json.loads(resp.read())
+                # payload é uma lista direta na API v1 de busca de contatos
+                payload = data.get("payload", [])
+                return payload if isinstance(payload, list) else payload.get("contacts", [])
+        except Exception:
+            return []
+
+    def _cw_conversations(contact_id: int) -> list[dict]:
+        """Retorna as conversas de um contato via rede interna."""
+        url = (
+            f"{_CHATWOOT_API_URL}/api/v1/accounts/{account_id}"
+            f"/contacts/{contact_id}/conversations"
+        )
+        req = _urllib.Request(url, headers={
+            "api_access_token": api_token,
+            "Content-Type": "application/json",
+        })
+        try:
+            with _urllib.urlopen(req, timeout=5) as resp:
+                data = _json.loads(resp.read())
+                return data.get("payload", [])
+        except Exception:
+            return []
+
+    # Tenta cada candidato até encontrar
+    contact = None
+    for candidate in candidates:
+        results = _cw_search(candidate)
+        if results:
+            contact = results[0]
+            break
+
+    if not contact:
+        # Não encontrou → abre a página de Contatos (não Conversas) e exibe
+        # banner amarelo com o número pronto para copiar e buscar manualmente.
+        fallback_url = f"{_CHATWOOT_URL}/app/accounts/{account_id}/contacts"
+        return render_template(
+            "reservas/chat.html",
+            chatwoot_url=fallback_url,
+            contact_not_found=True,
+            tel_display=tel,
+        )
+
+    contact_id = contact.get("id")
+
+    # Tenta abrir a conversa mais recente
+    conversations = _cw_conversations(contact_id)
+    if conversations:
+        latest = sorted(conversations, key=lambda c: c.get("id", 0), reverse=True)[0]
+        conv_id = latest.get("id")
+        chatwoot_url = (
+            f"{_CHATWOOT_URL}/app/accounts/{account_id}/conversations/{conv_id}"
+        )
+    else:
+        # Contato existe mas sem conversas → vai para o perfil
+        chatwoot_url = (
+            f"{_CHATWOOT_URL}/app/accounts/{account_id}/contacts/{contact_id}"
+        )
+
+    return render_template("reservas/chat.html", chatwoot_url=chatwoot_url)
