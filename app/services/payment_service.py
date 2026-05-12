@@ -554,6 +554,20 @@ class MercadoPagoService:
                 novo_status.value,
             )
 
+            # Dispara comprovante de pagamento via Chatwoot quando reserva atinge PAID
+            if novo_status == ReservaStatus.PAID and reserva.id:
+                try:
+                    from app.services.chatwoot_service import ChatwootService
+
+                    ChatwootService.enviar_comprovante_pagamento(reserva.id)
+                except Exception as _exc:
+                    logger.error(
+                        "_recalcular_saldo: falha ao enviar comprovante Chatwoot "
+                        "(reserva %d): %s",
+                        reserva.id,
+                        _exc,
+                    )
+
     @classmethod
     def _emitir_reembolso_automatico(
         cls,
@@ -1333,6 +1347,20 @@ class MercadoPagoService:
                 total_amount,
                 payment_id,
             )
+
+            # Dispara comprovante via Chatwoot quando reserva atinge PAID
+            if novo_status == ReservaStatus.PAID:
+                try:
+                    from app.services.chatwoot_service import ChatwootService
+
+                    ChatwootService.enviar_comprovante_pagamento(reserva.id)
+                except Exception as _exc:
+                    logger.error(
+                        "Webhook legado: falha ao enviar comprovante Chatwoot "
+                        "(reserva %d): %s",
+                        reserva.id,
+                        _exc,
+                    )
 
             # Defesa ativa: verificar overbooking APÓS PAID
             overbooking_detectado = False

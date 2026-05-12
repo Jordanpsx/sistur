@@ -2924,13 +2924,46 @@ def admin_listar_sources():
     )
 
 
+def _chatwoot_inboxes() -> list[dict]:
+    """Busca a lista de inboxes disponíveis no Chatwoot via API interna.
+
+    Usado para popular o seletor de inbox no formulário de sources.
+
+    Returns:
+        Lista de dicts com id e name de cada inbox, ou lista vazia em caso de erro.
+    """
+    import json as _json
+    import urllib.request as _urllib
+    from flask import current_app
+
+    api_token = current_app.config.get("CHATWOOT_API_TOKEN", "")
+    account_id = current_app.config.get("CHATWOOT_ACCOUNT_ID", "1")
+    if not api_token:
+        return []
+
+    url = f"{_CHATWOOT_API_URL}/api/v1/accounts/{account_id}/inboxes"
+    req = _urllib.Request(url, headers={
+        "api_access_token": api_token,
+        "Content-Type": "application/json",
+    })
+    try:
+        with _urllib.urlopen(req, timeout=5) as resp:
+            data = _json.loads(resp.read())
+            return [
+                {"id": i["id"], "name": i["name"]}
+                for i in data.get("payload", [])
+            ]
+    except Exception:
+        return []
+
+
 @bp.route("/admin/sources/novo", methods=["GET", "POST"])
 @login_required
 @require_permission("reservas", "create")
 def admin_criar_source():
     """Cria uma nova ReservaSource (venue).
 
-    GET: Renderiza formulário em branco
+    GET: Renderiza formulário em branco com lista de inboxes do Chatwoot
     POST: Processa submissão do formulário
 
     Returns:
@@ -2944,6 +2977,7 @@ def admin_criar_source():
             return render_template(
                 "reservas/admin/source_form.html",
                 source=None,
+                chatwoot_inboxes=_chatwoot_inboxes(),
                 error="Nome de exibição é obrigatório."
             ), 400
 
@@ -2961,17 +2995,33 @@ def admin_criar_source():
             return render_template(
                 "reservas/admin/source_form.html",
                 source=None,
+                chatwoot_inboxes=_chatwoot_inboxes(),
                 error=f"Já existe um local com o identificador '{name}'. Escolha um nome diferente."
             ), 400
 
-        source = ReservaSource(name=name, display_name=display_name)
+        inbox_id_raw = request.form.get("inbox_id", "").strip()
+        inbox_id = int(inbox_id_raw) if inbox_id_raw.isdigit() else None
+        report_name = request.form.get("report_name", "").strip() or None
+        report_logo = request.form.get("report_logo", "").strip() or None
+
+        source = ReservaSource(
+            name=name,
+            display_name=display_name,
+            inbox_id=inbox_id,
+            report_name=report_name,
+            report_logo=report_logo,
+        )
         db.session.add(source)
         db.session.commit()
 
         flash(f"Local '{display_name}' criado com sucesso.", "success")
         return __import__('flask').redirect(__import__('flask').url_for("reservas.admin_listar_sources"))
 
-    return render_template("reservas/admin/source_form.html", source=None)
+    return render_template(
+        "reservas/admin/source_form.html",
+        source=None,
+        chatwoot_inboxes=_chatwoot_inboxes(),
+    )
 
 
 @bp.route("/admin/sources/<int:source_id>/editar", methods=["GET", "POST"])
@@ -2999,17 +3049,27 @@ def admin_editar_source(source_id):
             return render_template(
                 "reservas/admin/source_form.html",
                 source=source,
+                chatwoot_inboxes=_chatwoot_inboxes(),
                 error="Nome de exibição é obrigatório."
             ), 400
 
-        # Apenas display_name é editável — name (identificador de sistema) permanece imutável.
+        # Apenas display_name, inbox e campos de relatório são editáveis —
+        # name (identificador de sistema) permanece imutável.
+        inbox_id_raw = request.form.get("inbox_id", "").strip()
         source.display_name = display_name
+        source.inbox_id = int(inbox_id_raw) if inbox_id_raw.isdigit() else None
+        source.report_name = request.form.get("report_name", "").strip() or None
+        source.report_logo = request.form.get("report_logo", "").strip() or None
         db.session.commit()
 
         flash(f"Local '{display_name}' atualizado com sucesso.", "success")
         return __import__('flask').redirect(__import__('flask').url_for("reservas.admin_listar_sources"))
 
-    return render_template("reservas/admin/source_form.html", source=source)
+    return render_template(
+        "reservas/admin/source_form.html",
+        source=source,
+        chatwoot_inboxes=_chatwoot_inboxes(),
+    )
 
 
 @bp.route("/admin/sources/<int:source_id>/deletar", methods=["POST"])
@@ -6169,18 +6229,15 @@ def chat():
 @login_required
 @require_permission("reservas", "view")
 def chat_abrir_contato():
-    """Busca o contato no Chatwoot pelo telefone e abre direto no perfil/conversa.
+    """Busca ou cria o contato no Chatwoot pelo telefone e abre direto na conversa.
 
-    Chama a API do Chatwoot para localizar o contato. Tenta múltiplas
-    normalizações do número (com/sem código do país +55) para maximizar
-    a chance de encontrar.
-
-    Se encontrar o contato → abre /app/accounts/{id}/contacts/{contact_id}
-    Se o contato tiver conversas → abre a conversa mais recente diretamente
-    Se não encontrar ou API não configurada → abre o Chatwoot padrão
+    Tenta localizar o contato por múltiplas normalizações do número. Se não
+    encontrar, cria o contato com o nome da reserva. Depois abre a conversa
+    mais recente ou o perfil do contato.
 
     Query params:
         tel (str): Número de telefone (aceita qualquer formato).
+        nome (str): Nome do cliente para criar o contato caso não exista.
 
     Returns:
         Template reservas/chat.html com a URL resolvida do Chatwoot.
@@ -6192,6 +6249,7 @@ def chat_abrir_contato():
     from flask import current_app
 
     tel = request.args.get("tel", "").strip()
+    nome = request.args.get("nome", "").strip()
     api_token = current_app.config.get("CHATWOOT_API_TOKEN", "")
     account_id = current_app.config.get("CHATWOOT_ACCOUNT_ID", "1")
 
@@ -6202,12 +6260,6 @@ def chat_abrir_contato():
     # Normaliza: só dígitos
     digits = _re.sub(r"\D", "", tel)
 
-    # Gera candidatos de busca — do mais específico ao mais genérico.
-    # Problema: sistur salva DDD+9+8dígitos (ex: 61993672885, 11 dígitos),
-    # mas o Chatwoot indexa sem o "9" de discagem (ex: 6193672885, 10 dígitos).
-    # Por isso geramos variantes com e sem o dígito 9 após o DDD.
-    candidates: list[str] = []
-
     # Remove +55 se presente para trabalhar com o número local
     local = digits[2:] if digits.startswith("55") and len(digits) >= 12 else digits
 
@@ -6216,13 +6268,13 @@ def chat_abrir_contato():
 
     # Constrói lista de candidatos em ordem: mais específico primeiro
     seen: list[str] = []
+    candidates: list[str] = []
     for variant in ([local, local_sem9] if local_sem9 else [local]):
         if variant and variant not in seen:
             seen.append(variant)
-            candidates.append("55" + variant)   # com código do país
-            candidates.append(variant)           # sem código do país
+            candidates.append("55" + variant)
+            candidates.append(variant)
 
-    # Sufixo dos últimos 8 dígitos — formato que o Chatwoot frequentemente usa
     if len(local) >= 8:
         suf8 = local[-8:]
         if suf8 not in seen:
@@ -6242,11 +6294,32 @@ def chat_abrir_contato():
         try:
             with _urllib.urlopen(req, timeout=5) as resp:
                 data = _json.loads(resp.read())
-                # payload é uma lista direta na API v1 de busca de contatos
                 payload = data.get("payload", [])
                 return payload if isinstance(payload, list) else payload.get("contacts", [])
         except Exception:
             return []
+
+    def _cw_criar_contato(contact_nome: str, phone: str) -> dict | None:
+        """Cria um contato no Chatwoot e retorna o objeto criado."""
+        # Normaliza para E.164 (+55XXXXXXXXXXX)
+        d = _re.sub(r"\D", "", phone)
+        if not d.startswith("55"):
+            d = "55" + d
+        e164 = "+" + d
+        payload_bytes = _json.dumps({
+            "name": contact_nome or e164,
+            "phone_number": e164,
+        }).encode()
+        url = f"{_CHATWOOT_API_URL}/api/v1/accounts/{account_id}/contacts"
+        req = _urllib.Request(url, data=payload_bytes, headers={
+            "api_access_token": api_token,
+            "Content-Type": "application/json",
+        })
+        try:
+            with _urllib.urlopen(req, timeout=5) as resp:
+                return _json.loads(resp.read())
+        except Exception:
+            return None
 
     def _cw_conversations(contact_id: int) -> list[dict]:
         """Retorna as conversas de um contato via rede interna."""
@@ -6274,8 +6347,14 @@ def chat_abrir_contato():
             break
 
     if not contact:
-        # Não encontrou → abre a página de Contatos (não Conversas) e exibe
-        # banner amarelo com o número pronto para copiar e buscar manualmente.
+        # Não encontrou → cria o contato com nome e telefone da reserva
+        created = _cw_criar_contato(nome, tel)
+        if created:
+            # A API de criação pode retornar o contato direto ou aninhado em "contact"
+            contact = created.get("contact", created)
+
+    if not contact or not contact.get("id"):
+        # Criação também falhou → fallback para a lista de contatos
         fallback_url = f"{_CHATWOOT_URL}/app/accounts/{account_id}/contacts"
         return render_template(
             "reservas/chat.html",

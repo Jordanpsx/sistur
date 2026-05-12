@@ -319,6 +319,20 @@ class ReservaSource(db.Model):
         comment="Nome do inbox Chatwoot (fallback quando inbox_id não bate)",
     )
 
+    # Campos de identidade visual para o relatório de comprovante de pagamento.
+    # report_name sobrescreve display_name no cabeçalho do comprovante enviado ao cliente.
+    # report_logo é URL pública da logo do venue exibida no comprovante.
+    report_name = db.Column(
+        db.String(150),
+        nullable=True,
+        comment="Nome do venue exibido no cabeçalho do comprovante de pagamento",
+    )
+    report_logo = db.Column(
+        db.String(500),
+        nullable=True,
+        comment="URL pública da logo do venue para o comprovante de pagamento",
+    )
+
     # Relationships
     categories = db.relationship(
         "ReservaCategory",

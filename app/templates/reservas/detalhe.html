@@ -435,7 +435,7 @@
         <div class="info-group">
           <div class="info-label">Telefone</div>
           <div class="info-value">
-            <a href="{{ url_for('reservas.chat_abrir_contato', tel=_tel) }}"
+            <a href="{{ url_for('reservas.chat_abrir_contato', tel=_tel, nome=reserva.customer_name) }}"
                title="Abrir chat com {{ _tel }}"
                style="display:inline-flex;align-items:center;gap:6px;color:#0d9488;
                       font-weight:600;text-decoration:none;">

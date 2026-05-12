@@ -66,6 +66,78 @@
       </div>
       {% endif %}
 
+      {# ── Separador — Chatwoot ─────────────────────────────────────────────── #}
+      <div class="border-t border-slate-200 my-5"></div>
+      <p class="text-xs font-semibold uppercase tracking-wide text-slate-400 mb-4">
+        Integração Chatwoot
+      </p>
+
+      {# ── Inbox ID ─────────────────────────────────────────────────────────── #}
+      <div class="mb-5">
+        <label class="r-label" for="inbox_id">Inbox do Chatwoot</label>
+        <select id="inbox_id" name="inbox_id" class="r-input">
+          <option value="">— Nenhum (comprovante desativado) —</option>
+          {% for inbox in chatwoot_inboxes %}
+          <option value="{{ inbox.id }}"
+            {% if source and source.inbox_id == inbox.id %}selected{% endif %}>
+            #{{ inbox.id }} — {{ inbox.name }}
+          </option>
+          {% endfor %}
+          {% if not chatwoot_inboxes %}
+          <option disabled>Não foi possível carregar os inboxes</option>
+          {% endif %}
+        </select>
+        <p class="r-hint">
+          Inbox pelo qual o comprovante de pagamento será enviado ao cliente via WhatsApp.
+          O inbox deve estar conectado ao número WhatsApp deste venue.
+        </p>
+      </div>
+
+      {# ── Separador — Relatório ─────────────────────────────────────────────── #}
+      <div class="border-t border-slate-200 my-5"></div>
+      <p class="text-xs font-semibold uppercase tracking-wide text-slate-400 mb-4">
+        Identidade Visual do Relatório
+      </p>
+
+      {# ── Nome no relatório ────────────────────────────────────────────────── #}
+      <div class="mb-5">
+        <label class="r-label" for="report_name">Nome no Relatório</label>
+        <input type="text"
+               id="report_name"
+               name="report_name"
+               class="r-input"
+               value="{{ source.report_name if source and source.report_name else '' }}"
+               placeholder="Ex: Parque Cachoeira do Girassol (deixe vazio para usar o nome de exibição)" />
+        <p class="r-hint">
+          Nome exibido no cabeçalho do comprovante enviado ao cliente via WhatsApp.
+          Se não preenchido, usa o nome de exibição.
+        </p>
+      </div>
+
+      {# ── Logo no relatório (URL) ──────────────────────────────────────────── #}
+      <div class="mb-5">
+        <label class="r-label" for="report_logo">URL da Logo no Relatório</label>
+        <input type="url"
+               id="report_logo"
+               name="report_logo"
+               class="r-input"
+               value="{{ source.report_logo if source and source.report_logo else '' }}"
+               placeholder="https://exemplo.com/logo.png" />
+        <p class="r-hint">
+          URL pública da imagem da logo. Será incluída no comprovante de pagamento enviado
+          ao cliente. Formatos recomendados: PNG ou JPG, fundo branco ou transparente.
+        </p>
+        {% if source and source.report_logo %}
+        <div class="mt-2 flex items-center gap-3">
+          <img src="{{ source.report_logo }}"
+               alt="Logo atual"
+               class="h-10 w-auto rounded border border-slate-200 bg-slate-50 p-1"
+               onerror="this.style.display='none'" />
+          <span class="text-xs text-slate-400">Logo atual</span>
+        </div>
+        {% endif %}
+      </div>
+
       <div class="flex items-center gap-3 pt-2">
         <button type="submit"
                 class="inline-flex items-center gap-1.5 px-4 py-2.5 bg-teal-600 hover:bg-teal-700
