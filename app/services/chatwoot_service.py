@@ -177,6 +177,97 @@ class ChatwootService:
         return data.get("payload", [])
 
     @classmethod
+    def _normalizar_telefone_e164(cls, telefone: str) -> str:
+        """Converte o telefone para formato E.164 (+55XXXXXXXXXXX).
+
+        Necessário para criar contatos no Chatwoot — a API exige E.164.
+
+        Args:
+            telefone: Número em qualquer formato (com ou sem +55, com ou sem espaços).
+
+        Returns:
+            Número no formato E.164, ex: "+5511999999999".
+        """
+        import re as _re
+
+        digits = _re.sub(r"\D", "", telefone)
+        if not digits.startswith("55"):
+            digits = "55" + digits
+        return "+" + digits
+
+    @classmethod
+    def _criar_contato(cls, nome: str, telefone: str) -> Optional[dict]:
+        """Cria um novo contato no Chatwoot com nome e telefone.
+
+        Usado quando o contato não existe ainda na base do Chatwoot.
+        O telefone é normalizado para E.164 antes do envio.
+
+        Args:
+            nome: Nome completo do cliente.
+            telefone: Número de telefone em qualquer formato.
+
+        Returns:
+            Dicionário do contato criado, ou None em caso de falha.
+        """
+        account_id = cls._account_id()
+        path = f"/api/v1/accounts/{account_id}/contacts"
+        phone_e164 = cls._normalizar_telefone_e164(telefone)
+        resultado = cls._post(path, {
+            "name": nome,
+            "phone_number": phone_e164,
+        })
+        if resultado and resultado.get("id"):
+            logger.info(
+                "ChatwootService: contato criado — id=%d nome=%r tel=%s",
+                resultado["id"],
+                nome,
+                phone_e164,
+            )
+            return resultado
+        logger.warning(
+            "ChatwootService: falha ao criar contato nome=%r tel=%s — resposta: %s",
+            nome,
+            phone_e164,
+            resultado,
+        )
+        return None
+
+    @classmethod
+    def _atualizar_contato_nome(cls, contact_id: int, nome: str) -> None:
+        """Atualiza o nome de um contato existente no Chatwoot.
+
+        Chamado quando o contato já existe mas tem nome vazio ou genérico
+        (ex: criado automaticamente pelo WhatsApp só com o número). Ao
+        atualizar o nome antes de enviar o comprovante, garantimos que
+        futuras respostas do cliente apareçam com o nome correto.
+
+        Args:
+            contact_id: ID do contato no Chatwoot.
+            nome: Nome do cliente vindo da reserva.
+        """
+        account_id = cls._account_id()
+        path = f"/api/v1/accounts/{account_id}/contacts/{contact_id}"
+        url = f"{cls._base_url()}{path}"
+        data = json.dumps({"name": nome}).encode("utf-8")
+        req = urllib.request.Request(url, data=data, headers={
+            "api_access_token": cls._api_token(),
+            "Content-Type": "application/json",
+        }, method="PATCH")
+        try:
+            with urllib.request.urlopen(req, timeout=10):
+                logger.info(
+                    "ChatwootService: nome do contato %d atualizado para %r",
+                    contact_id,
+                    nome,
+                )
+        except Exception as exc:
+            logger.warning(
+                "ChatwootService: falha ao atualizar nome do contato %d: %s",
+                contact_id,
+                exc,
+            )
+
+    @classmethod
     def _criar_conversa(cls, contact_id: int, inbox_id: int) -> Optional[dict]:
         """Cria uma nova conversa para o contato no inbox especificado.
 
@@ -424,11 +515,30 @@ class ChatwootService:
                 )
                 return False
 
-            # Localiza contato no Chatwoot
+            # Localiza contato no Chatwoot — cria se ainda não existir
             contato = cls._buscar_contato_por_telefone(telefone)
             if not contato:
                 logger.info(
-                    "ChatwootService: contato não encontrado no Chatwoot para tel=%s (reserva %d).",
+                    "ChatwootService: contato não encontrado para tel=%s — criando (reserva %d).",
+                    telefone,
+                    reserva_id,
+                )
+                contato = cls._criar_contato(reserva.customer_name, telefone)
+            else:
+                # Atualiza o nome se o contato existir sem nome ou com nome genérico
+                # (ex: contatos criados automaticamente pelo WhatsApp só com o número).
+                # Isso garante que respostas futuras do cliente apareçam com o nome correto.
+                import re as _re
+                nome_atual = (contato.get("name") or "").strip()
+                nome_reserva = (reserva.customer_name or "").strip()
+                nome_e_telefone = bool(_re.fullmatch(r"[\d\s\+\-\(\)]+", nome_atual)) if nome_atual else False
+                if nome_reserva and (not nome_atual or nome_e_telefone):
+                    cls._atualizar_contato_nome(contato["id"], nome_reserva)
+
+            if not contato:
+                logger.warning(
+                    "ChatwootService: não foi possível localizar nem criar contato "
+                    "para tel=%s (reserva %d).",
                     telefone,
                     reserva_id,
                 )
