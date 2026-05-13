@@ -216,6 +216,9 @@ def obter_contexto():
         logger.exception("Erro ao obter contexto (inbox_id=%s category=%s v=%s).", inbox_id_raw, category, versao)
         return jsonify({"status": "error", "message": "Erro interno no servidor."}), 500
 
+    from app.services.configuracao_service import ConfiguracaoService
+    contexto["bot_ativo"] = ConfiguracaoService.is_bot_ativo()
+
     return jsonify({"status": "success", "data": contexto}), 200
 
 

@@ -33,6 +33,7 @@ CHAVE_MODULO_FINANCEIRO = "modulo.financeiro"
 CHAVE_BRANDING_EMPRESA_NOME = "branding.empresa_nome"
 CHAVE_BRANDING_EMPRESA_LOGO = "branding.empresa_logo"
 CHAVE_BOT_GLOBAL_RULES      = "bot.global_rules"
+CHAVE_BOT_ATIVO             = "bot.ativo"
 CHAVE_EMPRESA_RAZAO_SOCIAL  = "empresa.razao_social"
 CHAVE_EMPRESA_CNPJ          = "empresa.cnpj"
 CHAVE_EMPRESA_ENDERECO      = "empresa.endereco"
@@ -101,6 +102,11 @@ _METADADOS: dict[str, dict] = {
         "tipo": SettingType.string,
         "descricao": "Fuso horário do sistema (ex: America/Sao_Paulo). Usado em todos os módulos para exibição e agendamento.",
         "padrao": "America/Sao_Paulo",
+    },
+    CHAVE_BOT_ATIVO: {
+        "tipo": SettingType.bool,
+        "descricao": "Liga ou desliga o bot de IA para todas as conversas. Quando desligado, o n8n ignora as mensagens recebidas.",
+        "padrao": True,
     },
 }
 
@@ -199,6 +205,14 @@ class ConfiguracaoService(BaseService):
         valor = ConfiguracaoService.get(chave, default=True)
         # Garante bool mesmo se o banco retornar algo inesperado
         return bool(valor)
+
+    @staticmethod
+    def is_bot_ativo() -> bool:
+        """Retorna True se o bot de IA estiver ligado globalmente.
+
+        Default True: bot ativo em instalações sem configuração explícita.
+        """
+        return bool(ConfiguracaoService.get(CHAVE_BOT_ATIVO, default=True))
 
     # ------------------------------------------------------------------
     # Mutações

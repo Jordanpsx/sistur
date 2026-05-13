@@ -945,12 +945,15 @@ def bot_index():
     except (_json.JSONDecodeError, ValueError):
         global_sections = [{"titulo": "", "texto": raw_rules}] if raw_rules else []
 
+    bot_ativo = ConfiguracaoService.is_bot_ativo()
+
     return render_template(
         "admin/configuracoes/bot_index.html",
         registros=registros,
         sources=sources,
         identity_data=identity_data,
         global_sections=global_sections,
+        bot_ativo=bot_ativo,
     )
 
 
@@ -996,6 +999,29 @@ def bot_global_rules_salvar():
         flash("Erro ao salvar regras globais.", "erro")
 
     return redirect(url_for("configuracoes.bot_index"))
+
+
+@bp.route("/bot/toggle-ativo", methods=["POST"])
+@_login_required
+@_super_admin_required
+def bot_toggle_ativo():
+    """Liga ou desliga o bot de IA globalmente.
+
+    Inverte o estado atual de ``bot.ativo`` e retorna JSON para que o
+    frontend atualize o botão sem recarregar a página.
+
+    Returns:
+        JSON com o novo estado: {"ativo": bool}.
+    """
+    from app.services.configuracao_service import (
+        CHAVE_BOT_ATIVO,
+        ConfiguracaoService,
+    )
+
+    estado_atual = ConfiguracaoService.is_bot_ativo()
+    novo_estado = not estado_atual
+    ConfiguracaoService.set(CHAVE_BOT_ATIVO, novo_estado, ator_id=_get_ator_id())
+    return jsonify({"ativo": novo_estado})
 
 
 @bp.route("/bot/criar", methods=["POST"])
