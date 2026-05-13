@@ -2208,3 +2208,110 @@ def agent_routing():
         regras = []
 
     return jsonify({"status": "success", "data": regras}), 200
+
+
+# ---------------------------------------------------------------------------
+# POST /api/v1/bot/payments/generate-pix
+# ---------------------------------------------------------------------------
+
+@bp.route("/payments/generate-pix", methods=["POST"])
+@_require_bot_api_key
+def generate_pix():
+    """Gera cobrança PIX via Mercado Pago para uma reserva e retorna o QR Code.
+
+    Cria um PaymentTransaction(PENDING) antes de chamar o MP. O QR Code e o
+    código Copia e Cola são persistidos na transação e retornados ao bot para
+    envio ao cliente via WhatsApp.
+
+    Body JSON:
+        reserva_id (int): ID da versão atual da Reserva.
+        nome (str, opcional): Nome do cliente para o campo payer do MP.
+        email (str, opcional): Email do pagador. Usa fallback genérico se ausente.
+
+    Returns:
+        200 — {status, data: {transaction_id, mp_payment_id, amount, qr_code,
+                               qr_code_base64, ticket_url, expires_in_minutes}}
+        400 — reserva_id ausente, inválido ou reserva sem total calculado.
+        404 — Reserva não encontrada.
+        503 — MP_ACCESS_TOKEN não configurado.
+        502 — QR Code ausente na resposta do Mercado Pago.
+        500 — Erro interno.
+    """
+    from app.extensions import db
+    from app.models.payment import PaymentTransaction
+    from app.models.reservas import Reserva
+    from app.services.payment_service import MercadoPagoService
+
+    payload = request.get_json(silent=True) or {}
+
+    reserva_id_raw = payload.get("reserva_id")
+    if not reserva_id_raw:
+        return jsonify({"status": "error", "message": "reserva_id é obrigatório."}), 400
+    try:
+        reserva_id = int(reserva_id_raw)
+    except (ValueError, TypeError):
+        return jsonify({"status": "error", "message": "reserva_id deve ser um número inteiro."}), 400
+
+    reserva = db.session.get(Reserva, reserva_id)
+    if not reserva or reserva.deleted_at is not None:
+        return jsonify({"status": "error", "message": f"Reserva {reserva_id} não encontrada."}), 404
+
+    nome = (payload.get("nome") or reserva.customer_name or "Cliente").strip()
+    email = (payload.get("email") or "pagamento@cachoeiradogirassol.com.br").strip()
+
+    nome_parts = nome.split()
+    dados_pix = {
+        "payment_method_id": "pix",
+        "payment_type": "bank_transfer",
+        "payer": {
+            "email": email,
+            "first_name": nome_parts[0] if nome_parts else "Cliente",
+            "last_name": " ".join(nome_parts[1:]) if len(nome_parts) > 1 else ".",
+        },
+    }
+
+    try:
+        response = MercadoPagoService.processar_pagamento(reserva_id, dados_pix)
+    except ValueError as exc:
+        return jsonify({"status": "error", "message": str(exc)}), 400
+    except RuntimeError as exc:
+        return jsonify({"status": "error", "message": str(exc)}), 503
+    except Exception as exc:
+        logger.error("generate_pix: reserva_id=%d | %s", reserva_id, exc)
+        return jsonify({"status": "error", "message": "Erro interno ao gerar PIX."}), 500
+
+    # Extrai QR Code da resposta do MP
+    point = response.get("point_of_interaction", {})
+    td = point.get("transaction_data", {})
+    qr_code = td.get("qr_code") or ""
+    qr_code_base64 = td.get("qr_code_base64") or ""
+    ticket_url = td.get("ticket_url") or ""
+
+    # Fallback: busca da PaymentTransaction persistida (MP às vezes omite no response)
+    if not qr_code:
+        txn_id = response.get("_transaction_id")
+        if txn_id:
+            txn = db.session.get(PaymentTransaction, txn_id)
+            if txn:
+                qr_code = txn.qr_code or ""
+                qr_code_base64 = txn.qr_code_base64 or ""
+                ticket_url = txn.ticket_url or ""
+
+    if not qr_code:
+        return jsonify({
+            "status": "error",
+            "message": "PIX gerado mas QR Code ausente na resposta do Mercado Pago.",
+        }), 502
+
+    return jsonify({
+        "status": "success",
+        "data": {
+            "transaction_id": response.get("_transaction_id"),
+            "mp_payment_id": str(response.get("id", "")),
+            "amount": float(reserva.total_amount or 0),
+            "qr_code": qr_code,
+            "qr_code_base64": qr_code_base64,
+            "ticket_url": ticket_url,
+            "expires_in_minutes": 12,
+        },
+    }), 200
