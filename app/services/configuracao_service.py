@@ -34,6 +34,7 @@ CHAVE_BRANDING_EMPRESA_NOME = "branding.empresa_nome"
 CHAVE_BRANDING_EMPRESA_LOGO = "branding.empresa_logo"
 CHAVE_BOT_GLOBAL_RULES      = "bot.global_rules"
 CHAVE_BOT_ATIVO             = "bot.ativo"
+CHAVE_BOT_AGENT_ROUTING     = "bot.agent_routing"
 CHAVE_EMPRESA_RAZAO_SOCIAL  = "empresa.razao_social"
 CHAVE_EMPRESA_CNPJ          = "empresa.cnpj"
 CHAVE_EMPRESA_ENDERECO      = "empresa.endereco"
@@ -107,6 +108,11 @@ _METADADOS: dict[str, dict] = {
         "tipo": SettingType.bool,
         "descricao": "Liga ou desliga o bot de IA para todas as conversas. Quando desligado, o n8n ignora as mensagens recebidas.",
         "padrao": True,
+    },
+    CHAVE_BOT_AGENT_ROUTING: {
+        "tipo": SettingType.string,
+        "descricao": "Tabela JSON de roteamento automático: mapeia intenções/tipos de conversa a agentes ou times do Chatwoot.",
+        "padrao": None,
     },
 }
 

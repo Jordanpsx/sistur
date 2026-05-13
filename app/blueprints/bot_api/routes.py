@@ -2150,3 +2150,61 @@ def log_transcription():
         db.session.rollback()
         logger.error("log_transcription error: %s", exc)
         return jsonify({"status": "error", "message": "Erro ao registrar transcrição."}), 500
+
+
+# ---------------------------------------------------------------------------
+# GET /api/v1/bot/agent-routing
+# ---------------------------------------------------------------------------
+
+@bp.route("/agent-routing", methods=["GET"])
+@_require_bot_api_key
+def agent_routing():
+    """Retorna a tabela de roteamento de agentes/times configurada no Bot Intelligence.
+
+    Consumido pelo n8n antes de escalar uma conversa para um operador humano.
+    Cada regra mapeia um tipo de intenção (ex: 'financeiro') para um agente ou
+    time do Chatwoot, com palavras-chave que ajudam o AI Agent a identificar o tipo.
+
+    Returns:
+        200 — {status: 'success', data: [{tipo, label, agente_id, agente_nome,
+                                           team_id, team_nome, keywords}]}
+
+        Retorna lista vazia se nenhuma regra estiver configurada.
+
+    Example response:
+        {
+          "status": "success",
+          "data": [
+            {
+              "tipo": "financeiro",
+              "label": "Financeiro / Pagamentos",
+              "agente_id": 5,
+              "agente_nome": "Jordan",
+              "team_id": null,
+              "team_nome": "",
+              "keywords": ["pix", "pagamento", "boleto"]
+            },
+            {
+              "tipo": "reservas",
+              "label": "Reservas / Atendimento",
+              "agente_id": null,
+              "agente_nome": "",
+              "team_id": 3,
+              "team_nome": "Time de Reservas",
+              "keywords": ["reserva", "cancelamento"]
+            }
+          ]
+        }
+    """
+    import json as _json
+    from app.services.configuracao_service import CHAVE_BOT_AGENT_ROUTING, ConfiguracaoService
+
+    try:
+        raw = ConfiguracaoService.get(CHAVE_BOT_AGENT_ROUTING, "") or ""
+        regras = _json.loads(raw) if raw else []
+        if not isinstance(regras, list):
+            regras = []
+    except (_json.JSONDecodeError, ValueError):
+        regras = []
+
+    return jsonify({"status": "success", "data": regras}), 200

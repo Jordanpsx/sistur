@@ -216,6 +216,35 @@
     /* ─── Section header ─── */
     .section-label { font-size: .6875rem; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; color: var(--text-light); margin-bottom: 8px; margin-top: 4px; }
 
+    /* ─── Routing card ─── */
+    .routing-card { background: #fff; border: 1px solid var(--border); border-radius: 12px; overflow: hidden; margin-top: .75rem; }
+    .routing-card-header { display: flex; align-items: center; gap: 10px; padding: 12px 14px; cursor: pointer; user-select: none; border-bottom: 1px solid transparent; transition: border-color .15s, background .15s; }
+    .routing-card.open > .routing-card-header { border-bottom-color: var(--border); background: #fafafa; }
+    .routing-card-icon { width: 32px; height: 32px; border-radius: 8px; background: #ede9fe; display: flex; align-items: center; justify-content: center; font-size: 1rem; flex-shrink: 0; }
+    .routing-card-info { flex: 1; min-width: 0; }
+    .routing-card-title { font-size: .9375rem; font-weight: 700; color: var(--text); margin: 0; }
+    .routing-card-subtitle { font-size: .75rem; color: var(--text-muted); margin-top: 2px; }
+    .routing-badge { display: inline-flex; align-items: center; gap: 4px; padding: 3px 8px; background: #ede9fe; color: #5b21b6; border-radius: 5px; font-size: .6875rem; font-weight: 700; letter-spacing: .04em; flex-shrink: 0; }
+    .routing-card-body { display: none; padding: 16px 14px 14px; }
+    .routing-card.open .routing-card-body { display: block; }
+    .routing-hint { font-size: .8125rem; color: var(--text-muted); background: #f5f3ff; border: 1px solid #ddd6fe; border-radius: 8px; padding: 10px 12px; margin-bottom: 14px; line-height: 1.5; }
+    .routing-hint strong { color: #5b21b6; }
+
+    /* Routing rules table */
+    .routing-rules { display: flex; flex-direction: column; gap: 10px; margin-bottom: 12px; }
+    .routing-rule { border: 1px solid var(--border); border-radius: 10px; background: #fafafa; overflow: hidden; }
+    .routing-rule-header { display: flex; align-items: center; gap: 8px; padding: 8px 10px; }
+    .rule-num { display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; border-radius: 50%; background: #ede9fe; color: #5b21b6; font-size: .6875rem; font-weight: 800; flex-shrink: 0; }
+    .routing-rule-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; padding: 0 10px 10px; }
+    @media (max-width: 600px) { .routing-rule-fields { grid-template-columns: 1fr; } }
+    .routing-rule-fields .field-full { grid-column: 1 / -1; }
+    .routing-rule-label { display: block; font-size: .75rem; font-weight: 600; color: var(--text-muted); margin-bottom: 3px; }
+    .routing-rule-fields input[type="text"],
+    .routing-rule-fields input[type="number"] { width: 100%; padding: 7px 9px; border: 1px solid #cbd5e1; border-radius: 7px; font-size: .8125rem; font-family: 'Inter', sans-serif; background: #fff; color: var(--text); min-height: 34px; }
+    .routing-rule-fields input:focus { outline: none; border-color: #7c3aed; box-shadow: 0 0 0 3px rgba(124,58,237,.12); background: #fff; }
+    .btn-add-rule { display: inline-flex; align-items: center; gap: 6px; padding: 8px 14px; border: 1.5px dashed #cbd5e1; border-radius: 8px; background: transparent; color: var(--text-muted); font-size: .8125rem; font-weight: 600; cursor: pointer; transition: all .15s; width: 100%; justify-content: center; min-height: 40px; }
+    .btn-add-rule:hover { border-color: #7c3aed; color: #5b21b6; background: #f5f3ff; }
+
     /* ─── Global block card ─── */
     .global-card { background: #fff; border: 1px solid var(--border); border-radius: 12px; overflow: hidden; margin-top: .75rem; }
     .global-card-header { display: flex; align-items: center; gap: 10px; padding: 12px 14px; cursor: pointer; user-select: none; border-bottom: 1px solid transparent; transition: border-color .15s, background .15s; }
@@ -372,6 +401,86 @@
           <span style="font-size:.75rem;color:var(--green);font-weight:600;">● {{ global_sections|length }} seção(ões)</span>
           {% else %}
           <span style="font-size:.75rem;color:var(--text-light);">Usando padrão do sistema</span>
+          {% endif %}
+        </div>
+
+      </form>
+    </div>
+  </div>
+
+  <!-- ─── Atribuições ─── -->
+  <div class="routing-card" id="routingCard">
+    <div class="routing-card-header" onclick="toggleRoutingCard()">
+      <div class="routing-card-icon">🔀</div>
+      <div class="routing-card-info">
+        <div class="routing-card-title">Atribuições — Roteamento de Agentes</div>
+        <div class="routing-card-subtitle">Mapeia intenções do cliente para agentes ou times do Chatwoot.</div>
+      </div>
+      <span class="routing-badge">ATRIBUIÇÕES</span>
+      <span class="expand-arrow" style="margin-left:6px;">▾</span>
+    </div>
+    <div class="routing-card-body">
+      <div class="routing-hint">
+        <strong>Como funciona:</strong> quando o AI Agent detecta que a conversa deve ser escalada para um humano,
+        ele consulta esta tabela via <code>/api/v1/bot/agent-routing</code> e escolhe o agente ou time certo com base
+        no tipo de intenção. Use palavras-chave para ajudar o agente a identificar o contexto.
+      </div>
+
+      <form method="POST" action="{{ url_for('configuracoes.bot_atribuicoes_salvar') }}" id="routingForm">
+
+        <div class="routing-rules" id="routingRulesList">
+          {% for regra in agent_routing %}
+          <div class="routing-rule">
+            <div class="routing-rule-header">
+              <span class="rule-num">{{ loop.index }}</span>
+              <span style="font-size:.8125rem;font-weight:600;color:var(--text);flex:1;">{{ regra.label or regra.tipo }}</span>
+              <button type="button" class="btn-remove-section" title="Remover regra" onclick="removeRoutingRule(this)">×</button>
+            </div>
+            <div class="routing-rule-fields">
+              <div>
+                <label class="routing-rule-label">Tipo (slug)</label>
+                <input type="text" name="routing_tipo[]" value="{{ regra.tipo }}" placeholder="financeiro" />
+              </div>
+              <div>
+                <label class="routing-rule-label">Label (exibição)</label>
+                <input type="text" name="routing_label[]" value="{{ regra.label or '' }}" placeholder="Financeiro / Pagamentos" />
+              </div>
+              <div>
+                <label class="routing-rule-label">ID do Agente (Chatwoot)</label>
+                <input type="text" name="routing_agente_id[]" value="{{ regra.agente_id if regra.agente_id is not none else '' }}" placeholder="5" />
+              </div>
+              <div>
+                <label class="routing-rule-label">Nome do Agente</label>
+                <input type="text" name="routing_agente_nome[]" value="{{ regra.agente_nome or '' }}" placeholder="Jordan" />
+              </div>
+              <div>
+                <label class="routing-rule-label">ID do Time (Chatwoot)</label>
+                <input type="text" name="routing_team_id[]" value="{{ regra.team_id if regra.team_id is not none else '' }}" placeholder="3" />
+              </div>
+              <div>
+                <label class="routing-rule-label">Nome do Time</label>
+                <input type="text" name="routing_team_nome[]" value="{{ regra.team_nome or '' }}" placeholder="Time de Reservas" />
+              </div>
+              <div class="field-full">
+                <label class="routing-rule-label">Palavras-chave (separadas por vírgula)</label>
+                <input type="text" name="routing_keywords[]" value="{{ regra.keywords | join(', ') if regra.keywords else '' }}" placeholder="pix, pagamento, boleto, débito" />
+              </div>
+            </div>
+          </div>
+          {% endfor %}
+        </div>
+
+        <button type="button" class="btn-add-rule" onclick="addRoutingRule()">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none"><path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/></svg>
+          Adicionar Regra
+        </button>
+
+        <div class="card-save-row" style="padding:0;margin-top:14px;border-top:none;background:transparent;display:flex;align-items:center;gap:10px;">
+          <button type="submit" class="btn-save" style="background:#7c3aed;">💾 Salvar Atribuições</button>
+          {% if agent_routing %}
+          <span style="font-size:.75rem;color:var(--green);font-weight:600;">● {{ agent_routing|length }} regra(s)</span>
+          {% else %}
+          <span style="font-size:.75rem;color:var(--text-light);">Nenhuma regra configurada</span>
           {% endif %}
         </div>
 
@@ -816,6 +925,53 @@ window.addEventListener('DOMContentLoaded', () => {
   const cards = document.querySelectorAll('.cat-card');
   if (cards.length === 1) cards[0].classList.add('open');
 });
+
+// ── Routing card ────────────────────────────────────────────────────────────
+function toggleRoutingCard() {
+  document.getElementById('routingCard').classList.toggle('open');
+}
+
+function _routingRuleHTML(num) {
+  return '<div class="routing-rule">' +
+    '<div class="routing-rule-header">' +
+      '<span class="rule-num">' + num + '</span>' +
+      '<span style="font-size:.8125rem;font-weight:600;color:var(--text-muted);flex:1;">Nova regra</span>' +
+      '<button type="button" class="btn-remove-section" title="Remover regra" onclick="removeRoutingRule(this)">×</button>' +
+    '</div>' +
+    '<div class="routing-rule-fields">' +
+      '<div><label class="routing-rule-label">Tipo (slug)</label>' +
+        '<input type="text" name="routing_tipo[]" placeholder="financeiro" /></div>' +
+      '<div><label class="routing-rule-label">Label (exibição)</label>' +
+        '<input type="text" name="routing_label[]" placeholder="Financeiro / Pagamentos" /></div>' +
+      '<div><label class="routing-rule-label">ID do Agente (Chatwoot)</label>' +
+        '<input type="text" name="routing_agente_id[]" placeholder="5" /></div>' +
+      '<div><label class="routing-rule-label">Nome do Agente</label>' +
+        '<input type="text" name="routing_agente_nome[]" placeholder="Jordan" /></div>' +
+      '<div><label class="routing-rule-label">ID do Time (Chatwoot)</label>' +
+        '<input type="text" name="routing_team_id[]" placeholder="3" /></div>' +
+      '<div><label class="routing-rule-label">Nome do Time</label>' +
+        '<input type="text" name="routing_team_nome[]" placeholder="Time de Reservas" /></div>' +
+      '<div class="field-full"><label class="routing-rule-label">Palavras-chave (separadas por vírgula)</label>' +
+        '<input type="text" name="routing_keywords[]" placeholder="pix, pagamento, boleto" /></div>' +
+    '</div>' +
+  '</div>';
+}
+
+function addRoutingRule() {
+  const list = document.getElementById('routingRulesList');
+  const count = list.querySelectorAll('.routing-rule').length + 1;
+  const div = document.createElement('div');
+  div.innerHTML = _routingRuleHTML(count);
+  list.appendChild(div.firstChild);
+  list.lastElementChild.querySelector('input').focus();
+}
+
+function removeRoutingRule(btn) {
+  btn.closest('.routing-rule').remove();
+  document.querySelectorAll('#routingRulesList .rule-num').forEach(function(el, i) {
+    el.textContent = i + 1;
+  });
+}
 
 // ── Bot power toggle ────────────────────────────────────────────────────────
 async function toggleBotAtivo() {
