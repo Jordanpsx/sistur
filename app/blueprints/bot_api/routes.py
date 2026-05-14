@@ -226,6 +226,22 @@ def obter_contexto():
 # GET /api/v1/bot/now
 # ---------------------------------------------------------------------------
 
+@bp.route("/status", methods=["GET"])
+@_require_bot_api_key
+def bot_status():
+    """Retorna o estado operacional do bot em uma chamada leve, sem contexto completo.
+
+    Endpoint mínimo usado pelo n8n no início do pipeline para decidir se deve
+    prosseguir antes de qualquer chamada cara (Gemini, Redis, Sistur context).
+
+    Returns:
+        200 — {"bot_ativo": bool}
+    """
+    from app.services.configuracao_service import ConfiguracaoService
+
+    return jsonify({"bot_ativo": ConfiguracaoService.is_bot_ativo()}), 200
+
+
 @bp.route("/now", methods=["GET"])
 @_require_bot_api_key
 def agora():
