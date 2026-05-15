@@ -2317,7 +2317,7 @@ def generate_pix():
         }), 200
 
     nome = (payload.get("nome") or reserva.customer_name or "Cliente").strip()
-    email = (payload.get("email") or "pagamento@cachoeiradogirassol.com.br").strip()
+    email = (payload.get("email") or "teste@cachoeira.com").strip()
 
     nome_parts = nome.split()
     dados_pix = {
