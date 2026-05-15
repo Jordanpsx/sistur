@@ -1087,6 +1087,11 @@ def buscar_reservas():
         if check_in_to is not None:
             query = query.filter(func.date(Reserva.check_in_date) <= check_in_to)
 
+        # Default: only return reservations from today onwards when no date filter is set
+        if date_filter is None and check_in_from is None and check_in_to is None:
+            from datetime import date as _date
+            query = query.filter(Reserva.check_in_date >= _date.today())
+
         total = query.count()
 
         # Eager-load items → item and items → resource in 2 extra SELECT … IN queries.
@@ -1098,7 +1103,12 @@ def buscar_reservas():
                 selectinload(Reserva.items).selectinload(ReservaItemLink.item),
                 selectinload(Reserva.items).selectinload(ReservaItemLink.resource),
             )
-            .order_by(Reserva.check_in_date.asc(), Reserva.criado_em.desc())
+            .order_by(
+                # PENDING first, then by check_in_date descending (future/recent first)
+                db.case((Reserva.status == "PENDING", 0), else_=1),
+                Reserva.check_in_date.desc(),
+                Reserva.criado_em.desc(),
+            )
             .limit(per_page)
             .offset((page - 1) * per_page)
             .all()
