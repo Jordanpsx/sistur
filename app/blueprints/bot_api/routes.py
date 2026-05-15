@@ -1374,6 +1374,35 @@ def criar_reserva():
             .first()
         )
 
+        # Validate that every submitted item belongs to the requested category.
+        # Prevents the AI from accidentally using camping items for a day-use booking.
+        if category:
+            from app.models.reservas import ReservaItem as _ReservaItem
+            for it in items_list:
+                item_obj = (
+                    db.session.query(_ReservaItem)
+                    .filter(
+                        _ReservaItem.id == it["item_id"],
+                        _ReservaItem.deleted_at.is_(None),
+                    )
+                    .first()
+                )
+                if not item_obj:
+                    return jsonify({
+                        "status": "error",
+                        "message": f"Item {it['item_id']} não encontrado.",
+                    }), 400
+                if item_obj.category_id != category.id:
+                    item_cat_name = item_obj.category.name if item_obj.category else "?"
+                    return jsonify({
+                        "status": "error",
+                        "message": (
+                            f"Item '{item_obj.name}' (id={item_obj.id}) pertence à categoria "
+                            f"'{item_cat_name}', não a '{category_name}'. "
+                            f"Use CotarReserva para obter os item_ids corretos da categoria '{category_name}'."
+                        ),
+                    }), 400
+
         pricing = ReservaPricingService.calculate(
             source_id=source.id,
             check_in_date=check_in,
