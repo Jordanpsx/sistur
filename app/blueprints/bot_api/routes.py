@@ -2263,8 +2263,10 @@ def generate_pix():
         502 — QR Code ausente na resposta do Mercado Pago.
         500 — Erro interno.
     """
+    from datetime import datetime, timedelta, timezone
+
     from app.extensions import db
-    from app.models.payment import PaymentTransaction
+    from app.models.payment import PaymentTransaction, TransactionStatus
     from app.models.reservas import Reserva
     from app.services.payment_service import MercadoPagoService
 
@@ -2281,6 +2283,38 @@ def generate_pix():
     reserva = db.session.get(Reserva, reserva_id)
     if not reserva or reserva.deleted_at is not None:
         return jsonify({"status": "error", "message": f"Reserva {reserva_id} não encontrada."}), 404
+
+    # Reutiliza PIX válido se existir (evita gerar duplicatas desnecessárias).
+    # PIX expira em 12 min; usa margem de 10 min para garantir tempo útil ao cliente.
+    pix_valido_cutoff = datetime.now(timezone.utc) - timedelta(minutes=10)
+    existing_pix = (
+        db.session.query(PaymentTransaction)
+        .filter(
+            PaymentTransaction.reserva_id == reserva_id,
+            PaymentTransaction.payment_method == "pix",
+            PaymentTransaction.status == TransactionStatus.PENDING,
+            PaymentTransaction.qr_code.isnot(None),
+            PaymentTransaction.created_at >= pix_valido_cutoff,
+        )
+        .order_by(PaymentTransaction.created_at.desc())
+        .first()
+    )
+    if existing_pix:
+        segundos_decorridos = (datetime.now(timezone.utc) - existing_pix.created_at).total_seconds()
+        minutos_restantes = max(1, int((600 - segundos_decorridos) / 60))
+        return jsonify({
+            "status": "success",
+            "data": {
+                "transaction_id": existing_pix.id,
+                "mp_payment_id": existing_pix.mp_payment_id or "",
+                "amount": float(reserva.total_amount or 0),
+                "qr_code": existing_pix.qr_code,
+                "qr_code_base64": existing_pix.qr_code_base64 or "",
+                "ticket_url": existing_pix.ticket_url or "",
+                "expires_in_minutes": minutos_restantes,
+                "reused": True,
+            },
+        }), 200
 
     nome = (payload.get("nome") or reserva.customer_name or "Cliente").strip()
     email = (payload.get("email") or "pagamento@cachoeiradogirassol.com.br").strip()
