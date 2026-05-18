@@ -2311,7 +2311,33 @@ def generate_pix():
 
     reserva = db.session.get(Reserva, reserva_id)
     if not reserva or reserva.deleted_at is not None:
-        return jsonify({"status": "error", "message": f"Reserva {reserva_id} não encontrada."}), 404
+        return jsonify({
+            "status": "error",
+            "message": (
+                f"Reserva {reserva_id} não encontrada. "
+                "Você deve chamar CriarReserva primeiro e usar o 'id' retornado antes de gerar pagamento."
+            ),
+        }), 404
+
+    from app.models.reservas import ReservaStatus
+    if reserva.status == ReservaStatus.PAID:
+        return jsonify({
+            "status": "error",
+            "message": f"Reserva #{reserva_id} já está paga. Não é necessário gerar novo pagamento.",
+        }), 400
+    if reserva.status == ReservaStatus.CANCELED:
+        return jsonify({
+            "status": "error",
+            "message": f"Reserva #{reserva_id} está cancelada e não pode receber pagamento.",
+        }), 400
+    if reserva.status not in (ReservaStatus.PENDING, ReservaStatus.PARTIALLY_PAID):
+        return jsonify({
+            "status": "error",
+            "message": (
+                f"Reserva #{reserva_id} está em status '{reserva.status.value}' "
+                "e não aceita pagamento no momento."
+            ),
+        }), 400
 
     # Reutiliza PIX válido se existir (evita gerar duplicatas desnecessárias).
     # PIX expira em 12 min; usa margem de 10 min para garantir tempo útil ao cliente.
@@ -2449,7 +2475,33 @@ def generate_card_link():
 
     reserva = db.session.get(Reserva, reserva_id)
     if not reserva or reserva.deleted_at is not None:
-        return jsonify({"status": "error", "message": f"Reserva {reserva_id} não encontrada."}), 404
+        return jsonify({
+            "status": "error",
+            "message": (
+                f"Reserva {reserva_id} não encontrada. "
+                "Você deve chamar CriarReserva primeiro e usar o 'id' retornado antes de gerar pagamento."
+            ),
+        }), 404
+
+    from app.models.reservas import ReservaStatus
+    if reserva.status == ReservaStatus.PAID:
+        return jsonify({
+            "status": "error",
+            "message": f"Reserva #{reserva_id} já está paga. Não é necessário gerar novo pagamento.",
+        }), 400
+    if reserva.status == ReservaStatus.CANCELED:
+        return jsonify({
+            "status": "error",
+            "message": f"Reserva #{reserva_id} está cancelada e não pode receber pagamento.",
+        }), 400
+    if reserva.status not in (ReservaStatus.PENDING, ReservaStatus.PARTIALLY_PAID):
+        return jsonify({
+            "status": "error",
+            "message": (
+                f"Reserva #{reserva_id} está em status '{reserva.status.value}' "
+                "e não aceita pagamento no momento."
+            ),
+        }), 400
 
     # Reutiliza link de cartão válido se existir (Preference expira em 24h; margem de 4h).
     card_valido_cutoff = datetime.now(timezone.utc) - timedelta(hours=20)
