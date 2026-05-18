@@ -2295,6 +2295,71 @@ def admin_gerar_pix_manual(reserva_id: int):
 
 
 # ---------------------------------------------------------------------------
+# Admin — Geração de Link de Pagamento por Cartão
+# ---------------------------------------------------------------------------
+
+
+@bp.route("/admin/reservas/<int:reserva_id>/gerar-link-cartao", methods=["POST"])
+@login_required
+@require_permission("reservas", "edit")
+def admin_gerar_link_cartao(reserva_id: int):
+    """Gera um link de pagamento por cartão via Mercado Pago Preferences.
+
+    Autenticado por sessão de operador. Cria uma Preference no MP com
+    external_reference vinculado ao PaymentTransaction criado. Quando o cliente
+    pagar, o webhook MP atualiza a reserva automaticamente (mesmo fluxo do PIX).
+
+    JSON body (opcional):
+        payer_email (str): E-mail do pagador para pré-preencher no checkout.
+
+    Returns:
+        200: { success, checkout_url, transaction_id, preference_id, expires_at, amount }
+        400: Reserva inválida ou sem total calculado.
+        500: Erro de configuração MP ou erro interno.
+    """
+    import logging as _logging
+
+    from app.services.payment_service import MercadoPagoService
+
+    _log = _logging.getLogger(__name__)
+
+    reserva = db.session.get(Reserva, reserva_id)
+    if not reserva or reserva.deleted_at is not None:
+        return jsonify({"erro": f"Reserva {reserva_id} não encontrada."}), 404
+
+    if not reserva.total_amount or float(reserva.total_amount) <= 0:
+        return jsonify({
+            "erro": "Reserva sem valor total calculado. Edite e salve antes de gerar o link."
+        }), 400
+
+    body = request.get_json(silent=True) or {}
+    payer_email = body.get("payer_email") or None
+
+    try:
+        resultado = MercadoPagoService.gerar_link_pagamento_cartao(
+            reserva_id,
+            payer_email=payer_email,
+        )
+    except ValueError as exc:
+        return jsonify({"erro": str(exc)}), 400
+    except RuntimeError as exc:
+        _log.error("Erro de configuração ao gerar link cartão reserva=%s: %s", reserva_id, exc)
+        return jsonify({"erro": str(exc)}), 500
+    except Exception as exc:
+        _log.exception("Erro inesperado ao gerar link cartão reserva=%s", reserva_id)
+        return jsonify({"erro": "Erro interno ao gerar link de pagamento.", "detalhe": str(exc)}), 500
+
+    return jsonify({
+        "success": True,
+        "checkout_url": resultado["checkout_url"],
+        "transaction_id": resultado["transaction_id"],
+        "preference_id": resultado["preference_id"],
+        "expires_at": resultado["expires_at"],
+        "amount": resultado["amount"],
+    }), 200
+
+
+# ---------------------------------------------------------------------------
 # Admin — Verificação Manual de Pagamento
 # ---------------------------------------------------------------------------
 

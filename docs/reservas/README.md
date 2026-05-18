@@ -1508,11 +1508,66 @@ ALTER TABLE sistur_reservas
 
 ---
 
+---
+
+## Pagamento por Cartão — Link via Mercado Pago Preferences
+
+### Visão Geral
+
+Além do PIX, o operador pode gerar um **link de pagamento por cartão de crédito** para uma reserva. O link abre o checkout hosted do Mercado Pago, onde o cliente informa os dados do cartão e paga. Quando o pagamento é confirmado, o webhook do MP atualiza a reserva automaticamente para `PAID`.
+
+**Fluxo completo:**
+
+```
+Operador clica "Gerar Link de Pagamento"
+  └─ POST /reservas/admin/reservas/<id>/gerar-link-cartao
+       └─ MercadoPagoService.gerar_link_pagamento_cartao()
+            └─ Cria PaymentTransaction(PENDING, payment_method="credit_card")
+            └─ sdk.preference().create(external_reference=txn.id)
+            └─ Retorna { checkout_url, transaction_id, preference_id, expires_at }
+
+Operador envia checkout_url ao cliente
+  └─ Cliente acessa URL → Mercado Pago Hosted Checkout → paga com cartão
+
+Mercado Pago envia webhook POST /api/v1/payments/webhook
+  └─ { "type": "payment", "data": { "id": "<mp_payment_id>" } }
+       └─ processar_webhook() → _processar_webhook_novo()
+            └─ Detecta external_reference = txn.id (UUID)
+            └─ Atualiza PaymentTransaction.status = APPROVED
+            └─ _recalcular_saldo_reserva() → Reserva.status = PAID
+```
+
+### Endpoint
+
+`POST /reservas/admin/reservas/<int:reserva_id>/gerar-link-cartao`
+
+Ver documentação completa em `docs/api_catalog.md`.
+
+### Detalhes da Implementação
+
+**`MercadoPagoService.gerar_link_pagamento_cartao(reserva_id, payer_email=None)`**
+- Localização: `app/services/payment_service.py`
+- Usa a **Preferences API** do MP (`sdk.preference().create()`), não a Payment API
+- O `external_reference` da Preference é o UUID do `PaymentTransaction` criado
+- Quando o cliente paga, o MP cria um Payment que herda o `external_reference` da Preference
+- O webhook recebe o `type=payment`, e o `_processar_webhook_novo()` existente identifica pelo UUID e atualiza a reserva — **sem nenhuma alteração no fluxo de webhook**
+- A URL de checkout (`init_point`) é armazenada em `PaymentTransaction.ticket_url`
+- O `preference_id` e `sandbox_init_point` ficam em `PaymentTransaction.mp_response_snapshot`
+
+**Restrições da Preference:**
+- PIX (`bank_transfer`) e boleto (`ticket`) são excluídos — link exclusivo para cartão
+- Máximo de 12 parcelas
+- Expira em 24 horas a partir da geração
+
+**Idempotência:** Cada clique em "Gerar Link" cria uma nova `PaymentTransaction` e uma nova Preference. Links anteriores expiram normalmente pelo prazo configurado no MP.
+
+---
+
 ## References
 
 - **Models:** `app/models/reservas.py`
 - **Blueprint:** `app/blueprints/reservas/routes.py`
-- **Service:** `app/services/reserva_service.py`
+- **Service:** `app/services/reserva_service.py`, `app/services/payment_service.py`
 - **Templates:**
   - `app/templates/reservas/admin/resource_form.html` — Resource creation/editing
   - `app/templates/reservas/admin/reserva_edit.html` — Reservation editing with resource selection

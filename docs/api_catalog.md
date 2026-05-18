@@ -1044,6 +1044,48 @@ Gera um PIX Mercado Pago manualmente para uma reserva via painel admin do Sistur
 
 ---
 
+### `POST /reservas/admin/reservas/<int:reserva_id>/gerar-link-cartao`
+
+Gera um link de pagamento por cartão de crédito via Mercado Pago Preferences. O cliente acessa o link e paga diretamente no checkout hosted do Mercado Pago. Quando o pagamento é confirmado, o MP envia um webhook e a reserva é atualizada automaticamente para `PAID` — o mesmo fluxo do PIX.
+
+**Auth required:** Sessão ativa (`@login_required`) + permissão `reservas.edit`
+
+**Request body (JSON, opcional):**
+
+| Campo | Tipo | Obrigatório | Descrição |
+|---|---|---|---|
+| `payer_email` | string | Não | E-mail do pagador para pré-preencher no checkout. Padrão: `"<id>@sistur.local"` |
+
+**Resposta de sucesso (HTTP 200):**
+
+```json
+{
+  "success": true,
+  "checkout_url": "https://www.mercadopago.com.br/checkout/v1/redirect?pref_id=...",
+  "transaction_id": "uuid-da-payment-transaction",
+  "preference_id": "pref-id-do-mp",
+  "expires_at": "2026-05-19T10:00:00.000-00:00",
+  "amount": 200.00
+}
+```
+
+> **Fluxo pós-geração:** O UUID `transaction_id` é enviado ao MP como `external_reference` da Preference. Quando o cliente paga, o MP chama `POST /api/v1/payments/webhook` com `type=payment` e o pagamento carrega o mesmo `external_reference`. O `_processar_webhook_novo()` identifica a transação pelo UUID e atualiza a reserva — sem nenhuma ação manual necessária.
+
+> **PIX e boleto excluídos:** A Preference exclui `bank_transfer` e `ticket` dos métodos permitidos; aceita apenas cartão de crédito em até 12 parcelas.
+
+> **Expiração:** O link expira em 24 horas a partir da geração.
+
+**Erros:**
+
+| Status | Corpo | Situação |
+|---|---|---|
+| 404 | `{ "erro": "Reserva X não encontrada." }` | Reserva inexistente ou deletada |
+| 400 | `{ "erro": "Reserva sem valor total calculado..." }` | `total_amount` zerado ou nulo |
+| 500 | `{ "erro": "Mercado Pago não retornou ID da Preference..." }` | MP retornou resposta inválida |
+| 500 | `{ "erro": "..." }` | Configuração ausente ou erro inesperado |
+
+---
+
 ### `POST /reservas/admin/reservas/<int:reserva_id>/verificar-pagamento`
 
 Sincroniza manualmente o status de pagamento de uma reserva com o Mercado Pago. Útil quando o webhook não foi entregue.
