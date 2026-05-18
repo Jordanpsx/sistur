@@ -2404,3 +2404,98 @@ def generate_pix():
             "expires_in_minutes": 12,
         },
     }), 200
+
+
+# ---------------------------------------------------------------------------
+# POST /api/v1/bot/payments/generate-card-link
+# ---------------------------------------------------------------------------
+
+@bp.route("/payments/generate-card-link", methods=["POST"])
+@_require_bot_api_key
+def generate_card_link():
+    """Gera link de pagamento por cartão via Mercado Pago Preferences para uma reserva.
+
+    Reutiliza link válido existente (criado há menos de 20h) para evitar Preferences
+    duplicadas. Caso não exista ou esteja expirado, gera uma nova Preference via
+    MercadoPagoService.gerar_link_pagamento_cartao().
+
+    Body JSON:
+        reserva_id (int): ID da versão atual da Reserva.
+        email (str, opcional): Email do pagador. Usa placeholder genérico se ausente.
+
+    Returns:
+        200 — {status, data: {checkout_url, amount, expires_at, reused}}
+        400 — reserva_id ausente, inválido ou reserva sem total calculado.
+        404 — Reserva não encontrada.
+        503 — MP_ACCESS_TOKEN não configurado.
+        500 — Erro interno.
+    """
+    from datetime import datetime, timedelta, timezone
+
+    from app.extensions import db
+    from app.models.payment import PaymentTransaction, TransactionStatus
+    from app.models.reservas import Reserva
+    from app.services.payment_service import MercadoPagoService
+
+    payload = request.get_json(silent=True) or {}
+
+    reserva_id_raw = payload.get("reserva_id")
+    if not reserva_id_raw:
+        return jsonify({"status": "error", "message": "reserva_id é obrigatório."}), 400
+    try:
+        reserva_id = int(reserva_id_raw)
+    except (ValueError, TypeError):
+        return jsonify({"status": "error", "message": "reserva_id deve ser um número inteiro."}), 400
+
+    reserva = db.session.get(Reserva, reserva_id)
+    if not reserva or reserva.deleted_at is not None:
+        return jsonify({"status": "error", "message": f"Reserva {reserva_id} não encontrada."}), 404
+
+    # Reutiliza link de cartão válido se existir (Preference expira em 24h; margem de 4h).
+    card_valido_cutoff = datetime.now(timezone.utc) - timedelta(hours=20)
+    existing_card = (
+        db.session.query(PaymentTransaction)
+        .filter(
+            PaymentTransaction.reserva_id == reserva_id,
+            PaymentTransaction.payment_method == "credit_card",
+            PaymentTransaction.status == TransactionStatus.PENDING,
+            PaymentTransaction.ticket_url.isnot(None),
+            PaymentTransaction.created_at >= card_valido_cutoff,
+        )
+        .order_by(PaymentTransaction.created_at.desc())
+        .first()
+    )
+    if existing_card:
+        snapshot = existing_card.mp_response_snapshot or {}
+        expires_at = snapshot.get("expires_at", "")
+        return jsonify({
+            "status": "success",
+            "data": {
+                "checkout_url": existing_card.ticket_url,
+                "amount": float(reserva.total_amount or 0),
+                "expires_at": expires_at,
+                "reused": True,
+            },
+        }), 200
+
+    email = (payload.get("email") or "").strip() or None
+
+    try:
+        result = MercadoPagoService.gerar_link_pagamento_cartao(reserva_id, payer_email=email)
+    except ValueError as exc:
+        return jsonify({"status": "error", "message": str(exc)}), 400
+    except RuntimeError as exc:
+        return jsonify({"status": "error", "message": str(exc)}), 503
+    except Exception as exc:
+        logger.error("generate_card_link: reserva_id=%d | %s", reserva_id, exc)
+        return jsonify({"status": "error", "message": "Erro interno ao gerar link de pagamento."}), 500
+
+    return jsonify({
+        "status": "success",
+        "data": {
+            "checkout_url": result["checkout_url"],
+            "amount": result["amount"],
+            "expires_at": result["expires_at"],
+            "reused": False,
+        },
+    }), 200
