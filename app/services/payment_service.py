@@ -589,15 +589,30 @@ class MercadoPagoService:
                 f"Status HTTP: {result.get('status')}. Resposta: {response}"
             )
 
-        # Usa init_point (produção). MP também retorna sandbox_init_point para testes.
-        checkout_url = response.get("init_point", "")
+        init_point = response.get("init_point", "")
+        sandbox_init_point = response.get("sandbox_init_point", "")
+
+        # Detecta automaticamente se o token é de teste (começa com "TEST-").
+        # Em sandbox, o MP exige sandbox_init_point; usar init_point causa rejeição.
+        access_token = os.environ.get("MP_ACCESS_TOKEN", "")
+        try:
+            from app.services.configuracao_service import (
+                CHAVE_MP_ACCESS_TOKEN,
+                ConfiguracaoService,
+            )
+            access_token = ConfiguracaoService.get(CHAVE_MP_ACCESS_TOKEN) or access_token
+        except Exception:
+            pass
+        is_sandbox = access_token.upper().startswith("TEST-")
+        checkout_url = sandbox_init_point if (is_sandbox and sandbox_init_point) else init_point
 
         # ── Persiste URL e snapshot na transação ────────────────────────────────
         txn.ticket_url = checkout_url
         txn.mp_response_snapshot = {
             "preference_id": preference_id,
-            "init_point": checkout_url,
-            "sandbox_init_point": response.get("sandbox_init_point", ""),
+            "init_point": init_point,
+            "sandbox_init_point": sandbox_init_point,
+            "is_sandbox": is_sandbox,
             "expires_at": expires_at_str,
             "date_created": response.get("date_created"),
         }
@@ -605,10 +620,11 @@ class MercadoPagoService:
         db.session.commit()
 
         logger.info(
-            "Reserva %d: link de pagamento por cartão gerado — txn=%s preference=%s",
+            "Reserva %d: link de pagamento por cartão gerado — txn=%s preference=%s sandbox=%s",
             reserva_id,
             txn.id[:8],
             preference_id,
+            is_sandbox,
         )
 
         return {
@@ -617,6 +633,7 @@ class MercadoPagoService:
             "preference_id": preference_id,
             "expires_at": expires_at_str,
             "amount": amount,
+            "is_sandbox": is_sandbox,
         }
 
     @classmethod
