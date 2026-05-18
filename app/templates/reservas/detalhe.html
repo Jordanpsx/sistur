@@ -1060,6 +1060,66 @@
     </div>
     {% endif %}
 
+    <!-- Pagamento por Cartão — disponível para PENDING e PARTIALLY_PAID -->
+    {% if reserva.status.value in ('PENDING', 'PARTIALLY_PAID') %}
+    <div class="card" style="margin-bottom: 1.5rem; border-color: #c4b5fd;" id="cartao-card">
+      <h2 class="section-title" style="color: #7c3aed; border-color: #ddd6fe;">💳 Pagamento via Cartão</h2>
+      <p style="font-size: 0.8rem; color: #64748b; margin-bottom: 1rem;">
+        Gera um link de checkout do Mercado Pago para pagamento com cartão de crédito.
+        Envie o link ao cliente; quando ele pagar, a reserva é atualizada automaticamente.
+      </p>
+
+      <div style="margin-bottom: 1rem;">
+        <label style="display: block; font-size: 0.875rem; font-weight: 600;
+                      color: #64748b; margin-bottom: 0.25rem;">
+          E-mail do Pagador <span style="font-weight: 400; color: #94a3b8;">(opcional)</span>
+        </label>
+        <input type="email" id="cartao-email"
+               placeholder="cliente@email.com"
+               style="width: 100%; padding: 0.625rem 0.75rem; border: 1px solid #e2e8f0;
+                      border-radius: 8px; font-size: 0.875rem; box-sizing: border-box;" />
+      </div>
+
+      <button id="btn-gerar-cartao-detalhe" type="button" onclick="gerarLinkCartao()"
+              style="display: inline-flex; align-items: center; gap: 0.375rem;
+                     padding: 0.625rem 1.25rem; background: #7c3aed;
+                     border: none; border-radius: 8px; font-size: 0.875rem;
+                     font-weight: 600; color: white; cursor: pointer;">
+        Gerar Link de Pagamento
+      </button>
+
+      <!-- Resultado do link gerado -->
+      <div id="cartao-resultado-detalhe" style="display: none; margin-top: 1.25rem;">
+        <div style="background: #f5f3ff; border: 1px solid #c4b5fd; border-radius: 8px; padding: 1rem;">
+          <div class="info-label" style="margin-bottom: 0.375rem;">Link de Pagamento por Cartão</div>
+          <div style="display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center;">
+            <input id="cartao-url-input" type="text" readonly
+                   style="flex: 1; min-width: 0; padding: 0.5rem 0.75rem; border: 1px solid #ddd6fe;
+                          border-radius: 8px; font-size: 0.75rem; font-family: monospace;
+                          background: white; color: #334155;" />
+            <button type="button" onclick="copiarLinkCartao()" id="btn-copiar-cartao-detalhe"
+                    style="padding: 0.5rem 0.875rem; background: white; border: 1px solid #c4b5fd;
+                           border-radius: 8px; font-size: 0.8125rem; font-weight: 600;
+                           color: #7c3aed; cursor: pointer; white-space: nowrap;">
+              Copiar
+            </button>
+            <a id="btn-abrir-cartao-detalhe" href="#" target="_blank" rel="noopener noreferrer"
+               style="padding: 0.5rem 0.875rem; background: #7c3aed; border: none;
+                      border-radius: 8px; font-size: 0.8125rem; font-weight: 600;
+                      color: white; cursor: pointer; text-decoration: none; white-space: nowrap;">
+              Abrir no MP
+            </a>
+          </div>
+          <p id="cartao-info-detalhe" style="font-size: 0.75rem; color: #94a3b8; margin-top: 0.5rem;"></p>
+        </div>
+      </div>
+
+      <div id="cartao-erro-detalhe" style="display: none; margin-top: 0.75rem;
+           padding: 0.75rem 1rem; background: #fef2f2; border: 1px solid #fecaca;
+           border-radius: 8px; font-size: 0.875rem; color: #991b1b;"></div>
+    </div>
+    {% endif %}
+
     <!-- Anotações do Operador -->
     <div class="card" style="margin-bottom: 1.5rem;">
       <h2 class="section-title">📓 Anotações do Operador</h2>
@@ -1457,6 +1517,71 @@ function carouselNav(dir) {
   if (!track) return;
   track.scrollBy({ left: dir * 290, behavior: 'smooth' });
 }
+
+{% if reserva.status.value in ('PENDING', 'PARTIALLY_PAID') %}
+(function () {
+  var CARTAO_URL = '{{ url_for("reservas.admin_gerar_link_cartao", reserva_id=reserva.id) }}';
+
+  window.gerarLinkCartao = function () {
+    var btn = document.getElementById('btn-gerar-cartao-detalhe');
+    var resultadoEl = document.getElementById('cartao-resultado-detalhe');
+    var erroEl = document.getElementById('cartao-erro-detalhe');
+    var urlInput = document.getElementById('cartao-url-input');
+    var btnAbrir = document.getElementById('btn-abrir-cartao-detalhe');
+    var infoEl = document.getElementById('cartao-info-detalhe');
+    var email = (document.getElementById('cartao-email') || {}).value || '';
+
+    btn.disabled = true;
+    btn.textContent = 'Aguarde…';
+    erroEl.style.display = 'none';
+    resultadoEl.style.display = 'none';
+
+    var body = {};
+    if (email.trim()) body.payer_email = email.trim();
+
+    fetch(CARTAO_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    })
+    .then(function (resp) { return resp.json().then(function (d) { return { ok: resp.ok, data: d }; }); })
+    .then(function (result) {
+      if (!result.ok || !result.data.success) {
+        erroEl.textContent = result.data.erro || 'Erro desconhecido ao gerar link.';
+        erroEl.style.display = 'block';
+      } else {
+        var d = result.data;
+        urlInput.value = d.checkout_url;
+        btnAbrir.href = d.checkout_url;
+        var expira = d.expires_at ? new Date(d.expires_at).toLocaleString('pt-BR') : '';
+        infoEl.textContent = 'Valor: R$ ' + Number(d.amount).toLocaleString('pt-BR', {minimumFractionDigits: 2}) +
+          (expira ? '  ·  Expira: ' + expira : '') +
+          '  ·  ID: ' + d.transaction_id.slice(0, 8) + '…';
+        resultadoEl.style.display = 'block';
+      }
+    })
+    .catch(function () {
+      erroEl.textContent = 'Erro de rede ao gerar link de pagamento.';
+      erroEl.style.display = 'block';
+    })
+    .finally(function () {
+      btn.disabled = false;
+      btn.textContent = 'Gerar Link de Pagamento';
+    });
+  };
+
+  window.copiarLinkCartao = function () {
+    var urlInput = document.getElementById('cartao-url-input');
+    var btn = document.getElementById('btn-copiar-cartao-detalhe');
+    if (urlInput && urlInput.value) {
+      navigator.clipboard.writeText(urlInput.value).then(function () {
+        btn.textContent = 'Copiado!';
+        setTimeout(function () { btn.textContent = 'Copiar'; }, 2000);
+      });
+    }
+  };
+})();
+{% endif %}
 </script>
 
 </body>
