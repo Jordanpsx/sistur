@@ -2781,9 +2781,9 @@ def admin_lista_negra_criar():
             source_ids=request.form.getlist("source_ids"),
             ator_id=_get_ator_id(),
         )
-        flash("Entrada adicionada à Lista Negra.", "sucesso")
+        flash("Entrada adicionada à Lista Negra.", "success")
     except ValueError as exc:
-        flash(str(exc), "erro")
+        flash(str(exc), "error")
     return redirect(url_for("reservas.admin_lista_negra"))
 
 
@@ -2813,9 +2813,9 @@ def admin_lista_negra_atualizar(entry_id: int):
             source_ids=request.form.getlist("source_ids"),
             ator_id=_get_ator_id(),
         )
-        flash("Entrada da Lista Negra atualizada.", "sucesso")
+        flash("Entrada da Lista Negra atualizada.", "success")
     except ValueError as exc:
-        flash(str(exc), "erro")
+        flash(str(exc), "error")
     return redirect(url_for("reservas.admin_lista_negra"))
 
 
@@ -2833,9 +2833,9 @@ def admin_lista_negra_deletar(entry_id: int):
     """
     try:
         BlacklistService.deletar(entry_id, ator_id=_get_ator_id())
-        flash("Entrada removida da Lista Negra.", "sucesso")
+        flash("Entrada removida da Lista Negra.", "success")
     except ValueError as exc:
-        flash(str(exc), "erro")
+        flash(str(exc), "error")
     return redirect(url_for("reservas.admin_lista_negra"))
 
 

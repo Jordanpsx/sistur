@@ -144,8 +144,8 @@ class BlacklistService(BaseService):
             block_by_phone=block_by_phone,
             block_by_email=block_by_email,
         )
-        cls._validar_entry(entry)
         entry.sources = cls._carregar_sources(source_ids or [])
+        cls._validar_entry(entry)
 
         db.session.add(entry)
         db.session.flush()
