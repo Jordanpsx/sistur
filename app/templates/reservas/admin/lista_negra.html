@@ -1,7 +1,7 @@
 {% extends 'reservas/reservas_base.html' %}
 
-{% block html_title %}Lista Negra{% endblock %}
-{% block page_title %}Lista Negra{% endblock %}
+{% block html_title %}Banimentos{% endblock %}
+{% block page_title %}Banimentos{% endblock %}
 {% block page_subtitle %}
 <p class="text-xs text-slate-400 mt-0.5 hidden sm:block">
   Bloqueios por cliente aplicados por local
@@ -164,7 +164,7 @@
                 </a>
                 <form method="post"
                       action="{{ url_for('reservas.admin_lista_negra_deletar', entry_id=entry.id) }}"
-                      onsubmit="return confirm('Remover esta entrada da Lista Negra?')">
+                      onsubmit="return confirm('Remover este banimento?')">
                   <button type="submit"
                           class="px-3 py-2 bg-red-50 hover:bg-red-100 text-red-700 text-xs font-semibold rounded-lg border border-red-200">
                     Excluir

@@ -38,7 +38,7 @@ class ClientBlacklistedError(ValueError):
 
 
 class BlacklistService(BaseService):
-    """Gerencia entradas da Lista Negra e consulta bloqueios ativos."""
+    """Gerencia banimentos e consulta bloqueios ativos."""
 
     _CAMPOS_SNAPSHOT = [
         "id",
@@ -55,7 +55,7 @@ class BlacklistService(BaseService):
 
     @classmethod
     def listar(cls) -> list[BlacklistEntry]:
-        """Lista entradas ativas da Lista Negra.
+        """Lista banimentos ativos.
 
         Returns:
             Lista de entradas ordenada por nome.
@@ -83,7 +83,7 @@ class BlacklistService(BaseService):
 
     @classmethod
     def obter(cls, entry_id: int) -> BlacklistEntry:
-        """Busca uma entrada ativa da Lista Negra.
+        """Busca um banimento ativo.
 
         Args:
             entry_id: ID da entrada.
@@ -96,7 +96,7 @@ class BlacklistService(BaseService):
         """
         entry = db.session.get(BlacklistEntry, entry_id)
         if not entry or entry.deleted_at is not None:
-            raise ValueError("Entrada da Lista Negra não encontrada.")
+            raise ValueError("Banimento não encontrado.")
         return entry
 
     @classmethod
@@ -114,7 +114,7 @@ class BlacklistService(BaseService):
         source_ids: list[int] | None = None,
         ator_id: int | None = None,
     ) -> BlacklistEntry:
-        """Cria uma entrada ativa da Lista Negra.
+        """Cria um banimento ativo.
 
         Args:
             name: Nome de referência da pessoa bloqueada.
@@ -174,7 +174,7 @@ class BlacklistService(BaseService):
         source_ids: list[int] | None = None,
         ator_id: int | None = None,
     ) -> BlacklistEntry:
-        """Atualiza uma entrada ativa da Lista Negra.
+        """Atualiza um banimento ativo.
 
         Args:
             entry_id: ID da entrada.
@@ -197,7 +197,7 @@ class BlacklistService(BaseService):
         """
         entry = db.session.get(BlacklistEntry, entry_id)
         if not entry or entry.deleted_at is not None:
-            raise ValueError("Entrada da Lista Negra não encontrada.")
+            raise ValueError("Banimento não encontrado.")
 
         previous = cls._snapshot_entry(entry)
         entry.name = cls._require(name.strip(), "name")
@@ -223,7 +223,7 @@ class BlacklistService(BaseService):
 
     @classmethod
     def deletar(cls, entry_id: int, *, ator_id: int | None = None) -> None:
-        """Remove logicamente uma entrada da Lista Negra.
+        """Remove logicamente um banimento.
 
         Args:
             entry_id: ID da entrada.
@@ -234,7 +234,7 @@ class BlacklistService(BaseService):
         """
         entry = db.session.get(BlacklistEntry, entry_id)
         if not entry or entry.deleted_at is not None:
-            raise ValueError("Entrada da Lista Negra não encontrada.")
+            raise ValueError("Banimento não encontrado.")
 
         previous = cls._snapshot_entry(entry)
         entry.deleted_at = datetime.now(timezone.utc)
@@ -309,7 +309,7 @@ class BlacklistService(BaseService):
         email: str | None,
         location_id: int,
     ) -> None:
-        """Interrompe a operação se o cliente estiver na Lista Negra.
+        """Interrompe a operação se o cliente estiver banido.
 
         Args:
             name: Nome recebido.
@@ -337,7 +337,7 @@ class BlacklistService(BaseService):
 
     @classmethod
     def _validar_entry(cls, entry: BlacklistEntry) -> None:
-        """Valida regras mínimas de uma entrada da Lista Negra.
+        """Valida regras mínimas de um banimento.
 
         Args:
             entry: Entrada a validar.
@@ -394,7 +394,7 @@ class BlacklistService(BaseService):
         """Gera snapshot serializável com locais vinculados.
 
         Args:
-            entry: Entrada da Lista Negra.
+            entry: Banimento.
 
         Returns:
             Dict pronto para auditoria.

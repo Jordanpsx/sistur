@@ -98,7 +98,7 @@ def test_criar_reserva_sem_item_falha(db):
 
 
 def test_criar_reserva_cliente_lista_negra_falha(db, reserva_item):
-    """Testa bloqueio definitivo de reserva para cliente na Lista Negra."""
+    """Testa bloqueio definitivo de reserva para cliente banido."""
     source = reserva_item.category.source
     BlacklistService.criar(
         name="João Silva",
@@ -130,7 +130,7 @@ def test_criar_reserva_cliente_lista_negra_falha(db, reserva_item):
 
 
 def test_blacklist_criar_registra_auditoria(db, reserva_item):
-    """Testa criação de entrada da Lista Negra com auditoria."""
+    """Testa criação de banimento com auditoria."""
     source = reserva_item.category.source
 
     entry = BlacklistService.criar(
@@ -170,8 +170,8 @@ def test_blacklist_criar_sem_criterio_falha(db, reserva_item):
 
 
 def test_blacklist_deletar_nao_encontrado_falha(db):
-    """Testa falha ao remover entrada inexistente da Lista Negra."""
-    with pytest.raises(ValueError, match="não encontrada"):
+    """Testa falha ao remover banimento inexistente."""
+    with pytest.raises(ValueError, match="não encontrado"):
         BlacklistService.deletar(9999)
 
 def test_detalhe_sucesso(db, reserva_item):

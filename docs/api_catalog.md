@@ -807,7 +807,7 @@ Cria reserva via token Bearer (`QR_SERVICE_TOKEN`) — endpoint machine-to-machi
 
 ### `GET /reservas/admin/config/lista-negra`
 
-Painel administrativo da Lista Negra para cadastrar, editar e remover bloqueios por cliente scoped por local (`ReservaSource`).
+Painel administrativo de Banimentos para cadastrar, editar e remover bloqueios por cliente scoped por local (`ReservaSource`).
 
 **Auth required:** Yes
 **Permission required:** `reservas` → `edit`
@@ -815,7 +815,7 @@ Painel administrativo da Lista Negra para cadastrar, editar e remover bloqueios 
 
 ### `POST /reservas/admin/config/lista-negra/criar`
 
-Cria uma entrada de Lista Negra.
+Cria um banimento.
 
 **Auth required:** Yes
 **Permission required:** `reservas` → `edit`
@@ -824,7 +824,7 @@ Cria uma entrada de Lista Negra.
 
 ### `POST /reservas/admin/config/lista-negra/<int:entry_id>/editar`
 
-Atualiza uma entrada de Lista Negra.
+Atualiza um banimento.
 
 **Auth required:** Yes
 **Permission required:** `reservas` → `edit`
@@ -832,7 +832,7 @@ Atualiza uma entrada de Lista Negra.
 
 ### `POST /reservas/admin/config/lista-negra/<int:entry_id>/deletar`
 
-Remove logicamente uma entrada de Lista Negra.
+Remove logicamente um banimento.
 
 **Auth required:** Yes
 **Permission required:** `reservas` → `edit`
@@ -1594,7 +1594,7 @@ o bot não precisa enviar valores monetários.
 }
 ```
 
-**Erro 403 — Cliente na Lista Negra:**
+**Erro 403 — Cliente banido:**
 ```json
 {
   "status": "error",

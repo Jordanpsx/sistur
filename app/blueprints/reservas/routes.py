@@ -2013,7 +2013,7 @@ def admin_nova_reserva_submit():
             ator_id=_get_ator_id(),
         )
     except ClientBlacklistedError as exc:
-        return _erro(f"Lista Negra: {exc}")
+        return _erro(f"Banimento: {exc}")
     except OverbookingError as exc:
         return _erro(
             str(exc),
@@ -2702,7 +2702,7 @@ def admin_status_config_novo():
 
 
 # ---------------------------------------------------------------------------
-# Admin — Lista Negra
+# Admin — Banimentos
 # ---------------------------------------------------------------------------
 
 
@@ -2710,7 +2710,7 @@ def admin_status_config_novo():
 @login_required
 @require_permission("reservas", "edit")
 def admin_lista_negra():
-    """Exibe o painel administrativo da Lista Negra.
+    """Exibe o painel administrativo de banimentos.
 
     Returns:
         Renderização de reservas/admin/lista_negra.html com entradas e locais ativos.
@@ -2729,7 +2729,7 @@ def admin_lista_negra():
 @login_required
 @require_permission("reservas", "edit")
 def admin_lista_negra_editar(entry_id: int):
-    """Exibe o formulário de edição de uma entrada da Lista Negra.
+    """Exibe o formulário de edição de um banimento.
 
     Args:
         entry_id: ID da entrada a editar.
@@ -2755,7 +2755,7 @@ def admin_lista_negra_editar(entry_id: int):
 @login_required
 @require_permission("reservas", "edit")
 def admin_lista_negra_criar():
-    """Cria uma entrada da Lista Negra a partir do formulário.
+    """Cria um banimento a partir do formulário.
 
     Form fields:
         name: Nome da pessoa bloqueada.
@@ -2766,7 +2766,7 @@ def admin_lista_negra_criar():
         source_ids: Lista de IDs de locais.
 
     Returns:
-        Redirect para a Lista Negra com flash de resultado.
+        Redirect para o painel de banimentos com flash de resultado.
     """
     try:
         BlacklistService.criar(
@@ -2781,7 +2781,7 @@ def admin_lista_negra_criar():
             source_ids=request.form.getlist("source_ids"),
             ator_id=_get_ator_id(),
         )
-        flash("Entrada adicionada à Lista Negra.", "success")
+        flash("Banimento adicionado com sucesso.", "success")
     except ValueError as exc:
         flash(str(exc), "error")
     return redirect(url_for("reservas.admin_lista_negra"))
@@ -2791,13 +2791,13 @@ def admin_lista_negra_criar():
 @login_required
 @require_permission("reservas", "edit")
 def admin_lista_negra_atualizar(entry_id: int):
-    """Atualiza uma entrada da Lista Negra a partir do formulário.
+    """Atualiza um banimento a partir do formulário.
 
     Args:
         entry_id: ID da entrada a atualizar.
 
     Returns:
-        Redirect para a Lista Negra com flash de resultado.
+        Redirect para o painel de banimentos com flash de resultado.
     """
     try:
         BlacklistService.atualizar(
@@ -2813,7 +2813,7 @@ def admin_lista_negra_atualizar(entry_id: int):
             source_ids=request.form.getlist("source_ids"),
             ator_id=_get_ator_id(),
         )
-        flash("Entrada da Lista Negra atualizada.", "success")
+        flash("Banimento atualizado com sucesso.", "success")
     except ValueError as exc:
         flash(str(exc), "error")
     return redirect(url_for("reservas.admin_lista_negra"))
@@ -2823,17 +2823,17 @@ def admin_lista_negra_atualizar(entry_id: int):
 @login_required
 @require_permission("reservas", "edit")
 def admin_lista_negra_deletar(entry_id: int):
-    """Remove logicamente uma entrada da Lista Negra.
+    """Remove logicamente um banimento.
 
     Args:
         entry_id: ID da entrada a remover.
 
     Returns:
-        Redirect para a Lista Negra com flash de resultado.
+        Redirect para o painel de banimentos com flash de resultado.
     """
     try:
         BlacklistService.deletar(entry_id, ator_id=_get_ator_id())
-        flash("Entrada removida da Lista Negra.", "success")
+        flash("Banimento removido com sucesso.", "success")
     except ValueError as exc:
         flash(str(exc), "error")
     return redirect(url_for("reservas.admin_lista_negra"))

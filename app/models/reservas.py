@@ -375,7 +375,7 @@ blacklist_entry_sources = db.Table(
 
 
 class BlacklistEntry(db.Model):
-    """Entrada da Lista Negra aplicada a um ou mais locais de reserva.
+    """Banimento aplicado a um ou mais locais de reserva.
 
     Cada entrada define quais atributos do cliente devem bloquear a criação
     de reservas. O bloqueio é scoped por ReservaSource para permitir que uma
