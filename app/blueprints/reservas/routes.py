@@ -74,6 +74,7 @@ from app.models.reservas import (
 )
 from app.services.resource_notice_service import ResourceNoticeService
 from app.services.analytics_service import AnalyticsService
+from app.services.blacklist_service import BlacklistService, ClientBlacklistedError
 from app.services.configuracao_service import ConfiguracaoService
 from app.services.reserva_pricing_service import ReservaPricingService
 from app.services.reserva_service import OverbookingError, ReservaService, SecurityDepositService
@@ -999,6 +1000,13 @@ def api_criar():
             items_payload=data["items"],
             ator_id=_get_ator_id(),
         )
+    except ClientBlacklistedError as exc:
+        return jsonify({
+            "status": "error",
+            "code": exc.code,
+            "erro": str(exc),
+            "message": str(exc),
+        }), 403
     except ValueError as exc:
         return jsonify({"erro": str(exc)}), 400
 
@@ -2004,6 +2012,8 @@ def admin_nova_reserva_submit():
             force_overbooking=force_overbooking,
             ator_id=_get_ator_id(),
         )
+    except ClientBlacklistedError as exc:
+        return _erro(f"Banimento: {exc}")
     except OverbookingError as exc:
         return _erro(
             str(exc),
@@ -2291,6 +2301,71 @@ def admin_gerar_pix_manual(reserva_id: int):
         "qr_code_base64": qr_code_base64,
         "ticket_url": transaction_data.get("ticket_url", ""),
         "status": mp_response.get("status"),
+    }), 200
+
+
+# ---------------------------------------------------------------------------
+# Admin — Geração de Link de Pagamento por Cartão
+# ---------------------------------------------------------------------------
+
+
+@bp.route("/admin/reservas/<int:reserva_id>/gerar-link-cartao", methods=["POST"])
+@login_required
+@require_permission("reservas", "edit")
+def admin_gerar_link_cartao(reserva_id: int):
+    """Gera um link de pagamento por cartão via Mercado Pago Preferences.
+
+    Autenticado por sessão de operador. Cria uma Preference no MP com
+    external_reference vinculado ao PaymentTransaction criado. Quando o cliente
+    pagar, o webhook MP atualiza a reserva automaticamente (mesmo fluxo do PIX).
+
+    JSON body (opcional):
+        payer_email (str): E-mail do pagador para pré-preencher no checkout.
+
+    Returns:
+        200: { success, checkout_url, transaction_id, preference_id, expires_at, amount }
+        400: Reserva inválida ou sem total calculado.
+        500: Erro de configuração MP ou erro interno.
+    """
+    import logging as _logging
+
+    from app.services.payment_service import MercadoPagoService
+
+    _log = _logging.getLogger(__name__)
+
+    reserva = db.session.get(Reserva, reserva_id)
+    if not reserva or reserva.deleted_at is not None:
+        return jsonify({"erro": f"Reserva {reserva_id} não encontrada."}), 404
+
+    if not reserva.total_amount or float(reserva.total_amount) <= 0:
+        return jsonify({
+            "erro": "Reserva sem valor total calculado. Edite e salve antes de gerar o link."
+        }), 400
+
+    body = request.get_json(silent=True) or {}
+    payer_email = body.get("payer_email") or None
+
+    try:
+        resultado = MercadoPagoService.gerar_link_pagamento_cartao(
+            reserva_id,
+            payer_email=payer_email,
+        )
+    except ValueError as exc:
+        return jsonify({"erro": str(exc)}), 400
+    except RuntimeError as exc:
+        _log.error("Erro de configuração ao gerar link cartão reserva=%s: %s", reserva_id, exc)
+        return jsonify({"erro": str(exc)}), 500
+    except Exception as exc:
+        _log.exception("Erro inesperado ao gerar link cartão reserva=%s", reserva_id)
+        return jsonify({"erro": "Erro interno ao gerar link de pagamento.", "detalhe": str(exc)}), 500
+
+    return jsonify({
+        "success": True,
+        "checkout_url": resultado["checkout_url"],
+        "transaction_id": resultado["transaction_id"],
+        "preference_id": resultado["preference_id"],
+        "expires_at": resultado["expires_at"],
+        "amount": resultado["amount"],
     }), 200
 
 
@@ -2624,6 +2699,156 @@ def admin_status_config_novo():
 
     flash(f"Configuração '{internal_name}' criada com sucesso.", "sucesso")
     return redirect(url_for("reservas.admin_status_config"))
+
+
+# ---------------------------------------------------------------------------
+# Admin — Banimentos
+# ---------------------------------------------------------------------------
+
+
+@bp.route("/admin/config/lista-negra", methods=["GET"], endpoint="admin_lista_negra_legacy")
+@login_required
+@require_permission("reservas", "edit")
+def admin_lista_negra_legacy():
+    """Redireciona o endereço antigo de banimentos para a URL atual.
+
+    Returns:
+        Redirect permanente para o painel de banimentos.
+    """
+    return redirect(url_for("reservas.admin_lista_negra"), code=301)
+
+
+@bp.route("/admin/config/banimentos", methods=["GET"])
+@login_required
+@require_permission("reservas", "edit")
+def admin_lista_negra():
+    """Exibe o painel administrativo de banimentos.
+
+    Returns:
+        Renderização de reservas/admin/lista_negra.html com entradas e locais ativos.
+    """
+    entries = BlacklistService.listar()
+    sources = BlacklistService.listar_sources_disponiveis()
+    return render_template(
+        "reservas/admin/lista_negra.html",
+        entries=entries,
+        sources=sources,
+        editing=None,
+    )
+
+
+@bp.route("/admin/config/banimentos/<int:entry_id>/editar", methods=["GET"])
+@login_required
+@require_permission("reservas", "edit")
+def admin_lista_negra_editar(entry_id: int):
+    """Exibe o formulário de edição de um banimento.
+
+    Args:
+        entry_id: ID da entrada a editar.
+
+    Returns:
+        Renderização de reservas/admin/lista_negra.html.
+    """
+    try:
+        editing = BlacklistService.obter(entry_id)
+    except ValueError:
+        abort(404)
+    entries = BlacklistService.listar()
+    sources = BlacklistService.listar_sources_disponiveis()
+    return render_template(
+        "reservas/admin/lista_negra.html",
+        entries=entries,
+        sources=sources,
+        editing=editing,
+    )
+
+
+@bp.route("/admin/config/banimentos/criar", methods=["POST"])
+@login_required
+@require_permission("reservas", "edit")
+def admin_lista_negra_criar():
+    """Cria um banimento a partir do formulário.
+
+    Form fields:
+        name: Nome da pessoa bloqueada.
+        cpf: CPF da pessoa bloqueada.
+        phone: Telefone opcional.
+        email: E-mail opcional.
+        block_by_*: Checkboxes dos critérios de bloqueio.
+        source_ids: Lista de IDs de locais.
+
+    Returns:
+        Redirect para o painel de banimentos com flash de resultado.
+    """
+    try:
+        BlacklistService.criar(
+            name=request.form.get("name", ""),
+            cpf=request.form.get("cpf", ""),
+            phone=request.form.get("phone", ""),
+            email=request.form.get("email", ""),
+            block_by_name=request.form.get("block_by_name") == "1",
+            block_by_cpf=request.form.get("block_by_cpf") == "1",
+            block_by_phone=request.form.get("block_by_phone") == "1",
+            block_by_email=request.form.get("block_by_email") == "1",
+            source_ids=request.form.getlist("source_ids"),
+            ator_id=_get_ator_id(),
+        )
+        flash("Banimento adicionado com sucesso.", "success")
+    except ValueError as exc:
+        flash(str(exc), "error")
+    return redirect(url_for("reservas.admin_lista_negra"))
+
+
+@bp.route("/admin/config/banimentos/<int:entry_id>/editar", methods=["POST"])
+@login_required
+@require_permission("reservas", "edit")
+def admin_lista_negra_atualizar(entry_id: int):
+    """Atualiza um banimento a partir do formulário.
+
+    Args:
+        entry_id: ID da entrada a atualizar.
+
+    Returns:
+        Redirect para o painel de banimentos com flash de resultado.
+    """
+    try:
+        BlacklistService.atualizar(
+            entry_id,
+            name=request.form.get("name", ""),
+            cpf=request.form.get("cpf", ""),
+            phone=request.form.get("phone", ""),
+            email=request.form.get("email", ""),
+            block_by_name=request.form.get("block_by_name") == "1",
+            block_by_cpf=request.form.get("block_by_cpf") == "1",
+            block_by_phone=request.form.get("block_by_phone") == "1",
+            block_by_email=request.form.get("block_by_email") == "1",
+            source_ids=request.form.getlist("source_ids"),
+            ator_id=_get_ator_id(),
+        )
+        flash("Banimento atualizado com sucesso.", "success")
+    except ValueError as exc:
+        flash(str(exc), "error")
+    return redirect(url_for("reservas.admin_lista_negra"))
+
+
+@bp.route("/admin/config/banimentos/<int:entry_id>/deletar", methods=["POST"])
+@login_required
+@require_permission("reservas", "edit")
+def admin_lista_negra_deletar(entry_id: int):
+    """Remove logicamente um banimento.
+
+    Args:
+        entry_id: ID da entrada a remover.
+
+    Returns:
+        Redirect para o painel de banimentos com flash de resultado.
+    """
+    try:
+        BlacklistService.deletar(entry_id, ator_id=_get_ator_id())
+        flash("Banimento removido com sucesso.", "success")
+    except ValueError as exc:
+        flash(str(exc), "error")
+    return redirect(url_for("reservas.admin_lista_negra"))
 
 
 # ---------------------------------------------------------------------------

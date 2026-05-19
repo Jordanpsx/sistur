@@ -470,6 +470,173 @@ class MercadoPagoService:
         return response
 
     @classmethod
+    def gerar_link_pagamento_cartao(
+        cls,
+        reserva_id: int,
+        payer_email: str | None = None,
+    ) -> dict:
+        """Gera um link de pagamento por cartão via Mercado Pago Preferences.
+
+        Cria um PaymentTransaction(PENDING, payment_method='credit_card') e uma
+        Preference no MP com external_reference = txn.id (UUID). Quando o cliente
+        pagar, o MP envia webhook type='payment' com o mesmo external_reference,
+        e _processar_webhook_novo() atualiza a reserva normalmente.
+
+        A URL de checkout é armazenada em txn.ticket_url para consulta futura.
+        A Preference expira em 24 horas a partir da criação.
+
+        Args:
+            reserva_id: ID da Reserva no banco de dados do Sistur.
+            payer_email: E-mail do pagador para pré-preencher no checkout MP.
+                Se não informado, usa '<reserva_id>@sistur.local' como placeholder.
+
+        Returns:
+            Dicionário com:
+                - checkout_url (str): URL de checkout hosted do Mercado Pago.
+                - transaction_id (str): UUID do PaymentTransaction criado.
+                - preference_id (str): ID da Preference criada no MP.
+                - expires_at (str): ISO 8601 UTC da expiração da preference.
+                - amount (float): Valor total cobrado.
+
+        Raises:
+            ValueError: Se a Reserva não for encontrada, deletada ou sem total válido.
+            RuntimeError: Se MP_ACCESS_TOKEN não estiver configurado ou MP retornar erro.
+        """
+        from decimal import Decimal
+
+        from app.extensions import db
+        from app.models.payment import PaymentTransaction, TransactionStatus
+        from app.models.reservas import Reserva
+
+        reserva = db.session.get(Reserva, reserva_id)
+        if not reserva or reserva.deleted_at is not None:
+            raise ValueError(f"Reserva {reserva_id} não encontrada ou foi deletada.")
+
+        amount = float(reserva.total_amount or 0)
+        if amount <= 0:
+            raise ValueError(
+                "Reserva sem valor total calculado. Edite e salve antes de gerar o link."
+            )
+
+        email = payer_email or f"{reserva_id}@sistur.local"
+        nome_parts = (reserva.customer_name or "Cliente").split(" ", 1)
+
+        # ── Cria PaymentTransaction(PENDING) antes de chamar o MP ──────────────
+        txn = PaymentTransaction(
+            id=str(uuid.uuid4()),
+            reserva_group_id=reserva.group_id,
+            reserva_id=reserva.id,
+            status=TransactionStatus.PENDING,
+            amount=Decimal(str(amount)),
+            payment_method="credit_card",
+        )
+        db.session.add(txn)
+        db.session.flush()  # garante txn.id antes de enviar ao MP
+
+        # ── Monta payload da Preference ─────────────────────────────────────────
+        expires_at = datetime.now(timezone.utc) + timedelta(hours=24)
+        expires_at_str = expires_at.strftime("%Y-%m-%dT%H:%M:%S.000-00:00")
+
+        payer_payload: dict = {
+            "name": nome_parts[0],
+            "surname": nome_parts[1] if len(nome_parts) > 1 else "",
+            "email": email,
+        }
+        cpf = reserva.customer_document
+        if cpf:
+            payer_payload["identification"] = {
+                "type": "CPF",
+                "number": cpf.replace(".", "").replace("-", "").replace("/", ""),
+            }
+
+        preference_data: dict = {
+            "items": [
+                {
+                    "id": f"reserva-{reserva_id}",
+                    "title": f"Reserva #{reserva_id}",
+                    "description": reserva.customer_name or "",
+                    "quantity": 1,
+                    "currency_id": "BRL",
+                    "unit_price": amount,
+                }
+            ],
+            "payer": payer_payload,
+            # UUID da PaymentTransaction — webhook identifica e atualiza a reserva
+            "external_reference": txn.id,
+            "payment_methods": {
+                # Exclui PIX e boleto: este link é exclusivo para cartão
+                "excluded_payment_types": [
+                    {"id": "ticket"},
+                    {"id": "bank_transfer"},
+                ],
+                "installments": 12,
+            },
+            "statement_descriptor": "Cachoeira Girassol",
+            "expires": True,
+            "expiration_date_to": expires_at_str,
+        }
+
+        # ── Chama a API do Mercado Pago ──────────────────────────────────────────
+        sdk = cls._sdk()
+        result = sdk.preference().create(preference_data)
+        response: dict = result.get("response", {})
+
+        preference_id = response.get("id", "")
+        if not preference_id:
+            db.session.rollback()
+            raise RuntimeError(
+                f"Mercado Pago não retornou ID da Preference. "
+                f"Status HTTP: {result.get('status')}. Resposta: {response}"
+            )
+
+        init_point = response.get("init_point", "")
+        sandbox_init_point = response.get("sandbox_init_point", "")
+
+        # Detecta automaticamente se o token é de teste (começa com "TEST-").
+        # Em sandbox, o MP exige sandbox_init_point; usar init_point causa rejeição.
+        access_token = os.environ.get("MP_ACCESS_TOKEN", "")
+        try:
+            from app.services.configuracao_service import (
+                CHAVE_MP_ACCESS_TOKEN,
+                ConfiguracaoService,
+            )
+            access_token = ConfiguracaoService.get(CHAVE_MP_ACCESS_TOKEN) or access_token
+        except Exception:
+            pass
+        is_sandbox = access_token.upper().startswith("TEST-")
+        checkout_url = sandbox_init_point if (is_sandbox and sandbox_init_point) else init_point
+
+        # ── Persiste URL e snapshot na transação ────────────────────────────────
+        txn.ticket_url = checkout_url
+        txn.mp_response_snapshot = {
+            "preference_id": preference_id,
+            "init_point": init_point,
+            "sandbox_init_point": sandbox_init_point,
+            "is_sandbox": is_sandbox,
+            "expires_at": expires_at_str,
+            "date_created": response.get("date_created"),
+        }
+
+        db.session.commit()
+
+        logger.info(
+            "Reserva %d: link de pagamento por cartão gerado — txn=%s preference=%s sandbox=%s",
+            reserva_id,
+            txn.id[:8],
+            preference_id,
+            is_sandbox,
+        )
+
+        return {
+            "checkout_url": checkout_url,
+            "transaction_id": txn.id,
+            "preference_id": preference_id,
+            "expires_at": expires_at_str,
+            "amount": amount,
+            "is_sandbox": is_sandbox,
+        }
+
+    @classmethod
     def _recalcular_saldo_reserva(cls, group_id: str) -> None:
         """Recalcula o status da Reserva com base no saldo de transações aprovadas.
 

@@ -216,12 +216,31 @@ def obter_contexto():
         logger.exception("Erro ao obter contexto (inbox_id=%s category=%s v=%s).", inbox_id_raw, category, versao)
         return jsonify({"status": "error", "message": "Erro interno no servidor."}), 500
 
+    from app.services.configuracao_service import ConfiguracaoService
+    contexto["bot_ativo"] = ConfiguracaoService.is_bot_ativo()
+
     return jsonify({"status": "success", "data": contexto}), 200
 
 
 # ---------------------------------------------------------------------------
 # GET /api/v1/bot/now
 # ---------------------------------------------------------------------------
+
+@bp.route("/status", methods=["GET"])
+@_require_bot_api_key
+def bot_status():
+    """Retorna o estado operacional do bot em uma chamada leve, sem contexto completo.
+
+    Endpoint mínimo usado pelo n8n no início do pipeline para decidir se deve
+    prosseguir antes de qualquer chamada cara (Gemini, Redis, Sistur context).
+
+    Returns:
+        200 — {"bot_ativo": bool}
+    """
+    from app.services.configuracao_service import ConfiguracaoService
+
+    return jsonify({"bot_ativo": ConfiguracaoService.is_bot_ativo()}), 200
+
 
 @bp.route("/now", methods=["GET"])
 @_require_bot_api_key
@@ -1068,6 +1087,11 @@ def buscar_reservas():
         if check_in_to is not None:
             query = query.filter(func.date(Reserva.check_in_date) <= check_in_to)
 
+        # Default: only return reservations from today onwards when no date filter is set
+        if date_filter is None and check_in_from is None and check_in_to is None:
+            from datetime import date as _date
+            query = query.filter(Reserva.check_in_date >= _date.today())
+
         total = query.count()
 
         # Eager-load items → item and items → resource in 2 extra SELECT … IN queries.
@@ -1079,7 +1103,12 @@ def buscar_reservas():
                 selectinload(Reserva.items).selectinload(ReservaItemLink.item),
                 selectinload(Reserva.items).selectinload(ReservaItemLink.resource),
             )
-            .order_by(Reserva.check_in_date.asc(), Reserva.criado_em.desc())
+            .order_by(
+                # PENDING first, then by check_in_date descending (future/recent first)
+                db.case((Reserva.status == "PENDING", 0), else_=1),
+                Reserva.check_in_date.desc(),
+                Reserva.criado_em.desc(),
+            )
             .limit(per_page)
             .offset((page - 1) * per_page)
             .all()
@@ -1199,6 +1228,7 @@ def criar_reserva():
     from app.extensions import db
     from app.models.reservas import ReservaCategory, ReservaSource
     from app.services.reserva_pricing_service import ReservaPricingService
+    from app.services.blacklist_service import ClientBlacklistedError
     from app.services.reserva_service import OverbookingError, ReservaService
 
     body = request.get_json(silent=True)
@@ -1345,6 +1375,35 @@ def criar_reserva():
             .first()
         )
 
+        # Validate that every submitted item belongs to the requested category.
+        # Prevents the AI from accidentally using camping items for a day-use booking.
+        if category:
+            from app.models.reservas import ReservaItem as _ReservaItem
+            for it in items_list:
+                item_obj = (
+                    db.session.query(_ReservaItem)
+                    .filter(
+                        _ReservaItem.id == it["item_id"],
+                        _ReservaItem.deleted_at.is_(None),
+                    )
+                    .first()
+                )
+                if not item_obj:
+                    return jsonify({
+                        "status": "error",
+                        "message": f"Item {it['item_id']} não encontrado.",
+                    }), 400
+                if item_obj.category_id != category.id:
+                    item_cat_name = item_obj.category.name if item_obj.category else "?"
+                    return jsonify({
+                        "status": "error",
+                        "message": (
+                            f"Item '{item_obj.name}' (id={item_obj.id}) pertence à categoria "
+                            f"'{item_cat_name}', não a '{category_name}'. "
+                            f"Use CotarReserva para obter os item_ids corretos da categoria '{category_name}'."
+                        ),
+                    }), 400
+
         pricing = ReservaPricingService.calculate(
             source_id=source.id,
             check_in_date=check_in,
@@ -1425,6 +1484,17 @@ def criar_reserva():
                 "conflicting_reservations": exc.conflitos,
             },
         }), 409
+    except ClientBlacklistedError as exc:
+        return jsonify({
+            "status": "error",
+            "error_code": "CLIENT_BANNED",
+            "message": "Reserva bloqueada por política do sistema.",
+            "detail": {
+                "policy": "BLACKLIST",
+                "client_can_book": False,
+                "operator_message": str(exc),
+            },
+        }), 403
     except ValueError as exc:
         return jsonify({"status": "error", "message": str(exc)}), 400
     except Exception:
@@ -2147,3 +2217,349 @@ def log_transcription():
         db.session.rollback()
         logger.error("log_transcription error: %s", exc)
         return jsonify({"status": "error", "message": "Erro ao registrar transcrição."}), 500
+
+
+# ---------------------------------------------------------------------------
+# GET /api/v1/bot/agent-routing
+# ---------------------------------------------------------------------------
+
+@bp.route("/agent-routing", methods=["GET"])
+@_require_bot_api_key
+def agent_routing():
+    """Retorna a tabela de roteamento de agentes/times configurada no Bot Intelligence.
+
+    Consumido pelo n8n antes de escalar uma conversa para um operador humano.
+    Cada regra mapeia um tipo de intenção (ex: 'financeiro') para um agente ou
+    time do Chatwoot, com palavras-chave que ajudam o AI Agent a identificar o tipo.
+
+    Returns:
+        200 — {status: 'success', data: [{tipo, label, agente_id, agente_nome,
+                                           team_id, team_nome, keywords}]}
+
+        Retorna lista vazia se nenhuma regra estiver configurada.
+
+    Example response:
+        {
+          "status": "success",
+          "data": [
+            {
+              "tipo": "financeiro",
+              "label": "Financeiro / Pagamentos",
+              "agente_id": 5,
+              "agente_nome": "Jordan",
+              "team_id": null,
+              "team_nome": "",
+              "keywords": ["pix", "pagamento", "boleto"]
+            },
+            {
+              "tipo": "reservas",
+              "label": "Reservas / Atendimento",
+              "agente_id": null,
+              "agente_nome": "",
+              "team_id": 3,
+              "team_nome": "Time de Reservas",
+              "keywords": ["reserva", "cancelamento"]
+            }
+          ]
+        }
+    """
+    import json as _json
+    from app.services.configuracao_service import CHAVE_BOT_AGENT_ROUTING, ConfiguracaoService
+
+    try:
+        raw = ConfiguracaoService.get(CHAVE_BOT_AGENT_ROUTING, "") or ""
+        regras = _json.loads(raw) if raw else []
+        if not isinstance(regras, list):
+            regras = []
+    except (_json.JSONDecodeError, ValueError):
+        regras = []
+
+    return jsonify({"status": "success", "data": regras}), 200
+
+
+# ---------------------------------------------------------------------------
+# POST /api/v1/bot/payments/generate-pix
+# ---------------------------------------------------------------------------
+
+@bp.route("/payments/generate-pix", methods=["POST"])
+@_require_bot_api_key
+def generate_pix():
+    """Gera cobrança PIX via Mercado Pago para uma reserva e retorna o QR Code.
+
+    Cria um PaymentTransaction(PENDING) antes de chamar o MP. O QR Code e o
+    código Copia e Cola são persistidos na transação e retornados ao bot para
+    envio ao cliente via WhatsApp.
+
+    Body JSON:
+        reserva_id (int): ID da versão atual da Reserva.
+        nome (str, opcional): Nome do cliente para o campo payer do MP.
+        email (str, opcional): Email do pagador. Usa fallback genérico se ausente.
+
+    Returns:
+        200 — {status, data: {transaction_id, mp_payment_id, amount, qr_code,
+                               qr_code_base64, ticket_url, expires_in_minutes}}
+        400 — reserva_id ausente, inválido ou reserva sem total calculado.
+        404 — Reserva não encontrada.
+        503 — MP_ACCESS_TOKEN não configurado.
+        502 — QR Code ausente na resposta do Mercado Pago.
+        500 — Erro interno.
+    """
+    from datetime import datetime, timedelta, timezone
+
+    from app.extensions import db
+    from app.models.payment import PaymentTransaction, TransactionStatus
+    from app.models.reservas import Reserva
+    from app.services.payment_service import MercadoPagoService
+
+    payload = request.get_json(silent=True) or {}
+
+    reserva_id_raw = payload.get("reserva_id")
+    if not reserva_id_raw:
+        return jsonify({"status": "error", "message": "reserva_id é obrigatório."}), 400
+    try:
+        reserva_id = int(reserva_id_raw)
+    except (ValueError, TypeError):
+        return jsonify({"status": "error", "message": "reserva_id deve ser um número inteiro."}), 400
+
+    reserva = db.session.get(Reserva, reserva_id)
+    if not reserva or reserva.deleted_at is not None:
+        return jsonify({
+            "status": "error",
+            "message": (
+                f"Reserva {reserva_id} não encontrada. "
+                "Você deve chamar CriarReserva primeiro e usar o 'id' retornado antes de gerar pagamento."
+            ),
+        }), 404
+
+    from app.models.reservas import ReservaStatus
+    if reserva.status == ReservaStatus.PAID:
+        return jsonify({
+            "status": "error",
+            "message": f"Reserva #{reserva_id} já está paga. Não é necessário gerar novo pagamento.",
+        }), 400
+    if reserva.status == ReservaStatus.CANCELED:
+        return jsonify({
+            "status": "error",
+            "message": f"Reserva #{reserva_id} está cancelada e não pode receber pagamento.",
+        }), 400
+    if reserva.status not in (ReservaStatus.PENDING, ReservaStatus.PARTIALLY_PAID):
+        return jsonify({
+            "status": "error",
+            "message": (
+                f"Reserva #{reserva_id} está em status '{reserva.status.value}' "
+                "e não aceita pagamento no momento."
+            ),
+        }), 400
+
+    # Reutiliza PIX válido se existir (evita gerar duplicatas desnecessárias).
+    # PIX expira em 12 min; usa margem de 10 min para garantir tempo útil ao cliente.
+    pix_valido_cutoff = datetime.now(timezone.utc) - timedelta(minutes=10)
+    existing_pix = (
+        db.session.query(PaymentTransaction)
+        .filter(
+            PaymentTransaction.reserva_id == reserva_id,
+            PaymentTransaction.payment_method == "pix",
+            PaymentTransaction.status == TransactionStatus.PENDING,
+            PaymentTransaction.qr_code.isnot(None),
+            PaymentTransaction.created_at >= pix_valido_cutoff,
+        )
+        .order_by(PaymentTransaction.created_at.desc())
+        .first()
+    )
+    if existing_pix:
+        segundos_decorridos = (datetime.now(timezone.utc) - existing_pix.created_at).total_seconds()
+        minutos_restantes = max(1, int((600 - segundos_decorridos) / 60))
+        return jsonify({
+            "status": "success",
+            "data": {
+                "transaction_id": existing_pix.id,
+                "mp_payment_id": existing_pix.mp_payment_id or "",
+                "amount": float(reserva.total_amount or 0),
+                "qr_code": existing_pix.qr_code,
+                "qr_code_base64": existing_pix.qr_code_base64 or "",
+                "ticket_url": existing_pix.ticket_url or "",
+                "expires_in_minutes": minutos_restantes,
+                "reused": True,
+            },
+        }), 200
+
+    nome = (payload.get("nome") or reserva.customer_name or "Cliente").strip()
+    email = (payload.get("email") or "teste@cachoeira.com").strip()
+
+    nome_parts = nome.split()
+    dados_pix = {
+        "payment_method_id": "pix",
+        "payment_type": "bank_transfer",
+        "payer": {
+            "email": email,
+            "first_name": nome_parts[0] if nome_parts else "Cliente",
+            "last_name": " ".join(nome_parts[1:]) if len(nome_parts) > 1 else ".",
+        },
+    }
+
+    try:
+        response = MercadoPagoService.processar_pagamento(reserva_id, dados_pix)
+    except ValueError as exc:
+        return jsonify({"status": "error", "message": str(exc)}), 400
+    except RuntimeError as exc:
+        return jsonify({"status": "error", "message": str(exc)}), 503
+    except Exception as exc:
+        logger.error("generate_pix: reserva_id=%d | %s", reserva_id, exc)
+        return jsonify({"status": "error", "message": "Erro interno ao gerar PIX."}), 500
+
+    # Extrai QR Code da resposta do MP
+    point = response.get("point_of_interaction", {})
+    td = point.get("transaction_data", {})
+    qr_code = td.get("qr_code") or ""
+    qr_code_base64 = td.get("qr_code_base64") or ""
+    ticket_url = td.get("ticket_url") or ""
+
+    # Fallback: busca da PaymentTransaction persistida (MP às vezes omite no response)
+    if not qr_code:
+        txn_id = response.get("_transaction_id")
+        if txn_id:
+            txn = db.session.get(PaymentTransaction, txn_id)
+            if txn:
+                qr_code = txn.qr_code or ""
+                qr_code_base64 = txn.qr_code_base64 or ""
+                ticket_url = txn.ticket_url or ""
+
+    if not qr_code:
+        return jsonify({
+            "status": "error",
+            "message": "PIX gerado mas QR Code ausente na resposta do Mercado Pago.",
+        }), 502
+
+    return jsonify({
+        "status": "success",
+        "data": {
+            "transaction_id": response.get("_transaction_id"),
+            "mp_payment_id": str(response.get("id", "")),
+            "amount": float(reserva.total_amount or 0),
+            "qr_code": qr_code,
+            "qr_code_base64": qr_code_base64,
+            "ticket_url": ticket_url,
+            "expires_in_minutes": 12,
+        },
+    }), 200
+
+
+# ---------------------------------------------------------------------------
+# POST /api/v1/bot/payments/generate-card-link
+# ---------------------------------------------------------------------------
+
+@bp.route("/payments/generate-card-link", methods=["POST"])
+@_require_bot_api_key
+def generate_card_link():
+    """Gera link de pagamento por cartão via Mercado Pago Preferences para uma reserva.
+
+    Reutiliza link válido existente (criado há menos de 20h) para evitar Preferences
+    duplicadas. Caso não exista ou esteja expirado, gera uma nova Preference via
+    MercadoPagoService.gerar_link_pagamento_cartao().
+
+    Body JSON:
+        reserva_id (int): ID da versão atual da Reserva.
+        email (str, opcional): Email do pagador. Usa placeholder genérico se ausente.
+
+    Returns:
+        200 — {status, data: {checkout_url, amount, expires_at, reused}}
+        400 — reserva_id ausente, inválido ou reserva sem total calculado.
+        404 — Reserva não encontrada.
+        503 — MP_ACCESS_TOKEN não configurado.
+        500 — Erro interno.
+    """
+    from datetime import datetime, timedelta, timezone
+
+    from app.extensions import db
+    from app.models.payment import PaymentTransaction, TransactionStatus
+    from app.models.reservas import Reserva
+    from app.services.payment_service import MercadoPagoService
+
+    payload = request.get_json(silent=True) or {}
+
+    reserva_id_raw = payload.get("reserva_id")
+    if not reserva_id_raw:
+        return jsonify({"status": "error", "message": "reserva_id é obrigatório."}), 400
+    try:
+        reserva_id = int(reserva_id_raw)
+    except (ValueError, TypeError):
+        return jsonify({"status": "error", "message": "reserva_id deve ser um número inteiro."}), 400
+
+    reserva = db.session.get(Reserva, reserva_id)
+    if not reserva or reserva.deleted_at is not None:
+        return jsonify({
+            "status": "error",
+            "message": (
+                f"Reserva {reserva_id} não encontrada. "
+                "Você deve chamar CriarReserva primeiro e usar o 'id' retornado antes de gerar pagamento."
+            ),
+        }), 404
+
+    from app.models.reservas import ReservaStatus
+    if reserva.status == ReservaStatus.PAID:
+        return jsonify({
+            "status": "error",
+            "message": f"Reserva #{reserva_id} já está paga. Não é necessário gerar novo pagamento.",
+        }), 400
+    if reserva.status == ReservaStatus.CANCELED:
+        return jsonify({
+            "status": "error",
+            "message": f"Reserva #{reserva_id} está cancelada e não pode receber pagamento.",
+        }), 400
+    if reserva.status not in (ReservaStatus.PENDING, ReservaStatus.PARTIALLY_PAID):
+        return jsonify({
+            "status": "error",
+            "message": (
+                f"Reserva #{reserva_id} está em status '{reserva.status.value}' "
+                "e não aceita pagamento no momento."
+            ),
+        }), 400
+
+    # Reutiliza link de cartão válido se existir (Preference expira em 24h; margem de 4h).
+    card_valido_cutoff = datetime.now(timezone.utc) - timedelta(hours=20)
+    existing_card = (
+        db.session.query(PaymentTransaction)
+        .filter(
+            PaymentTransaction.reserva_id == reserva_id,
+            PaymentTransaction.payment_method == "credit_card",
+            PaymentTransaction.status == TransactionStatus.PENDING,
+            PaymentTransaction.ticket_url.isnot(None),
+            PaymentTransaction.created_at >= card_valido_cutoff,
+        )
+        .order_by(PaymentTransaction.created_at.desc())
+        .first()
+    )
+    if existing_card:
+        snapshot = existing_card.mp_response_snapshot or {}
+        expires_at = snapshot.get("expires_at", "")
+        return jsonify({
+            "status": "success",
+            "data": {
+                "checkout_url": existing_card.ticket_url,
+                "amount": float(reserva.total_amount or 0),
+                "expires_at": expires_at,
+                "reused": True,
+            },
+        }), 200
+
+    email = (payload.get("email") or "").strip() or None
+
+    try:
+        result = MercadoPagoService.gerar_link_pagamento_cartao(reserva_id, payer_email=email)
+    except ValueError as exc:
+        return jsonify({"status": "error", "message": str(exc)}), 400
+    except RuntimeError as exc:
+        return jsonify({"status": "error", "message": str(exc)}), 503
+    except Exception as exc:
+        logger.error("generate_card_link: reserva_id=%d | %s", reserva_id, exc)
+        return jsonify({"status": "error", "message": "Erro interno ao gerar link de pagamento."}), 500
+
+    return jsonify({
+        "status": "success",
+        "data": {
+            "checkout_url": result["checkout_url"],
+            "amount": result["amount"],
+            "expires_at": result["expires_at"],
+            "reused": False,
+        },
+    }), 200

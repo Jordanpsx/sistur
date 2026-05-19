@@ -914,6 +914,7 @@ def bot_index():
     from app.models.reservas import ReservaSource
     from app.services.bot_context_service import BotContextService
     from app.services.configuracao_service import (
+        CHAVE_BOT_AGENT_ROUTING,
         CHAVE_BOT_GLOBAL_RULES,
         ConfiguracaoService,
     )
@@ -945,12 +946,24 @@ def bot_index():
     except (_json.JSONDecodeError, ValueError):
         global_sections = [{"titulo": "", "texto": raw_rules}] if raw_rules else []
 
+    raw_routing = ConfiguracaoService.get(CHAVE_BOT_AGENT_ROUTING, "") or ""
+    try:
+        agent_routing = _json.loads(raw_routing) if raw_routing else []
+        if not isinstance(agent_routing, list):
+            agent_routing = []
+    except (_json.JSONDecodeError, ValueError):
+        agent_routing = []
+
+    bot_ativo = ConfiguracaoService.is_bot_ativo()
+
     return render_template(
         "admin/configuracoes/bot_index.html",
         registros=registros,
         sources=sources,
         identity_data=identity_data,
         global_sections=global_sections,
+        agent_routing=agent_routing,
+        bot_ativo=bot_ativo,
     )
 
 
@@ -996,6 +1009,99 @@ def bot_global_rules_salvar():
         flash("Erro ao salvar regras globais.", "erro")
 
     return redirect(url_for("configuracoes.bot_index"))
+
+
+@bp.route("/bot/atribuicoes/salvar", methods=["POST"])
+@_login_required
+@_super_admin_required
+def bot_atribuicoes_salvar():
+    """Salva a tabela de roteamento de agentes/times do Chatwoot.
+
+    Cada regra associa um tipo de intenção a um agente ou time.
+    O array é serializado como JSON em ``SystemSetting[bot.agent_routing]``.
+    Regras com tipo vazio são ignoradas.
+
+    Form fields:
+        routing_tipo[]       (str[]): Slug do tipo de intenção (ex: financeiro).
+        routing_label[]      (str[]): Nome legível (ex: Financeiro / Pagamentos).
+        routing_agente_id[]  (str[]): ID numérico do agente no Chatwoot (pode ser vazio).
+        routing_agente_nome[](str[]): Nome do agente (para exibição).
+        routing_team_id[]    (str[]): ID numérico do time no Chatwoot (pode ser vazio).
+        routing_team_nome[]  (str[]): Nome do time (para exibição).
+        routing_keywords[]   (str[]): Palavras-chave separadas por vírgula.
+
+    Returns:
+        Redirect para configuracoes.bot_index com mensagem de resultado.
+    """
+    import json as _json
+    from app.services.configuracao_service import (
+        CHAVE_BOT_AGENT_ROUTING,
+        ConfiguracaoService,
+    )
+
+    tipos       = request.form.getlist("routing_tipo[]")
+    labels      = request.form.getlist("routing_label[]")
+    agente_ids  = request.form.getlist("routing_agente_id[]")
+    agente_nomes= request.form.getlist("routing_agente_nome[]")
+    team_ids    = request.form.getlist("routing_team_id[]")
+    team_nomes  = request.form.getlist("routing_team_nome[]")
+    keywords    = request.form.getlist("routing_keywords[]")
+
+    regras = []
+    for i, tipo in enumerate(tipos):
+        tipo = tipo.strip()
+        if not tipo:
+            continue
+
+        def _safe(lst, idx, default=""):
+            try:
+                return lst[idx].strip()
+            except IndexError:
+                return default
+
+        agente_id_raw = _safe(agente_ids, i)
+        team_id_raw   = _safe(team_ids, i)
+        regras.append({
+            "tipo":        tipo,
+            "label":       _safe(labels, i) or tipo,
+            "agente_id":   int(agente_id_raw) if agente_id_raw.isdigit() else None,
+            "agente_nome": _safe(agente_nomes, i),
+            "team_id":     int(team_id_raw) if team_id_raw.isdigit() else None,
+            "team_nome":   _safe(team_nomes, i),
+            "keywords":    [k.strip() for k in _safe(keywords, i).split(",") if k.strip()],
+        })
+
+    valor = _json.dumps(regras, ensure_ascii=False) if regras else None
+    try:
+        ConfiguracaoService.set(CHAVE_BOT_AGENT_ROUTING, valor, ator_id=_get_ator_id())
+        flash(f"Atribuições salvas — {len(regras)} regra(s) configurada(s).", "sucesso")
+    except Exception:
+        flash("Erro ao salvar atribuições.", "erro")
+
+    return redirect(url_for("configuracoes.bot_index"))
+
+
+@bp.route("/bot/toggle-ativo", methods=["POST"])
+@_login_required
+@_super_admin_required
+def bot_toggle_ativo():
+    """Liga ou desliga o bot de IA globalmente.
+
+    Inverte o estado atual de ``bot.ativo`` e retorna JSON para que o
+    frontend atualize o botão sem recarregar a página.
+
+    Returns:
+        JSON com o novo estado: {"ativo": bool}.
+    """
+    from app.services.configuracao_service import (
+        CHAVE_BOT_ATIVO,
+        ConfiguracaoService,
+    )
+
+    estado_atual = ConfiguracaoService.is_bot_ativo()
+    novo_estado = not estado_atual
+    ConfiguracaoService.set(CHAVE_BOT_ATIVO, novo_estado, ator_id=_get_ator_id())
+    return jsonify({"ativo": novo_estado})
 
 
 @bp.route("/bot/criar", methods=["POST"])

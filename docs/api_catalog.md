@@ -800,8 +800,44 @@ Cria reserva via token Bearer (`QR_SERVICE_TOKEN`) — endpoint machine-to-machi
 **Auth required:** `Authorization: Bearer {QR_SERVICE_TOKEN}` (não usa sessão)
 **Permission required:** None (autenticação por token de serviço)
 **Response:** `201 application/json` — `{sucesso, reserva_id, group_id, expires_at}`
-**Errors:** `401` (token inválido), `400` (validação de campos ou divergência de preço)
+**Errors:** `401` (token inválido), `400` (validação de campos ou divergência de preço), `403` (`CLIENT_BANNED`)
 **For full schema, see `docs/reservas/README.md` → `POST /api/internal/reservas/ingest`.**
+
+---
+
+### `GET /reservas/admin/config/banimentos`
+
+Painel administrativo de Banimentos para cadastrar, editar e remover bloqueios por cliente scoped por local (`ReservaSource`).
+
+**Auth required:** Yes
+**Permission required:** `reservas` → `edit`
+**Response:** `200 text/html` — renderiza `reservas/admin/lista_negra.html`
+**Compatibility:** `GET /reservas/admin/config/lista-negra` redireciona para este endpoint.
+
+### `POST /reservas/admin/config/banimentos/criar`
+
+Cria um banimento.
+
+**Auth required:** Yes
+**Permission required:** `reservas` → `edit`
+**Form fields:** `name`, `cpf`, `phone`, `email`, `block_by_name`, `block_by_cpf`, `block_by_phone`, `block_by_email`, `source_ids[]`
+**Response:** `302 Redirect` → `GET /reservas/admin/config/banimentos`
+
+### `POST /reservas/admin/config/banimentos/<int:entry_id>/editar`
+
+Atualiza um banimento.
+
+**Auth required:** Yes
+**Permission required:** `reservas` → `edit`
+**Response:** `302 Redirect` → `GET /reservas/admin/config/banimentos`
+
+### `POST /reservas/admin/config/banimentos/<int:entry_id>/deletar`
+
+Remove logicamente um banimento.
+
+**Auth required:** Yes
+**Permission required:** `reservas` → `edit`
+**Response:** `302 Redirect` → `GET /reservas/admin/config/banimentos`
 
 ---
 
@@ -1040,6 +1076,48 @@ Gera um PIX Mercado Pago manualmente para uma reserva via painel admin do Sistur
 | 400 | `{ "erro": "Reserva sem valor total calculado..." }` | `total_amount` zerado |
 | 400 | `{ "erro": "partial_amount deve ser maior que zero." }` | Valor parcial inválido |
 | 422 | `{ "erro": "Mercado Pago não retornou QR Code.", ... }` | MP não gerou QR |
+| 500 | `{ "erro": "..." }` | Configuração ausente ou erro inesperado |
+
+---
+
+### `POST /reservas/admin/reservas/<int:reserva_id>/gerar-link-cartao`
+
+Gera um link de pagamento por cartão de crédito via Mercado Pago Preferences. O cliente acessa o link e paga diretamente no checkout hosted do Mercado Pago. Quando o pagamento é confirmado, o MP envia um webhook e a reserva é atualizada automaticamente para `PAID` — o mesmo fluxo do PIX.
+
+**Auth required:** Sessão ativa (`@login_required`) + permissão `reservas.edit`
+
+**Request body (JSON, opcional):**
+
+| Campo | Tipo | Obrigatório | Descrição |
+|---|---|---|---|
+| `payer_email` | string | Não | E-mail do pagador para pré-preencher no checkout. Padrão: `"<id>@sistur.local"` |
+
+**Resposta de sucesso (HTTP 200):**
+
+```json
+{
+  "success": true,
+  "checkout_url": "https://www.mercadopago.com.br/checkout/v1/redirect?pref_id=...",
+  "transaction_id": "uuid-da-payment-transaction",
+  "preference_id": "pref-id-do-mp",
+  "expires_at": "2026-05-19T10:00:00.000-00:00",
+  "amount": 200.00
+}
+```
+
+> **Fluxo pós-geração:** O UUID `transaction_id` é enviado ao MP como `external_reference` da Preference. Quando o cliente paga, o MP chama `POST /api/v1/payments/webhook` com `type=payment` e o pagamento carrega o mesmo `external_reference`. O `_processar_webhook_novo()` identifica a transação pelo UUID e atualiza a reserva — sem nenhuma ação manual necessária.
+
+> **PIX e boleto excluídos:** A Preference exclui `bank_transfer` e `ticket` dos métodos permitidos; aceita apenas cartão de crédito em até 12 parcelas.
+
+> **Expiração:** O link expira em 24 horas a partir da geração.
+
+**Erros:**
+
+| Status | Corpo | Situação |
+|---|---|---|
+| 404 | `{ "erro": "Reserva X não encontrada." }` | Reserva inexistente ou deletada |
+| 400 | `{ "erro": "Reserva sem valor total calculado..." }` | `total_amount` zerado ou nulo |
+| 500 | `{ "erro": "Mercado Pago não retornou ID da Preference..." }` | MP retornou resposta inválida |
 | 500 | `{ "erro": "..." }` | Configuração ausente ou erro inesperado |
 
 ---
@@ -1517,6 +1595,20 @@ o bot não precisa enviar valores monetários.
 }
 ```
 
+**Erro 403 — Cliente banido:**
+```json
+{
+  "status": "error",
+  "error_code": "CLIENT_BANNED",
+  "message": "Reserva bloqueada por política do sistema.",
+  "detail": {
+    "policy": "BLACKLIST",
+    "client_can_book": false,
+    "operator_message": "Cliente sem autorização para realizar reservas neste local."
+  }
+}
+```
+
 **Todos os erros:**
 
 | Status | Código | Situação |
@@ -1528,6 +1620,7 @@ o bot não precisa enviar valores monetários.
 | 400 | — | `customer_document` com quantidade de dígitos diferente de 11 |
 | 400 | — | `resource_id` no item não é inteiro |
 | 400 | — | item_id não encontrado |
+| 403 | `CLIENT_BANNED` | Reserva bloqueada por política do sistema |
 | 409 | `OVERBOOKING` | Recurso físico indisponível no período |
 | 500 | — | Erro interno inesperado |
 

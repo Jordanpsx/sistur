@@ -670,3 +670,142 @@ class TestUuidRegex:
     def test_string_arbitraria_nao_reconhecida(self):
         """String arbitrária não deve ser reconhecida como UUID."""
         assert not _UUID_RE.match("legacy-payment-ref")
+
+
+# ---------------------------------------------------------------------------
+# gerar_link_pagamento_cartao
+# ---------------------------------------------------------------------------
+
+
+def _mock_sdk_preference(preference_response: dict) -> MagicMock:
+    """Cria mock do SDK do Mercado Pago com preference configurada.
+
+    Args:
+        preference_response: Dict a ser retornado em create() do preference SDK.
+
+    Returns:
+        MagicMock configurado para simular mercadopago.SDK com preference.
+    """
+    sdk = MagicMock()
+    sdk.preference().create.return_value = {"response": preference_response, "status": 201}
+    return sdk
+
+
+class TestGerarLinkPagamentoCartao:
+    """Testes para MercadoPagoService.gerar_link_pagamento_cartao."""
+
+    def test_happy_path_cria_txn_e_retorna_url(self, app, db):
+        """Happy path: cria PaymentTransaction(PENDING) e retorna checkout_url."""
+        from app.models.payment import PaymentTransaction, TransactionStatus
+
+        with app.app_context():
+            reserva = _make_reserva(db, total_amount=200.00)
+
+            preference_response = {
+                "id": "pref-abc-123",
+                "init_point": "https://www.mercadopago.com.br/checkout/v1/redirect?pref_id=pref-abc-123",
+                "sandbox_init_point": "https://sandbox.mercadopago.com.br/checkout/v1/redirect?pref_id=pref-abc-123",
+                "date_created": "2026-05-18T10:00:00.000-04:00",
+            }
+
+            with patch.object(MercadoPagoService, "_sdk", return_value=_mock_sdk_preference(preference_response)):
+                resultado = MercadoPagoService.gerar_link_pagamento_cartao(
+                    reserva.id, payer_email="teste@email.com"
+                )
+
+            assert resultado["checkout_url"] == preference_response["init_point"]
+            assert resultado["preference_id"] == "pref-abc-123"
+            assert resultado["amount"] == 200.00
+            assert "transaction_id" in resultado
+            assert "expires_at" in resultado
+
+            txn = db.session.query(PaymentTransaction).filter_by(
+                reserva_group_id=reserva.group_id,
+                payment_method="credit_card",
+            ).first()
+            assert txn is not None
+            assert txn.status == TransactionStatus.PENDING
+            assert txn.ticket_url == preference_response["init_point"]
+            assert txn.mp_response_snapshot["preference_id"] == "pref-abc-123"
+
+    def test_external_reference_eh_uuid_da_txn(self, app, db):
+        """A preference deve ser criada com external_reference igual ao UUID da transação."""
+        with app.app_context():
+            reserva = _make_reserva(db, total_amount=150.00)
+
+            preference_response = {
+                "id": "pref-ext-ref",
+                "init_point": "https://mp.test/checkout",
+                "sandbox_init_point": "",
+                "date_created": "2026-05-18T10:00:00.000-04:00",
+            }
+
+            sdk_mock = _mock_sdk_preference(preference_response)
+
+            with patch.object(MercadoPagoService, "_sdk", return_value=sdk_mock):
+                resultado = MercadoPagoService.gerar_link_pagamento_cartao(reserva.id)
+
+            # Verifica que o external_reference enviado ao MP é o UUID da txn
+            chamada = sdk_mock.preference().create.call_args
+            payload_enviado = chamada[0][0]
+            assert _UUID_RE.match(payload_enviado["external_reference"])
+            assert payload_enviado["external_reference"] == resultado["transaction_id"]
+
+    def test_pix_excluido_do_link_cartao(self, app, db):
+        """A preference deve excluir bank_transfer (PIX) e boleto dos métodos permitidos."""
+        with app.app_context():
+            reserva = _make_reserva(db, total_amount=100.00)
+
+            preference_response = {
+                "id": "pref-excl",
+                "init_point": "https://mp.test/checkout",
+                "sandbox_init_point": "",
+                "date_created": "2026-05-18T10:00:00.000-04:00",
+            }
+
+            sdk_mock = _mock_sdk_preference(preference_response)
+
+            with patch.object(MercadoPagoService, "_sdk", return_value=sdk_mock):
+                MercadoPagoService.gerar_link_pagamento_cartao(reserva.id)
+
+            payload_enviado = sdk_mock.preference().create.call_args[0][0]
+            tipos_excluidos = [
+                t["id"] for t in payload_enviado["payment_methods"]["excluded_payment_types"]
+            ]
+            assert "bank_transfer" in tipos_excluidos
+            assert "ticket" in tipos_excluidos
+
+    def test_reserva_sem_total_levanta_valor_error(self, app, db):
+        """Reserva sem total_amount deve levantar ValueError."""
+        with app.app_context():
+            reserva = _make_reserva(db, total_amount=0.00)
+
+            with pytest.raises(ValueError, match="sem valor total"):
+                MercadoPagoService.gerar_link_pagamento_cartao(reserva.id)
+
+    def test_reserva_nao_encontrada_levanta_valor_error(self, app, db):
+        """ID de reserva inexistente deve levantar ValueError."""
+        with app.app_context():
+            with pytest.raises(ValueError, match="não encontrada"):
+                MercadoPagoService.gerar_link_pagamento_cartao(999999)
+
+    def test_mp_sem_preference_id_levanta_runtime_error(self, app, db):
+        """Resposta do MP sem preference ID deve levantar RuntimeError e não persistir txn."""
+        from app.models.payment import PaymentTransaction
+
+        with app.app_context():
+            reserva = _make_reserva(db, total_amount=100.00)
+
+            sdk_mock = MagicMock()
+            sdk_mock.preference().create.return_value = {"response": {}, "status": 500}
+
+            with patch.object(MercadoPagoService, "_sdk", return_value=sdk_mock):
+                with pytest.raises(RuntimeError, match="não retornou ID"):
+                    MercadoPagoService.gerar_link_pagamento_cartao(reserva.id)
+
+            # Nenhuma transação deve ter sido persistida
+            count = db.session.query(PaymentTransaction).filter_by(
+                reserva_group_id=reserva.group_id,
+                payment_method="credit_card",
+            ).count()
+            assert count == 0

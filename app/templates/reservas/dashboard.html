@@ -11,8 +11,15 @@
 <p class="text-xs text-slate-400 mt-0.5 hidden sm:block">Módulo Reservas</p>
 {% endblock %}
 
-{# ─── Topbar right: live date badge ─── #}
+{# ─── Topbar right: bot shortcut + live date badge ─── #}
 {% block page_actions %}
+<a href="{{ url_for('configuracoes.bot_index') }}"
+   class="hidden sm:inline-flex items-center gap-1.5 text-xs font-semibold
+          bg-cyan-50 text-cyan-700 border border-cyan-200 rounded-lg px-3 py-2
+          hover:bg-cyan-100 transition-colors"
+   title="Bot Intelligence">
+  🤖 Bot
+</a>
 <div id="r-date-badge"
      class="hidden sm:flex items-center gap-1.5 text-xs font-medium text-slate-500
             bg-slate-50 border border-slate-200 rounded-lg px-3 py-2">

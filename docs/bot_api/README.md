@@ -27,6 +27,109 @@ X-Bot-Api-Key: <valor_de_BOT_API_KEY>
 
 ---
 
+## Endpoints de Sistema / Pipeline
+
+### `GET /api/v1/bot/status`
+
+Retorna o estado operacional do bot em uma chamada mínima, sem contexto completo.
+
+Usado pelo n8n no início do pipeline para decidir se deve prosseguir antes de qualquer
+chamada cara (Gemini, Redis, Sistur context).
+
+**Resposta (200):**
+```json
+{"bot_ativo": true}
+```
+
+---
+
+### `GET /api/v1/bot/now`
+
+Retorna data e hora atual de Brasília (GMT-3) pronta para injeção no system prompt.
+
+Chamado pelo n8n antes do agente IA. O campo `system_prompt_line` deve ser inserido
+como primeira linha do system prompt do agente para garantir que o Gemini use a data
+real e não a data do treinamento.
+
+**Resposta (200):**
+```json
+{
+  "date": "2026-05-18",
+  "time": "11:30",
+  "weekday": "segunda-feira",
+  "iso": "2026-05-18T11:30:00",
+  "system_prompt_line": "[SISTEMA] Data e hora atual: segunda-feira, 18 de maio de 2026, 11:30 (fuso de Brasília, GMT-3). Use esta data como referência absoluta para qualquer cálculo de datas. NUNCA use sua memória de treinamento para inferir a data de hoje."
+}
+```
+
+---
+
+### `GET /api/v1/bot/categories`
+
+Retorna a lista de slugs de categorias de bot ativas no Sistur.
+
+Consumido pelo n8n para eliminar o array hardcoded de categorias válidas. O n8n
+armazena o resultado no Redis (`sistur:bot:valid_categories`) e o lê a cada mensagem
+para validar a categoria classificada pelo LLM.
+
+**Resposta (200):**
+```json
+{
+  "status": "success",
+  "data": {
+    "categories": ["geral", "gastronomia", "reserva", "vinhedo"],
+    "count": 4
+  }
+}
+```
+
+**Erros:**
+
+| Status | Situação |
+|---|---|
+| `500` | Erro interno |
+
+---
+
+### `GET /api/v1/bot/agent-routing`
+
+Retorna a tabela de roteamento de agentes/times configurada no Bot Intelligence.
+
+Consumido pelo n8n antes de escalar uma conversa para um operador humano. Cada regra
+mapeia um tipo de intenção para um agente ou time do Chatwoot com palavras-chave que
+ajudam o AI Agent a identificar o tipo correto.
+
+**Resposta (200):**
+```json
+{
+  "status": "success",
+  "data": [
+    {
+      "tipo": "financeiro",
+      "label": "Financeiro / Pagamentos",
+      "agente_id": 5,
+      "agente_nome": "Jordan",
+      "team_id": null,
+      "team_nome": "",
+      "keywords": ["pix", "pagamento", "boleto"]
+    },
+    {
+      "tipo": "reservas",
+      "label": "Reservas / Atendimento",
+      "agente_id": null,
+      "agente_nome": "",
+      "team_id": 3,
+      "team_nome": "Time de Reservas",
+      "keywords": ["reserva", "cancelamento"]
+    }
+  ]
+}
+```
+
+Retorna lista vazia (`data: []`) se nenhuma regra estiver configurada.
+
+---
+
 ## Endpoints de Leitura (Read)
 
 ### `GET /api/v1/bot/context`
@@ -231,41 +334,62 @@ Retorna dicionário completo de slugs internos de itens de reserva.
 
 ### `GET /api/v1/bot/reservations/search`
 
-Busca reservas existentes pelo CPF do cliente, ID da reserva ou intervalo de datas.
+Busca reservas existentes por múltiplos filtros combináveis.
 
 **Query Params:**
 
 | Param | Tipo | Obrigatório | Descrição |
 |---|---|---|---|
-| `cpf` | string | ❌ | CPF do cliente (normalizado: aceita com ou sem formatação) |
+| `cpf` | string | ❌ | CPF ou CNPJ do cliente (aceita com ou sem formatação) |
 | `reservation_id` | int | ❌ | ID exato da reserva |
-| `date_from` | string (YYYY-MM-DD) | ❌ | Início do intervalo de busca |
-| `date_to` | string (YYYY-MM-DD) | ❌ | Fim do intervalo de busca |
-| `status` | string | ❌ | Filtro por status (ex: `PENDING`, `PAID`) |
+| `date` | string (YYYY-MM-DD) | ❌ | Retorna reservas em que `check_in ≤ date ≤ check_out` |
+| `q` | string | ❌ | Busca livre: nome do cliente, CPF/CNPJ ou telefone |
+| `source_id` | int | ❌ | Filtra pelo venue (ReservaSource.id) |
+| `status` | string | ❌ | `PENDING` \| `PARTIALLY_PAID` \| `PAID` \| `CANCELED` \| `COMPLETED` |
+| `check_in_from` | string (YYYY-MM-DD) | ❌ | Início do intervalo de check-in |
+| `check_in_to` | string (YYYY-MM-DD) | ❌ | Fim do intervalo de check-in |
 | `page` | int | ❌ | Página (default: 1) |
-| `per_page` | int | ❌ | Itens por página (default: 20, max: 100) |
+| `per_page` | int | ❌ | Itens por página (default: 10, máx: 50) |
+
+**Comportamento padrão:** quando nenhum filtro de data for informado, retorna apenas
+reservas com `check_in_date >= hoje`. Para buscar reservas passadas use `check_in_from`.
 
 **Resposta (200):**
 ```json
 {
   "status": "success",
-  "data": [
-    {
-      "reservation_id": 42,
-      "customer_name": "João Silva",
-      "status": "PAID",
-      "check_in": "2026-06-14",
-      "check_out": "2026-06-15",
-      "source": "Cachoeira",
-      "total_amount": 240.00,
-      "items": [
-        {"name": "Day Use Inteira", "quantity": 2, "resource": null}
-      ]
-    }
-  ],
-  "pagination": {"page": 1, "per_page": 20, "total": 1}
+  "data": {
+    "reservations": [
+      {
+        "id": 42,
+        "status": "PAID",
+        "check_in_date": "2026-06-14",
+        "check_out_date": "2026-06-15",
+        "customer_name": "João Silva",
+        "source": "Cachoeira",
+        "total_amount": 240.00,
+        "items": [
+          {"name": "Day Use Inteira", "quantity": 2, "resource": null}
+        ]
+      }
+    ],
+    "total": 1,
+    "page": 1,
+    "per_page": 10,
+    "total_pages": 1
+  }
 }
 ```
+
+> **Nota de segurança:** CPF nunca é retornado na resposta. `ARCHIVED_VERSION` e
+> reservas soft-deletadas são sempre excluídas.
+
+**Erros:**
+
+| Status | Situação |
+|---|---|
+| `400` | Parâmetro inválido (status desconhecido, formato de data, etc.) |
+| `500` | Erro interno |
 
 ---
 
@@ -294,26 +418,49 @@ Retorna o schema de Function Calling do Gemini 1.5 para toda esta API.
 
 ### `POST /api/v1/bot/reservations/quote`
 
-Calcula um orçamento detalhado sem criar a reserva.
+Calcula um orçamento detalhado sem criar a reserva. Usa o mesmo `ReservaPricingService`
+do `/create`, garantindo que o valor apresentado ao cliente é o que será cobrado.
 
-**Request Body (JSON):** mesmo schema de `/reservations/create` (ver abaixo), exceto que nenhum dado é persistido.
+**Request Body (JSON):**
+
+| Campo | Tipo | Obrigatório | Descrição |
+|---|---|---|---|
+| `source_name` | string | ✅ | Nome do venue (ex: `"Cachoeira"`) |
+| `category_name` | string | ✅ | Nome da categoria (ex: `"Day Use"`) |
+| `check_in_date` | string (YYYY-MM-DD) | ✅ | Data de check-in |
+| `check_out_date` | string (YYYY-MM-DD) | ❌ | Data de check-out. Default: `check_in + 1 dia` |
+| `items` | array | ✅ | `[{item_id (int), quantity (int, padrão 1)}]` |
 
 **Resposta (200):**
 ```json
 {
   "status": "success",
   "data": {
-    "total_price": 240.00,
+    "subtotal": 240.00,
+    "discount_amount": 0.0,
+    "discount_details": {},
+    "service_fee": 0.0,
+    "total": 240.00,
     "day_type": "weekend",
-    "pricing_detail": {
-      "subtotal": 240.00,
-      "discount_amount": 0.0,
-      "service_fee": 0.0,
-      "total": 240.00
-    }
+    "items_breakdown": [
+      {
+        "item_id": 3,
+        "item_name": "Day Use Inteira",
+        "quantity": 2,
+        "unit_price": 120.0,
+        "item_total": 240.0
+      }
+    ]
   }
 }
 ```
+
+**Erros:**
+
+| Status | Situação |
+|---|---|
+| `400` | Campo obrigatório ausente, venue/categoria não encontrados, item de outra categoria |
+| `500` | Erro interno |
 
 ---
 
@@ -322,13 +469,12 @@ Calcula um orçamento detalhado sem criar a reserva.
 Cria uma pré-reserva com status `PENDING` via AI Bot.
 
 Executa o **fluxo exato do painel do operador**:
-1. Calcula preço server-side via `ReservaPricingService.calculate()` (tiered pricing completo)
-2. Valida disponibilidade de recursos físicos via `_verificar_estoque()` com pessimistic lock
-3. Cria a reserva via `ReservaService.criar()` com anti-fraud price double-check
-4. Registra `AuditLog` (Antigravity Rule #1)
-
-**Compatibilidade multi-item:** aceita lista de itens com `resource_id` opcional por item.
-Smart assignment automático quando o item pertence a um grupo e `resource_id` é omitido.
+1. Valida venue e categoria por nome
+2. Verifica que todos os `item_id` pertencem à categoria solicitada
+3. Calcula preço server-side via `ReservaPricingService.calculate()`
+4. Verifica disponibilidade de recursos físicos com pessimistic lock
+5. Cria a reserva via `ReservaService.criar()` com anti-fraud price double-check
+6. Registra `AuditLog`
 
 ---
 
@@ -336,32 +482,34 @@ Smart assignment automático quando o item pertence a um grupo e `resource_id` �
 
 | Campo | Tipo | Obrigatório | Descrição |
 |---|---|---|---|
+| `source_name` | string | ✅ | Nome do venue (ex: `"Cachoeira"`). Usar `GET /locations` para listar. |
+| `category_name` | string | ✅ | Nome da categoria (ex: `"Day Use"`) |
 | `customer_name` | string | ✅ | Nome completo do cliente |
-| `customer_cpf` | string | ✅ | CPF somente dígitos (exatamente 11 chars) |
-| `customer_phone` | string | ✅ | Telefone do cliente (formato livre) |
-| `items` | array | ✅ | Lista de itens a reservar (ver abaixo) |
-| `check_in` | string (YYYY-MM-DD) | ✅ | Data de check-in |
-| `check_out` | string (YYYY-MM-DD) | ❌ | Data de check-out. Default: `check_in + 1 dia` |
+| `customer_document` | string | ❌ | CPF (11 dígitos, com ou sem formatação). Validado se presente. |
+| `customer_phone` | string | ❌ | Telefone do cliente. Gravado em `metadata_info.telefone`. |
+| `check_in_date` | string (YYYY-MM-DD) | ✅ | Data de check-in |
+| `check_out_date` | string (YYYY-MM-DD) | ❌ | Data de check-out. Default: `check_in + 1 dia`. Se igual a `check_in`, auto-ajustado. |
+| `items` | array | ✅ | Lista de itens (ver abaixo) |
+| `metadata_info` | object | ❌ | Metadados extras livres |
 
 **Cada objeto em `items`:**
 
 | Campo | Tipo | Obrigatório | Descrição |
 |---|---|---|---|
-| `item_id` | int | ✅ | ID do `ReservaItem` (tarifa) |
-| `quantity` | int | ❌ | Quantidade. Default: `1`. Deve ser ≥ 1 |
-| `resource_id` | int | ❌ | ID do `ReservaResource` específico. Omitir ativa smart assignment se o item tiver grupo |
+| `item_id` | int | ✅ | ID do `ReservaItem` (tarifa). Deve pertencer à `category_name` informada. |
+| `quantity` | int | ❌ | Quantidade. Default: `1`. Deve ser ≥ 1. |
+| `resource_id` | int | ❌ | ID de `ReservaResource` específico. Omitir ativa smart assignment. |
 
 **Exemplo de request:**
 ```json
 {
+  "source_name": "Cachoeira",
+  "category_name": "Day Use",
   "customer_name": "João Silva",
-  "customer_cpf": "12345678901",
+  "customer_document": "123.456.789-09",
   "customer_phone": "11999999999",
-  "items": [
-    {"item_id": 3, "quantity": 2}
-  ],
-  "check_in": "2026-06-14",
-  "check_out": "2026-06-15"
+  "check_in_date": "2026-06-14",
+  "items": [{"item_id": 3, "quantity": 2}]
 }
 ```
 
@@ -373,36 +521,39 @@ Smart assignment automático quando o item pertence a um grupo e `resource_id` �
 {
   "status": "success",
   "data": {
-    "reservation_id": 42,
+    "id": 42,
     "group_id": "550e8400-e29b-41d4-a716-446655440000",
-    "total_price": 240.00,
-    "day_type": "weekend",
-    "expires_at": "2026-06-10T15:15:00+00:00",
+    "version": 1,
+    "customer_name": "João Silva",
+    "customer_document": "12345678909",
     "status": "PENDING",
-    "pricing_detail": {
+    "origin": "WEB",
+    "check_in_date": "2026-06-14",
+    "check_out_date": "2026-06-15",
+    "day_type": "weekend",
+    "expires_at": "2026-06-14T00:15:00+00:00",
+    "pricing": {
       "subtotal": 240.00,
-      "discount_amount": 0.0,
+      "discount": 0.0,
       "service_fee": 0.0,
       "total": 240.00
-    }
+    },
+    "items": [
+      {
+        "item_id": 3,
+        "item_name": "Day Use Inteira",
+        "quantity": 2,
+        "locked_price": 240.00,
+        "unit_price": 120.00,
+        "item_total": 240.00
+      }
+    ]
   }
 }
 ```
 
-**Campos da resposta:**
-
-| Campo | Tipo | Descrição |
-|---|---|---|
-| `reservation_id` | int | ID da `Reserva` criada |
-| `group_id` | string (UUID) | UUID do grupo de versões (imutável entre edições) |
-| `total_price` | float | Total calculado pelo servidor em R$ |
-| `day_type` | string | Tipo do dia de check-in: `weekday`, `weekend` ou `holiday` |
-| `expires_at` | string (ISO 8601) | Timestamp de expiração do soft-lock (UTC). `null` se sem expiração |
-| `status` | string | Sempre `"PENDING"` na criação |
-| `pricing_detail.subtotal` | float | Soma dos itens antes de descontos |
-| `pricing_detail.discount_amount` | float | Total de descontos aplicados |
-| `pricing_detail.service_fee` | float | Taxa de serviço aplicada |
-| `pricing_detail.total` | float | Total final = subtotal - desconto + taxa |
+**Campo âncora para pagamento:** use `data.id` como `reserva_id` nas chamadas a
+`/payments/generate-pix` e `/payments/generate-card-link`.
 
 ---
 
@@ -411,18 +562,20 @@ Smart assignment automático quando o item pertence a um grupo e `resource_id` �
 ```json
 {
   "status": "error",
-  "conflict_type": "overbooking",
-  "message": "Recurso 'Churrasqueira A1' já reservado para este período. Disponível: 0, solicitado: 1.",
-  "resource_name": "Churrasqueira A1",
-  "conflitos": [
-    {
-      "reserva_id": 10,
-      "customer_name": "Maria Souza",
-      "check_in": "14/06/2026",
-      "check_out": "15/06/2026",
-      "status": "PAID"
-    }
-  ]
+  "error_code": "OVERBOOKING",
+  "message": "Recurso 'Churrasqueira A1' já reservado para este período.",
+  "detail": {
+    "resource_name": "Churrasqueira A1",
+    "conflicting_reservations": [
+      {
+        "reserva_id": 10,
+        "customer_name": "Maria Souza",
+        "check_in": "14/06/2026",
+        "check_out": "15/06/2026",
+        "status": "PAID"
+      }
+    ]
+  }
 }
 ```
 
@@ -430,30 +583,119 @@ Smart assignment automático quando o item pertence a um grupo e `resource_id` �
 
 #### Demais Erros
 
-| Status | `status` | Situação |
-|---|---|---|
-| `400` | `error` | Campo obrigatório ausente, CPF inválido, datas inválidas, etc. |
-| `401` | `error` | Header `X-Bot-Api-Key` ausente ou incorreto |
-| `404` | `error` | `item_id` não encontrado ou deletado |
-| `409` | `error` | Recurso físico indisponível (overbooking) |
-| `500` | `error` | Erro interno inesperado |
-| `503` | `error` | `BOT_API_KEY` não configurada no servidor |
+| Status | Situação |
+|---|---|
+| `400` | Campo obrigatório ausente, CPF inválido, datas inválidas, item de outra categoria |
+| `401` | Header `X-Bot-Api-Key` ausente ou incorreto |
+| `409` | Recurso físico indisponível (overbooking) |
+| `500` | Erro interno |
 
 ---
 
-#### Fluxo Recomendado para o Bot
+## Endpoints de Pagamento
 
+### `POST /api/v1/bot/payments/generate-pix`
+
+Gera cobrança PIX via Mercado Pago para uma reserva e retorna o QR Code.
+
+Reutiliza automaticamente PIX válido criado há menos de 10 minutos para a mesma
+reserva (o PIX expira em 12 min; a margem de 10 min garante tempo útil ao cliente).
+
+**PRÉ-REQUISITO:** a reserva deve existir (criada via `/reservations/create` ou
+buscada via `/reservations/search`) e estar em status `PENDING` ou `PARTIALLY_PAID`.
+
+**Request Body (JSON):**
+
+| Campo | Tipo | Obrigatório | Descrição |
+|---|---|---|---|
+| `reserva_id` | int | ✅ | ID da reserva (`data.id` retornado por `/reservations/create`) |
+| `nome` | string | ❌ | Nome do pagador para o campo payer do MP. Default: nome do cliente na reserva. |
+| `email` | string | ❌ | Email do pagador. Default: placeholder genérico. |
+
+**Resposta (200):**
+```json
+{
+  "status": "success",
+  "data": {
+    "transaction_id": 7,
+    "mp_payment_id": "123456789",
+    "amount": 240.00,
+    "qr_code": "00020126580014br.gov.bcb.pix...",
+    "qr_code_base64": "iVBORw0KGgoAAAANSUhEUgAA...",
+    "ticket_url": "https://www.mercadopago.com.br/payments/...",
+    "expires_in_minutes": 12,
+    "reused": false
+  }
+}
 ```
-1. GET /api/v1/bot/slugs                     → descobre item_id pelo slug
-2. GET /api/v1/bot/availability?item_id=X    → calcula preço e day_type
-3. [bot apresenta preço ao usuário e coleta confirmação]
-4. POST /api/v1/bot/reservations/create      → cria a pré-reserva
-5. [operador ou pagamento confirma → status PAID]
-```
+
+| Campo | Descrição |
+|---|---|
+| `qr_code` | String PIX Copia e Cola (texto longo) |
+| `qr_code_base64` | Imagem PNG do QR Code em Base64 |
+| `ticket_url` | Link da página de pagamento do Mercado Pago |
+| `expires_in_minutes` | Minutos restantes até o PIX expirar (`reused=true` mostra tempo restante real) |
+| `reused` | `true` quando um PIX válido existente foi retornado sem gerar novo |
+
+**Erros:**
+
+| Status | Situação |
+|---|---|
+| `400` | `reserva_id` ausente, inválido, reserva já paga ou cancelada |
+| `404` | Reserva não encontrada — mensagem inclui instrução para chamar CriarReserva primeiro |
+| `502` | PIX gerado pelo MP mas QR Code ausente na resposta |
+| `503` | `MP_ACCESS_TOKEN` não configurado no servidor |
+| `500` | Erro interno |
 
 ---
 
-## Sync
+### `POST /api/v1/bot/payments/generate-card-link`
+
+Gera link de pagamento por cartão via Mercado Pago Preferences para uma reserva.
+
+Reutiliza automaticamente link válido criado há menos de 20 horas para a mesma
+reserva (a Preference expira em 24h; a margem de 4h evita links quase vencidos).
+
+**PRÉ-REQUISITO:** a reserva deve existir e estar em status `PENDING` ou `PARTIALLY_PAID`.
+
+**Request Body (JSON):**
+
+| Campo | Tipo | Obrigatório | Descrição |
+|---|---|---|---|
+| `reserva_id` | int | ✅ | ID da reserva (`data.id` retornado por `/reservations/create`) |
+| `email` | string | ❌ | Email do pagador. Default: placeholder genérico. |
+
+**Resposta (200):**
+```json
+{
+  "status": "success",
+  "data": {
+    "checkout_url": "https://www.mercadopago.com.br/checkout/v1/redirect?pref_id=...",
+    "amount": 240.00,
+    "expires_at": "2026-06-15T00:00:00.000Z",
+    "reused": false
+  }
+}
+```
+
+| Campo | Descrição |
+|---|---|
+| `checkout_url` | URL do checkout do Mercado Pago para enviar ao cliente |
+| `expires_at` | Timestamp de expiração da Preference (ISO 8601) |
+| `reused` | `true` quando um link válido existente foi retornado sem gerar novo |
+
+**Erros:**
+
+| Status | Situação |
+|---|---|
+| `400` | `reserva_id` ausente, inválido, reserva já paga ou cancelada |
+| `404` | Reserva não encontrada — mensagem inclui instrução para chamar CriarReserva primeiro |
+| `503` | `MP_ACCESS_TOKEN` não configurado no servidor |
+| `500` | Erro interno |
+
+---
+
+## Sync & Observabilidade
 
 ### `POST /api/v1/bot/sync-all`
 
@@ -479,32 +721,94 @@ para o webhook n8n. Usado para inicialização de cache ou recuperação após d
 
 ---
 
+### `POST /api/v1/bot/transcriptions/log`
+
+Registra métricas de uma transcrição Whisper para análise de qualidade futura.
+
+Chamado automaticamente pelo n8n após cada transcrição de áudio. Armazena latência,
+confiança e metadados no modelo `BotTranscriptionLog` para otimização do modelo.
+
+**Request Body (JSON):**
+
+| Campo | Tipo | Obrigatório | Descrição |
+|---|---|---|---|
+| `text_length` | int | ❌ | Número de caracteres transcritos |
+| `language` | string | ❌ | Idioma detectado (ISO 639-1, ex: `"pt"`) |
+| `duration_seconds` | float | ❌ | Duração do áudio em segundos |
+| `avg_logprob` | float \| null | ❌ | Log-probabilidade média Whisper (proxy de confiança) |
+| `transcription_preview` | string | ❌ | Primeiros 100 chars da transcrição |
+
+**Resposta (200):**
+```json
+{
+  "status": "success",
+  "id": 123,
+  "confidence_pct": 87.5
+}
+```
+
+**Erros:**
+
+| Status | Situação |
+|---|---|
+| `500` | Erro ao persistir no banco |
+
+---
+
 ## Variáveis de Ambiente Necessárias
 
 | Variável | Obrigatória | Descrição |
 |---|---|---|
 | `BOT_API_KEY` | ✅ | Chave de autenticação da Bot API |
+| `MP_ACCESS_TOKEN` | ✅ (para pagamentos) | Token de acesso do Mercado Pago |
 | `N8N_SYNC_WEBHOOK` | ❌ | URL do webhook n8n para sync-all |
+
+---
+
+## Fluxo Recomendado para o Bot (Reserva + Pagamento)
+
+```
+1. GET  /api/v1/bot/now                          → injeta data atual no system prompt
+2. GET  /api/v1/bot/status                        → verifica se bot está ativo
+3. GET  /api/v1/bot/context?category=reserva      → carrega regras e inventário live
+4. POST /api/v1/bot/reservations/quote            → calcula preço; apresenta ao cliente
+5. [aguarda confirmação explícita do cliente]
+6. POST /api/v1/bot/reservations/create           → cria reserva; guarda data.id
+7. [pergunta ao cliente: PIX ou cartão?]
+8a. POST /api/v1/bot/payments/generate-pix        → usa data.id do passo 6
+8b. POST /api/v1/bot/payments/generate-card-link  → usa data.id do passo 6
+```
+
+**Sequência obrigatória:** `/payments/generate-pix` e `/payments/generate-card-link`
+**NÃO podem** ser chamados sem um `reserva_id` válido retornado por `/reservations/create`
+(ou encontrado via `/reservations/search` para reservas pré-existentes).
 
 ---
 
 ## Trilha de Auditoria
 
-O endpoint `POST /api/v1/bot/reservations/create` gera automaticamente um
-`AuditLog` com `action=create`, `module=reservas` e `entity_id=reserva.id`.
-Os demais endpoints são somente leitura e não geram entradas de auditoria.
+| Endpoint | Gera AuditLog |
+|---|---|
+| `POST /reservations/create` | ✅ `action=create, module=reservas` |
+| Demais endpoints | ❌ somente leitura ou observabilidade |
 
 ---
 
 ## Notas de Segurança
 
-1. **Pricing anti-fraud:** O endpoint de criação calcula o preço server-side e
-   valida a consistência antes de persistir. Não há como o bot enviar um preço
-   manipulado — o preço é sempre calculado pelo servidor.
+1. **Pricing anti-fraud:** `/reservations/create` calcula o preço server-side e valida
+   a consistência antes de persistir. O bot nunca envia `price_override` — o preço é
+   sempre calculado pelo servidor.
 
 2. **Pessimistic lock:** `_verificar_estoque()` usa `SELECT ... FOR UPDATE` para
-   serializar transações concorrentes no mesmo recurso físico, eliminando
-   race conditions de overbooking.
+   serializar transações concorrentes no mesmo recurso físico, eliminando race conditions.
 
-3. **Autenticação isolada:** A `BOT_API_KEY` é independente das credenciais de
-   sessão do portal. Rotacione-a sem impactar usuários humanos.
+3. **Semantic guards nos pagamentos:** `/payments/generate-pix` e
+   `/payments/generate-card-link` verificam se a reserva existe e está em status
+   pagável antes de chamar o Mercado Pago. Reservas `PAID`, `CANCELED` ou inexistentes
+   retornam erro com instrução de autocorreção para o bot.
+
+4. **CPF nunca retornado:** `/reservations/search` omite `customer_document` da resposta.
+
+5. **Autenticação isolada:** a `BOT_API_KEY` é independente das credenciais de sessão
+   do portal. Rotacione-a sem impactar usuários humanos.

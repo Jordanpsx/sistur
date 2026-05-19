@@ -284,6 +284,7 @@ def ingest_reserva():
     metadata_info = {**data, **explicit_meta}
 
     try:
+        from app.services.blacklist_service import ClientBlacklistedError
         reserva = ReservaService.criar(
             source_name=source_name,
             category_name=category_name,
@@ -296,6 +297,14 @@ def ingest_reserva():
             metadata_info=metadata_info,
             ator_id=None, # Machine/System action
         )
+    except ClientBlacklistedError as exc:
+        return jsonify({
+            "sucesso": False,
+            "status": "error",
+            "code": exc.code,
+            "erro": str(exc),
+            "message": "Cliente sem autorização para realizar reservas no sistema.",
+        }), 403
     except ValueError as exc:
         return jsonify({"erro": str(exc)}), 400
 
@@ -305,4 +314,3 @@ def ingest_reserva():
         "group_id": reserva.group_id,
         "expires_at": reserva.expires_at.isoformat() if reserva.expires_at else None,
     }), 201
-

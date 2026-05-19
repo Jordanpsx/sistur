@@ -200,6 +200,13 @@
       'reservas.admin_ajustes_preco_editar',
       'reservas.admin_ajustes_preco_deletar'
   ] %}
+  {% set _is_lista_negra = ep in [
+      'reservas.admin_lista_negra',
+      'reservas.admin_lista_negra_editar',
+      'reservas.admin_lista_negra_criar',
+      'reservas.admin_lista_negra_atualizar',
+      'reservas.admin_lista_negra_deletar'
+  ] %}
   {% set _is_nova_reserva = ep in ['reservas.admin_nova_reserva_form', 'reservas.admin_nova_reserva_submit'] %}
   {% set _is_predefinicoes = (ep == 'reservas.admin_predefinicoes') %}
   {% set _is_analytics = (ep == 'reservas.analytics_dashboard') %}
@@ -331,6 +338,12 @@
                   flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium mt-0.5">
           <span class="text-base w-5 text-center leading-none">💲</span>
           Ajustes de Preços
+        </a>
+        <a href="{{ url_for('reservas.admin_lista_negra') }}"
+           class="r-nav-item {{ 'r-nav-active' if _is_lista_negra else '' }}
+                  flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium mt-0.5">
+          <span class="text-base w-5 text-center leading-none">🚫</span>
+          Banimentos
         </a>
         <a href="{{ url_for('reservas.admin_avisos_lista') }}"
            class="r-nav-item {{ 'r-nav-active' if _is_avisos else '' }}
