@@ -805,38 +805,39 @@ Cria reserva via token Bearer (`QR_SERVICE_TOKEN`) — endpoint machine-to-machi
 
 ---
 
-### `GET /reservas/admin/config/lista-negra`
+### `GET /reservas/admin/config/banimentos`
 
 Painel administrativo de Banimentos para cadastrar, editar e remover bloqueios por cliente scoped por local (`ReservaSource`).
 
 **Auth required:** Yes
 **Permission required:** `reservas` → `edit`
 **Response:** `200 text/html` — renderiza `reservas/admin/lista_negra.html`
+**Compatibility:** `GET /reservas/admin/config/lista-negra` redireciona para este endpoint.
 
-### `POST /reservas/admin/config/lista-negra/criar`
+### `POST /reservas/admin/config/banimentos/criar`
 
 Cria um banimento.
 
 **Auth required:** Yes
 **Permission required:** `reservas` → `edit`
 **Form fields:** `name`, `cpf`, `phone`, `email`, `block_by_name`, `block_by_cpf`, `block_by_phone`, `block_by_email`, `source_ids[]`
-**Response:** `302 Redirect` → `GET /reservas/admin/config/lista-negra`
+**Response:** `302 Redirect` → `GET /reservas/admin/config/banimentos`
 
-### `POST /reservas/admin/config/lista-negra/<int:entry_id>/editar`
+### `POST /reservas/admin/config/banimentos/<int:entry_id>/editar`
 
 Atualiza um banimento.
 
 **Auth required:** Yes
 **Permission required:** `reservas` → `edit`
-**Response:** `302 Redirect` → `GET /reservas/admin/config/lista-negra`
+**Response:** `302 Redirect` → `GET /reservas/admin/config/banimentos`
 
-### `POST /reservas/admin/config/lista-negra/<int:entry_id>/deletar`
+### `POST /reservas/admin/config/banimentos/<int:entry_id>/deletar`
 
 Remove logicamente um banimento.
 
 **Auth required:** Yes
 **Permission required:** `reservas` → `edit`
-**Response:** `302 Redirect` → `GET /reservas/admin/config/lista-negra`
+**Response:** `302 Redirect` → `GET /reservas/admin/config/banimentos`
 
 ---
 

@@ -2706,7 +2706,19 @@ def admin_status_config_novo():
 # ---------------------------------------------------------------------------
 
 
-@bp.route("/admin/config/lista-negra", methods=["GET"])
+@bp.route("/admin/config/lista-negra", methods=["GET"], endpoint="admin_lista_negra_legacy")
+@login_required
+@require_permission("reservas", "edit")
+def admin_lista_negra_legacy():
+    """Redireciona o endereço antigo de banimentos para a URL atual.
+
+    Returns:
+        Redirect permanente para o painel de banimentos.
+    """
+    return redirect(url_for("reservas.admin_lista_negra"), code=301)
+
+
+@bp.route("/admin/config/banimentos", methods=["GET"])
 @login_required
 @require_permission("reservas", "edit")
 def admin_lista_negra():
@@ -2725,7 +2737,7 @@ def admin_lista_negra():
     )
 
 
-@bp.route("/admin/config/lista-negra/<int:entry_id>/editar", methods=["GET"])
+@bp.route("/admin/config/banimentos/<int:entry_id>/editar", methods=["GET"])
 @login_required
 @require_permission("reservas", "edit")
 def admin_lista_negra_editar(entry_id: int):
@@ -2751,7 +2763,7 @@ def admin_lista_negra_editar(entry_id: int):
     )
 
 
-@bp.route("/admin/config/lista-negra/criar", methods=["POST"])
+@bp.route("/admin/config/banimentos/criar", methods=["POST"])
 @login_required
 @require_permission("reservas", "edit")
 def admin_lista_negra_criar():
@@ -2787,7 +2799,7 @@ def admin_lista_negra_criar():
     return redirect(url_for("reservas.admin_lista_negra"))
 
 
-@bp.route("/admin/config/lista-negra/<int:entry_id>/editar", methods=["POST"])
+@bp.route("/admin/config/banimentos/<int:entry_id>/editar", methods=["POST"])
 @login_required
 @require_permission("reservas", "edit")
 def admin_lista_negra_atualizar(entry_id: int):
@@ -2819,7 +2831,7 @@ def admin_lista_negra_atualizar(entry_id: int):
     return redirect(url_for("reservas.admin_lista_negra"))
 
 
-@bp.route("/admin/config/lista-negra/<int:entry_id>/deletar", methods=["POST"])
+@bp.route("/admin/config/banimentos/<int:entry_id>/deletar", methods=["POST"])
 @login_required
 @require_permission("reservas", "edit")
 def admin_lista_negra_deletar(entry_id: int):
