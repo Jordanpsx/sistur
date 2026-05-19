@@ -74,6 +74,7 @@ from app.models.reservas import (
 )
 from app.services.resource_notice_service import ResourceNoticeService
 from app.services.analytics_service import AnalyticsService
+from app.services.blacklist_service import BlacklistService, ClientBlacklistedError
 from app.services.configuracao_service import ConfiguracaoService
 from app.services.reserva_pricing_service import ReservaPricingService
 from app.services.reserva_service import OverbookingError, ReservaService, SecurityDepositService
@@ -999,6 +1000,13 @@ def api_criar():
             items_payload=data["items"],
             ator_id=_get_ator_id(),
         )
+    except ClientBlacklistedError as exc:
+        return jsonify({
+            "status": "error",
+            "code": exc.code,
+            "erro": str(exc),
+            "message": str(exc),
+        }), 403
     except ValueError as exc:
         return jsonify({"erro": str(exc)}), 400
 
@@ -2004,6 +2012,8 @@ def admin_nova_reserva_submit():
             force_overbooking=force_overbooking,
             ator_id=_get_ator_id(),
         )
+    except ClientBlacklistedError as exc:
+        return _erro(f"Lista Negra: {exc}")
     except OverbookingError as exc:
         return _erro(
             str(exc),
@@ -2689,6 +2699,144 @@ def admin_status_config_novo():
 
     flash(f"Configuração '{internal_name}' criada com sucesso.", "sucesso")
     return redirect(url_for("reservas.admin_status_config"))
+
+
+# ---------------------------------------------------------------------------
+# Admin — Lista Negra
+# ---------------------------------------------------------------------------
+
+
+@bp.route("/admin/config/lista-negra", methods=["GET"])
+@login_required
+@require_permission("reservas", "edit")
+def admin_lista_negra():
+    """Exibe o painel administrativo da Lista Negra.
+
+    Returns:
+        Renderização de reservas/admin/lista_negra.html com entradas e locais ativos.
+    """
+    entries = BlacklistService.listar()
+    sources = BlacklistService.listar_sources_disponiveis()
+    return render_template(
+        "reservas/admin/lista_negra.html",
+        entries=entries,
+        sources=sources,
+        editing=None,
+    )
+
+
+@bp.route("/admin/config/lista-negra/<int:entry_id>/editar", methods=["GET"])
+@login_required
+@require_permission("reservas", "edit")
+def admin_lista_negra_editar(entry_id: int):
+    """Exibe o formulário de edição de uma entrada da Lista Negra.
+
+    Args:
+        entry_id: ID da entrada a editar.
+
+    Returns:
+        Renderização de reservas/admin/lista_negra.html.
+    """
+    try:
+        editing = BlacklistService.obter(entry_id)
+    except ValueError:
+        abort(404)
+    entries = BlacklistService.listar()
+    sources = BlacklistService.listar_sources_disponiveis()
+    return render_template(
+        "reservas/admin/lista_negra.html",
+        entries=entries,
+        sources=sources,
+        editing=editing,
+    )
+
+
+@bp.route("/admin/config/lista-negra/criar", methods=["POST"])
+@login_required
+@require_permission("reservas", "edit")
+def admin_lista_negra_criar():
+    """Cria uma entrada da Lista Negra a partir do formulário.
+
+    Form fields:
+        name: Nome da pessoa bloqueada.
+        cpf: CPF da pessoa bloqueada.
+        phone: Telefone opcional.
+        email: E-mail opcional.
+        block_by_*: Checkboxes dos critérios de bloqueio.
+        source_ids: Lista de IDs de locais.
+
+    Returns:
+        Redirect para a Lista Negra com flash de resultado.
+    """
+    try:
+        BlacklistService.criar(
+            name=request.form.get("name", ""),
+            cpf=request.form.get("cpf", ""),
+            phone=request.form.get("phone", ""),
+            email=request.form.get("email", ""),
+            block_by_name=request.form.get("block_by_name") == "1",
+            block_by_cpf=request.form.get("block_by_cpf") == "1",
+            block_by_phone=request.form.get("block_by_phone") == "1",
+            block_by_email=request.form.get("block_by_email") == "1",
+            source_ids=request.form.getlist("source_ids"),
+            ator_id=_get_ator_id(),
+        )
+        flash("Entrada adicionada à Lista Negra.", "sucesso")
+    except ValueError as exc:
+        flash(str(exc), "erro")
+    return redirect(url_for("reservas.admin_lista_negra"))
+
+
+@bp.route("/admin/config/lista-negra/<int:entry_id>/editar", methods=["POST"])
+@login_required
+@require_permission("reservas", "edit")
+def admin_lista_negra_atualizar(entry_id: int):
+    """Atualiza uma entrada da Lista Negra a partir do formulário.
+
+    Args:
+        entry_id: ID da entrada a atualizar.
+
+    Returns:
+        Redirect para a Lista Negra com flash de resultado.
+    """
+    try:
+        BlacklistService.atualizar(
+            entry_id,
+            name=request.form.get("name", ""),
+            cpf=request.form.get("cpf", ""),
+            phone=request.form.get("phone", ""),
+            email=request.form.get("email", ""),
+            block_by_name=request.form.get("block_by_name") == "1",
+            block_by_cpf=request.form.get("block_by_cpf") == "1",
+            block_by_phone=request.form.get("block_by_phone") == "1",
+            block_by_email=request.form.get("block_by_email") == "1",
+            source_ids=request.form.getlist("source_ids"),
+            ator_id=_get_ator_id(),
+        )
+        flash("Entrada da Lista Negra atualizada.", "sucesso")
+    except ValueError as exc:
+        flash(str(exc), "erro")
+    return redirect(url_for("reservas.admin_lista_negra"))
+
+
+@bp.route("/admin/config/lista-negra/<int:entry_id>/deletar", methods=["POST"])
+@login_required
+@require_permission("reservas", "edit")
+def admin_lista_negra_deletar(entry_id: int):
+    """Remove logicamente uma entrada da Lista Negra.
+
+    Args:
+        entry_id: ID da entrada a remover.
+
+    Returns:
+        Redirect para a Lista Negra com flash de resultado.
+    """
+    try:
+        BlacklistService.deletar(entry_id, ator_id=_get_ator_id())
+        flash("Entrada removida da Lista Negra.", "sucesso")
+    except ValueError as exc:
+        flash(str(exc), "erro")
+    return redirect(url_for("reservas.admin_lista_negra"))
 
 
 # ---------------------------------------------------------------------------

@@ -800,8 +800,43 @@ Cria reserva via token Bearer (`QR_SERVICE_TOKEN`) — endpoint machine-to-machi
 **Auth required:** `Authorization: Bearer {QR_SERVICE_TOKEN}` (não usa sessão)
 **Permission required:** None (autenticação por token de serviço)
 **Response:** `201 application/json` — `{sucesso, reserva_id, group_id, expires_at}`
-**Errors:** `401` (token inválido), `400` (validação de campos ou divergência de preço)
+**Errors:** `401` (token inválido), `400` (validação de campos ou divergência de preço), `403` (`CLIENT_BANNED`)
 **For full schema, see `docs/reservas/README.md` → `POST /api/internal/reservas/ingest`.**
+
+---
+
+### `GET /reservas/admin/config/lista-negra`
+
+Painel administrativo da Lista Negra para cadastrar, editar e remover bloqueios por cliente scoped por local (`ReservaSource`).
+
+**Auth required:** Yes
+**Permission required:** `reservas` → `edit`
+**Response:** `200 text/html` — renderiza `reservas/admin/lista_negra.html`
+
+### `POST /reservas/admin/config/lista-negra/criar`
+
+Cria uma entrada de Lista Negra.
+
+**Auth required:** Yes
+**Permission required:** `reservas` → `edit`
+**Form fields:** `name`, `cpf`, `phone`, `email`, `block_by_name`, `block_by_cpf`, `block_by_phone`, `block_by_email`, `source_ids[]`
+**Response:** `302 Redirect` → `GET /reservas/admin/config/lista-negra`
+
+### `POST /reservas/admin/config/lista-negra/<int:entry_id>/editar`
+
+Atualiza uma entrada de Lista Negra.
+
+**Auth required:** Yes
+**Permission required:** `reservas` → `edit`
+**Response:** `302 Redirect` → `GET /reservas/admin/config/lista-negra`
+
+### `POST /reservas/admin/config/lista-negra/<int:entry_id>/deletar`
+
+Remove logicamente uma entrada de Lista Negra.
+
+**Auth required:** Yes
+**Permission required:** `reservas` → `edit`
+**Response:** `302 Redirect` → `GET /reservas/admin/config/lista-negra`
 
 ---
 
@@ -1559,6 +1594,20 @@ o bot não precisa enviar valores monetários.
 }
 ```
 
+**Erro 403 — Cliente na Lista Negra:**
+```json
+{
+  "status": "error",
+  "error_code": "CLIENT_BANNED",
+  "message": "Reserva bloqueada por política do sistema.",
+  "detail": {
+    "policy": "BLACKLIST",
+    "client_can_book": false,
+    "operator_message": "Cliente sem autorização para realizar reservas neste local."
+  }
+}
+```
+
 **Todos os erros:**
 
 | Status | Código | Situação |
@@ -1570,6 +1619,7 @@ o bot não precisa enviar valores monetários.
 | 400 | — | `customer_document` com quantidade de dígitos diferente de 11 |
 | 400 | — | `resource_id` no item não é inteiro |
 | 400 | — | item_id não encontrado |
+| 403 | `CLIENT_BANNED` | Reserva bloqueada por política do sistema |
 | 409 | `OVERBOOKING` | Recurso físico indisponível no período |
 | 500 | — | Erro interno inesperado |
 

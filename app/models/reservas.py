@@ -357,6 +357,72 @@ class ReservaSource(db.Model):
         return f"<ReservaSource id={self.id} name={self.name!r} active={self.is_active}>"
 
 
+blacklist_entry_sources = db.Table(
+    "sistur_blacklist_entry_sources",
+    db.Column(
+        "blacklist_entry_id",
+        db.Integer,
+        db.ForeignKey("sistur_blacklist_entries.id", ondelete="CASCADE"),
+        primary_key=True,
+    ),
+    db.Column(
+        "source_id",
+        db.Integer,
+        db.ForeignKey("sistur_reserva_sources.id", ondelete="CASCADE"),
+        primary_key=True,
+    ),
+)
+
+
+class BlacklistEntry(db.Model):
+    """Entrada da Lista Negra aplicada a um ou mais locais de reserva.
+
+    Cada entrada define quais atributos do cliente devem bloquear a criação
+    de reservas. O bloqueio é scoped por ReservaSource para permitir que uma
+    restrição seja aplicada somente aos locais necessários.
+    """
+
+    __tablename__ = "sistur_blacklist_entries"
+
+    id = db.Column(db.Integer, primary_key=True)
+    name = db.Column(db.String(255), nullable=False)
+    cpf = db.Column(db.String(20), nullable=False)
+    phone = db.Column(db.String(30), nullable=True)
+    email = db.Column(db.String(255), nullable=True)
+    block_by_name = db.Column(db.Boolean, nullable=False, default=False, server_default="0")
+    block_by_cpf = db.Column(db.Boolean, nullable=False, default=True, server_default="1")
+    block_by_phone = db.Column(db.Boolean, nullable=False, default=False, server_default="0")
+    block_by_email = db.Column(db.Boolean, nullable=False, default=False, server_default="0")
+    deleted_at = db.Column(db.DateTime, nullable=True, default=None)
+    criado_em = db.Column(
+        db.DateTime,
+        default=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
+    atualizado_em = db.Column(
+        db.DateTime,
+        default=lambda: datetime.now(timezone.utc),
+        onupdate=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
+
+    __table_args__ = (
+        db.CheckConstraint(
+            "block_by_name = 1 OR block_by_cpf = 1 OR block_by_phone = 1 OR block_by_email = 1",
+            name="ck_blacklist_entry_has_rule",
+        ),
+    )
+
+    sources = db.relationship(
+        "ReservaSource",
+        secondary=blacklist_entry_sources,
+        lazy="select",
+    )
+
+    def __repr__(self) -> str:
+        return f"<BlacklistEntry id={self.id} name={self.name!r}>"
+
+
 class ReservaCategory(db.Model):
     """
     Categoria de reserva dentro de uma fonte (ex: "Day Use", "Camping").

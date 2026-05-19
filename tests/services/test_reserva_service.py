@@ -20,6 +20,7 @@ from app.models.reservas import (
     ReservaStatus,
 )
 from app.extensions import db as _db
+from app.services.blacklist_service import BlacklistService, ClientBlacklistedError
 from app.services.reserva_service import ReservaService
 from app.core.audit import AuditLog
 
@@ -94,6 +95,84 @@ def test_criar_reserva_sem_item_falha(db):
             check_out_date=None,
             items_payload=[],
         )
+
+
+def test_criar_reserva_cliente_lista_negra_falha(db, reserva_item):
+    """Testa bloqueio definitivo de reserva para cliente na Lista Negra."""
+    source = reserva_item.category.source
+    BlacklistService.criar(
+        name="João Silva",
+        cpf="123.456.789-01",
+        block_by_cpf=True,
+        source_ids=[source.id],
+    )
+
+    payload = [{
+        "item_id": reserva_item.id,
+        "quantity": 1,
+        "price_override": "150.00",
+    }]
+
+    with pytest.raises(ClientBlacklistedError, match="Cliente sem autorização"):
+        ReservaService.criar(
+            source_name=source.name,
+            category_name=reserva_item.category.name,
+            customer_name="João Silva",
+            customer_document="12345678901",
+            origin="WEB",
+            check_in_date=date.today(),
+            check_out_date=date.today() + timedelta(days=1),
+            items_payload=payload,
+        )
+
+    total_reservas = db.session.query(Reserva).count()
+    assert total_reservas == 0
+
+
+def test_blacklist_criar_registra_auditoria(db, reserva_item):
+    """Testa criação de entrada da Lista Negra com auditoria."""
+    source = reserva_item.category.source
+
+    entry = BlacklistService.criar(
+        name="Maria Souza",
+        cpf="111.222.333-44",
+        phone="(11) 99999-0000",
+        block_by_cpf=True,
+        block_by_phone=True,
+        source_ids=[source.id],
+    )
+
+    assert entry.id is not None
+    assert entry.cpf == "11122233344"
+    assert entry.phone == "11999990000"
+    logs = db.session.query(AuditLog).filter_by(
+        action="create",
+        module="reservas_blacklist",
+        entity_id=entry.id,
+    ).count()
+    assert logs == 1
+
+
+def test_blacklist_criar_sem_criterio_falha(db, reserva_item):
+    """Testa falha quando nenhum critério de bloqueio é selecionado."""
+    source = reserva_item.category.source
+
+    with pytest.raises(ValueError, match="Selecione ao menos um critério"):
+        BlacklistService.criar(
+            name="Maria Souza",
+            cpf="11122233344",
+            block_by_name=False,
+            block_by_cpf=False,
+            block_by_phone=False,
+            block_by_email=False,
+            source_ids=[source.id],
+        )
+
+
+def test_blacklist_deletar_nao_encontrado_falha(db):
+    """Testa falha ao remover entrada inexistente da Lista Negra."""
+    with pytest.raises(ValueError, match="não encontrada"):
+        BlacklistService.deletar(9999)
 
 def test_detalhe_sucesso(db, reserva_item):
     """Testa buscar o detalhe de uma reserva."""

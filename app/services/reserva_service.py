@@ -61,6 +61,7 @@ from app.models.reservas import (
     ReservaTemplate,
     SecurityDeposit,
 )
+from app.services.blacklist_service import BlacklistService
 from app.services.base import BaseService
 from app.services.reserva_pricing_service import ReservaPricingService
 
@@ -222,6 +223,22 @@ class ReservaService(BaseService):
                 ).first()
                 if not source:
                     raise ValueError(f"Falha ao criar/recuperar fonte '{source_name}'.")
+
+        metadata_lookup = metadata_info or {}
+        BlacklistService.assert_client_allowed(
+            name=customer_name,
+            cpf=customer_document,
+            phone=(
+                metadata_lookup.get("telefone")
+                or metadata_lookup.get("phone")
+                or metadata_lookup.get("customer_phone")
+            ),
+            email=(
+                metadata_lookup.get("email")
+                or metadata_lookup.get("customer_email")
+            ),
+            location_id=source.id,
+        )
 
         # 6. Category lookup-or-create within source
         category = db.session.query(ReservaCategory).filter(
@@ -822,6 +839,30 @@ class ReservaService(BaseService):
                             )
                             raise
 
+        efetivo_metadata = metadata_info if metadata_info is not None else reserva_anterior.metadata_info
+        metadata_lookup = efetivo_metadata or {}
+        efetivo_customer_name = customer_name if customer_name else reserva_anterior.customer_name
+        efetivo_customer_document = (
+            customer_document
+            if customer_document is not None
+            else reserva_anterior.customer_document
+        )
+        if reserva_anterior.source_id is not None:
+            BlacklistService.assert_client_allowed(
+                name=efetivo_customer_name,
+                cpf=efetivo_customer_document,
+                phone=(
+                    metadata_lookup.get("telefone")
+                    or metadata_lookup.get("phone")
+                    or metadata_lookup.get("customer_phone")
+                ),
+                email=(
+                    metadata_lookup.get("email")
+                    or metadata_lookup.get("customer_email")
+                ),
+                location_id=reserva_anterior.source_id,
+            )
+
         # Arquivar versão anterior
         reserva_anterior.status = ReservaStatus.ARCHIVED_VERSION
 
@@ -835,14 +876,14 @@ class ReservaService(BaseService):
             version=reserva_anterior.version + 1,
             source_id=reserva_anterior.source_id,
             category_id=reserva_anterior.category_id,
-            customer_name=customer_name if customer_name else reserva_anterior.customer_name,
-            customer_document=customer_document if customer_document is not None else reserva_anterior.customer_document,
+            customer_name=efetivo_customer_name,
+            customer_document=efetivo_customer_document,
             origin=reserva_anterior.origin,
             status=ReservaStatus.PENDING,  # provisório; corrigido abaixo
             check_in_date=efetivo_check_in,
             check_out_date=efetivo_check_out,
             expires_at=reserva_anterior.expires_at,
-            metadata_info=metadata_info if metadata_info is not None else reserva_anterior.metadata_info,
+            metadata_info=efetivo_metadata,
             subtotal_amount=Decimal(str(pricing["subtotal"])) if pricing else reserva_anterior.subtotal_amount,
             discount_amount=Decimal(str(pricing["discount_amount"])) if pricing else reserva_anterior.discount_amount,
             service_fee_amount=Decimal(str(pricing["service_fee"])) if pricing else reserva_anterior.service_fee_amount,

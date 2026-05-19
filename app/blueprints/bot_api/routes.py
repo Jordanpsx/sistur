@@ -1228,6 +1228,7 @@ def criar_reserva():
     from app.extensions import db
     from app.models.reservas import ReservaCategory, ReservaSource
     from app.services.reserva_pricing_service import ReservaPricingService
+    from app.services.blacklist_service import ClientBlacklistedError
     from app.services.reserva_service import OverbookingError, ReservaService
 
     body = request.get_json(silent=True)
@@ -1483,6 +1484,17 @@ def criar_reserva():
                 "conflicting_reservations": exc.conflitos,
             },
         }), 409
+    except ClientBlacklistedError as exc:
+        return jsonify({
+            "status": "error",
+            "error_code": "CLIENT_BANNED",
+            "message": "Reserva bloqueada por política do sistema.",
+            "detail": {
+                "policy": "BLACKLIST",
+                "client_can_book": False,
+                "operator_message": str(exc),
+            },
+        }), 403
     except ValueError as exc:
         return jsonify({"status": "error", "message": str(exc)}), 400
     except Exception:

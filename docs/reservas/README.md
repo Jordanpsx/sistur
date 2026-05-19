@@ -828,6 +828,7 @@ Create a new booking with items. Returns a 15-minute soft lock via `expires_at` 
 | Invalid `origin` value | 400 | `{"erro": "origin deve ser 'WEB' ou 'BALCAO', recebido: {origin}"}` |
 | Unauthenticated | 401 | Redirect to `/portal/login` |
 | Missing permission | 403 | `{"erro": "NAO_AUTORIZADO"}` |
+| Cliente na Lista Negra | 403 | `{"status": "error", "code": "CLIENT_BANNED", "erro": "Cliente sem autorização para realizar reservas neste local.", "message": "Cliente sem autorização para realizar reservas neste local."}` |
 
 **Audit:** Yes (`AuditService.log_create("reservas", ...)`)
 
@@ -956,10 +957,13 @@ O servidor recalcula o total via `ReservaPricingService.calculate()`. A soma de 
 | Divergência de preço anti-fraude | 400 | `{"erro": "Divergência de preço: O valor calculado pelo servidor ({server:.2f}) difere do valor enviado ({frontend:.2f}). Diferença: {diff:.2f}."}` |
 | Estoque insuficiente | 400 | `{"erro": "Estoque insuficiente para o item '{name}'. Disponível: {n}, solicitado: {q}."}` |
 | Itens duplicados | 400 | `{"erro": "Itens duplicados no payload: use um único entry por item_id."}` |
+| Cliente na Lista Negra | 403 | `{"sucesso": false, "status": "error", "code": "CLIENT_BANNED", "erro": "Cliente sem autorização para realizar reservas neste local.", "message": "Cliente sem autorização para realizar reservas no sistema."}` |
 
 **Auditoria:** Sim (`AuditService.log_create("reservas", ...)` via `ReservaService.criar()`)
 
 **Integração WordPress:** O plugin `reservas-cachoeira-girassol` usa este endpoint via `Sistur_API_Client::create_booking()` com Bearer token configurado em Settings → Sistur API. Para Day Use multi-item, envia Formato 2 com `price_override = unit_price × quantity` por item.
+
+**Lista Negra:** Antes de persistir, `ReservaService.criar()` consulta entradas ativas de `sistur_blacklist_entries` vinculadas ao `ReservaSource` alvo. O bloqueio pode ocorrer por nome, CPF, telefone (`metadata_info.telefone`/`phone`/`customer_phone`) ou e-mail (`metadata_info.email`/`customer_email`). A resposta `403 CLIENT_BANNED` permite que o WordPress exiba uma mensagem pública sem criar a reserva.
 
 ---
 
