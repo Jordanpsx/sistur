@@ -553,11 +553,15 @@
 
         let badges = '';
         discounts.forEach(d => {
-          const opacity = d.is_active ? '' : 'opacity-50';
-          const catTag  = d.category_name ? `<span class="block text-[9px] truncate text-amber-600">${d.category_name}</span>` : '';
-          badges += `<div class="mt-0.5 px-1 py-0.5 rounded bg-amber-200 text-amber-800 text-[10px] font-semibold leading-tight cursor-pointer ${opacity}"
-                          onclick="abrirCalendarModal('${dateStr}', ${JSON.stringify(d).replace(/'/g,"\\'")})"
-                          title="${d.label || dateStr}">
+          const opacity  = d.is_active ? '' : 'opacity-50';
+          const catTag   = d.category_name
+            ? `<span class="block text-[9px] truncate text-amber-600">${d.category_name}</span>`
+            : '';
+          // Encode JSON as base64 to avoid any quote conflicts inside HTML attributes
+          const encoded  = btoa(unescape(encodeURIComponent(JSON.stringify(d))));
+          badges += `<div class="cal-badge mt-0.5 px-1 py-0.5 rounded bg-amber-200 text-amber-800 text-[10px] font-semibold leading-tight cursor-pointer ${opacity}"
+                         data-date="${dateStr}"
+                         data-discount="${encoded}">
                        ${d.pct}% ${catTag}
                      </div>`;
         });
@@ -584,6 +588,15 @@
 
       html += '</div>';
       grid.innerHTML = html;
+
+      // Delegated click: badges open edit modal; plain cells open create modal
+      grid.querySelectorAll('.cal-badge').forEach(badge => {
+        badge.addEventListener('click', function (e) {
+          e.stopPropagation();
+          const discount = JSON.parse(decodeURIComponent(escape(atob(this.dataset.discount))));
+          abrirCalendarModal(this.dataset.date, discount);
+        });
+      });
     }
 
     // ── Navegação de mês ──────────────────────────────────────────────────
