@@ -1307,20 +1307,28 @@ def api_public_desconto_antecipado():
     Permite que frontends exibam imediatamente o desconto disponível quando o
     cliente seleciona a data de check-in, antes de montar o carrinho completo.
 
+    A prioridade de desconto é: CalendarDiscount (desconto de data específica) >
+    AdvanceDiscountRule (early bird global). Quando check_out_date é fornecido,
+    stay_days é calculado e usado para qualificação dos tiers de estadia em ambos
+    os tipos de desconto.
+
     Query parameters:
-        source_id (int):      ID da ReservaSource. Obrigatório.
-        check_in_date (str):  Data de check-in no formato YYYY-MM-DD. Obrigatório.
-        category_id (int):    ID da ReservaCategory. Opcional — refina a busca para
-                              regras específicas da categoria.
+        source_id (int):       ID da ReservaSource. Obrigatório.
+        check_in_date (str):   Data de check-in no formato YYYY-MM-DD. Obrigatório.
+        check_out_date (str):  Data de check-out no formato YYYY-MM-DD. Opcional — quando
+                               fornecido, ativa qualificação por número de noites nos tiers.
+        category_id (int):     ID da ReservaCategory. Opcional — refina a busca para
+                               regras específicas da categoria.
 
     Returns:
         200 JSON:
             {
                 "aplicado": true,
-                "percentual": 10.0,
-                "dias_antecedencia": 45,
-                "dias_minimos": 30,
-                "regra_id": 5
+                "percentual": 13.6,
+                "dias_antecedencia": 14,
+                "dias_minimos": 2,
+                "regra_id": null,
+                "origem": "calendario"
             }
             ou, se nenhum desconto aplicável:
             {
@@ -1328,15 +1336,17 @@ def api_public_desconto_antecipado():
                 "percentual": 0,
                 "dias_antecedencia": 12,
                 "dias_minimos": null,
-                "regra_id": null
+                "regra_id": null,
+                "origem": null
             }
         400 Se source_id ou check_in_date estiverem ausentes ou inválidos.
     """
     from datetime import date as _date
 
-    source_id_raw = request.args.get("source_id")
-    check_in_raw  = request.args.get("check_in_date")
-    category_raw  = request.args.get("category_id")
+    source_id_raw   = request.args.get("source_id")
+    check_in_raw    = request.args.get("check_in_date")
+    check_out_raw   = request.args.get("check_out_date")
+    category_raw    = request.args.get("category_id")
 
     if not source_id_raw or not check_in_raw:
         return jsonify({"erro": "source_id e check_in_date são obrigatórios."}), 400
@@ -1351,6 +1361,13 @@ def api_public_desconto_antecipado():
     except ValueError:
         return jsonify({"erro": "check_in_date inválido. Use o formato YYYY-MM-DD."}), 400
 
+    check_out_date: _date | None = None
+    if check_out_raw:
+        try:
+            check_out_date = _date.fromisoformat(check_out_raw)
+        except ValueError:
+            return jsonify({"erro": "check_out_date inválido. Use o formato YYYY-MM-DD."}), 400
+
     category_id: int | None = None
     if category_raw:
         try:
@@ -1358,13 +1375,31 @@ def api_public_desconto_antecipado():
         except ValueError:
             return jsonify({"erro": "category_id inválido."}), 400
 
-    from datetime import date as _today_ref
-    days_in_advance = (check_in_date - _today_ref.today()).days
+    days_in_advance = (check_in_date - _date.today()).days
+    stay_days = (check_out_date - check_in_date).days if check_out_date else 0
+
+    # CalendarDiscount tem prioridade sobre AdvanceDiscountRule.
+    cal = ReservaPricingService._find_calendar_discount(
+        source_id=source_id,
+        category_id=category_id,
+        check_in_date=check_in_date,
+        stay_days=stay_days,
+    )
+    if cal:
+        return jsonify({
+            "aplicado": True,
+            "percentual": cal["percent"],
+            "dias_antecedencia": days_in_advance,
+            "dias_minimos": cal["advance_tier_min_days"],
+            "regra_id": None,
+            "origem": "calendario",
+        }), 200
 
     discount = ReservaPricingService._find_best_advance_discount(
         source_id=source_id,
         category_id=category_id,
         check_in_date=check_in_date,
+        stay_days=stay_days,
     )
 
     if discount:
@@ -1374,6 +1409,7 @@ def api_public_desconto_antecipado():
             "dias_antecedencia": discount["days_in_advance"],
             "dias_minimos": discount["required_days"],
             "regra_id": discount["rule_id"],
+            "origem": "antecedencia",
         }), 200
 
     return jsonify({
@@ -1382,6 +1418,7 @@ def api_public_desconto_antecipado():
         "dias_antecedencia": max(days_in_advance, 0),
         "dias_minimos": None,
         "regra_id": None,
+        "origem": None,
     }), 200
 
 
