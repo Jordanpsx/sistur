@@ -1091,12 +1091,191 @@ class AdvanceDiscountRule(db.Model):
     # Relationships
     source = db.relationship("ReservaSource", lazy="select")
     category = db.relationship("ReservaCategory", lazy="select")
+    stay_tiers = db.relationship(
+        "AdvanceDiscountStayTier",
+        back_populates="rule",
+        lazy="select",
+        cascade="all, delete-orphan",
+        order_by="AdvanceDiscountStayTier.min_stay_days",
+    )
 
     def __repr__(self) -> str:
         cat = f" cat={self.category_id}" if self.category_id else " cat=*"
         return (
             f"<AdvanceDiscountRule id={self.id} source={self.source_id}{cat} "
             f"min_days={self.min_days_in_advance} pct={self.discount_percentage}%>"
+        )
+
+
+# ---------------------------------------------------------------------------
+# AdvanceDiscountStayTier — Tiers de desconto por dias de estadia
+# ---------------------------------------------------------------------------
+
+
+class AdvanceDiscountStayTier(db.Model):
+    """Tier de desconto adicional baseado em número de dias de estadia.
+
+    Opcional: quando uma AdvanceDiscountRule possui tiers cadastrados, o sistema
+    seleciona o tier com maior min_stay_days que a estadia ainda qualifica e usa
+    seu discount_percentage no lugar do percentual base da regra.
+    Quando nenhum tier se aplica (estadia curta), usa o discount_percentage da regra.
+
+    Attributes:
+        rule_id: FK obrigatória para AdvanceDiscountRule.
+        min_stay_days: Mínimo de dias de estadia para ativar este tier.
+        discount_percentage: Percentual de desconto deste tier (substitui o da regra pai).
+    """
+
+    __tablename__ = "sistur_advance_discount_stay_tiers"
+
+    id = db.Column(db.Integer, primary_key=True)
+    rule_id = db.Column(
+        db.Integer,
+        db.ForeignKey("sistur_advance_discount_rules.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    min_stay_days = db.Column(db.Integer, nullable=False)
+    discount_percentage = db.Column(db.Numeric(5, 2), nullable=False)
+
+    __table_args__ = (
+        db.UniqueConstraint("rule_id", "min_stay_days", name="uq_stay_tier_rule_days"),
+        db.Index("ix_stay_tier_rule_id", "rule_id"),
+    )
+
+    rule = db.relationship("AdvanceDiscountRule", back_populates="stay_tiers")
+
+    def __repr__(self) -> str:
+        return (
+            f"<AdvanceDiscountStayTier id={self.id} rule={self.rule_id} "
+            f"min_stay={self.min_stay_days} pct={self.discount_percentage}%>"
+        )
+
+
+# ---------------------------------------------------------------------------
+# CalendarDiscount — Desconto por data específica de check-in
+# ---------------------------------------------------------------------------
+
+
+class CalendarDiscount(db.Model):
+    """Desconto por data específica de check-in com tiers de antecedência.
+
+    Tem prioridade máxima sobre AdvanceDiscountRule. O operador marca uma data
+    especial (ex: Black Friday) e define tiers de antecedência; o desconto só é
+    aplicado se o cliente qualifica para pelo menos um tier.
+
+    Attributes:
+        source_id: FK obrigatória para ReservaSource.
+        category_id: FK opcional. NULL = aplica-se a todas as categorias da fonte.
+        discount_date: Data específica de check-in a que se aplica.
+        discount_percentage: Não usado em pricing — mantido para compatibilidade de schema.
+        label: Nome descritivo opcional (ex: "Black Friday", "Carnaval 2027").
+        is_active: Desativa sem excluir — permite suspensão temporária.
+    """
+
+    __tablename__ = "sistur_calendar_discounts"
+
+    id = db.Column(db.Integer, primary_key=True)
+    source_id = db.Column(
+        db.Integer,
+        db.ForeignKey("sistur_reserva_sources.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    category_id = db.Column(
+        db.Integer,
+        db.ForeignKey("sistur_reserva_categories.id", ondelete="CASCADE"),
+        nullable=True,
+    )
+    discount_date = db.Column(db.Date, nullable=False)
+    discount_percentage = db.Column(db.Numeric(5, 2), nullable=True)
+    label = db.Column(db.String(100), nullable=True)
+    is_active = db.Column(db.Boolean, nullable=False, default=True)
+    criado_em = db.Column(
+        db.DateTime,
+        default=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
+    atualizado_em = db.Column(
+        db.DateTime,
+        default=lambda: datetime.now(timezone.utc),
+        onupdate=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
+
+    __table_args__ = (
+        db.UniqueConstraint(
+            "source_id", "category_id", "discount_date",
+            name="uq_calendar_discount_source_cat_date",
+        ),
+        db.Index("ix_calendar_discount_source", "source_id"),
+        db.Index("ix_calendar_discount_date", "discount_date"),
+    )
+
+    source = db.relationship("ReservaSource", lazy="select")
+    category = db.relationship("ReservaCategory", lazy="select")
+    advance_tiers = db.relationship(
+        "CalendarDiscountAdvanceTier",
+        back_populates="calendar_discount",
+        lazy="select",
+        cascade="all, delete-orphan",
+        order_by="CalendarDiscountAdvanceTier.min_days_in_advance",
+    )
+
+    def __repr__(self) -> str:
+        cat = f" cat={self.category_id}" if self.category_id else " cat=*"
+        return (
+            f"<CalendarDiscount id={self.id} source={self.source_id}{cat} "
+            f"date={self.discount_date}>"
+        )
+
+
+class CalendarDiscountAdvanceTier(db.Model):
+    """Tier 2D de antecedência + estadia vinculado a um CalendarDiscount.
+
+    Cada tier combina dois critérios de qualificação (ambos obrigatórios):
+      - min_days_in_advance: o cliente deve ter reservado com N+ dias de antecedência.
+      - min_stay_days (opcional): a estadia deve ter N+ noites. NULL = sem restrição de estadia.
+
+    O tier mais específico que o cliente qualifica é aplicado, usando como critério
+    de desempate: maior min_days_in_advance, depois maior min_stay_days (NULL = menos específico).
+    Se nenhum tier qualifica em ambas as dimensões, o CalendarDiscount não produz desconto.
+
+    Attributes:
+        calendar_discount_id: FK obrigatória para CalendarDiscount.
+        min_days_in_advance:  Antecedência mínima em dias para ativar este tier.
+        min_stay_days:        Estadia mínima em noites (opcional). None = qualquer estadia.
+        discount_percentage:  Percentual de desconto aplicado quando o tier qualifica.
+    """
+
+    __tablename__ = "sistur_calendar_discount_stay_tiers"
+
+    id = db.Column(db.Integer, primary_key=True)
+    calendar_discount_id = db.Column(
+        db.Integer,
+        db.ForeignKey("sistur_calendar_discounts.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    min_days_in_advance = db.Column(db.Integer, nullable=False)
+    min_stay_days = db.Column(db.Integer, nullable=True)
+    discount_percentage = db.Column(db.Numeric(5, 2), nullable=False)
+
+    __table_args__ = (
+        # MySQL trata NULLs como distintos em unique indexes, por isso a unicidade
+        # para min_stay_days=NULL é aplicada via validação na rota (ver tier_criar).
+        db.UniqueConstraint(
+            "calendar_discount_id", "min_days_in_advance", "min_stay_days",
+            name="uq_cal_stay_tier_discount_days",
+        ),
+        db.Index("ix_cal_stay_tier_discount_id", "calendar_discount_id"),
+    )
+
+    calendar_discount = db.relationship("CalendarDiscount", back_populates="advance_tiers")
+
+    def __repr__(self) -> str:
+        stay = f" stay≥{self.min_stay_days}d" if self.min_stay_days else ""
+        return (
+            f"<CalendarDiscountAdvanceTier id={self.id} "
+            f"cd={self.calendar_discount_id} adv≥{self.min_days_in_advance}d"
+            f"{stay} pct={self.discount_percentage}%>"
         )
 
 

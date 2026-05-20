@@ -42,6 +42,8 @@
   com antecedência mínima e aplica o maior desconto disponível. Regras específicas de
   <em>categoria</em> têm prioridade sobre regras de <em>fonte</em>. Dentro do mesmo nível,
   a regra com maior antecedência mínima que o booking ainda qualifica é aplicada.
+  Cada regra pode ter <strong>tiers de estadia</strong> opcionais — percentuais diferentes
+  conforme o número de dias no camping (o tier mais alto aplicável substitui o desconto base).
 </div>
 
 {# ── Tabela de regras ── #}
@@ -60,7 +62,8 @@
           <th>Fonte</th>
           <th>Categoria</th>
           <th>Antecedência mínima</th>
-          <th>Desconto</th>
+          <th>Desconto base</th>
+          <th>Tiers estadia</th>
           <th>Status</th>
           <th style="width: 160px;">Ações</th>
         </tr>
@@ -89,6 +92,15 @@
             <strong class="text-green-600">{{ regra.discount_percentage }}%</strong>
           </td>
           <td>
+            {% if regra.stay_tiers %}
+              <span class="inline-block px-2 py-0.5 rounded-full text-xs font-semibold bg-violet-100 text-violet-700">
+                {{ regra.stay_tiers|length }} tier(s)
+              </span>
+            {% else %}
+              <span class="text-xs text-slate-400">—</span>
+            {% endif %}
+          </td>
+          <td>
             {% if regra.is_active %}
               <span class="inline-block px-2 py-0.5 rounded-full text-xs font-semibold bg-green-100 text-green-700">Ativa</span>
             {% else %}
@@ -99,7 +111,15 @@
             <div class="flex items-center gap-2">
               <button type="button"
                 class="px-3 py-1.5 bg-slate-50 hover:bg-slate-100 text-slate-600 text-xs font-semibold rounded-lg border border-slate-200 transition-colors"
-                onclick="abrirEdicao({{ regra.id }}, {{ regra.min_days_in_advance }}, {{ regra.discount_percentage }}, {{ 'true' if regra.is_active else 'false' }})">
+                onclick="abrirEdicao(
+                  {{ regra.id }},
+                  {{ regra.min_days_in_advance }},
+                  {{ regra.discount_percentage }},
+                  {{ 'true' if regra.is_active else 'false' }},
+                  {{ regra.stay_tiers | map(attribute='id') | list | tojson }},
+                  {{ regra.stay_tiers | map(attribute='min_stay_days') | list | tojson }},
+                  {{ regra.stay_tiers | map(attribute='discount_percentage') | map('float') | list | tojson }}
+                )">
                 Editar
               </button>
               <form method="POST"
@@ -173,12 +193,12 @@
       </div>
 
       <div>
-        <label class="block text-xs font-semibold text-slate-500 mb-1">Percentual de desconto (%) *</label>
+        <label class="block text-xs font-semibold text-slate-500 mb-1">Desconto base (%) *</label>
         <input type="number" name="discount_percentage" min="0.01" max="100" step="0.01" required
                placeholder="Ex: 10.00"
                class="w-full border border-slate-200 rounded-lg px-3 py-2 text-sm
                       focus:outline-none focus:ring-2 focus:ring-teal-400">
-        <p class="text-xs text-slate-400 mt-1">Aplicado sobre o subtotal dos itens.</p>
+        <p class="text-xs text-slate-400 mt-1">Aplicado quando nenhum tier de estadia qualifica.</p>
       </div>
 
     </div>
@@ -199,53 +219,167 @@
   </form>
 </div>
 
+{# ══════════════════════════════════════════════════════════════════════
+   Descontos por Data Específica — Calendário
+══════════════════════════════════════════════════════════════════════ #}
+
+<div class="flex items-center gap-3 mb-4 mt-10">
+  <h2 class="text-sm font-bold text-slate-700 whitespace-nowrap">Descontos por Data Específica</h2>
+  <div class="flex-1 h-px bg-slate-200"></div>
+</div>
+
+<div class="bg-amber-50 border border-amber-200 rounded-xl px-4 py-3 text-sm text-amber-800 mb-6 leading-relaxed">
+  <strong>Prioridade máxima:</strong> descontos cadastrados aqui substituem o Early Bird para
+  a data específica de check-in. Suportam tiers de estadia com a mesma lógica.
+  Selecione uma fonte para visualizar e editar o calendário.
+</div>
+
+{# Seletor de fonte + navegação de mês #}
+<div class="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden mb-4">
+  <div class="px-5 py-4 flex flex-col sm:flex-row items-start sm:items-center gap-3">
+    <div class="flex items-center gap-2 flex-1">
+      <label class="text-xs font-semibold text-slate-500 whitespace-nowrap">Fonte:</label>
+      <select id="calSourceSelect"
+              class="border border-slate-200 rounded-lg px-3 py-1.5 text-sm
+                     focus:outline-none focus:ring-2 focus:ring-amber-400">
+        <option value="">Selecione uma fonte…</option>
+        {% for s in sources %}
+          <option value="{{ s.id }}" {% if cal_source == s.id %}selected{% endif %}>{{ s.name }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="flex items-center gap-2">
+      <button id="calPrev" type="button"
+              class="p-2 rounded-lg hover:bg-slate-100 text-slate-500 transition-colors"
+              title="Mês anterior">
+        <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M15 19l-7-7 7-7"/>
+        </svg>
+      </button>
+      <span id="calMonthLabel" class="text-sm font-semibold text-slate-700 min-w-[140px] text-center"></span>
+      <button id="calNext" type="button"
+              class="p-2 rounded-lg hover:bg-slate-100 text-slate-500 transition-colors"
+              title="Próximo mês">
+        <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7"/>
+        </svg>
+      </button>
+    </div>
+  </div>
+
+  {# Grade do calendário #}
+  <div id="calGrid" class="px-4 pb-5">
+    <div class="text-center text-slate-400 text-sm py-8">
+      Selecione uma fonte para ver o calendário.
+    </div>
+  </div>
+</div>
+
 {# ── Modal de edição ── #}
 <div id="editModal"
-     class="hidden fixed inset-0 z-50 bg-black/40 flex items-center justify-center"
+     class="hidden fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4"
      onclick="fecharEdicaoFora(event)">
-  <div class="bg-white rounded-2xl shadow-2xl p-7 w-full max-w-sm mx-4">
-    <h3 class="font-bold text-slate-800 mb-5">Editar regra</h3>
-    <form method="POST" id="editForm">
+  <div class="bg-white rounded-2xl shadow-2xl w-full max-w-lg mx-auto overflow-hidden">
 
-      <div class="grid grid-cols-2 gap-4">
-        <div>
-          <label class="block text-xs font-semibold text-slate-500 mb-1">Antecedência mínima (dias) *</label>
-          <input type="number" id="edit_min_days" name="min_days_in_advance"
-                 min="1" max="365" required
-                 class="w-full border border-slate-200 rounded-lg px-3 py-2 text-sm
-                        focus:outline-none focus:ring-2 focus:ring-teal-400">
+    {# Cabeçalho do modal #}
+    <div class="px-6 py-4 border-b border-slate-100 flex items-center justify-between">
+      <h3 class="font-bold text-slate-800">Editar regra</h3>
+      <button type="button" onclick="fecharEdicao()"
+              class="text-slate-400 hover:text-slate-600 transition-colors p-1">
+        <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/>
+        </svg>
+      </button>
+    </div>
+
+    <div class="px-6 py-5 overflow-y-auto max-h-[80vh]">
+
+      {# Formulário principal da regra #}
+      <form method="POST" id="editForm">
+
+        <div class="grid grid-cols-2 gap-4">
+          <div>
+            <label class="block text-xs font-semibold text-slate-500 mb-1">Antecedência mínima (dias) *</label>
+            <input type="number" id="edit_min_days" name="min_days_in_advance"
+                   min="1" max="365" required
+                   class="w-full border border-slate-200 rounded-lg px-3 py-2 text-sm
+                          focus:outline-none focus:ring-2 focus:ring-teal-400">
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-500 mb-1">Desconto base (%) *</label>
+            <input type="number" id="edit_pct" name="discount_percentage"
+                   min="0.01" max="100" step="0.01" required
+                   class="w-full border border-slate-200 rounded-lg px-3 py-2 text-sm
+                          focus:outline-none focus:ring-2 focus:ring-teal-400">
+          </div>
         </div>
-        <div>
-          <label class="block text-xs font-semibold text-slate-500 mb-1">Desconto (%) *</label>
-          <input type="number" id="edit_pct" name="discount_percentage"
-                 min="0.01" max="100" step="0.01" required
-                 class="w-full border border-slate-200 rounded-lg px-3 py-2 text-sm
-                        focus:outline-none focus:ring-2 focus:ring-teal-400">
+
+        <div class="flex items-center gap-2 mt-4">
+          <input type="checkbox" id="edit_is_active" name="is_active" value="1"
+                 class="w-4 h-4 rounded text-teal-600 focus:ring-teal-400">
+          <label for="edit_is_active" class="text-sm text-slate-600">Regra ativa</label>
         </div>
-      </div>
 
-      <div class="flex items-center gap-2 mt-4">
-        <input type="checkbox" id="edit_is_active" name="is_active" value="1"
-               class="w-4 h-4 rounded text-teal-600 focus:ring-teal-400">
-        <label for="edit_is_active" class="text-sm text-slate-600">Regra ativa</label>
-      </div>
+        <div class="flex gap-3 mt-4">
+          <button type="submit"
+                  class="flex-1 px-4 py-2 bg-teal-600 hover:bg-teal-700 text-white text-sm font-semibold rounded-lg transition-colors">
+            Salvar alterações
+          </button>
+          <button type="button" onclick="fecharEdicao()"
+                  class="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-600 text-sm font-semibold rounded-lg transition-colors">
+            Cancelar
+          </button>
+        </div>
 
-      <div class="flex gap-3 mt-6">
-        <button type="submit"
-                class="flex-1 px-4 py-2 bg-teal-600 hover:bg-teal-700 text-white text-sm font-semibold rounded-lg transition-colors">
-          Salvar alterações
-        </button>
-        <button type="button" onclick="fecharEdicao()"
-                class="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-600 text-sm font-semibold rounded-lg transition-colors">
-          Cancelar
-        </button>
-      </div>
+      </form>
 
-    </form>
+      {# ── Seção de tiers de estadia ── #}
+      <div class="mt-6 pt-5 border-t border-slate-100">
+        <div class="flex items-center gap-2 mb-3">
+          <h4 class="text-sm font-bold text-slate-700">Tiers por dias de estadia</h4>
+          <span class="text-xs text-slate-400">(opcional)</span>
+        </div>
+        <p class="text-xs text-slate-500 mb-4 leading-relaxed">
+          Defina percentuais diferentes conforme o número de dias no camping.
+          O tier com o maior mínimo que a estadia qualifica substitui o desconto base.
+        </p>
+
+        {# Lista de tiers existentes — preenchida por JS #}
+        <div id="tiersList" class="space-y-2 mb-4"></div>
+
+        {# Formulário para adicionar novo tier #}
+        <form method="POST" id="addTierForm" class="bg-slate-50 rounded-xl p-4 border border-slate-200">
+          <p class="text-xs font-semibold text-slate-500 mb-3">Adicionar tier</p>
+          <div class="grid grid-cols-2 gap-3">
+            <div>
+              <label class="block text-xs text-slate-500 mb-1">Mínimo de dias de estadia *</label>
+              <input type="number" name="min_stay_days" min="1" max="365" required
+                     placeholder="Ex: 3"
+                     class="w-full border border-slate-200 rounded-lg px-3 py-2 text-sm
+                            focus:outline-none focus:ring-2 focus:ring-violet-400 bg-white">
+            </div>
+            <div>
+              <label class="block text-xs text-slate-500 mb-1">Desconto (%) *</label>
+              <input type="number" name="discount_percentage" min="0.01" max="100" step="0.01" required
+                     placeholder="Ex: 15.00"
+                     class="w-full border border-slate-200 rounded-lg px-3 py-2 text-sm
+                            focus:outline-none focus:ring-2 focus:ring-violet-400 bg-white">
+            </div>
+          </div>
+          <button type="submit"
+                  class="mt-3 w-full px-4 py-2 bg-violet-600 hover:bg-violet-700 text-white text-xs font-semibold rounded-lg transition-colors">
+            + Adicionar tier
+          </button>
+        </form>
+
+      </div>
+    </div>{# /overflow #}
   </div>
 </div>
 
 <script>
+  let _currentRuleId = null;
+
   function filtrarCategorias() {
     const sourceId = document.querySelector('[name=source_id]').value;
     const select = document.getElementById('category_id');
@@ -259,17 +393,58 @@
     }
   }
 
-  function abrirEdicao(ruleId, minDays, pct, isActive) {
-    const modal = document.getElementById('editModal');
-    document.getElementById('editForm').action = `/reservas/admin/config/ajustes-preco/${ruleId}/editar`;
+  function abrirEdicao(ruleId, minDays, pct, isActive, tierIds, tierDays, tierPcts) {
+    _currentRuleId = ruleId;
+
+    document.getElementById('editForm').action =
+      `/reservas/admin/config/ajustes-preco/${ruleId}/editar`;
     document.getElementById('edit_min_days').value = minDays;
     document.getElementById('edit_pct').value = pct;
     document.getElementById('edit_is_active').checked = isActive;
-    modal.classList.remove('hidden');
+
+    document.getElementById('addTierForm').action =
+      `/reservas/admin/config/ajustes-preco/${ruleId}/tiers/criar`;
+
+    _renderTiers(ruleId, tierIds, tierDays, tierPcts);
+
+    document.getElementById('editModal').classList.remove('hidden');
+  }
+
+  function _renderTiers(ruleId, ids, days, pcts) {
+    const list = document.getElementById('tiersList');
+    list.innerHTML = '';
+
+    if (!ids || ids.length === 0) {
+      list.innerHTML =
+        '<p class="text-xs text-slate-400 italic">Nenhum tier cadastrado — o desconto base da regra sempre é aplicado.</p>';
+      return;
+    }
+
+    ids.forEach((id, i) => {
+      const row = document.createElement('div');
+      row.className = 'flex items-center justify-between bg-white border border-slate-200 rounded-lg px-3 py-2';
+      row.innerHTML = `
+        <div class="flex items-center gap-3">
+          <span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold bg-violet-100 text-violet-700">
+            ≥ ${days[i]} dia${days[i] !== 1 ? 's' : ''}
+          </span>
+          <span class="text-sm font-semibold text-green-600">${pcts[i]}%</span>
+        </div>
+        <form method="POST"
+              action="/reservas/admin/config/ajustes-preco/${ruleId}/tiers/${id}/deletar"
+              onsubmit="return confirm('Remover este tier?')">
+          <button type="submit"
+                  class="text-xs text-red-500 hover:text-red-700 font-semibold px-2 py-1 rounded hover:bg-red-50 transition-colors">
+            Remover
+          </button>
+        </form>`;
+      list.appendChild(row);
+    });
   }
 
   function fecharEdicao() {
     document.getElementById('editModal').classList.add('hidden');
+    _currentRuleId = null;
   }
 
   function fecharEdicaoFora(e) {
@@ -277,6 +452,579 @@
   }
 
   document.addEventListener('keydown', e => { if (e.key === 'Escape') fecharEdicao(); });
+
+  {# Auto-abre modal se redirecionado após criar/remover um tier #}
+  {% if open_rule_id %}
+  document.addEventListener('DOMContentLoaded', function () {
+    {% for regra in regras %}{% if regra.id == open_rule_id %}
+    abrirEdicao(
+      {{ regra.id }},
+      {{ regra.min_days_in_advance }},
+      {{ regra.discount_percentage }},
+      {{ 'true' if regra.is_active else 'false' }},
+      {{ regra.stay_tiers | map(attribute='id') | list | tojson }},
+      {{ regra.stay_tiers | map(attribute='min_stay_days') | list | tojson }},
+      {{ regra.stay_tiers | map(attribute='discount_percentage') | map('float') | list | tojson }}
+    );
+    {% endif %}{% endfor %}
+  });
+  {% endif %}
+
+  {# ── Calendário de descontos por data ── #}
+  (function () {
+    const MONTHS_PT = ['Janeiro','Fevereiro','Março','Abril','Maio','Junho',
+                       'Julho','Agosto','Setembro','Outubro','Novembro','Dezembro'];
+    const today = new Date();
+
+    let calYear  = {{ cal_year  or 'null' }};
+    let calMonth = {{ cal_month or 'null' }};  // 1-based
+    if (!calYear)  calYear  = today.getFullYear();
+    if (!calMonth) calMonth = today.getMonth() + 1;
+
+    let calSourceId = {{ cal_source or 'null' }};
+    window._calSourceId = calSourceId;
+    let calDiscounts = {};  // { "YYYY-MM-DD": [discount, ...] }
+
+    // ── Carrega descontos do mês via API ───────────────────────────────────
+    async function loadMonth() {
+      const grid = document.getElementById('calGrid');
+      if (!calSourceId) {
+        grid.innerHTML = '<div class="text-center text-slate-400 text-sm py-8">Selecione uma fonte para ver o calendário.</div>';
+        document.getElementById('calMonthLabel').textContent = '';
+        return;
+      }
+      window._calYear  = calYear;
+    window._calMonth = calMonth;
+    document.getElementById('calMonthLabel').textContent =
+        `${MONTHS_PT[calMonth - 1]} ${calYear}`;
+
+      grid.innerHTML = '<div class="text-center text-slate-300 text-sm py-8">Carregando…</div>';
+      try {
+        const r = await fetch(
+          `/reservas/admin/config/ajustes-preco/calendar/api?source_id=${calSourceId}&year=${calYear}&month=${calMonth}`
+        );
+        const data = await r.json();
+        calDiscounts = {};
+        data.forEach(d => {
+          if (!calDiscounts[d.date]) calDiscounts[d.date] = [];
+          calDiscounts[d.date].push(d);
+        });
+      } catch (e) {
+        calDiscounts = {};
+      }
+      renderCalendar();
+    }
+
+    // ── Renderiza a grade do calendário ───────────────────────────────────
+    function renderCalendar() {
+      const grid = document.getElementById('calGrid');
+      const firstDay = new Date(calYear, calMonth - 1, 1).getDay(); // 0=Dom
+      // Ajusta para semana começar na segunda
+      const startOffset = (firstDay + 6) % 7;
+      const daysInMonth = new Date(calYear, calMonth, 0).getDate();
+      const todayStr = `${today.getFullYear()}-${String(today.getMonth()+1).padStart(2,'0')}-${String(today.getDate()).padStart(2,'0')}`;
+
+      let html = `<div class="grid grid-cols-7 gap-px bg-slate-100 rounded-lg overflow-hidden text-center">`;
+
+      // Cabeçalho dias da semana
+      ['Seg','Ter','Qua','Qui','Sex','Sáb','Dom'].forEach(d => {
+        html += `<div class="bg-slate-50 text-xs font-semibold text-slate-400 py-2">${d}</div>`;
+      });
+
+      // Células vazias antes do dia 1
+      for (let i = 0; i < startOffset; i++) {
+        html += `<div class="bg-white min-h-[72px]"></div>`;
+      }
+
+      // Dias do mês
+      for (let day = 1; day <= daysInMonth; day++) {
+        const dateStr = `${calYear}-${String(calMonth).padStart(2,'0')}-${String(day).padStart(2,'0')}`;
+        const discounts = calDiscounts[dateStr] || [];
+        const isToday = dateStr === todayStr;
+
+        const hasActive   = discounts.some(d => d.is_active);
+        const hasInactive = discounts.some(d => !d.is_active);
+
+        let cellBg = 'bg-white hover:bg-amber-50';
+        if (hasActive)   cellBg = 'bg-amber-50 hover:bg-amber-100';
+        if (hasInactive && !hasActive) cellBg = 'bg-slate-50 hover:bg-slate-100';
+
+        let dayLabel = `<span class="text-xs font-semibold ${isToday ? 'inline-flex items-center justify-center w-5 h-5 rounded-full bg-teal-600 text-white' : 'text-slate-600'}">${day}</span>`;
+
+        let badges = '';
+        discounts.forEach(d => {
+          const opacity  = d.is_active ? '' : 'opacity-50';
+          const catTag   = d.category_name
+            ? `<span class="block text-[9px] truncate text-amber-600">${d.category_name}</span>`
+            : '';
+          // Mostra o maior tier de antecedência disponível, ou o rótulo da data
+          const tierLabel = d.tiers && d.tiers.length > 0
+            ? `até ${Math.max(...d.tiers.map(t => t.pct))}%`
+            : (d.label || 'Data especial');
+          // Encode JSON as base64 to avoid any quote conflicts inside HTML attributes
+          const encoded  = btoa(unescape(encodeURIComponent(JSON.stringify(d))));
+          badges += `<div class="cal-badge mt-0.5 px-1 py-0.5 rounded bg-amber-200 text-amber-800 text-[10px] font-semibold leading-tight cursor-pointer ${opacity}"
+                         data-date="${dateStr}"
+                         data-discount="${encoded}">
+                       ${tierLabel} ${catTag}
+                     </div>`;
+        });
+
+        html += `<div class="bg-white ${cellBg} min-h-[72px] p-1.5 cursor-pointer transition-colors"
+                      onclick="abrirCalendarNovo('${dateStr}')"
+                      data-date="${dateStr}">
+                   <div class="flex justify-between items-start">
+                     ${dayLabel}
+                     ${discounts.length ? `<span class="text-[9px] text-amber-500 font-bold">${discounts.length}</span>` : ''}
+                   </div>
+                   ${badges}
+                 </div>`;
+      }
+
+      // Células vazias após o último dia (completar última semana)
+      const totalCells = startOffset + daysInMonth;
+      const remainder = totalCells % 7;
+      if (remainder > 0) {
+        for (let i = remainder; i < 7; i++) {
+          html += `<div class="bg-white min-h-[72px]"></div>`;
+        }
+      }
+
+      html += '</div>';
+      grid.innerHTML = html;
+
+      // Delegated click: badges open edit modal; plain cells open create modal
+      grid.querySelectorAll('.cal-badge').forEach(badge => {
+        badge.addEventListener('click', function (e) {
+          e.stopPropagation();
+          const discount = JSON.parse(decodeURIComponent(escape(atob(this.dataset.discount))));
+          abrirCalendarModal(this.dataset.date, discount);
+        });
+      });
+    }
+
+    // ── Navegação de mês ──────────────────────────────────────────────────
+    document.getElementById('calPrev').addEventListener('click', () => {
+      calMonth--;
+      if (calMonth < 1) { calMonth = 12; calYear--; }
+      loadMonth();
+    });
+    document.getElementById('calNext').addEventListener('click', () => {
+      calMonth++;
+      if (calMonth > 12) { calMonth = 1; calYear++; }
+      loadMonth();
+    });
+    document.getElementById('calSourceSelect').addEventListener('change', function () {
+      calSourceId = this.value ? parseInt(this.value) : null;
+      window._calSourceId = calSourceId;
+      loadMonth();
+    });
+
+    // Inicializa
+    document.addEventListener('DOMContentLoaded', () => {
+      if (calSourceId) {
+        document.getElementById('calSourceSelect').value = calSourceId;
+      }
+      loadMonth();
+    });
+  })();
+
+  // ── Funções do modal de calendário ────────────────────────────────────────
+  let _calCurrentDate   = null;
+  let _calCurrentCdId   = null;
+
+  function abrirCalendarNovo(dateStr) {
+    // Clique em célula vazia → abre modal para criar novo desconto
+    _calCurrentDate = dateStr;
+    _calCurrentCdId = null;
+
+    const [y, m, d] = dateStr.split('-');
+    document.getElementById('calModalTitle').textContent =
+      `Desconto para ${String(d).padStart(2,'0')}/${String(m).padStart(2,'0')}/${y}`;
+    document.getElementById('calModalDate').value = dateStr;
+    document.getElementById('calModalLabel').value = '';
+    document.getElementById('calModalActive').checked = true;
+
+    // Pré-seleciona a fonte ativa no calendário
+    const srcSel = document.getElementById('calModalSource');
+    if (window._calSourceId) {
+      srcSel.value = window._calSourceId;
+      filtrarCalModalCategorias();
+    }
+
+    document.getElementById('calModalFormSection').classList.remove('hidden');
+    document.getElementById('calModalEditSection').classList.add('hidden');
+    document.getElementById('calModalDeleteBtn').classList.add('hidden');
+    document.getElementById('calModal').classList.remove('hidden');
+  }
+
+  function abrirCalendarModal(dateStr, discount) {
+    // Clique num badge existente → abre modal de edição
+    _calCurrentDate = dateStr;
+    _calCurrentCdId = discount.id;
+
+    const [y, m, d] = dateStr.split('-');
+    const catLabel = discount.category_name ? ` (${discount.category_name})` : ' (Todas)';
+    document.getElementById('calModalTitle').textContent =
+      `${String(d).padStart(2,'0')}/${String(m).padStart(2,'0')}/${y}${catLabel}`;
+
+    // Preenche formulário de edição
+    document.getElementById('edit_cal_label').value = discount.label || '';
+    document.getElementById('edit_cal_active').checked = discount.is_active;
+
+    const editForm = document.getElementById('calEditForm');
+    editForm.action = `/reservas/admin/config/ajustes-preco/calendar/${discount.id}/editar`;
+
+    const deleteForm = document.getElementById('calDeleteForm');
+    deleteForm.action = `/reservas/admin/config/ajustes-preco/calendar/${discount.id}/deletar`;
+
+    _renderCalTiers(discount.id, discount.tiers || []);
+
+    const addTierForm = document.getElementById('calAddTierForm');
+    addTierForm.action = `/reservas/admin/config/ajustes-preco/calendar/${discount.id}/tiers/criar`;
+
+    document.getElementById('calModalFormSection').classList.add('hidden');
+    document.getElementById('calModalEditSection').classList.remove('hidden');
+    document.getElementById('calModalDeleteBtn').classList.remove('hidden');
+    document.getElementById('calModal').classList.remove('hidden');
+  }
+
+  // Tiers atualmente exibidos no modal (array vivo — atualizado por add/remove AJAX)
+  let _calCurrentTiers = [];
+
+  function _renderCalTiers(cdId, tiers) {
+    _calCurrentTiers = tiers ? [...tiers] : [];
+    const list = document.getElementById('calTiersList');
+    list.innerHTML = '';
+    if (_calCurrentTiers.length === 0) {
+      list.innerHTML = '<p class="text-xs text-slate-400 italic">Nenhum tier cadastrado. Sem tiers, esta data não produz desconto.</p>';
+      return;
+    }
+    // Ordena: maior antecedência primeiro; dentro do mesmo nível, maior estadia primeiro (null por último)
+    const sorted = [..._calCurrentTiers].sort((a, b) => {
+      if (b.min_days_in_advance !== a.min_days_in_advance)
+        return b.min_days_in_advance - a.min_days_in_advance;
+      return (b.min_stay_days ?? -1) - (a.min_stay_days ?? -1);
+    });
+    sorted.forEach(t => {
+      const advLabel = `≥ ${t.min_days_in_advance} dia${t.min_days_in_advance !== 1 ? 's' : ''} antecedência`;
+      const stayLabel = t.min_stay_days
+        ? `≥ ${t.min_stay_days} noite${t.min_stay_days !== 1 ? 's' : ''}`
+        : 'qualquer estadia';
+      const row = document.createElement('div');
+      row.dataset.tierId = t.id;
+      row.className = 'flex items-center justify-between bg-white border border-slate-200 rounded-lg px-3 py-2';
+      row.innerHTML = `
+        <div class="flex items-center gap-2 flex-wrap">
+          <span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold bg-violet-100 text-violet-700">
+            ${advLabel}
+          </span>
+          <span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold bg-sky-100 text-sky-700">
+            ${stayLabel}
+          </span>
+          <span class="text-sm font-semibold text-green-600">${t.pct}%</span>
+        </div>
+        <button type="button"
+                data-tier-id="${t.id}"
+                data-cd-id="${cdId}"
+                class="cal-tier-remove-btn text-xs text-red-500 hover:text-red-700 font-semibold px-2 py-1 rounded hover:bg-red-50 transition-colors">
+          Remover
+        </button>`;
+      list.appendChild(row);
+    });
+  }
+
+  function fecharCalendarModal() {
+    document.getElementById('calModal').classList.add('hidden');
+    _calCurrentDate = null;
+    _calCurrentCdId = null;
+  }
+
+  function filtrarCalModalCategorias() {
+    const sourceId = document.getElementById('calModalSource').value;
+    const select   = document.getElementById('calModalCategory');
+    Array.from(select.options).forEach(opt => {
+      if (!opt.value) return;
+      opt.hidden = opt.dataset.source !== sourceId;
+    });
+    const sel = select.options[select.selectedIndex];
+    if (sel && sel.dataset.source && sel.dataset.source !== sourceId) select.value = '';
+  }
+
+  // Preenche hidden fields de ano/mês antes do submit dos formulários do calendário
+  document.addEventListener('DOMContentLoaded', function () {
+    function _setCalOpenFields(formEl) {
+      if (!formEl) return;
+      formEl.addEventListener('submit', function () {
+        const calSourceSel = document.getElementById('calSourceSelect');
+        const src = calSourceSel ? calSourceSel.value : '';
+
+        // campos open_year / open_month
+        ['calModalOpenYear','edit_cal_open_year'].forEach(id => {
+          const el = document.getElementById(id);
+          if (el) el.value = window._calYear || new Date().getFullYear();
+        });
+        ['calModalOpenMonth','edit_cal_open_month'].forEach(id => {
+          const el = document.getElementById(id);
+          if (el) el.value = window._calMonth || (new Date().getMonth() + 1);
+        });
+
+        // campo cal_source nos formulários que não têm source_id próprio
+        const srcHidden = formEl.querySelector('[name=cal_source]');
+        if (srcHidden) srcHidden.value = src;
+      });
+    }
+    _setCalOpenFields(document.querySelector('#calModalFormSection form'));
+    _setCalOpenFields(document.getElementById('calEditForm'));
+    _setCalOpenFields(document.getElementById('calDeleteForm'));
+    _setCalOpenFields(document.getElementById('calAddTierForm'));
+
+    // Sincroniza variáveis globais de ano/mês com o módulo interno
+    document.getElementById('calPrev').addEventListener('click', () => {
+      window._calYear  = parseInt(document.getElementById('calMonthLabel').dataset.year  || new Date().getFullYear());
+      window._calMonth = parseInt(document.getElementById('calMonthLabel').dataset.month || (new Date().getMonth()+1));
+    });
+
+    // Delegated handler para botões "Remover" de tiers (gerados dinamicamente)
+    document.getElementById('calTiersList').addEventListener('click', function(e) {
+      const btn = e.target.closest('.cal-tier-remove-btn');
+      if (!btn) return;
+      if (!confirm('Remover este tier?')) return;
+
+      const tierId = btn.dataset.tierId;
+      const cdId   = btn.dataset.cdId;
+      btn.disabled = true;
+      fetch(`/reservas/admin/config/ajustes-preco/calendar/${cdId}/tiers/${tierId}/deletar`, {
+        method: 'POST',
+        headers: { 'X-Requested-With': 'XMLHttpRequest' },
+      })
+      .then(r => r.json())
+      .then(data => {
+        if (data.ok) {
+          _calCurrentTiers = _calCurrentTiers.filter(t => t.id !== parseInt(tierId));
+          _renderCalTiers(cdId, _calCurrentTiers);
+        } else {
+          alert(data.error || 'Erro ao remover tier.');
+          btn.disabled = false;
+        }
+      })
+      .catch(() => { alert('Erro ao comunicar com o servidor.'); btn.disabled = false; });
+    });
+
+    // Handler AJAX do formulário "Adicionar tier" — mantém modal aberto
+    document.getElementById('calAddTierForm').addEventListener('submit', function(e) {
+      e.preventDefault();
+      const form      = this;
+      const errDiv    = document.getElementById('calTierError');
+      const submitBtn = form.querySelector('button[type=submit]');
+
+      errDiv.classList.add('hidden');
+      errDiv.textContent = '';
+      submitBtn.disabled = true;
+      submitBtn.textContent = 'Adicionando…';
+
+      fetch(form.action, {
+        method: 'POST',
+        headers: { 'X-Requested-With': 'XMLHttpRequest' },
+        body: new FormData(form),
+      })
+      .then(r => r.json())
+      .then(data => {
+        submitBtn.disabled = false;
+        submitBtn.textContent = '+ Adicionar tier';
+        if (data.ok) {
+          _calCurrentTiers.push(data.tier);
+          _renderCalTiers(_calCurrentCdId, _calCurrentTiers);
+          form.querySelectorAll('input[type=number]').forEach(i => i.value = '');
+        } else {
+          errDiv.textContent = data.error || 'Erro ao criar tier.';
+          errDiv.classList.remove('hidden');
+        }
+      })
+      .catch(() => {
+        submitBtn.disabled = false;
+        submitBtn.textContent = '+ Adicionar tier';
+        errDiv.textContent = 'Erro ao comunicar com o servidor.';
+        errDiv.classList.remove('hidden');
+      });
+    });
+  });
+
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') fecharCalendarModal(); });
 </script>
+
+{# ── Modal de desconto de calendário ── #}
+<div id="calModal"
+     class="hidden fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4"
+     onclick="if(event.target===this) fecharCalendarModal()">
+  <div class="bg-white rounded-2xl shadow-2xl w-full max-w-lg mx-auto overflow-hidden">
+
+    <div class="px-6 py-4 border-b border-slate-100 flex items-center justify-between">
+      <h3 id="calModalTitle" class="font-bold text-slate-800"></h3>
+      <button type="button" onclick="fecharCalendarModal()"
+              class="text-slate-400 hover:text-slate-600 transition-colors p-1">
+        <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/>
+        </svg>
+      </button>
+    </div>
+
+    <div class="px-6 py-5 overflow-y-auto max-h-[80vh]">
+
+      {# Seção: criar nova data especial (célula vazia clicada) #}
+      <div id="calModalFormSection">
+        <p class="text-xs text-slate-500 mb-4 leading-relaxed">
+          Marque esta data como especial e, em seguida, adicione os tiers de antecedência
+          que definem o percentual de desconto conforme o quão cedo o cliente reservar.
+        </p>
+        <form method="POST" action="{{ url_for('reservas.admin_calendar_discount_criar') }}">
+          <input type="hidden" name="discount_date" id="calModalDate">
+          <input type="hidden" name="open_year"  id="calModalOpenYear">
+          <input type="hidden" name="open_month" id="calModalOpenMonth">
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label class="block text-xs font-semibold text-slate-500 mb-1">Fonte *</label>
+              <select name="source_id" id="calModalSource" required
+                      onchange="filtrarCalModalCategorias()"
+                      class="w-full border border-slate-200 rounded-lg px-3 py-2 text-sm
+                             focus:outline-none focus:ring-2 focus:ring-amber-400">
+                <option value="">Selecione…</option>
+                {% for s in sources %}
+                  <option value="{{ s.id }}">{{ s.name }}</option>
+                {% endfor %}
+              </select>
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-500 mb-1">Categoria</label>
+              <select name="category_id" id="calModalCategory"
+                      class="w-full border border-slate-200 rounded-lg px-3 py-2 text-sm
+                             focus:outline-none focus:ring-2 focus:ring-amber-400">
+                <option value="">Todas as categorias</option>
+                {% for c in categories %}
+                  <option value="{{ c.id }}" data-source="{{ c.source_id }}">{{ c.name }}</option>
+                {% endfor %}
+              </select>
+            </div>
+          </div>
+
+          <div class="mt-4">
+            <label class="block text-xs font-semibold text-slate-500 mb-1">Rótulo</label>
+            <input type="text" name="label" id="calModalLabel"
+                   maxlength="100" placeholder="Ex: Black Friday"
+                   class="w-full border border-slate-200 rounded-lg px-3 py-2 text-sm
+                          focus:outline-none focus:ring-2 focus:ring-amber-400">
+          </div>
+
+          <div class="flex items-center gap-2 mt-4">
+            <input type="checkbox" id="calModalActive" name="is_active" value="1" checked
+                   class="w-4 h-4 rounded text-amber-600 focus:ring-amber-400">
+            <label for="calModalActive" class="text-sm text-slate-600">Ativo imediatamente</label>
+          </div>
+
+          <div class="flex gap-3 mt-5">
+            <button type="submit"
+                    class="flex-1 px-4 py-2 bg-amber-600 hover:bg-amber-700 text-white text-sm font-semibold rounded-lg transition-colors">
+              Criar data especial
+            </button>
+            <button type="button" onclick="fecharCalendarModal()"
+                    class="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-600 text-sm font-semibold rounded-lg transition-colors">
+              Cancelar
+            </button>
+          </div>
+        </form>
+      </div>
+
+      {# Seção: editar data especial existente #}
+      <div id="calModalEditSection" class="hidden">
+        <form method="POST" id="calEditForm">
+          <input type="hidden" name="open_year"  id="edit_cal_open_year">
+          <input type="hidden" name="open_month" id="edit_cal_open_month">
+
+          <div>
+            <label class="block text-xs font-semibold text-slate-500 mb-1">Rótulo</label>
+            <input type="text" id="edit_cal_label" name="label" maxlength="100"
+                   class="w-full border border-slate-200 rounded-lg px-3 py-2 text-sm
+                          focus:outline-none focus:ring-2 focus:ring-amber-400">
+          </div>
+
+          <div class="flex items-center gap-2 mt-4">
+            <input type="checkbox" id="edit_cal_active" name="is_active" value="1"
+                   class="w-4 h-4 rounded text-amber-600 focus:ring-amber-400">
+            <label for="edit_cal_active" class="text-sm text-slate-600">Ativo</label>
+          </div>
+
+          <div class="flex gap-3 mt-4">
+            <button type="submit"
+                    class="flex-1 px-4 py-2 bg-amber-600 hover:bg-amber-700 text-white text-sm font-semibold rounded-lg transition-colors">
+              Salvar alterações
+            </button>
+            <button type="button" onclick="fecharCalendarModal()"
+                    class="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-600 text-sm font-semibold rounded-lg transition-colors">
+              Cancelar
+            </button>
+          </div>
+        </form>
+
+        {# Botão de remoção separado #}
+        <form method="POST" id="calDeleteForm"
+              onsubmit="return confirm('Remover este desconto e todos os seus tiers?')"
+              class="mt-2">
+          <button id="calModalDeleteBtn" type="submit"
+                  class="w-full px-4 py-2 bg-red-50 hover:bg-red-100 text-red-600 text-sm font-semibold rounded-lg border border-red-200 transition-colors">
+            Remover desconto
+          </button>
+        </form>
+
+        {# Tiers de antecedência do desconto de calendário #}
+        <div class="mt-6 pt-5 border-t border-slate-100">
+          <div class="flex items-center gap-2 mb-2">
+            <h4 class="text-sm font-bold text-slate-700">Tiers por antecedência</h4>
+          </div>
+          <p class="text-xs text-slate-500 mb-4 leading-relaxed">
+            Defina percentuais para cada nível de antecedência. O tier com maior antecedência
+            mínima que o cliente ainda qualifica é aplicado. Se nenhum qualificar, esta data
+            não produz desconto.
+          </p>
+          <div id="calTiersList" class="space-y-2 mb-4"></div>
+          <form method="POST" id="calAddTierForm"
+                class="bg-slate-50 rounded-xl p-4 border border-slate-200">
+            <p class="text-xs font-semibold text-slate-500 mb-3">Adicionar tier</p>
+            <div class="grid grid-cols-3 gap-3">
+              <div>
+                <label class="block text-xs text-slate-500 mb-1">Antecedência mínima (dias) *</label>
+                <input type="number" name="min_days_in_advance" min="1" max="365" required
+                       placeholder="Ex: 30"
+                       class="w-full border border-slate-200 rounded-lg px-3 py-2 text-sm
+                              focus:outline-none focus:ring-2 focus:ring-violet-400 bg-white">
+              </div>
+              <div>
+                <label class="block text-xs text-slate-500 mb-1">Estadia mínima (noites)</label>
+                <input type="number" name="min_stay_days" min="1" max="365"
+                       placeholder="Opcional"
+                       class="w-full border border-slate-200 rounded-lg px-3 py-2 text-sm
+                              focus:outline-none focus:ring-2 focus:ring-sky-400 bg-white">
+              </div>
+              <div>
+                <label class="block text-xs text-slate-500 mb-1">Desconto (%) *</label>
+                <input type="number" name="discount_percentage" min="0.01" max="100" step="0.01" required
+                       placeholder="Ex: 25.00"
+                       class="w-full border border-slate-200 rounded-lg px-3 py-2 text-sm
+                              focus:outline-none focus:ring-2 focus:ring-violet-400 bg-white">
+              </div>
+            </div>
+            <p class="text-xs text-slate-400 mt-2">Estadia mínima é opcional. Deixe em branco para aplicar a qualquer duração de estadia.</p>
+            <div id="calTierError" class="hidden mt-2 text-xs text-red-600 font-semibold bg-red-50 border border-red-200 rounded-lg px-3 py-2"></div>
+            <button type="submit"
+                    class="mt-3 w-full px-4 py-2 bg-violet-600 hover:bg-violet-700 text-white text-xs font-semibold rounded-lg transition-colors">
+              + Adicionar tier
+            </button>
+          </form>
+        </div>
+      </div>
+
+    </div>{# /overflow #}
+  </div>
+</div>
 
 {% endblock %}
