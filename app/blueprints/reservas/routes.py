@@ -59,7 +59,7 @@ from app.models.reservas import (
     AdvanceDiscountRule,
     AdvanceDiscountStayTier,
     CalendarDiscount,
-    CalendarDiscountStayTier,
+    CalendarDiscountAdvanceTier,
     BillingType,
     PhysicalAsset,
     Reserva,
@@ -3254,7 +3254,6 @@ def admin_calendar_discount_api():
         result.append({
             "id": d.id,
             "date": d.discount_date.isoformat(),
-            "pct": float(d.discount_percentage),
             "label": d.label,
             "is_active": d.is_active,
             "category_id": d.category_id,
@@ -3262,10 +3261,10 @@ def admin_calendar_discount_api():
             "tiers": [
                 {
                     "id": t.id,
-                    "min_stay_days": t.min_stay_days,
+                    "min_days_in_advance": t.min_days_in_advance,
                     "pct": float(t.discount_percentage),
                 }
-                for t in d.stay_tiers
+                for t in d.advance_tiers
             ],
         })
 
@@ -3282,7 +3281,6 @@ def admin_calendar_discount_criar():
         source_id (int): ID da ReservaSource. Obrigatório.
         category_id (int|''): ID da ReservaCategory. Vazio = aplica a toda a fonte.
         discount_date (str): Data no formato YYYY-MM-DD. Obrigatório.
-        discount_percentage (float): Percentual de desconto (0 < valor <= 100).
         label (str): Rótulo opcional (ex: "Black Friday").
         is_active (str): '1' se ativo. Ausente = inativo.
         open_year (int): Ano do calendário a reabrir no redirect.
@@ -3301,7 +3299,6 @@ def admin_calendar_discount_criar():
         category_id_raw = request.form.get("category_id", "").strip()
         category_id = int(category_id_raw) if category_id_raw else None
         discount_date = date_cls.fromisoformat(request.form["discount_date"])
-        pct = float(request.form["discount_percentage"])
         label = request.form.get("label", "").strip() or None
         is_active = request.form.get("is_active") == "1"
         open_year = request.form.get("open_year", type=int, default=discount_date.year)
@@ -3309,13 +3306,6 @@ def admin_calendar_discount_criar():
     except (KeyError, ValueError):
         flash("Dados inválidos. Verifique todos os campos.", "erro")
         return redirect(url_for("reservas.admin_ajustes_preco"))
-
-    if not (0 < pct <= 100):
-        flash("Percentual de desconto deve estar entre 0 e 100.", "erro")
-        return redirect(url_for(
-            "reservas.admin_ajustes_preco", cal_source=source_id,
-            cal_year=open_year, cal_month=open_month,
-        ))
 
     source = db.session.get(ReservaSource, source_id)
     if not source:
@@ -3352,7 +3342,6 @@ def admin_calendar_discount_criar():
         source_id=source_id,
         category_id=category_id,
         discount_date=discount_date,
-        discount_percentage=pct,
         label=label,
         is_active=is_active,
         criado_em=now,
@@ -3362,7 +3351,7 @@ def admin_calendar_discount_criar():
     db.session.flush()
 
     snapshot = BaseService._snapshot(
-        cd, ["id", "source_id", "category_id", "discount_date", "discount_percentage", "label", "is_active"]
+        cd, ["id", "source_id", "category_id", "discount_date", "label", "is_active"]
     )
     db.session.commit()
 
@@ -3373,7 +3362,7 @@ def admin_calendar_discount_criar():
         actor_id=_get_ator_id(),
     )
 
-    flash(f"Desconto criado para {discount_date.strftime('%d/%m/%Y')} — {pct}%.", "sucesso")
+    flash(f"Data especial criada: {discount_date.strftime('%d/%m/%Y')}. Adicione os tiers de antecedência.", "sucesso")
     return redirect(url_for(
         "reservas.admin_ajustes_preco", cal_source=source_id,
         cal_year=open_year, cal_month=open_month,
@@ -3384,13 +3373,12 @@ def admin_calendar_discount_criar():
 @login_required
 @require_permission("reservas", "edit")
 def admin_calendar_discount_editar(cd_id: int):
-    """Atualiza percentual, label e status de um CalendarDiscount existente.
+    """Atualiza label e status de um CalendarDiscount existente.
 
     Args:
         cd_id: PK do CalendarDiscount a editar.
 
     Form fields:
-        discount_percentage (float): Novo percentual (0 < valor <= 100).
         label (str): Novo rótulo (pode ser vazio).
         is_active (str): '1' se ativo.
         open_year (int), open_month (int): Mês do calendário a reabrir no redirect.
@@ -3408,7 +3396,6 @@ def admin_calendar_discount_editar(cd_id: int):
         return redirect(url_for("reservas.admin_ajustes_preco"))
 
     try:
-        pct = float(request.form["discount_percentage"])
         label = request.form.get("label", "").strip() or None
         is_active = request.form.get("is_active") == "1"
         open_year = request.form.get("open_year", type=int, default=cd.discount_date.year)
@@ -3417,17 +3404,9 @@ def admin_calendar_discount_editar(cd_id: int):
         flash("Dados inválidos.", "erro")
         return redirect(url_for("reservas.admin_ajustes_preco"))
 
-    if not (0 < pct <= 100):
-        flash("Percentual de desconto deve estar entre 0 e 100.", "erro")
-        return redirect(url_for(
-            "reservas.admin_ajustes_preco", cal_source=cd.source_id,
-            cal_year=open_year, cal_month=open_month,
-        ))
-
-    _FIELDS = ["id", "source_id", "category_id", "discount_date", "discount_percentage", "label", "is_active"]
+    _FIELDS = ["id", "source_id", "category_id", "discount_date", "label", "is_active"]
     antes = BaseService._snapshot(cd, _FIELDS)
 
-    cd.discount_percentage = pct
     cd.label = label
     cd.is_active = is_active
     db.session.commit()
@@ -3441,7 +3420,7 @@ def admin_calendar_discount_editar(cd_id: int):
         actor_id=_get_ator_id(),
     )
 
-    flash(f"Desconto #{cd_id} atualizado.", "sucesso")
+    flash(f"Data especial #{cd_id} atualizada.", "sucesso")
     return redirect(url_for(
         "reservas.admin_ajustes_preco", cal_source=cd.source_id,
         cal_year=open_year, cal_month=open_month,
@@ -3473,7 +3452,7 @@ def admin_calendar_discount_deletar(cd_id: int):
     source_id = cd.source_id
 
     snapshot = BaseService._snapshot(
-        cd, ["id", "source_id", "category_id", "discount_date", "discount_percentage", "label", "is_active"]
+        cd, ["id", "source_id", "category_id", "discount_date", "label", "is_active"]
     )
     db.session.delete(cd)
     db.session.commit()
@@ -3496,13 +3475,13 @@ def admin_calendar_discount_deletar(cd_id: int):
 @login_required
 @require_permission("reservas", "edit")
 def admin_calendar_discount_tier_criar(cd_id: int):
-    """Cria um stay tier para um CalendarDiscount.
+    """Cria um tier de antecedência para um CalendarDiscount.
 
     Args:
         cd_id: PK do CalendarDiscount pai.
 
     Form fields:
-        min_stay_days (int): Mínimo de dias de estadia. >= 1.
+        min_days_in_advance (int): Antecedência mínima em dias. >= 1.
         discount_percentage (float): Percentual (0 < valor <= 100).
 
     Returns:
@@ -3520,7 +3499,7 @@ def admin_calendar_discount_tier_criar(cd_id: int):
     open_month = cd.discount_date.month
 
     try:
-        min_stay = int(request.form["min_stay_days"])
+        min_adv = int(request.form["min_days_in_advance"])
         pct = float(request.form["discount_percentage"])
     except (KeyError, ValueError):
         flash("Dados inválidos.", "erro")
@@ -3529,8 +3508,8 @@ def admin_calendar_discount_tier_criar(cd_id: int):
             cal_year=open_year, cal_month=open_month,
         ))
 
-    if min_stay < 1:
-        flash("Mínimo de dias de estadia deve ser pelo menos 1.", "erro")
+    if min_adv < 1:
+        flash("Antecedência mínima deve ser pelo menos 1 dia.", "erro")
         return redirect(url_for(
             "reservas.admin_ajustes_preco", cal_source=cd.source_id,
             cal_year=open_year, cal_month=open_month,
@@ -3543,35 +3522,35 @@ def admin_calendar_discount_tier_criar(cd_id: int):
             cal_year=open_year, cal_month=open_month,
         ))
 
-    existing = db.session.query(CalendarDiscountStayTier).filter_by(
-        calendar_discount_id=cd_id, min_stay_days=min_stay
+    existing = db.session.query(CalendarDiscountAdvanceTier).filter_by(
+        calendar_discount_id=cd_id, min_days_in_advance=min_adv
     ).first()
     if existing:
-        flash(f"Já existe um tier para {min_stay} dia(s) neste desconto.", "erro")
+        flash(f"Já existe um tier para {min_adv} dia(s) de antecedência neste desconto.", "erro")
         return redirect(url_for(
             "reservas.admin_ajustes_preco", cal_source=cd.source_id,
             cal_year=open_year, cal_month=open_month,
         ))
 
-    tier = CalendarDiscountStayTier(
+    tier = CalendarDiscountAdvanceTier(
         calendar_discount_id=cd_id,
-        min_stay_days=min_stay,
+        min_days_in_advance=min_adv,
         discount_percentage=pct,
     )
     db.session.add(tier)
     db.session.flush()
 
-    snapshot = BaseService._snapshot(tier, ["id", "calendar_discount_id", "min_stay_days", "discount_percentage"])
+    snapshot = BaseService._snapshot(tier, ["id", "calendar_discount_id", "min_days_in_advance", "discount_percentage"])
     db.session.commit()
 
     AuditService.log_create(
-        module="calendar_discount_stay_tier",
+        module="calendar_discount_advance_tier",
         entity_id=tier.id,
         new_state=snapshot,
         actor_id=_get_ator_id(),
     )
 
-    flash(f"Tier criado: {min_stay} dia(s) → {pct}%.", "sucesso")
+    flash(f"Tier criado: {min_adv} dia(s) de antecedência → {pct}%.", "sucesso")
     return redirect(url_for(
         "reservas.admin_ajustes_preco", cal_source=cd.source_id,
         cal_year=open_year, cal_month=open_month,
@@ -3585,11 +3564,11 @@ def admin_calendar_discount_tier_criar(cd_id: int):
 @login_required
 @require_permission("reservas", "edit")
 def admin_calendar_discount_tier_deletar(cd_id: int, tier_id: int):
-    """Remove um stay tier de um CalendarDiscount.
+    """Remove um tier de antecedência de um CalendarDiscount.
 
     Args:
         cd_id:    PK do CalendarDiscount pai.
-        tier_id:  PK do CalendarDiscountStayTier a remover.
+        tier_id:  PK do CalendarDiscountAdvanceTier a remover.
 
     Returns:
         Redirect para admin_ajustes_preco com parâmetros de reabertura.
@@ -3597,7 +3576,7 @@ def admin_calendar_discount_tier_deletar(cd_id: int, tier_id: int):
     from app.core.audit import AuditService
     from app.services.base import BaseService
 
-    tier = db.session.get(CalendarDiscountStayTier, tier_id)
+    tier = db.session.get(CalendarDiscountAdvanceTier, tier_id)
     if not tier or tier.calendar_discount_id != cd_id:
         flash("Tier não encontrado.", "erro")
         return redirect(url_for("reservas.admin_ajustes_preco"))
@@ -3607,12 +3586,12 @@ def admin_calendar_discount_tier_deletar(cd_id: int, tier_id: int):
     open_month = cd.discount_date.month if cd else date.today().month
     source_id = cd.source_id if cd else None
 
-    snapshot = BaseService._snapshot(tier, ["id", "calendar_discount_id", "min_stay_days", "discount_percentage"])
+    snapshot = BaseService._snapshot(tier, ["id", "calendar_discount_id", "min_days_in_advance", "discount_percentage"])
     db.session.delete(tier)
     db.session.commit()
 
     AuditService.log_delete(
-        module="calendar_discount_stay_tier",
+        module="calendar_discount_advance_tier",
         entity_id=tier_id,
         previous_state=snapshot,
         actor_id=_get_ator_id(),

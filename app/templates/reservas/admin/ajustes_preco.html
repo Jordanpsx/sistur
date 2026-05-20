@@ -557,12 +557,16 @@
           const catTag   = d.category_name
             ? `<span class="block text-[9px] truncate text-amber-600">${d.category_name}</span>`
             : '';
+          // Mostra o maior tier de antecedência disponível, ou o rótulo da data
+          const tierLabel = d.tiers && d.tiers.length > 0
+            ? `até ${Math.max(...d.tiers.map(t => t.pct))}%`
+            : (d.label || 'Data especial');
           // Encode JSON as base64 to avoid any quote conflicts inside HTML attributes
           const encoded  = btoa(unescape(encodeURIComponent(JSON.stringify(d))));
           badges += `<div class="cal-badge mt-0.5 px-1 py-0.5 rounded bg-amber-200 text-amber-800 text-[10px] font-semibold leading-tight cursor-pointer ${opacity}"
                          data-date="${dateStr}"
                          data-discount="${encoded}">
-                       ${d.pct}% ${catTag}
+                       ${tierLabel} ${catTag}
                      </div>`;
         });
 
@@ -657,7 +661,6 @@
 
   function abrirCalendarModal(dateStr, discount) {
     // Clique num badge existente → abre modal de edição
-    event.stopPropagation();
     _calCurrentDate = dateStr;
     _calCurrentCdId = discount.id;
 
@@ -667,7 +670,6 @@
       `${String(d).padStart(2,'0')}/${String(m).padStart(2,'0')}/${y}${catLabel}`;
 
     // Preenche formulário de edição
-    document.getElementById('edit_cal_pct').value  = discount.pct;
     document.getElementById('edit_cal_label').value = discount.label || '';
     document.getElementById('edit_cal_active').checked = discount.is_active;
 
@@ -692,16 +694,18 @@
     const list = document.getElementById('calTiersList');
     list.innerHTML = '';
     if (!tiers || tiers.length === 0) {
-      list.innerHTML = '<p class="text-xs text-slate-400 italic">Nenhum tier de estadia cadastrado.</p>';
+      list.innerHTML = '<p class="text-xs text-slate-400 italic">Nenhum tier de antecedência cadastrado. Sem tiers, esta data não produz desconto.</p>';
       return;
     }
-    tiers.forEach(t => {
+    // Exibe ordenado do maior para o menor (mais restritivo primeiro)
+    const sorted = [...tiers].sort((a, b) => b.min_days_in_advance - a.min_days_in_advance);
+    sorted.forEach(t => {
       const row = document.createElement('div');
       row.className = 'flex items-center justify-between bg-white border border-slate-200 rounded-lg px-3 py-2';
       row.innerHTML = `
         <div class="flex items-center gap-3">
           <span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold bg-violet-100 text-violet-700">
-            ≥ ${t.min_stay_days} dia${t.min_stay_days !== 1 ? 's' : ''}
+            ≥ ${t.min_days_in_advance} dia${t.min_days_in_advance !== 1 ? 's' : ''} de antecedência
           </span>
           <span class="text-sm font-semibold text-green-600">${t.pct}%</span>
         </div>
@@ -790,8 +794,12 @@
 
     <div class="px-6 py-5 overflow-y-auto max-h-[80vh]">
 
-      {# Seção: criar novo desconto (célula vazia clicada) #}
+      {# Seção: criar nova data especial (célula vazia clicada) #}
       <div id="calModalFormSection">
+        <p class="text-xs text-slate-500 mb-4 leading-relaxed">
+          Marque esta data como especial e, em seguida, adicione os tiers de antecedência
+          que definem o percentual de desconto conforme o quão cedo o cliente reservar.
+        </p>
         <form method="POST" action="{{ url_for('reservas.admin_calendar_discount_criar') }}">
           <input type="hidden" name="discount_date" id="calModalDate">
           <input type="hidden" name="open_year"  id="calModalOpenYear">
@@ -823,22 +831,12 @@
             </div>
           </div>
 
-          <div class="grid grid-cols-2 gap-4 mt-4">
-            <div>
-              <label class="block text-xs font-semibold text-slate-500 mb-1">Desconto base (%) *</label>
-              <input type="number" name="discount_percentage" id="calModalPct"
-                     min="0.01" max="100" step="0.01" required
-                     placeholder="Ex: 20.00"
-                     class="w-full border border-slate-200 rounded-lg px-3 py-2 text-sm
-                            focus:outline-none focus:ring-2 focus:ring-amber-400">
-            </div>
-            <div>
-              <label class="block text-xs font-semibold text-slate-500 mb-1">Rótulo</label>
-              <input type="text" name="label" id="calModalLabel"
-                     maxlength="100" placeholder="Ex: Black Friday"
-                     class="w-full border border-slate-200 rounded-lg px-3 py-2 text-sm
-                            focus:outline-none focus:ring-2 focus:ring-amber-400">
-            </div>
+          <div class="mt-4">
+            <label class="block text-xs font-semibold text-slate-500 mb-1">Rótulo</label>
+            <input type="text" name="label" id="calModalLabel"
+                   maxlength="100" placeholder="Ex: Black Friday"
+                   class="w-full border border-slate-200 rounded-lg px-3 py-2 text-sm
+                          focus:outline-none focus:ring-2 focus:ring-amber-400">
           </div>
 
           <div class="flex items-center gap-2 mt-4">
@@ -850,7 +848,7 @@
           <div class="flex gap-3 mt-5">
             <button type="submit"
                     class="flex-1 px-4 py-2 bg-amber-600 hover:bg-amber-700 text-white text-sm font-semibold rounded-lg transition-colors">
-              Criar desconto
+              Criar data especial
             </button>
             <button type="button" onclick="fecharCalendarModal()"
                     class="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-600 text-sm font-semibold rounded-lg transition-colors">
@@ -860,26 +858,17 @@
         </form>
       </div>
 
-      {# Seção: editar desconto existente #}
+      {# Seção: editar data especial existente #}
       <div id="calModalEditSection" class="hidden">
         <form method="POST" id="calEditForm">
           <input type="hidden" name="open_year"  id="edit_cal_open_year">
           <input type="hidden" name="open_month" id="edit_cal_open_month">
 
-          <div class="grid grid-cols-2 gap-4">
-            <div>
-              <label class="block text-xs font-semibold text-slate-500 mb-1">Desconto base (%) *</label>
-              <input type="number" id="edit_cal_pct" name="discount_percentage"
-                     min="0.01" max="100" step="0.01" required
-                     class="w-full border border-slate-200 rounded-lg px-3 py-2 text-sm
-                            focus:outline-none focus:ring-2 focus:ring-amber-400">
-            </div>
-            <div>
-              <label class="block text-xs font-semibold text-slate-500 mb-1">Rótulo</label>
-              <input type="text" id="edit_cal_label" name="label" maxlength="100"
-                     class="w-full border border-slate-200 rounded-lg px-3 py-2 text-sm
-                            focus:outline-none focus:ring-2 focus:ring-amber-400">
-            </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-500 mb-1">Rótulo</label>
+            <input type="text" id="edit_cal_label" name="label" maxlength="100"
+                   class="w-full border border-slate-200 rounded-lg px-3 py-2 text-sm
+                          focus:outline-none focus:ring-2 focus:ring-amber-400">
           </div>
 
           <div class="flex items-center gap-2 mt-4">
@@ -910,21 +899,25 @@
           </button>
         </form>
 
-        {# Tiers de estadia do desconto de calendário #}
+        {# Tiers de antecedência do desconto de calendário #}
         <div class="mt-6 pt-5 border-t border-slate-100">
-          <div class="flex items-center gap-2 mb-3">
-            <h4 class="text-sm font-bold text-slate-700">Tiers por dias de estadia</h4>
-            <span class="text-xs text-slate-400">(opcional)</span>
+          <div class="flex items-center gap-2 mb-2">
+            <h4 class="text-sm font-bold text-slate-700">Tiers por antecedência</h4>
           </div>
+          <p class="text-xs text-slate-500 mb-4 leading-relaxed">
+            Defina percentuais para cada nível de antecedência. O tier com maior antecedência
+            mínima que o cliente ainda qualifica é aplicado. Se nenhum qualificar, esta data
+            não produz desconto.
+          </p>
           <div id="calTiersList" class="space-y-2 mb-4"></div>
           <form method="POST" id="calAddTierForm"
                 class="bg-slate-50 rounded-xl p-4 border border-slate-200">
             <p class="text-xs font-semibold text-slate-500 mb-3">Adicionar tier</p>
             <div class="grid grid-cols-2 gap-3">
               <div>
-                <label class="block text-xs text-slate-500 mb-1">Mínimo de dias de estadia *</label>
-                <input type="number" name="min_stay_days" min="1" max="365" required
-                       placeholder="Ex: 3"
+                <label class="block text-xs text-slate-500 mb-1">Antecedência mínima (dias) *</label>
+                <input type="number" name="min_days_in_advance" min="1" max="365" required
+                       placeholder="Ex: 30"
                        class="w-full border border-slate-200 rounded-lg px-3 py-2 text-sm
                               focus:outline-none focus:ring-2 focus:ring-violet-400 bg-white">
               </div>

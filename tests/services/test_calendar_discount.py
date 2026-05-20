@@ -4,11 +4,13 @@
 Testes unitários para o sistema de descontos por data específica (CalendarDiscount).
 
 Cobertura:
-  - _find_calendar_discount: retorna desconto base quando sem tiers
-  - _find_calendar_discount: aplica tier de estadia quando qualifica
   - _find_calendar_discount: retorna None quando sem desconto para a data
+  - _find_calendar_discount: retorna None quando CalendarDiscount existe mas sem tiers
+  - _find_calendar_discount: aplica tier de antecedência quando qualifica
+  - _find_calendar_discount: retorna None quando nenhum tier de antecedência qualifica
   - _find_calendar_discount: prioriza category-specific sobre fonte
   - _find_calendar_discount: ignora descontos inativos
+  - _find_calendar_discount: seleciona o tier de maior antecedência aplicável
   - CalendarDiscount tem prioridade sobre AdvanceDiscountRule no calculate()
   - Criação via rota: persiste + AuditLog
   - Criação duplicada (mesma fonte+cat+data) é rejeitada
@@ -28,7 +30,7 @@ from app.core.audit import AuditLog
 from app.models.reservas import (
     AdvanceDiscountRule,
     CalendarDiscount,
-    CalendarDiscountStayTier,
+    CalendarDiscountAdvanceTier,
     ReservaCategory,
     ReservaSource,
 )
@@ -53,19 +55,17 @@ def _make_cd(
     source: ReservaSource,
     *,
     discount_date: date,
-    pct: float = 20.0,
     label: str | None = None,
     category_id: int | None = None,
     is_active: bool = True,
 ) -> CalendarDiscount:
-    """Cria CalendarDiscount."""
+    """Cria CalendarDiscount sem discount_percentage (não mais usado)."""
     from datetime import datetime, timezone
     now = datetime.now(timezone.utc)
     cd = CalendarDiscount(
         source_id=source.id,
         category_id=category_id,
         discount_date=discount_date,
-        discount_percentage=Decimal(str(pct)),
         label=label,
         is_active=is_active,
         criado_em=now,
@@ -76,11 +76,17 @@ def _make_cd(
     return cd
 
 
-def _add_cal_tier(db, cd: CalendarDiscount, *, min_stay: int, pct: float) -> CalendarDiscountStayTier:
-    """Adiciona CalendarDiscountStayTier."""
-    tier = CalendarDiscountStayTier(
+def _add_advance_tier(
+    db,
+    cd: CalendarDiscount,
+    *,
+    min_days: int,
+    pct: float,
+) -> CalendarDiscountAdvanceTier:
+    """Adiciona CalendarDiscountAdvanceTier."""
+    tier = CalendarDiscountAdvanceTier(
         calendar_discount_id=cd.id,
-        min_stay_days=min_stay,
+        min_days_in_advance=min_days,
         discount_percentage=Decimal(str(pct)),
     )
     db.session.add(tier)
@@ -94,10 +100,10 @@ def _add_cal_tier(db, cd: CalendarDiscount, *, min_stay: int, pct: float) -> Cal
 
 
 class TestFindCalendarDiscount:
-    """Testa a lógica de busca de desconto de calendário."""
+    """Testa a lógica de busca de desconto de calendário com tiers de antecedência."""
 
     def test_retorna_none_quando_sem_desconto_na_data(self, app, db):
-        """Data sem desconto cadastrado deve retornar None."""
+        """Data sem CalendarDiscount cadastrado deve retornar None."""
         with app.app_context():
             src = _make_source(db)
             db.session.commit()
@@ -106,76 +112,90 @@ class TestFindCalendarDiscount:
                 source_id=src.id,
                 category_id=None,
                 check_in_date=date.today() + timedelta(days=5),
-                stay_days=3,
             )
             assert result is None
 
-    def test_retorna_desconto_base_sem_tiers(self, app, db):
-        """Desconto sem tiers de estadia deve retornar discount_percentage base."""
+    def test_retorna_none_quando_sem_tiers(self, app, db):
+        """CalendarDiscount ativo sem tiers não deve produzir desconto."""
         with app.app_context():
             src = _make_source(db)
             target = date.today() + timedelta(days=10)
-            cd = _make_cd(db, src, discount_date=target, pct=25.0, label="Promoção Junho")
+            _make_cd(db, src, discount_date=target, label="Data Especial")
             db.session.commit()
 
             result = ReservaPricingService._find_calendar_discount(
                 source_id=src.id,
                 category_id=None,
                 check_in_date=target,
-                stay_days=2,
+            )
+            assert result is None
+
+    def test_aplica_tier_quando_antecedencia_qualifica(self, app, db):
+        """Tier com min_days_in_advance <= days_in_advance deve ser retornado."""
+        with app.app_context():
+            src = _make_source(db)
+            target = date.today() + timedelta(days=40)
+            cd = _make_cd(db, src, discount_date=target, label="Black Friday")
+            tier = _add_advance_tier(db, cd, min_days=30, pct=25.0)
+            db.session.commit()
+
+            result = ReservaPricingService._find_calendar_discount(
+                source_id=src.id,
+                category_id=None,
+                check_in_date=target,
             )
 
             assert result is not None
             assert result["percent"] == 25.0
-            assert result["name"] == "Promoção Junho"
+            assert result["name"] == "Black Friday"
             assert result["calendar_discount_id"] == cd.id
-            assert result["stay_tier_id"] is None
+            assert result["advance_tier_id"] == tier.id
+            assert result["advance_tier_min_days"] == 30
 
-    def test_aplica_tier_de_estadia_quando_qualifica(self, app, db):
-        """Stay tier com min_stay_days <= stay_days deve substituir o percentual base."""
+    def test_retorna_none_quando_antecedencia_insuficiente(self, app, db):
+        """Se nenhum tier de antecedência qualifica, retorna None."""
         with app.app_context():
             src = _make_source(db)
             target = date.today() + timedelta(days=10)
-            cd = _make_cd(db, src, discount_date=target, pct=20.0)
-            tier = _add_cal_tier(db, cd, min_stay=3, pct=35.0)
+            cd = _make_cd(db, src, discount_date=target)
+            _add_advance_tier(db, cd, min_days=30, pct=20.0)
             db.session.commit()
 
             result = ReservaPricingService._find_calendar_discount(
                 source_id=src.id,
                 category_id=None,
                 check_in_date=target,
-                stay_days=5,
             )
+            assert result is None
 
-            assert result["percent"] == 35.0
-            assert result["stay_tier_id"] == tier.id
-            assert result["stay_tier_min_days"] == 3
-
-    def test_tier_nao_aplica_quando_estadia_curta(self, app, db):
-        """Quando stay_days < min_stay_days de todos os tiers, usa percentual base."""
+    def test_seleciona_tier_de_maior_antecedencia_aplicavel(self, app, db):
+        """Com múltiplos tiers, deve usar o de maior min_days_in_advance que qualifica."""
         with app.app_context():
             src = _make_source(db)
-            target = date.today() + timedelta(days=10)
-            cd = _make_cd(db, src, discount_date=target, pct=20.0)
-            _add_cal_tier(db, cd, min_stay=7, pct=40.0)
+            target = date.today() + timedelta(days=50)
+            cd = _make_cd(db, src, discount_date=target)
+            _add_advance_tier(db, cd, min_days=15, pct=10.0)
+            tier_maior = _add_advance_tier(db, cd, min_days=30, pct=25.0)
+            _add_advance_tier(db, cd, min_days=60, pct=40.0)  # não qualifica (dias=50 < 60)
             db.session.commit()
 
             result = ReservaPricingService._find_calendar_discount(
                 source_id=src.id,
                 category_id=None,
                 check_in_date=target,
-                stay_days=3,
             )
 
-            assert result["percent"] == 20.0
-            assert result["stay_tier_id"] is None
+            assert result["percent"] == 25.0
+            assert result["advance_tier_id"] == tier_maior.id
+            assert result["advance_tier_min_days"] == 30
 
     def test_ignora_desconto_inativo(self, app, db):
-        """Desconto inativo não deve ser retornado."""
+        """CalendarDiscount inativo não deve ser retornado."""
         with app.app_context():
             src = _make_source(db)
-            target = date.today() + timedelta(days=10)
-            _make_cd(db, src, discount_date=target, pct=30.0, is_active=False)
+            target = date.today() + timedelta(days=40)
+            cd = _make_cd(db, src, discount_date=target, is_active=False)
+            _add_advance_tier(db, cd, min_days=10, pct=30.0)
             db.session.commit()
 
             result = ReservaPricingService._find_calendar_discount(
@@ -193,9 +213,12 @@ class TestFindCalendarDiscount:
             db.session.add(cat)
             db.session.flush()
 
-            target = date.today() + timedelta(days=10)
-            _make_cd(db, src, discount_date=target, pct=10.0, category_id=None)
-            cd_cat = _make_cd(db, src, discount_date=target, pct=25.0, category_id=cat.id)
+            target = date.today() + timedelta(days=40)
+            cd_fonte = _make_cd(db, src, discount_date=target, category_id=None)
+            _add_advance_tier(db, cd_fonte, min_days=10, pct=10.0)
+
+            cd_cat = _make_cd(db, src, discount_date=target, category_id=cat.id)
+            _add_advance_tier(db, cd_cat, min_days=10, pct=25.0)
             db.session.commit()
 
             result = ReservaPricingService._find_calendar_discount(
@@ -214,15 +237,14 @@ class TestFindCalendarDiscount:
 
 
 class TestCalendarDiscountPriority:
-    """Verifica que CalendarDiscount substitui o Early Bird quando existe para a data."""
+    """Verifica que CalendarDiscount substitui o Early Bird quando existe e qualifica."""
 
     def test_calendar_overrides_advance_discount(self, app, db):
-        """CalendarDiscount deve ser usado no lugar de AdvanceDiscountRule."""
+        """CalendarDiscount com tier qualificado deve sobrepor AdvanceDiscountRule."""
         with app.app_context():
             src = _make_source(db)
             target = date.today() + timedelta(days=45)
 
-            # Early Bird: 10% com 30 dias de antecedência
             rule = AdvanceDiscountRule(
                 source_id=src.id,
                 category_id=None,
@@ -232,8 +254,8 @@ class TestCalendarDiscountPriority:
             )
             db.session.add(rule)
 
-            # Calendar discount: 35% para o mesmo dia
-            _make_cd(db, src, discount_date=target, pct=35.0, label="Black Friday")
+            cd = _make_cd(db, src, discount_date=target, label="Black Friday")
+            _add_advance_tier(db, cd, min_days=30, pct=35.0)
             db.session.commit()
 
             advance = ReservaPricingService._find_best_advance_discount(
@@ -242,11 +264,11 @@ class TestCalendarDiscountPriority:
             )
             calendar = ReservaPricingService._find_calendar_discount(
                 source_id=src.id, category_id=None,
-                check_in_date=target, stay_days=3,
+                check_in_date=target,
             )
 
             assert advance is not None, "Early Bird deveria qualificar"
-            assert calendar is not None, "Calendar discount deveria existir"
+            assert calendar is not None, "Calendar discount deveria qualificar"
             assert calendar["percent"] == 35.0
             assert calendar["name"] == "Black Friday"
 
@@ -293,7 +315,6 @@ class TestCalendarDiscountRoutes:
                 "source_id": str(src_id),
                 "category_id": "",
                 "discount_date": target.isoformat(),
-                "discount_percentage": "30.00",
                 "label": "Black Friday",
                 "is_active": "1",
                 "open_year": str(target.year),
@@ -309,8 +330,8 @@ class TestCalendarDiscountRoutes:
                 source_id=src_id, discount_date=target
             ).first()
             assert cd is not None
-            assert float(cd.discount_percentage) == 30.0
             assert cd.label == "Black Friday"
+            assert cd.discount_percentage is None  # não mais usado
 
             audit = db.session.query(AuditLog).filter_by(
                 module="calendar_discount", entity_id=cd.id
@@ -322,7 +343,7 @@ class TestCalendarDiscountRoutes:
         with app.app_context():
             src = _make_source(db)
             target = date.today() + timedelta(days=20)
-            _make_cd(db, src, discount_date=target, pct=20.0)
+            _make_cd(db, src, discount_date=target)
             db.session.commit()
             src_id = src.id
 
@@ -334,7 +355,6 @@ class TestCalendarDiscountRoutes:
                 "source_id": str(src_id),
                 "category_id": "",
                 "discount_date": target.isoformat(),
-                "discount_percentage": "25.00",
                 "open_year": str(target.year),
                 "open_month": str(target.month),
             },
@@ -354,7 +374,7 @@ class TestCalendarDiscountRoutes:
         with app.app_context():
             src = _make_source(db)
             target = date.today() + timedelta(days=20)
-            cd = _make_cd(db, src, discount_date=target, pct=20.0)
+            cd = _make_cd(db, src, discount_date=target)
             db.session.commit()
             cd_id = cd.id
 
@@ -380,8 +400,8 @@ class TestCalendarDiscountRoutes:
             src = _make_source(db)
             in_month  = date(2027, 3, 15)
             out_month = date(2027, 4, 5)
-            _make_cd(db, src, discount_date=in_month,  pct=10.0)
-            _make_cd(db, src, discount_date=out_month, pct=15.0)
+            _make_cd(db, src, discount_date=in_month)
+            _make_cd(db, src, discount_date=out_month)
             db.session.commit()
             src_id = src.id
 
@@ -396,3 +416,5 @@ class TestCalendarDiscountRoutes:
         data = resp.get_json()
         assert len(data) == 1
         assert data[0]["date"] == "2027-03-15"
+        assert "tiers" in data[0]
+        assert "pct" not in data[0]  # não existe mais pct base no CalendarDiscount

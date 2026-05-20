@@ -27,6 +27,7 @@ from app.models.reservas import (
     AdvanceDiscountRule,
     AdvanceDiscountStayTier,
     CalendarDiscount,
+    CalendarDiscountAdvanceTier,
     ReservaItem,
     ReservaConfig,
     BillingType,
@@ -286,13 +287,12 @@ class ReservaPricingService:
         advance_discount_pct = 0.0
 
         # 4a. Desconto por data específica (CalendarDiscount) tem prioridade máxima.
-        #     Se existir, substitui completamente o Early Bird (não acumula).
-        stay_days = (co_date - ci_date).days
+        #     Se existir e o cliente qualificar para algum tier de antecedência,
+        #     substitui completamente o Early Bird (não acumula).
         calendar_discount = ReservaPricingService._find_calendar_discount(
             source_id=source_id,
             category_id=category_id,
             check_in_date=ci_date,
-            stay_days=stay_days,
         )
         if calendar_discount:
             pct = Decimal(str(calendar_discount["percent"]))
@@ -610,25 +610,28 @@ class ReservaPricingService:
         source_id: int,
         category_id: int | None,
         check_in_date: date,
-        stay_days: int = 0,
     ) -> dict | None:
         """Encontra o desconto de calendário para uma data específica de check-in.
 
         Consulta CalendarDiscount filtrando por source_id, is_active=True e
         discount_date == check_in_date. Regras específicas de categoria têm
-        prioridade sobre regras de fonte (NULL). Após selecionar o desconto base,
-        verifica stay tiers e usa o de maior min_stay_days aplicável.
+        prioridade sobre regras de fonte (NULL). Dentro do desconto selecionado,
+        aplica o tier de antecedência com maior min_days_in_advance que o cliente
+        ainda qualifica. Se nenhum tier qualificar, retorna None.
 
         Args:
             source_id:      ID da ReservaSource.
             category_id:    ID da ReservaCategory. None = considera só descontos da fonte.
             check_in_date:  Data de check-in para busca exata.
-            stay_days:      Número de dias de estadia para seleção de stay tier.
 
         Returns:
             Dict com name, percent, discount_date, calendar_discount_id,
-            stay_tier_id, stay_tier_min_days. None se não houver desconto de calendário.
+            advance_tier_id, advance_tier_min_days. None se não houver desconto
+            de calendário aplicável.
         """
+        from datetime import date as date_cls
+        days_in_advance = (check_in_date - date_cls.today()).days
+
         base_q = db.session.query(CalendarDiscount).filter(
             CalendarDiscount.source_id == source_id,
             CalendarDiscount.is_active.is_(True),
@@ -654,23 +657,20 @@ class ReservaPricingService:
         category_specific = [c for c in candidates if c.category_id is not None]
         best = category_specific[0] if category_specific else candidates[0]
 
-        effective_pct = float(best.discount_percentage)
-        stay_tier_id = None
-        stay_tier_min_days = None
+        applicable = [
+            t for t in best.advance_tiers
+            if days_in_advance >= t.min_days_in_advance
+        ]
+        if not applicable:
+            return None
 
-        if best.stay_tiers and stay_days > 0:
-            applicable = [t for t in best.stay_tiers if stay_days >= t.min_stay_days]
-            if applicable:
-                best_tier = max(applicable, key=lambda t: t.min_stay_days)
-                effective_pct = float(best_tier.discount_percentage)
-                stay_tier_id = best_tier.id
-                stay_tier_min_days = best_tier.min_stay_days
+        best_tier = max(applicable, key=lambda t: t.min_days_in_advance)
 
         return {
             "name": best.label or "Desconto de Calendário",
-            "percent": effective_pct,
+            "percent": float(best_tier.discount_percentage),
             "discount_date": check_in_date.isoformat(),
             "calendar_discount_id": best.id,
-            "stay_tier_id": stay_tier_id,
-            "stay_tier_min_days": stay_tier_min_days,
+            "advance_tier_id": best_tier.id,
+            "advance_tier_min_days": best_tier.min_days_in_advance,
         }
