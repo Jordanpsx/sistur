@@ -482,6 +482,7 @@
     if (!calMonth) calMonth = today.getMonth() + 1;
 
     let calSourceId = {{ cal_source or 'null' }};
+    window._calSourceId = calSourceId;
     let calDiscounts = {};  // { "YYYY-MM-DD": [discount, ...] }
 
     // ── Carrega descontos do mês via API ───────────────────────────────────
@@ -598,6 +599,7 @@
     });
     document.getElementById('calSourceSelect').addEventListener('change', function () {
       calSourceId = this.value ? parseInt(this.value) : null;
+      window._calSourceId = calSourceId;
       loadMonth();
     });
 
@@ -629,8 +631,8 @@
 
     // Pré-seleciona a fonte ativa no calendário
     const srcSel = document.getElementById('calModalSource');
-    if (calSourceId) {
-      srcSel.value = calSourceId;
+    if (window._calSourceId) {
+      srcSel.value = window._calSourceId;
       filtrarCalModalCategorias();
     }
 
