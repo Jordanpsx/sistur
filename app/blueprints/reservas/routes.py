@@ -57,6 +57,7 @@ from app.extensions import db
 from app.models.funcionario import Funcionario
 from app.models.reservas import (
     AdvanceDiscountRule,
+    AdvanceDiscountStayTier,
     BillingType,
     PhysicalAsset,
     Reserva,
@@ -2890,11 +2891,13 @@ def admin_ajustes_preco():
         .order_by(ReservaCategory.source_id, ReservaCategory.name)
         .all()
     )
+    open_rule_id = request.args.get("open_rule_id", type=int)
     return render_template(
         "reservas/admin/ajustes_preco.html",
         regras=regras,
         sources=sources,
         categories=categories,
+        open_rule_id=open_rule_id,
     )
 
 
@@ -3078,6 +3081,115 @@ def admin_ajustes_preco_deletar(rule_id: int):
 
     flash(f"Regra #{rule_id} removida.", "aviso")
     return redirect(url_for("reservas.admin_ajustes_preco"))
+
+
+@bp.route("/admin/config/ajustes-preco/<int:rule_id>/tiers/criar", methods=["POST"])
+@login_required
+@require_permission("reservas", "edit")
+def admin_ajustes_preco_tier_criar(rule_id: int):
+    """Cria um novo tier de desconto por dias de estadia para uma AdvanceDiscountRule.
+
+    Args:
+        rule_id: PK da AdvanceDiscountRule pai.
+
+    Form fields:
+        min_stay_days (int): Mínimo de dias de estadia para este tier. Deve ser >= 1.
+        discount_percentage (float): Percentual de desconto (0 < valor <= 100).
+
+    Returns:
+        Redirect para admin_ajustes_preco com ?open_rule_id=<rule_id> para reabrir modal.
+    """
+    from datetime import datetime, timezone
+
+    from app.core.audit import AuditService
+    from app.services.base import BaseService
+
+    regra = db.session.get(AdvanceDiscountRule, rule_id)
+    if not regra:
+        flash("Regra não encontrada.", "erro")
+        return redirect(url_for("reservas.admin_ajustes_preco"))
+
+    try:
+        min_stay = int(request.form["min_stay_days"])
+        pct = float(request.form["discount_percentage"])
+    except (KeyError, ValueError):
+        flash("Dados inválidos. Verifique os campos do tier.", "erro")
+        return redirect(url_for("reservas.admin_ajustes_preco", open_rule_id=rule_id))
+
+    if min_stay < 1:
+        flash("Mínimo de dias de estadia deve ser pelo menos 1.", "erro")
+        return redirect(url_for("reservas.admin_ajustes_preco", open_rule_id=rule_id))
+
+    if not (0 < pct <= 100):
+        flash("Percentual de desconto deve estar entre 0 e 100.", "erro")
+        return redirect(url_for("reservas.admin_ajustes_preco", open_rule_id=rule_id))
+
+    existing = db.session.query(AdvanceDiscountStayTier).filter_by(
+        rule_id=rule_id, min_stay_days=min_stay
+    ).first()
+    if existing:
+        flash(f"Já existe um tier para {min_stay} dia(s) nesta regra.", "erro")
+        return redirect(url_for("reservas.admin_ajustes_preco", open_rule_id=rule_id))
+
+    tier = AdvanceDiscountStayTier(
+        rule_id=rule_id,
+        min_stay_days=min_stay,
+        discount_percentage=pct,
+    )
+    db.session.add(tier)
+    db.session.flush()
+
+    snapshot = BaseService._snapshot(tier, ["id", "rule_id", "min_stay_days", "discount_percentage"])
+    db.session.commit()
+
+    AuditService.log_create(
+        module="desconto_antecipado_stay_tier",
+        entity_id=tier.id,
+        new_state=snapshot,
+        actor_id=_get_ator_id(),
+    )
+
+    flash(f"Tier criado: {min_stay} dia(s) de estadia → {pct}%.", "sucesso")
+    return redirect(url_for("reservas.admin_ajustes_preco", open_rule_id=rule_id))
+
+
+@bp.route(
+    "/admin/config/ajustes-preco/<int:rule_id>/tiers/<int:tier_id>/deletar",
+    methods=["POST"],
+)
+@login_required
+@require_permission("reservas", "edit")
+def admin_ajustes_preco_tier_deletar(rule_id: int, tier_id: int):
+    """Remove permanentemente um tier de desconto por estadia.
+
+    Args:
+        rule_id:  PK da AdvanceDiscountRule pai (usado para validação e redirect).
+        tier_id:  PK do AdvanceDiscountStayTier a remover.
+
+    Returns:
+        Redirect para admin_ajustes_preco com ?open_rule_id=<rule_id> para reabrir modal.
+    """
+    from app.core.audit import AuditService
+    from app.services.base import BaseService
+
+    tier = db.session.get(AdvanceDiscountStayTier, tier_id)
+    if not tier or tier.rule_id != rule_id:
+        flash("Tier não encontrado.", "erro")
+        return redirect(url_for("reservas.admin_ajustes_preco", open_rule_id=rule_id))
+
+    snapshot = BaseService._snapshot(tier, ["id", "rule_id", "min_stay_days", "discount_percentage"])
+    db.session.delete(tier)
+    db.session.commit()
+
+    AuditService.log_delete(
+        module="desconto_antecipado_stay_tier",
+        entity_id=tier_id,
+        previous_state=snapshot,
+        actor_id=_get_ator_id(),
+    )
+
+    flash(f"Tier #{tier_id} removido.", "aviso")
+    return redirect(url_for("reservas.admin_ajustes_preco", open_rule_id=rule_id))
 
 
 def _render_edit_form_error(reserva: "Reserva", error: str):

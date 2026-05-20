@@ -23,7 +23,7 @@ from decimal import Decimal, ROUND_HALF_UP
 from typing import Any, Union
 
 from app.extensions import db
-from app.models.reservas import AdvanceDiscountRule, ReservaItem, ReservaConfig, BillingType
+from app.models.reservas import AdvanceDiscountRule, AdvanceDiscountStayTier, ReservaItem, ReservaConfig, BillingType
 from app.models.calendario import GlobalEvent, TipoEvento
 from sqlalchemy import or_
 
@@ -279,10 +279,12 @@ class ReservaPricingService:
         advance_discount_pct = 0.0
 
         # 4a. Desconto por reserva antecipada (AdvanceDiscountRule DB-backed)
+        stay_days = (co_date - ci_date).days
         advance_discount = ReservaPricingService._find_best_advance_discount(
             source_id=source_id,
             category_id=category_id,
             check_in_date=ci_date,
+            stay_days=stay_days,
         )
         if advance_discount:
             pct = Decimal(str(advance_discount["percent"]))
@@ -481,6 +483,7 @@ class ReservaPricingService:
         source_id: int,
         category_id: int | None,
         check_in_date: date,
+        stay_days: int = 0,
     ) -> dict | None:
         """Encontra a melhor regra de desconto por antecedência aplicável ao booking.
 
@@ -490,13 +493,21 @@ class ReservaPricingService:
         dando prioridade às regras específicas da categoria. Dentro do mesmo nível
         de especificidade, seleciona a regra com maior min_days_in_advance.
 
+        Após selecionar a regra base, verifica se ela possui AdvanceDiscountStayTier
+        cadastrados. Se existirem tiers e algum qualificar para stay_days, usa o
+        percentual do tier com maior min_stay_days aplicável — substituindo o
+        discount_percentage base da regra.
+
         Args:
             source_id:      ID da ReservaSource.
             category_id:    ID da ReservaCategory. None = considera só regras da fonte.
             check_in_date:  Data de check-in para calcular dias de antecedência.
+            stay_days:      Número de dias de estadia (check_out - check_in). Usado para
+                            selecionar o tier de desconto por estadia, quando definido.
 
         Returns:
-            Dict com name, percent, days_in_advance, required_days, rule_id.
+            Dict com name, percent, days_in_advance, required_days, rule_id,
+            stay_tier_id, stay_tier_min_days.
             None se nenhuma regra aplicável existir ou a reserva não for antecipada.
         """
         today = date.today()
@@ -544,10 +555,25 @@ class ReservaPricingService:
 
         best = (category_rules or source_rules)[0]
 
+        # Verifica tiers de estadia: substitui o percentual base se houver tier aplicável.
+        effective_pct = float(best.discount_percentage)
+        stay_tier_id = None
+        stay_tier_min_days = None
+
+        if best.stay_tiers and stay_days > 0:
+            applicable = [t for t in best.stay_tiers if stay_days >= t.min_stay_days]
+            if applicable:
+                best_tier = max(applicable, key=lambda t: t.min_stay_days)
+                effective_pct = float(best_tier.discount_percentage)
+                stay_tier_id = best_tier.id
+                stay_tier_min_days = best_tier.min_stay_days
+
         return {
             "name": "Reserva Antecipada",
-            "percent": float(best.discount_percentage),
+            "percent": effective_pct,
             "days_in_advance": days_in_advance,
             "required_days": best.min_days_in_advance,
             "rule_id": best.id,
+            "stay_tier_id": stay_tier_id,
+            "stay_tier_min_days": stay_tier_min_days,
         }

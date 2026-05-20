@@ -1091,12 +1091,63 @@ class AdvanceDiscountRule(db.Model):
     # Relationships
     source = db.relationship("ReservaSource", lazy="select")
     category = db.relationship("ReservaCategory", lazy="select")
+    stay_tiers = db.relationship(
+        "AdvanceDiscountStayTier",
+        back_populates="rule",
+        lazy="select",
+        cascade="all, delete-orphan",
+        order_by="AdvanceDiscountStayTier.min_stay_days",
+    )
 
     def __repr__(self) -> str:
         cat = f" cat={self.category_id}" if self.category_id else " cat=*"
         return (
             f"<AdvanceDiscountRule id={self.id} source={self.source_id}{cat} "
             f"min_days={self.min_days_in_advance} pct={self.discount_percentage}%>"
+        )
+
+
+# ---------------------------------------------------------------------------
+# AdvanceDiscountStayTier — Tiers de desconto por dias de estadia
+# ---------------------------------------------------------------------------
+
+
+class AdvanceDiscountStayTier(db.Model):
+    """Tier de desconto adicional baseado em número de dias de estadia.
+
+    Opcional: quando uma AdvanceDiscountRule possui tiers cadastrados, o sistema
+    seleciona o tier com maior min_stay_days que a estadia ainda qualifica e usa
+    seu discount_percentage no lugar do percentual base da regra.
+    Quando nenhum tier se aplica (estadia curta), usa o discount_percentage da regra.
+
+    Attributes:
+        rule_id: FK obrigatória para AdvanceDiscountRule.
+        min_stay_days: Mínimo de dias de estadia para ativar este tier.
+        discount_percentage: Percentual de desconto deste tier (substitui o da regra pai).
+    """
+
+    __tablename__ = "sistur_advance_discount_stay_tiers"
+
+    id = db.Column(db.Integer, primary_key=True)
+    rule_id = db.Column(
+        db.Integer,
+        db.ForeignKey("sistur_advance_discount_rules.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    min_stay_days = db.Column(db.Integer, nullable=False)
+    discount_percentage = db.Column(db.Numeric(5, 2), nullable=False)
+
+    __table_args__ = (
+        db.UniqueConstraint("rule_id", "min_stay_days", name="uq_stay_tier_rule_days"),
+        db.Index("ix_stay_tier_rule_id", "rule_id"),
+    )
+
+    rule = db.relationship("AdvanceDiscountRule", back_populates="stay_tiers")
+
+    def __repr__(self) -> str:
+        return (
+            f"<AdvanceDiscountStayTier id={self.id} rule={self.rule_id} "
+            f"min_stay={self.min_stay_days} pct={self.discount_percentage}%>"
         )
 
 
