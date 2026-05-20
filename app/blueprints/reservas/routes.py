@@ -3492,23 +3492,31 @@ def admin_calendar_discount_tier_criar(cd_id: int):
     from app.core.audit import AuditService
     from app.services.base import BaseService
 
-    cd = db.session.get(CalendarDiscount, cd_id)
-    if not cd:
-        flash("Desconto de calendário não encontrado.", "erro")
+    is_ajax = request.headers.get("X-Requested-With") == "XMLHttpRequest"
+
+    def _err(msg, code=400):
+        if is_ajax:
+            return jsonify({"ok": False, "error": msg}), code
+        flash(msg, "erro")
+        cd_ = db.session.get(CalendarDiscount, cd_id)
+        if cd_:
+            return redirect(url_for(
+                "reservas.admin_ajustes_preco",
+                cal_source=cd_.source_id,
+                cal_year=cd_.discount_date.year,
+                cal_month=cd_.discount_date.month,
+            ))
         return redirect(url_for("reservas.admin_ajustes_preco"))
 
-    open_year = cd.discount_date.year
-    open_month = cd.discount_date.month
+    cd = db.session.get(CalendarDiscount, cd_id)
+    if not cd:
+        return _err("Desconto de calendário não encontrado.", 404)
 
     try:
         min_adv = int(request.form["min_days_in_advance"])
         pct = float(request.form["discount_percentage"])
     except (KeyError, ValueError):
-        flash("Dados inválidos.", "erro")
-        return redirect(url_for(
-            "reservas.admin_ajustes_preco", cal_source=cd.source_id,
-            cal_year=open_year, cal_month=open_month,
-        ))
+        return _err("Dados inválidos.")
 
     # Estadia mínima é opcional; campo vazio ou ausente = None
     min_stay_raw = request.form.get("min_stay_days", "").strip()
@@ -3517,31 +3525,15 @@ def admin_calendar_discount_tier_criar(cd_id: int):
         try:
             min_stay = int(min_stay_raw)
         except ValueError:
-            flash("Estadia mínima inválida.", "erro")
-            return redirect(url_for(
-                "reservas.admin_ajustes_preco", cal_source=cd.source_id,
-                cal_year=open_year, cal_month=open_month,
-            ))
+            return _err("Estadia mínima inválida.")
         if min_stay < 1:
-            flash("Estadia mínima deve ser pelo menos 1 noite.", "erro")
-            return redirect(url_for(
-                "reservas.admin_ajustes_preco", cal_source=cd.source_id,
-                cal_year=open_year, cal_month=open_month,
-            ))
+            return _err("Estadia mínima deve ser pelo menos 1 noite.")
 
     if min_adv < 1:
-        flash("Antecedência mínima deve ser pelo menos 1 dia.", "erro")
-        return redirect(url_for(
-            "reservas.admin_ajustes_preco", cal_source=cd.source_id,
-            cal_year=open_year, cal_month=open_month,
-        ))
+        return _err("Antecedência mínima deve ser pelo menos 1 dia.")
 
     if not (0 < pct <= 100):
-        flash("Percentual de desconto deve estar entre 0 e 100.", "erro")
-        return redirect(url_for(
-            "reservas.admin_ajustes_preco", cal_source=cd.source_id,
-            cal_year=open_year, cal_month=open_month,
-        ))
+        return _err("Percentual de desconto deve estar entre 0 e 100.")
 
     # Unicidade: (calendar_discount_id, min_days_in_advance, min_stay_days).
     # MySQL trata NULLs como distintos em unique indexes, então NULL é verificado
@@ -3555,11 +3547,7 @@ def admin_calendar_discount_tier_criar(cd_id: int):
         dup_q = dup_q.filter(CalendarDiscountAdvanceTier.min_stay_days == min_stay)
     if dup_q.first():
         stay_label = f" + {min_stay} noite(s)" if min_stay else ""
-        flash(f"Já existe um tier para {min_adv} dia(s) de antecedência{stay_label} neste desconto.", "erro")
-        return redirect(url_for(
-            "reservas.admin_ajustes_preco", cal_source=cd.source_id,
-            cal_year=open_year, cal_month=open_month,
-        ))
+        return _err(f"Já existe um tier para {min_adv} dia(s) de antecedência{stay_label} neste desconto.")
 
     tier = CalendarDiscountAdvanceTier(
         calendar_discount_id=cd_id,
@@ -3582,11 +3570,22 @@ def admin_calendar_discount_tier_criar(cd_id: int):
         actor_id=_get_ator_id(),
     )
 
+    if is_ajax:
+        return jsonify({
+            "ok": True,
+            "tier": {
+                "id": tier.id,
+                "min_days_in_advance": tier.min_days_in_advance,
+                "min_stay_days": tier.min_stay_days,
+                "pct": float(tier.discount_percentage),
+            },
+        }), 201
+
     stay_label = f" + {min_stay} noite(s)" if min_stay else ""
     flash(f"Tier criado: {min_adv} dia(s) de antecedência{stay_label} → {pct}%.", "sucesso")
     return redirect(url_for(
         "reservas.admin_ajustes_preco", cal_source=cd.source_id,
-        cal_year=open_year, cal_month=open_month,
+        cal_year=cd.discount_date.year, cal_month=cd.discount_date.month,
     ))
 
 
@@ -3609,8 +3608,12 @@ def admin_calendar_discount_tier_deletar(cd_id: int, tier_id: int):
     from app.core.audit import AuditService
     from app.services.base import BaseService
 
+    is_ajax = request.headers.get("X-Requested-With") == "XMLHttpRequest"
+
     tier = db.session.get(CalendarDiscountAdvanceTier, tier_id)
     if not tier or tier.calendar_discount_id != cd_id:
+        if is_ajax:
+            return jsonify({"ok": False, "error": "Tier não encontrado."}), 404
         flash("Tier não encontrado.", "erro")
         return redirect(url_for("reservas.admin_ajustes_preco"))
 
@@ -3631,6 +3634,9 @@ def admin_calendar_discount_tier_deletar(cd_id: int, tier_id: int):
         previous_state=snapshot,
         actor_id=_get_ator_id(),
     )
+
+    if is_ajax:
+        return jsonify({"ok": True}), 200
 
     flash(f"Tier #{tier_id} removido.", "aviso")
     return redirect(url_for(
