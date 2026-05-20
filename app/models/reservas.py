@@ -1152,6 +1152,125 @@ class AdvanceDiscountStayTier(db.Model):
 
 
 # ---------------------------------------------------------------------------
+# CalendarDiscount — Desconto por data específica de check-in
+# ---------------------------------------------------------------------------
+
+
+class CalendarDiscount(db.Model):
+    """Desconto aplicado a uma data específica de check-in (ex: Black Friday, feriados).
+
+    Tem prioridade máxima sobre AdvanceDiscountRule. Quando existe um CalendarDiscount
+    ativo para a data de check-in + source + category, ele substitui completamente o
+    desconto Early Bird. Possui stay tiers opcionais com a mesma semântica de
+    AdvanceDiscountStayTier.
+
+    Attributes:
+        source_id: FK obrigatória para ReservaSource.
+        category_id: FK opcional. NULL = aplica-se a todas as categorias da fonte.
+        discount_date: Data específica de check-in a que se aplica.
+        discount_percentage: Percentual base (usado quando nenhum stay tier qualifica).
+        label: Nome descritivo opcional (ex: "Black Friday", "Carnaval 2027").
+        is_active: Desativa sem excluir — permite suspensão temporária.
+    """
+
+    __tablename__ = "sistur_calendar_discounts"
+
+    id = db.Column(db.Integer, primary_key=True)
+    source_id = db.Column(
+        db.Integer,
+        db.ForeignKey("sistur_reserva_sources.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    category_id = db.Column(
+        db.Integer,
+        db.ForeignKey("sistur_reserva_categories.id", ondelete="CASCADE"),
+        nullable=True,
+    )
+    discount_date = db.Column(db.Date, nullable=False)
+    discount_percentage = db.Column(db.Numeric(5, 2), nullable=False)
+    label = db.Column(db.String(100), nullable=True)
+    is_active = db.Column(db.Boolean, nullable=False, default=True)
+    criado_em = db.Column(
+        db.DateTime,
+        default=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
+    atualizado_em = db.Column(
+        db.DateTime,
+        default=lambda: datetime.now(timezone.utc),
+        onupdate=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
+
+    __table_args__ = (
+        db.UniqueConstraint(
+            "source_id", "category_id", "discount_date",
+            name="uq_calendar_discount_source_cat_date",
+        ),
+        db.Index("ix_calendar_discount_source", "source_id"),
+        db.Index("ix_calendar_discount_date", "discount_date"),
+    )
+
+    source = db.relationship("ReservaSource", lazy="select")
+    category = db.relationship("ReservaCategory", lazy="select")
+    stay_tiers = db.relationship(
+        "CalendarDiscountStayTier",
+        back_populates="calendar_discount",
+        lazy="select",
+        cascade="all, delete-orphan",
+        order_by="CalendarDiscountStayTier.min_stay_days",
+    )
+
+    def __repr__(self) -> str:
+        cat = f" cat={self.category_id}" if self.category_id else " cat=*"
+        return (
+            f"<CalendarDiscount id={self.id} source={self.source_id}{cat} "
+            f"date={self.discount_date} pct={self.discount_percentage}%>"
+        )
+
+
+class CalendarDiscountStayTier(db.Model):
+    """Tier de desconto por dias de estadia vinculado a um CalendarDiscount.
+
+    Mesma semântica de AdvanceDiscountStayTier: o tier com maior min_stay_days
+    que a estadia qualifica substitui o discount_percentage base do CalendarDiscount.
+
+    Attributes:
+        calendar_discount_id: FK obrigatória para CalendarDiscount.
+        min_stay_days: Mínimo de dias de estadia para ativar este tier.
+        discount_percentage: Percentual que substitui o base do CalendarDiscount.
+    """
+
+    __tablename__ = "sistur_calendar_discount_stay_tiers"
+
+    id = db.Column(db.Integer, primary_key=True)
+    calendar_discount_id = db.Column(
+        db.Integer,
+        db.ForeignKey("sistur_calendar_discounts.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    min_stay_days = db.Column(db.Integer, nullable=False)
+    discount_percentage = db.Column(db.Numeric(5, 2), nullable=False)
+
+    __table_args__ = (
+        db.UniqueConstraint(
+            "calendar_discount_id", "min_stay_days",
+            name="uq_cal_stay_tier_discount_days",
+        ),
+        db.Index("ix_cal_stay_tier_discount_id", "calendar_discount_id"),
+    )
+
+    calendar_discount = db.relationship("CalendarDiscount", back_populates="stay_tiers")
+
+    def __repr__(self) -> str:
+        return (
+            f"<CalendarDiscountStayTier id={self.id} "
+            f"cd={self.calendar_discount_id} min_stay={self.min_stay_days} "
+            f"pct={self.discount_percentage}%>"
+        )
+
+
+# ---------------------------------------------------------------------------
 # ReservaStatusConfig — Dynamic Status Configuration
 # ---------------------------------------------------------------------------
 

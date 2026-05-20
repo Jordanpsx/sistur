@@ -23,7 +23,14 @@ from decimal import Decimal, ROUND_HALF_UP
 from typing import Any, Union
 
 from app.extensions import db
-from app.models.reservas import AdvanceDiscountRule, AdvanceDiscountStayTier, ReservaItem, ReservaConfig, BillingType
+from app.models.reservas import (
+    AdvanceDiscountRule,
+    AdvanceDiscountStayTier,
+    CalendarDiscount,
+    ReservaItem,
+    ReservaConfig,
+    BillingType,
+)
 from app.models.calendario import GlobalEvent, TipoEvento
 from sqlalchemy import or_
 
@@ -278,25 +285,45 @@ class ReservaPricingService:
         discount_details: dict[str, Any] = {}
         advance_discount_pct = 0.0
 
-        # 4a. Desconto por reserva antecipada (AdvanceDiscountRule DB-backed)
+        # 4a. Desconto por data específica (CalendarDiscount) tem prioridade máxima.
+        #     Se existir, substitui completamente o Early Bird (não acumula).
         stay_days = (co_date - ci_date).days
-        advance_discount = ReservaPricingService._find_best_advance_discount(
+        calendar_discount = ReservaPricingService._find_calendar_discount(
             source_id=source_id,
             category_id=category_id,
             check_in_date=ci_date,
             stay_days=stay_days,
         )
-        if advance_discount:
-            pct = Decimal(str(advance_discount["percent"]))
+        if calendar_discount:
+            pct = Decimal(str(calendar_discount["percent"]))
             ad_amount = (subtotal * pct / Decimal("100")).quantize(
                 Decimal("0.01"), rounding=ROUND_HALF_UP
             )
             discount_amount += ad_amount
             advance_discount_pct = float(pct)
             discount_details["advance_booking"] = {
-                **advance_discount,
+                **calendar_discount,
                 "amount": float(ad_amount),
             }
+        else:
+            # 4b. Desconto por reserva antecipada (AdvanceDiscountRule DB-backed)
+            advance_discount = ReservaPricingService._find_best_advance_discount(
+                source_id=source_id,
+                category_id=category_id,
+                check_in_date=ci_date,
+                stay_days=stay_days,
+            )
+            if advance_discount:
+                pct = Decimal(str(advance_discount["percent"]))
+                ad_amount = (subtotal * pct / Decimal("100")).quantize(
+                    Decimal("0.01"), rounding=ROUND_HALF_UP
+                )
+                discount_amount += ad_amount
+                advance_discount_pct = float(pct)
+                discount_details["advance_booking"] = {
+                    **advance_discount,
+                    "amount": float(ad_amount),
+                }
 
         # 4b. Desconto fixo legado (pricing_rules JSON — mantido para compatibilidade)
         pricing_rules = ReservaPricingService._get_config_value(
@@ -574,6 +601,76 @@ class ReservaPricingService:
             "days_in_advance": days_in_advance,
             "required_days": best.min_days_in_advance,
             "rule_id": best.id,
+            "stay_tier_id": stay_tier_id,
+            "stay_tier_min_days": stay_tier_min_days,
+        }
+
+    @staticmethod
+    def _find_calendar_discount(
+        source_id: int,
+        category_id: int | None,
+        check_in_date: date,
+        stay_days: int = 0,
+    ) -> dict | None:
+        """Encontra o desconto de calendário para uma data específica de check-in.
+
+        Consulta CalendarDiscount filtrando por source_id, is_active=True e
+        discount_date == check_in_date. Regras específicas de categoria têm
+        prioridade sobre regras de fonte (NULL). Após selecionar o desconto base,
+        verifica stay tiers e usa o de maior min_stay_days aplicável.
+
+        Args:
+            source_id:      ID da ReservaSource.
+            category_id:    ID da ReservaCategory. None = considera só descontos da fonte.
+            check_in_date:  Data de check-in para busca exata.
+            stay_days:      Número de dias de estadia para seleção de stay tier.
+
+        Returns:
+            Dict com name, percent, discount_date, calendar_discount_id,
+            stay_tier_id, stay_tier_min_days. None se não houver desconto de calendário.
+        """
+        base_q = db.session.query(CalendarDiscount).filter(
+            CalendarDiscount.source_id == source_id,
+            CalendarDiscount.is_active.is_(True),
+            CalendarDiscount.discount_date == check_in_date,
+        )
+
+        if category_id is not None:
+            candidates = base_q.filter(
+                or_(
+                    CalendarDiscount.category_id == category_id,
+                    CalendarDiscount.category_id.is_(None),
+                )
+            ).all()
+        else:
+            candidates = base_q.filter(
+                CalendarDiscount.category_id.is_(None)
+            ).all()
+
+        if not candidates:
+            return None
+
+        # Regra específica de categoria tem prioridade sobre regra de fonte.
+        category_specific = [c for c in candidates if c.category_id is not None]
+        best = category_specific[0] if category_specific else candidates[0]
+
+        effective_pct = float(best.discount_percentage)
+        stay_tier_id = None
+        stay_tier_min_days = None
+
+        if best.stay_tiers and stay_days > 0:
+            applicable = [t for t in best.stay_tiers if stay_days >= t.min_stay_days]
+            if applicable:
+                best_tier = max(applicable, key=lambda t: t.min_stay_days)
+                effective_pct = float(best_tier.discount_percentage)
+                stay_tier_id = best_tier.id
+                stay_tier_min_days = best_tier.min_stay_days
+
+        return {
+            "name": best.label or "Desconto de Calendário",
+            "percent": effective_pct,
+            "discount_date": check_in_date.isoformat(),
+            "calendar_discount_id": best.id,
             "stay_tier_id": stay_tier_id,
             "stay_tier_min_days": stay_tier_min_days,
         }
