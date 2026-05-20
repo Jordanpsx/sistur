@@ -117,10 +117,12 @@ def _add_advance_tier(
     *,
     min_days: int,
     pct: float,
+    min_stay: int | None = None,
 ) -> CalendarDiscountAdvanceTier:
     tier = CalendarDiscountAdvanceTier(
         calendar_discount_id=cd.id,
         min_days_in_advance=min_days,
+        min_stay_days=min_stay,
         discount_percentage=Decimal(str(pct)),
     )
     db.session.add(tier)
@@ -411,3 +413,85 @@ class TestCalculateCalendarDiscount:
             details = result["discount_details"]["advance_booking"]
             assert details["percent"] == pytest.approx(25.0)
             assert result["discount_amount"] == pytest.approx(50.0)  # 200 * 25%
+
+
+# ---------------------------------------------------------------------------
+# CalendarDiscount — dimensão de estadia nos tiers
+# ---------------------------------------------------------------------------
+
+
+class TestCalculateCalendarDiscountStayTier:
+    """Verifica que min_stay_days dos tiers de CalendarDiscount é respeitado no calculate()."""
+
+    def test_stay_tier_aplica_quando_estadia_qualifica(self, app, db):
+        """Tier com min_stay=3 e estadia de 5 noites deve aplicar o percentual do tier.
+
+        Item R$100. Tier: 20+ dias de antecedência + 3+ noites → 30%.
+        check_out = check_in + 5 dias: discount = R$30.
+        """
+        with app.app_context():
+            src = _make_source(db)
+            item = _make_item(db, src, price=100.0)
+            target = date.today() + timedelta(days=40)
+            cd = _make_calendar_discount(db, src, target=target)
+            _add_advance_tier(db, cd, min_days=20, pct=10.0, min_stay=None)   # base
+            _add_advance_tier(db, cd, min_days=20, pct=30.0, min_stay=3)      # stay tier
+            db.session.commit()
+
+            check_out = target + timedelta(days=5)  # 5 noites ≥ 3
+
+            result = ReservaPricingService.calculate(
+                source_id=src.id,
+                check_in_date=target,
+                check_out_date=check_out,
+                items=[{"item_id": item.id, "quantity": 1}],
+            )
+
+            details = result["discount_details"]["advance_booking"]
+            assert details["percent"] == pytest.approx(30.0)  # stay tier, não base 10%
+            assert result["discount_amount"] == pytest.approx(30.0)
+
+    def test_stay_tier_nao_aplica_com_estadia_curta_usa_base(self, app, db):
+        """Tier com min_stay=3 não qualifica para estadia de 2 noites: usa base (None)."""
+        with app.app_context():
+            src = _make_source(db)
+            item = _make_item(db, src, price=100.0)
+            target = date.today() + timedelta(days=40)
+            cd = _make_calendar_discount(db, src, target=target)
+            tier_base = _add_advance_tier(db, cd, min_days=20, pct=10.0, min_stay=None)
+            _add_advance_tier(db, cd, min_days=20, pct=30.0, min_stay=3)
+            db.session.commit()
+
+            check_out = target + timedelta(days=2)  # 2 noites < 3
+
+            result = ReservaPricingService.calculate(
+                source_id=src.id,
+                check_in_date=target,
+                check_out_date=check_out,
+                items=[{"item_id": item.id, "quantity": 1}],
+            )
+
+            details = result["discount_details"]["advance_booking"]
+            assert details["percent"] == pytest.approx(10.0)  # base, não stay tier
+            assert result["discount_amount"] == pytest.approx(10.0)
+
+    def test_sem_tier_base_e_stay_nao_qualifica_sem_desconto(self, app, db):
+        """Apenas stay tier cadastrado e estadia insuficiente: sem desconto."""
+        with app.app_context():
+            src = _make_source(db)
+            item = _make_item(db, src, price=100.0)
+            target = date.today() + timedelta(days=40)
+            cd = _make_calendar_discount(db, src, target=target)
+            _add_advance_tier(db, cd, min_days=20, pct=30.0, min_stay=5)  # precisa 5 noites
+            db.session.commit()
+
+            check_out = target + timedelta(days=2)  # 2 noites < 5
+
+            result = ReservaPricingService.calculate(
+                source_id=src.id,
+                check_in_date=target,
+                check_out_date=check_out,
+                items=[{"item_id": item.id, "quantity": 1}],
+            )
+
+            assert result["discount_amount"] == pytest.approx(0.0)

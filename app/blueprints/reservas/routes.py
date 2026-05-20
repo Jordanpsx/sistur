@@ -3262,6 +3262,7 @@ def admin_calendar_discount_api():
                 {
                     "id": t.id,
                     "min_days_in_advance": t.min_days_in_advance,
+                    "min_stay_days": t.min_stay_days,
                     "pct": float(t.discount_percentage),
                 }
                 for t in d.advance_tiers
@@ -3475,13 +3476,14 @@ def admin_calendar_discount_deletar(cd_id: int):
 @login_required
 @require_permission("reservas", "edit")
 def admin_calendar_discount_tier_criar(cd_id: int):
-    """Cria um tier de antecedência para um CalendarDiscount.
+    """Cria um tier 2D (antecedência + estadia opcional) para um CalendarDiscount.
 
     Args:
         cd_id: PK do CalendarDiscount pai.
 
     Form fields:
-        min_days_in_advance (int): Antecedência mínima em dias. >= 1.
+        min_days_in_advance (int):   Antecedência mínima em dias. >= 1.
+        min_stay_days       (int):   Estadia mínima em noites (opcional). >= 1 se fornecido.
         discount_percentage (float): Percentual (0 < valor <= 100).
 
     Returns:
@@ -3508,6 +3510,25 @@ def admin_calendar_discount_tier_criar(cd_id: int):
             cal_year=open_year, cal_month=open_month,
         ))
 
+    # Estadia mínima é opcional; campo vazio ou ausente = None
+    min_stay_raw = request.form.get("min_stay_days", "").strip()
+    min_stay: int | None = None
+    if min_stay_raw:
+        try:
+            min_stay = int(min_stay_raw)
+        except ValueError:
+            flash("Estadia mínima inválida.", "erro")
+            return redirect(url_for(
+                "reservas.admin_ajustes_preco", cal_source=cd.source_id,
+                cal_year=open_year, cal_month=open_month,
+            ))
+        if min_stay < 1:
+            flash("Estadia mínima deve ser pelo menos 1 noite.", "erro")
+            return redirect(url_for(
+                "reservas.admin_ajustes_preco", cal_source=cd.source_id,
+                cal_year=open_year, cal_month=open_month,
+            ))
+
     if min_adv < 1:
         flash("Antecedência mínima deve ser pelo menos 1 dia.", "erro")
         return redirect(url_for(
@@ -3522,11 +3543,19 @@ def admin_calendar_discount_tier_criar(cd_id: int):
             cal_year=open_year, cal_month=open_month,
         ))
 
-    existing = db.session.query(CalendarDiscountAdvanceTier).filter_by(
+    # Unicidade: (calendar_discount_id, min_days_in_advance, min_stay_days).
+    # MySQL trata NULLs como distintos em unique indexes, então NULL é verificado
+    # explicitamente aqui para impedir duplicatas com min_stay_days=None.
+    dup_q = db.session.query(CalendarDiscountAdvanceTier).filter_by(
         calendar_discount_id=cd_id, min_days_in_advance=min_adv
-    ).first()
-    if existing:
-        flash(f"Já existe um tier para {min_adv} dia(s) de antecedência neste desconto.", "erro")
+    )
+    if min_stay is None:
+        dup_q = dup_q.filter(CalendarDiscountAdvanceTier.min_stay_days.is_(None))
+    else:
+        dup_q = dup_q.filter(CalendarDiscountAdvanceTier.min_stay_days == min_stay)
+    if dup_q.first():
+        stay_label = f" + {min_stay} noite(s)" if min_stay else ""
+        flash(f"Já existe um tier para {min_adv} dia(s) de antecedência{stay_label} neste desconto.", "erro")
         return redirect(url_for(
             "reservas.admin_ajustes_preco", cal_source=cd.source_id,
             cal_year=open_year, cal_month=open_month,
@@ -3535,12 +3564,15 @@ def admin_calendar_discount_tier_criar(cd_id: int):
     tier = CalendarDiscountAdvanceTier(
         calendar_discount_id=cd_id,
         min_days_in_advance=min_adv,
+        min_stay_days=min_stay,
         discount_percentage=pct,
     )
     db.session.add(tier)
     db.session.flush()
 
-    snapshot = BaseService._snapshot(tier, ["id", "calendar_discount_id", "min_days_in_advance", "discount_percentage"])
+    snapshot = BaseService._snapshot(
+        tier, ["id", "calendar_discount_id", "min_days_in_advance", "min_stay_days", "discount_percentage"]
+    )
     db.session.commit()
 
     AuditService.log_create(
@@ -3550,7 +3582,8 @@ def admin_calendar_discount_tier_criar(cd_id: int):
         actor_id=_get_ator_id(),
     )
 
-    flash(f"Tier criado: {min_adv} dia(s) de antecedência → {pct}%.", "sucesso")
+    stay_label = f" + {min_stay} noite(s)" if min_stay else ""
+    flash(f"Tier criado: {min_adv} dia(s) de antecedência{stay_label} → {pct}%.", "sucesso")
     return redirect(url_for(
         "reservas.admin_ajustes_preco", cal_source=cd.source_id,
         cal_year=open_year, cal_month=open_month,
@@ -3586,7 +3619,9 @@ def admin_calendar_discount_tier_deletar(cd_id: int, tier_id: int):
     open_month = cd.discount_date.month if cd else date.today().month
     source_id = cd.source_id if cd else None
 
-    snapshot = BaseService._snapshot(tier, ["id", "calendar_discount_id", "min_days_in_advance", "discount_percentage"])
+    snapshot = BaseService._snapshot(
+        tier, ["id", "calendar_discount_id", "min_days_in_advance", "min_stay_days", "discount_percentage"]
+    )
     db.session.delete(tier)
     db.session.commit()
 

@@ -82,11 +82,13 @@ def _add_advance_tier(
     *,
     min_days: int,
     pct: float,
+    min_stay: int | None = None,
 ) -> CalendarDiscountAdvanceTier:
-    """Adiciona CalendarDiscountAdvanceTier."""
+    """Adiciona CalendarDiscountAdvanceTier. min_stay=None = sem restrição de estadia."""
     tier = CalendarDiscountAdvanceTier(
         calendar_discount_id=cd.id,
         min_days_in_advance=min_days,
+        min_stay_days=min_stay,
         discount_percentage=Decimal(str(pct)),
     )
     db.session.add(tier)
@@ -229,6 +231,129 @@ class TestFindCalendarDiscount:
 
             assert result["percent"] == 25.0
             assert result["calendar_discount_id"] == cd_cat.id
+
+
+# ---------------------------------------------------------------------------
+# Testes de serviço — dimensão de estadia em _find_calendar_discount
+# ---------------------------------------------------------------------------
+
+
+class TestFindCalendarDiscountStay:
+    """Testa a dimensão min_stay_days dos tiers de CalendarDiscount."""
+
+    def test_tier_com_stay_qualifica_quando_estadia_suficiente(self, app, db):
+        """Tier com min_stay_days=3 deve qualificar para estadia de 5 noites."""
+        with app.app_context():
+            src = _make_source(db)
+            target = date.today() + timedelta(days=40)
+            cd = _make_cd(db, src, discount_date=target, label="Verão")
+            tier = _add_advance_tier(db, cd, min_days=20, pct=30.0, min_stay=3)
+            db.session.commit()
+
+            result = ReservaPricingService._find_calendar_discount(
+                source_id=src.id,
+                category_id=None,
+                check_in_date=target,
+                stay_days=5,
+            )
+
+            assert result is not None
+            assert result["percent"] == 30.0
+            assert result["advance_tier_id"] == tier.id
+            assert result["advance_tier_min_stay"] == 3
+
+    def test_tier_com_stay_nao_qualifica_quando_estadia_curta(self, app, db):
+        """Tier com min_stay_days=3 não deve qualificar para estadia de 2 noites."""
+        with app.app_context():
+            src = _make_source(db)
+            target = date.today() + timedelta(days=40)
+            cd = _make_cd(db, src, discount_date=target)
+            _add_advance_tier(db, cd, min_days=20, pct=30.0, min_stay=3)
+            db.session.commit()
+
+            result = ReservaPricingService._find_calendar_discount(
+                source_id=src.id,
+                category_id=None,
+                check_in_date=target,
+                stay_days=2,
+            )
+
+            assert result is None
+
+    def test_tier_generico_usado_quando_stay_especifico_nao_qualifica(self, app, db):
+        """Tier sem restrição de estadia serve de fallback quando stay-tier não qualifica."""
+        with app.app_context():
+            src = _make_source(db)
+            target = date.today() + timedelta(days=40)
+            cd = _make_cd(db, src, discount_date=target)
+            tier_base = _add_advance_tier(db, cd, min_days=20, pct=10.0, min_stay=None)
+            _add_advance_tier(db, cd, min_days=20, pct=25.0, min_stay=3)
+            db.session.commit()
+
+            # Estadia = 2 noites: o stay-tier (3+) não qualifica, mas o base (None) sim.
+            result = ReservaPricingService._find_calendar_discount(
+                source_id=src.id,
+                category_id=None,
+                check_in_date=target,
+                stay_days=2,
+            )
+
+            assert result is not None
+            assert result["percent"] == 10.0
+            assert result["advance_tier_id"] == tier_base.id
+            assert result["advance_tier_min_stay"] is None
+
+    def test_tier_stay_especifico_vence_tier_generico(self, app, db):
+        """Tier com min_stay_days definido prevalece sobre tier genérico (None) quando qualifica."""
+        with app.app_context():
+            src = _make_source(db)
+            target = date.today() + timedelta(days=40)
+            cd = _make_cd(db, src, discount_date=target)
+            _add_advance_tier(db, cd, min_days=20, pct=10.0, min_stay=None)
+            tier_stay = _add_advance_tier(db, cd, min_days=20, pct=25.0, min_stay=3)
+            db.session.commit()
+
+            # Estadia = 5 noites: tanto o base quanto o stay-tier qualificam;
+            # o mais específico (min_stay=3) deve vencer.
+            result = ReservaPricingService._find_calendar_discount(
+                source_id=src.id,
+                category_id=None,
+                check_in_date=target,
+                stay_days=5,
+            )
+
+            assert result is not None
+            assert result["percent"] == 25.0
+            assert result["advance_tier_id"] == tier_stay.id
+
+    def test_seleciona_melhor_tier_2d(self, app, db):
+        """Com vários tiers 2D, usa o mais específico que qualifica nas duas dimensões."""
+        with app.app_context():
+            src = _make_source(db)
+            target = date.today() + timedelta(days=50)
+            cd = _make_cd(db, src, discount_date=target, label="Black Friday")
+            _add_advance_tier(db, cd, min_days=30, pct=10.0, min_stay=None)  # base
+            _add_advance_tier(db, cd, min_days=30, pct=15.0, min_stay=2)
+            tier_melhor = _add_advance_tier(db, cd, min_days=30, pct=25.0, min_stay=4)
+            _add_advance_tier(db, cd, min_days=30, pct=40.0, min_stay=7)  # não qualifica
+            db.session.commit()
+
+            # 50 dias de antecedência, 5 noites de estadia:
+            # - base (None): qualifica → 10%
+            # - min_stay=2:  qualifica (5≥2) → 15%
+            # - min_stay=4:  qualifica (5≥4) → 25%  ← deve vencer
+            # - min_stay=7:  não qualifica (5<7)
+            result = ReservaPricingService._find_calendar_discount(
+                source_id=src.id,
+                category_id=None,
+                check_in_date=target,
+                stay_days=5,
+            )
+
+            assert result is not None
+            assert result["percent"] == 25.0
+            assert result["advance_tier_id"] == tier_melhor.id
+            assert result["name"] == "Black Friday"
 
 
 # ---------------------------------------------------------------------------
@@ -418,3 +543,28 @@ class TestCalendarDiscountRoutes:
         assert data[0]["date"] == "2027-03-15"
         assert "tiers" in data[0]
         assert "pct" not in data[0]  # não existe mais pct base no CalendarDiscount
+
+    def test_api_json_tier_inclui_min_stay_days(self, app, db, client):
+        """Tier com min_stay_days deve ser retornado no campo tiers da API JSON."""
+        with app.app_context():
+            src = _make_source(db)
+            target = date(2027, 6, 10)
+            cd = _make_cd(db, src, discount_date=target)
+            _add_advance_tier(db, cd, min_days=15, pct=10.0, min_stay=None)
+            _add_advance_tier(db, cd, min_days=15, pct=25.0, min_stay=3)
+            db.session.commit()
+            src_id = src.id
+
+        self._login(client, app, db)
+
+        resp = client.get(
+            f"/reservas/admin/config/ajustes-preco/calendar/api"
+            f"?source_id={src_id}&year=2027&month=6"
+        )
+
+        assert resp.status_code == 200
+        tiers = resp.get_json()[0]["tiers"]
+        assert len(tiers) == 2
+        stay_tiers = [t for t in tiers if t.get("min_stay_days") == 3]
+        assert len(stay_tiers) == 1
+        assert stay_tiers[0]["pct"] == 25.0

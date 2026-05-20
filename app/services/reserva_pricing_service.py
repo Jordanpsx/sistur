@@ -294,6 +294,7 @@ class ReservaPricingService:
             source_id=source_id,
             category_id=category_id,
             check_in_date=ci_date,
+            stay_days=stay_days,
         )
         if calendar_discount:
             pct = Decimal(str(calendar_discount["percent"]))
@@ -611,24 +612,31 @@ class ReservaPricingService:
         source_id: int,
         category_id: int | None,
         check_in_date: date,
+        stay_days: int = 0,
     ) -> dict | None:
         """Encontra o desconto de calendário para uma data específica de check-in.
 
         Consulta CalendarDiscount filtrando por source_id, is_active=True e
         discount_date == check_in_date. Regras específicas de categoria têm
-        prioridade sobre regras de fonte (NULL). Dentro do desconto selecionado,
-        aplica o tier de antecedência com maior min_days_in_advance que o cliente
-        ainda qualifica. Se nenhum tier qualificar, retorna None.
+        prioridade sobre regras de fonte (NULL).
+
+        Cada tier é qualificado por dois critérios simultâneos:
+          1. days_in_advance >= tier.min_days_in_advance
+          2. tier.min_stay_days is None OR stay_days >= tier.min_stay_days
+
+        O tier mais específico que qualifica em ambas as dimensões é aplicado:
+        prioridade por (min_days_in_advance DESC, min_stay_days DESC, None=último).
 
         Args:
             source_id:      ID da ReservaSource.
             category_id:    ID da ReservaCategory. None = considera só descontos da fonte.
             check_in_date:  Data de check-in para busca exata.
+            stay_days:      Número de noites da reserva (check_out - check_in). Padrão 0.
 
         Returns:
             Dict com name, percent, discount_date, calendar_discount_id,
-            advance_tier_id, advance_tier_min_days. None se não houver desconto
-            de calendário aplicável.
+            advance_tier_id, advance_tier_min_days, advance_tier_min_stay.
+            None se não houver desconto de calendário aplicável.
         """
         from datetime import date as date_cls
         days_in_advance = (check_in_date - date_cls.today()).days
@@ -658,14 +666,23 @@ class ReservaPricingService:
         category_specific = [c for c in candidates if c.category_id is not None]
         best = category_specific[0] if category_specific else candidates[0]
 
+        # Qualificação 2D: antecedência + estadia (min_stay_days=None = sem restrição de estadia)
         applicable = [
             t for t in best.advance_tiers
             if days_in_advance >= t.min_days_in_advance
+            and (t.min_stay_days is None or stay_days >= t.min_stay_days)
         ]
         if not applicable:
             return None
 
-        best_tier = max(applicable, key=lambda t: t.min_days_in_advance)
+        # Tier mais específico: maior antecedência exigida; entre empatados, maior estadia exigida.
+        best_tier = max(
+            applicable,
+            key=lambda t: (
+                t.min_days_in_advance,
+                t.min_stay_days if t.min_stay_days is not None else -1,
+            ),
+        )
 
         return {
             "name": best.label or "Desconto de Calendário",
@@ -674,4 +691,5 @@ class ReservaPricingService:
             "calendar_discount_id": best.id,
             "advance_tier_id": best_tier.id,
             "advance_tier_min_days": best_tier.min_days_in_advance,
+            "advance_tier_min_stay": best_tier.min_stay_days,
         }

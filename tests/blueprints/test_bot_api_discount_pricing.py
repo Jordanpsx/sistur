@@ -151,10 +151,12 @@ def _add_advance_tier(
     *,
     min_days: int,
     pct: float,
+    min_stay: int | None = None,
 ) -> CalendarDiscountAdvanceTier:
     tier = CalendarDiscountAdvanceTier(
         calendar_discount_id=cd.id,
         min_days_in_advance=min_days,
+        min_stay_days=min_stay,
         discount_percentage=Decimal(str(pct)),
     )
     db.session.add(tier)
@@ -315,6 +317,36 @@ class TestQuoteCalendarDiscount:
         details = data["discount_details"]["advance_booking"]
         assert details["percent"] == pytest.approx(35.0)
         assert details["name"] == "Carnaval"
+
+    def test_calendar_stay_tier_aplica_percentual_correto(self, app, db, client):
+        """Stay tier 3+ noites → 30%, base → 10%; check_out 5 dias depois deve usar 30%."""
+        with app.app_context():
+            src = _make_source(db)
+            cat = _make_category(db, src)
+            item = _make_item(db, cat, price=200.0)
+            target = date.today() + timedelta(days=40)
+            cd = _make_calendar_discount(db, src, target=target, label="Stay Deal")
+            _add_advance_tier(db, cd, min_days=20, pct=10.0, min_stay=None)   # base
+            _add_advance_tier(db, cd, min_days=20, pct=30.0, min_stay=3)      # stay tier
+            db.session.commit()
+
+            payload = {
+                "source_name": src.name,
+                "category_name": cat.name,
+                "check_in_date": target.isoformat(),
+                "check_out_date": (target + timedelta(days=5)).isoformat(),  # 5 noites ≥ 3
+                "items": [{"item_id": item.id, "quantity": 1}],
+            }
+
+        resp = client.post(QUOTE_ENDPOINT, json=payload, headers=_headers())
+        assert resp.status_code == 200
+        data = resp.get_json()["data"]
+
+        # Stay tier 30% deve vencer o base 10%
+        assert data["discount_amount"] == pytest.approx(60.0)
+        details = data["discount_details"]["advance_booking"]
+        assert details["percent"] == pytest.approx(30.0)
+        assert details["name"] == "Stay Deal"
 
     def test_calendar_sem_tier_qualificado_fallback_early_bird(self, app, db, client):
         """CalendarDiscount exige 60 dias, reserva feita com 30: fallback para Early Bird 10%."""

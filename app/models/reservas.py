@@ -1229,16 +1229,21 @@ class CalendarDiscount(db.Model):
 
 
 class CalendarDiscountAdvanceTier(db.Model):
-    """Tier de antecedência vinculado a um CalendarDiscount.
+    """Tier 2D de antecedência + estadia vinculado a um CalendarDiscount.
 
-    Mesma semântica de AdvanceDiscountRule, mas scoped a uma data específica.
-    O tier com maior min_days_in_advance que o cliente ainda qualifica é aplicado.
-    Se nenhum tier qualifica, o CalendarDiscount não produz desconto.
+    Cada tier combina dois critérios de qualificação (ambos obrigatórios):
+      - min_days_in_advance: o cliente deve ter reservado com N+ dias de antecedência.
+      - min_stay_days (opcional): a estadia deve ter N+ noites. NULL = sem restrição de estadia.
+
+    O tier mais específico que o cliente qualifica é aplicado, usando como critério
+    de desempate: maior min_days_in_advance, depois maior min_stay_days (NULL = menos específico).
+    Se nenhum tier qualifica em ambas as dimensões, o CalendarDiscount não produz desconto.
 
     Attributes:
         calendar_discount_id: FK obrigatória para CalendarDiscount.
-        min_days_in_advance: Antecedência mínima (em dias) para ativar este tier.
-        discount_percentage: Percentual de desconto aplicado quando o tier qualifica.
+        min_days_in_advance:  Antecedência mínima em dias para ativar este tier.
+        min_stay_days:        Estadia mínima em noites (opcional). None = qualquer estadia.
+        discount_percentage:  Percentual de desconto aplicado quando o tier qualifica.
     """
 
     __tablename__ = "sistur_calendar_discount_stay_tiers"
@@ -1250,11 +1255,14 @@ class CalendarDiscountAdvanceTier(db.Model):
         nullable=False,
     )
     min_days_in_advance = db.Column(db.Integer, nullable=False)
+    min_stay_days = db.Column(db.Integer, nullable=True)
     discount_percentage = db.Column(db.Numeric(5, 2), nullable=False)
 
     __table_args__ = (
+        # MySQL trata NULLs como distintos em unique indexes, por isso a unicidade
+        # para min_stay_days=NULL é aplicada via validação na rota (ver tier_criar).
         db.UniqueConstraint(
-            "calendar_discount_id", "min_days_in_advance",
+            "calendar_discount_id", "min_days_in_advance", "min_stay_days",
             name="uq_cal_stay_tier_discount_days",
         ),
         db.Index("ix_cal_stay_tier_discount_id", "calendar_discount_id"),
@@ -1263,10 +1271,11 @@ class CalendarDiscountAdvanceTier(db.Model):
     calendar_discount = db.relationship("CalendarDiscount", back_populates="advance_tiers")
 
     def __repr__(self) -> str:
+        stay = f" stay≥{self.min_stay_days}d" if self.min_stay_days else ""
         return (
             f"<CalendarDiscountAdvanceTier id={self.id} "
-            f"cd={self.calendar_discount_id} min_adv={self.min_days_in_advance} "
-            f"pct={self.discount_percentage}%>"
+            f"cd={self.calendar_discount_id} adv≥{self.min_days_in_advance}d"
+            f"{stay} pct={self.discount_percentage}%>"
         )
 
 
