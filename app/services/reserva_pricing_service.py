@@ -289,6 +289,7 @@ class ReservaPricingService:
         # 4a. Desconto por data específica (CalendarDiscount) tem prioridade máxima.
         #     Se existir e o cliente qualificar para algum tier de antecedência,
         #     substitui completamente o Early Bird (não acumula).
+        stay_days = (co_date - ci_date).days
         calendar_discount = ReservaPricingService._find_calendar_discount(
             source_id=source_id,
             category_id=category_id,
