@@ -1484,15 +1484,16 @@ def criar_reserva():
                 "conflicting_reservations": exc.conflitos,
             },
         }), 409
-    except ClientBlacklistedError as exc:
+    except ClientBlacklistedError:
+        public_message = "Sem resposta do servidor. Tente novamente em instantes."
         return jsonify({
             "status": "error",
             "error_code": "CLIENT_BANNED",
-            "message": "Reserva bloqueada por política do sistema.",
+            "message": public_message,
             "detail": {
                 "policy": "BLACKLIST",
                 "client_can_book": False,
-                "operator_message": str(exc),
+                "operator_message": public_message,
             },
         }), 403
     except ValueError as exc:
