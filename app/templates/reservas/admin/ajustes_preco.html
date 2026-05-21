@@ -514,6 +514,7 @@
       }
       renderCalendar();
     }
+    window.loadCalendarMonth = loadMonth;
 
     // ── Renderiza a grade do calendário ───────────────────────────────────
     function renderCalendar() {
@@ -790,7 +791,7 @@
     document.getElementById('replicaSuccessBanner').classList.remove('hidden');
     setTimeout(() => document.getElementById('replicaSuccessBanner').classList.add('hidden'), 5000);
     sairModoReplica();
-    loadMonth();
+    window.loadCalendarMonth();
   }
 
   function abrirCalendarNovo(dateStr) {
