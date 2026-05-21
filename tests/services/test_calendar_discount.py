@@ -568,3 +568,47 @@ class TestCalendarDiscountRoutes:
         stay_tiers = [t for t in tiers if t.get("min_stay_days") == 3]
         assert len(stay_tiers) == 1
         assert stay_tiers[0]["pct"] == 25.0
+
+    def test_replicar_calendar_discount_detecta_conflitos_json(self, app, db, client):
+        """POST replicar deve retornar JSON 409 quando destinos já têm regra."""
+        with app.app_context():
+            src = _make_source(db)
+            source_date = date(2027, 7, 4)
+            conflict_date = date(2027, 7, 5)
+            cd = _make_cd(db, src, discount_date=source_date)
+            _add_advance_tier(db, cd, min_days=15, pct=10.0, min_stay=1)
+            _make_cd(db, src, discount_date=conflict_date)
+            db.session.commit()
+            cd_id = cd.id
+
+        self._login(client, app, db)
+
+        resp = client.post(
+            f"/reservas/admin/config/ajustes-preco/calendar/{cd_id}/replicar",
+            json={"target_dates": [conflict_date.isoformat()]},
+            headers={"X-Requested-With": "XMLHttpRequest", "Accept": "application/json"},
+        )
+
+        assert resp.status_code == 409
+        data = resp.get_json()
+        assert data["ok"] is False
+        assert data["conflitos"] == [conflict_date.isoformat()]
+
+    def test_replicar_calendar_discount_sem_sessao_retorna_json(self, app, db, client):
+        """POST replicar via AJAX sem sessão deve retornar JSON em vez de HTML."""
+        with app.app_context():
+            src = _make_source(db)
+            cd = _make_cd(db, src, discount_date=date(2027, 8, 4))
+            db.session.commit()
+            cd_id = cd.id
+
+        resp = client.post(
+            f"/reservas/admin/config/ajustes-preco/calendar/{cd_id}/replicar",
+            json={"target_dates": ["2027-08-05"]},
+            headers={"X-Requested-With": "XMLHttpRequest", "Accept": "application/json"},
+        )
+
+        assert resp.status_code == 401
+        data = resp.get_json()
+        assert data["ok"] is False
+        assert data["error"] == "Sessão expirada. Faça login novamente."

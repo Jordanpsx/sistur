@@ -716,10 +716,11 @@
 
     fetch(`/reservas/admin/config/ajustes-preco/calendar/${_replicaSourceCdId}/replicar`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json', 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
       body: JSON.stringify({ target_dates: [..._replicaSelectedDates] }),
     })
-    .then(r => r.json().then(data => ({ status: r.status, data })))
+    .then(_parseReplicaResponse)
     .then(({ status, data }) => {
       btn.disabled = (_replicaSelectedDates.size === 0);
       btn.textContent = 'Replicar';
@@ -735,10 +736,10 @@
         alert(data.error || 'Erro ao replicar.');
       }
     })
-    .catch(() => {
+    .catch((err) => {
       btn.disabled = false;
       btn.textContent = 'Replicar';
-      alert('Erro ao comunicar com o servidor.');
+      alert(err.message || 'Erro ao comunicar com o servidor.');
     });
   }
 
@@ -747,10 +748,12 @@
 
     fetch(`/reservas/admin/config/ajustes-preco/calendar/${_replicaSourceCdId}/replicar`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json', 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
       body: JSON.stringify({ target_dates: [..._replicaSelectedDates], on_conflict: strategy }),
     })
-    .then(r => r.json())
+    .then(_parseReplicaResponse)
+    .then(({ data }) => data)
     .then(data => {
       if (data.ok) {
         _mostrarResultadoReplicacao(data);
@@ -758,7 +761,23 @@
         alert(data.error || 'Erro ao replicar.');
       }
     })
-    .catch(() => alert('Erro ao comunicar com o servidor.'));
+    .catch((err) => alert(err.message || 'Erro ao comunicar com o servidor.'));
+  }
+
+  function _parseReplicaResponse(response) {
+    const contentType = response.headers.get('content-type') || '';
+    if (contentType.includes('application/json')) {
+      return response.json().then(data => ({ status: response.status, data }));
+    }
+    return response.text().then(() => {
+      if (response.status === 401) {
+        throw new Error('Sessão expirada. Faça login novamente.');
+      }
+      if (response.status === 403) {
+        throw new Error('Sem permissão para executar esta ação.');
+      }
+      throw new Error(`Erro ao comunicar com o servidor. Status ${response.status}.`);
+    });
   }
 
   function _mostrarResultadoReplicacao(data) {

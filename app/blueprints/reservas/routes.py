@@ -85,6 +85,31 @@ from app.services.reserva_service import OverbookingError, ReservaService, Secur
 bp = Blueprint("reservas", __name__)
 
 
+def _is_ajax_request() -> bool:
+    """Indica se a requisição espera resposta JSON do servidor."""
+    return (
+        request.headers.get("X-Requested-With") == "XMLHttpRequest"
+        or request.accept_mimetypes.best == "application/json"
+        or request.path.startswith("/reservas/api/")
+    )
+
+
+@bp.errorhandler(401)
+def _reservas_unauthorized(error):
+    """Retorna JSON para chamadas AJAX sem sessão ativa."""
+    if _is_ajax_request():
+        return jsonify({"ok": False, "error": "Sessão expirada. Faça login novamente."}), 401
+    return error
+
+
+@bp.errorhandler(403)
+def _reservas_forbidden(error):
+    """Retorna JSON para chamadas AJAX sem permissão."""
+    if _is_ajax_request():
+        return jsonify({"ok": False, "error": "Sem permissão para executar esta ação."}), 403
+    return error
+
+
 # ---------------------------------------------------------------------------
 # Master switch — module enabled check
 # ---------------------------------------------------------------------------
