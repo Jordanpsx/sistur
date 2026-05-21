@@ -85,6 +85,31 @@ from app.services.reserva_service import OverbookingError, ReservaService, Secur
 bp = Blueprint("reservas", __name__)
 
 
+def _is_ajax_request() -> bool:
+    """Indica se a requisição espera resposta JSON do servidor."""
+    return (
+        request.headers.get("X-Requested-With") == "XMLHttpRequest"
+        or request.accept_mimetypes.best == "application/json"
+        or request.path.startswith("/reservas/api/")
+    )
+
+
+@bp.errorhandler(401)
+def _reservas_unauthorized(error):
+    """Retorna JSON para chamadas AJAX sem sessão ativa."""
+    if _is_ajax_request():
+        return jsonify({"ok": False, "error": "Sessão expirada. Faça login novamente."}), 401
+    return error
+
+
+@bp.errorhandler(403)
+def _reservas_forbidden(error):
+    """Retorna JSON para chamadas AJAX sem permissão."""
+    if _is_ajax_request():
+        return jsonify({"ok": False, "error": "Sem permissão para executar esta ação."}), 403
+    return error
+
+
 # ---------------------------------------------------------------------------
 # Master switch — module enabled check
 # ---------------------------------------------------------------------------
@@ -1004,11 +1029,12 @@ def api_criar():
             ator_id=_get_ator_id(),
         )
     except ClientBlacklistedError as exc:
+        public_message = "Sem resposta do servidor. Tente novamente em instantes."
         return jsonify({
             "status": "error",
             "code": exc.code,
-            "erro": str(exc),
-            "message": str(exc),
+            "erro": public_message,
+            "message": public_message,
         }), 403
     except ValueError as exc:
         return jsonify({"erro": str(exc)}), 400
@@ -2052,8 +2078,8 @@ def admin_nova_reserva_submit():
             force_overbooking=force_overbooking,
             ator_id=_get_ator_id(),
         )
-    except ClientBlacklistedError as exc:
-        return _erro(f"Banimento: {exc}")
+    except ClientBlacklistedError:
+        return _erro("Sem resposta do servidor. Tente novamente em instantes.")
     except OverbookingError as exc:
         return _erro(
             str(exc),
@@ -3680,6 +3706,133 @@ def admin_calendar_discount_tier_deletar(cd_id: int, tier_id: int):
         "reservas.admin_ajustes_preco", cal_source=source_id,
         cal_year=open_year, cal_month=open_month,
     ))
+
+
+@bp.route(
+    "/admin/config/ajustes-preco/calendar/<int:cd_id>/replicar",
+    methods=["POST"],
+)
+@login_required
+@require_permission("reservas", "edit")
+def admin_calendar_discount_replicar(cd_id: int):
+    """Replica os tiers de um CalendarDiscount para uma ou mais datas destino.
+
+    Etapa 1 (sem on_conflict): detecta conflitos e retorna 409 com a lista
+    de datas que já possuem um CalendarDiscount equivalente, para o frontend
+    perguntar ao operador como proceder.
+
+    Etapa 2 (com on_conflict): aplica a replicação com a estratégia escolhida.
+
+    Request JSON:
+        target_dates (list[str]):  Datas destino no formato YYYY-MM-DD.
+        on_conflict  (str|null):   "overwrite" | "skip" | null (etapa 1).
+
+    Returns:
+        200 JSON: { "ok": true, "criados": N, "substituidos": N, "pulados": N }
+        409 JSON: { "ok": false, "conflitos": [...], "sem_conflito": [...] }
+        400/404 JSON: { "ok": false, "error": "..." }
+    """
+    from app.core.audit import AuditService
+
+    source_cd = db.session.get(CalendarDiscount, cd_id)
+    if not source_cd:
+        return jsonify({"ok": False, "error": "Desconto de calendário não encontrado."}), 404
+
+    payload = request.get_json(force=True, silent=True) or {}
+    target_dates_raw: list = payload.get("target_dates", [])
+    on_conflict: str | None = payload.get("on_conflict")
+
+    if not target_dates_raw:
+        return jsonify({"ok": False, "error": "Nenhuma data destino informada."}), 400
+
+    target_dates: list[date] = []
+    for d_str in target_dates_raw:
+        try:
+            target_dates.append(date.fromisoformat(d_str))
+        except (ValueError, TypeError):
+            return jsonify({"ok": False, "error": f"Data inválida: {d_str}"}), 400
+
+    # Detecta conflitos: CalendarDiscount existente com mesmo source/category na data destino.
+    def _find_existing(d: date) -> CalendarDiscount | None:
+        q = db.session.query(CalendarDiscount).filter(
+            CalendarDiscount.source_id == source_cd.source_id,
+            CalendarDiscount.discount_date == d,
+        )
+        if source_cd.category_id is None:
+            q = q.filter(CalendarDiscount.category_id.is_(None))
+        else:
+            q = q.filter(CalendarDiscount.category_id == source_cd.category_id)
+        return q.first()
+
+    conflict_set: set[str] = set()
+    existing_map: dict[date, CalendarDiscount] = {}
+    for d in target_dates:
+        existing = _find_existing(d)
+        if existing:
+            conflict_set.add(d.isoformat())
+            existing_map[d] = existing
+
+    # Etapa 1: apenas informa conflitos, aguarda decisão do operador.
+    if conflict_set and on_conflict is None:
+        return jsonify({
+            "ok": False,
+            "conflitos": sorted(conflict_set),
+            "sem_conflito": sorted(
+                d.isoformat() for d in target_dates if d.isoformat() not in conflict_set
+            ),
+        }), 409
+
+    criados = substituidos = pulados = 0
+    ator_id = _get_ator_id()
+
+    for d in target_dates:
+        d_str = d.isoformat()
+        if d_str in conflict_set:
+            if on_conflict == "skip":
+                pulados += 1
+                continue
+            # overwrite: apaga tiers existentes e reutiliza o CalendarDiscount pai.
+            dest_cd = existing_map[d]
+            for t in list(dest_cd.advance_tiers):
+                db.session.delete(t)
+            db.session.flush()
+            substituidos += 1
+        else:
+            dest_cd = CalendarDiscount(
+                source_id=source_cd.source_id,
+                category_id=source_cd.category_id,
+                discount_date=d,
+                label=source_cd.label,
+                is_active=source_cd.is_active,
+            )
+            db.session.add(dest_cd)
+            db.session.flush()
+            criados += 1
+
+        for t in source_cd.advance_tiers:
+            db.session.add(CalendarDiscountAdvanceTier(
+                calendar_discount_id=dest_cd.id,
+                min_days_in_advance=t.min_days_in_advance,
+                min_stay_days=t.min_stay_days,
+                discount_percentage=t.discount_percentage,
+            ))
+
+    db.session.commit()
+
+    AuditService.log_update(
+        module="calendar_discount",
+        entity_id=cd_id,
+        previous_state={"action": "replicar"},
+        new_state={
+            "target_dates": [d.isoformat() for d in target_dates],
+            "criados": criados,
+            "substituidos": substituidos,
+            "pulados": pulados,
+        },
+        actor_id=ator_id,
+    )
+
+    return jsonify({"ok": True, "criados": criados, "substituidos": substituidos, "pulados": pulados}), 200
 
 
 def _render_edit_form_error(reserva: "Reserva", error: str):

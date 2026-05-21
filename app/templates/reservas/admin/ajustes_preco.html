@@ -514,6 +514,7 @@
       }
       renderCalendar();
     }
+    window.loadCalendarMonth = loadMonth;
 
     // ── Renderiza a grade do calendário ───────────────────────────────────
     function renderCalendar() {
@@ -593,6 +594,9 @@
       html += '</div>';
       grid.innerHTML = html;
 
+      // Restaura estado de seleção do modo replicação após re-renderização
+      _aplicarEstadoReplicaNaGrade();
+
       // Delegated click: badges open edit modal; plain cells open create modal
       grid.querySelectorAll('.cal-badge').forEach(badge => {
         badge.addEventListener('click', function (e) {
@@ -633,7 +637,165 @@
   let _calCurrentDate   = null;
   let _calCurrentCdId   = null;
 
+  // ── Modo replicação ───────────────────────────────────────────────────────
+  let _replicaMode        = false;
+  let _replicaSourceCdId  = null;
+  let _replicaSourceDate  = null;
+  let _replicaSelectedDates = new Set();
+
+  function entrarModoReplica() {
+    _replicaMode       = true;
+    _replicaSourceCdId = _calCurrentCdId;
+    _replicaSourceDate = _calCurrentDate;
+    _replicaSelectedDates = new Set();
+    fecharCalendarModal();
+    document.getElementById('replicaBar').classList.remove('hidden');
+    _atualizarBarraReplica();
+    document.getElementById('calGrid').classList.add('ring-2', 'ring-blue-200', 'rounded-lg');
+  }
+
+  function sairModoReplica() {
+    _replicaMode = false;
+    _replicaSourceCdId = null;
+    _replicaSourceDate = null;
+    _replicaSelectedDates = new Set();
+    document.getElementById('replicaBar').classList.add('hidden');
+    document.getElementById('calGrid').classList.remove('ring-2', 'ring-blue-200', 'rounded-lg');
+    // Remove marcações visuais
+    document.querySelectorAll('.cal-replica-selected, .cal-replica-source').forEach(el => {
+      el.classList.remove('cal-replica-selected', 'cal-replica-source',
+        'ring-2', 'ring-inset', 'ring-blue-500', 'bg-blue-50',
+        'ring-amber-500', 'bg-amber-50', 'cursor-not-allowed');
+    });
+  }
+
+  function _toggleReplicaDate(dateStr) {
+    if (dateStr === _replicaSourceDate) return;
+    if (_replicaSelectedDates.has(dateStr)) {
+      _replicaSelectedDates.delete(dateStr);
+    } else {
+      _replicaSelectedDates.add(dateStr);
+    }
+    _aplicarEstiloReplicaCelula(dateStr);
+    _atualizarBarraReplica();
+  }
+
+  function _aplicarEstiloReplicaCelula(dateStr) {
+    // Seleciona apenas a célula-dia (não o badge interno)
+    const cell = document.querySelector(`#calGrid [data-date="${dateStr}"]`);
+    if (!cell) return;
+    if (dateStr === _replicaSourceDate) {
+      cell.classList.add('cal-replica-source', 'ring-2', 'ring-inset', 'ring-amber-500', 'bg-amber-50', 'cursor-not-allowed');
+      return;
+    }
+    if (_replicaSelectedDates.has(dateStr)) {
+      cell.classList.add('cal-replica-selected', 'ring-2', 'ring-inset', 'ring-blue-500', 'bg-blue-50');
+      cell.classList.remove('ring-amber-500', 'bg-amber-50');
+    } else {
+      cell.classList.remove('cal-replica-selected', 'ring-2', 'ring-inset', 'ring-blue-500', 'bg-blue-50');
+    }
+  }
+
+  function _atualizarBarraReplica() {
+    const count = _replicaSelectedDates.size;
+    document.getElementById('replicaCount').textContent = count;
+    document.getElementById('replicaConfirmBtn').disabled = count === 0;
+  }
+
+  function _aplicarEstadoReplicaNaGrade() {
+    if (!_replicaMode) return;
+    // Restaura estilos após reload do calendário
+    if (_replicaSourceDate) _aplicarEstiloReplicaCelula(_replicaSourceDate);
+    _replicaSelectedDates.forEach(d => _aplicarEstiloReplicaCelula(d));
+  }
+
+  function confirmarReplicacao() {
+    if (_replicaSelectedDates.size === 0) return;
+    const btn = document.getElementById('replicaConfirmBtn');
+    btn.disabled = true;
+    btn.textContent = 'Replicando…';
+
+    fetch(`/reservas/admin/config/ajustes-preco/calendar/${_replicaSourceCdId}/replicar`, {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json', 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
+      body: JSON.stringify({ target_dates: [..._replicaSelectedDates] }),
+    })
+    .then(_parseReplicaResponse)
+    .then(({ status, data }) => {
+      btn.disabled = (_replicaSelectedDates.size === 0);
+      btn.textContent = 'Replicar';
+      if (status === 409) {
+        const conflitos = data.conflitos || [];
+        const datesFormatted = conflitos.map(d => { const [,m,dd] = d.split('-'); return dd+'/'+m; }).join(', ');
+        document.getElementById('replicaConflictMsg').textContent =
+          `${conflitos.length} dia(s) já possuem regras configuradas (${datesFormatted}). Como deseja proceder?`;
+        document.getElementById('replicaConflictModal').classList.remove('hidden');
+      } else if (data.ok) {
+        _mostrarResultadoReplicacao(data);
+      } else {
+        alert(data.error || 'Erro ao replicar.');
+      }
+    })
+    .catch((err) => {
+      btn.disabled = false;
+      btn.textContent = 'Replicar';
+      alert(err.message || 'Erro ao comunicar com o servidor.');
+    });
+  }
+
+  function resolverConflito(strategy) {
+    document.getElementById('replicaConflictModal').classList.add('hidden');
+
+    fetch(`/reservas/admin/config/ajustes-preco/calendar/${_replicaSourceCdId}/replicar`, {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json', 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
+      body: JSON.stringify({ target_dates: [..._replicaSelectedDates], on_conflict: strategy }),
+    })
+    .then(_parseReplicaResponse)
+    .then(({ data }) => data)
+    .then(data => {
+      if (data.ok) {
+        _mostrarResultadoReplicacao(data);
+      } else {
+        alert(data.error || 'Erro ao replicar.');
+      }
+    })
+    .catch((err) => alert(err.message || 'Erro ao comunicar com o servidor.'));
+  }
+
+  function _parseReplicaResponse(response) {
+    const contentType = response.headers.get('content-type') || '';
+    if (contentType.includes('application/json')) {
+      return response.json().then(data => ({ status: response.status, data }));
+    }
+    return response.text().then(() => {
+      if (response.status === 401) {
+        throw new Error('Sessão expirada. Faça login novamente.');
+      }
+      if (response.status === 403) {
+        throw new Error('Sem permissão para executar esta ação.');
+      }
+      throw new Error(`Erro ao comunicar com o servidor. Status ${response.status}.`);
+    });
+  }
+
+  function _mostrarResultadoReplicacao(data) {
+    const parts = [];
+    if (data.criados)      parts.push(`${data.criados} dia(s) criado(s)`);
+    if (data.substituidos) parts.push(`${data.substituidos} dia(s) substituído(s)`);
+    if (data.pulados)      parts.push(`${data.pulados} dia(s) ignorado(s)`);
+    const msg = document.getElementById('replicaSuccessMsg');
+    msg.textContent = 'Replicação concluída: ' + parts.join(', ') + '.';
+    document.getElementById('replicaSuccessBanner').classList.remove('hidden');
+    setTimeout(() => document.getElementById('replicaSuccessBanner').classList.add('hidden'), 5000);
+    sairModoReplica();
+    window.loadCalendarMonth();
+  }
+
   function abrirCalendarNovo(dateStr) {
+    if (_replicaMode) { _toggleReplicaDate(dateStr); return; }
     // Clique em célula vazia → abre modal para criar novo desconto
     _calCurrentDate = dateStr;
     _calCurrentCdId = null;
@@ -659,6 +821,7 @@
   }
 
   function abrirCalendarModal(dateStr, discount) {
+    if (_replicaMode) { _toggleReplicaDate(dateStr); return; }
     // Clique num badge existente → abre modal de edição
     _calCurrentDate = dateStr;
     _calCurrentCdId = discount.id;
@@ -976,6 +1139,20 @@
           </button>
         </form>
 
+        {# Replicar para outros dias #}
+        <div class="mt-4 pt-4 border-t border-slate-100">
+          <button type="button" onclick="entrarModoReplica()"
+                  class="w-full flex items-center justify-center gap-2 px-4 py-2.5
+                         bg-blue-50 hover:bg-blue-100 text-blue-700 text-sm font-semibold
+                         rounded-lg border border-blue-200 transition-colors">
+            <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+              <path stroke-linecap="round" stroke-linejoin="round"
+                    d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z"/>
+            </svg>
+            Replicar para outros dias
+          </button>
+        </div>
+
         {# Tiers de antecedência do desconto de calendário #}
         <div class="mt-6 pt-5 border-t border-slate-100">
           <div class="flex items-center gap-2 mb-2">
@@ -1025,6 +1202,71 @@
 
     </div>{# /overflow #}
   </div>
+</div>
+
+{# ── Barra flutuante do modo replicação ── #}
+<div id="replicaBar"
+     class="hidden fixed bottom-0 left-0 right-0 z-50 bg-white border-t border-slate-200 shadow-2xl">
+  <div class="max-w-3xl mx-auto px-4 py-3 flex items-center justify-between gap-4">
+    <div class="text-sm text-slate-600 leading-tight">
+      <span class="font-semibold text-blue-700"><span id="replicaCount">0</span> dia(s) selecionado(s)</span>
+      <span class="text-xs text-slate-400 ml-2">Clique nas datas destino no calendário</span>
+    </div>
+    <div class="flex gap-2 shrink-0">
+      <button type="button" onclick="sairModoReplica()"
+              class="px-4 py-2 text-sm font-semibold text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors">
+        Cancelar
+      </button>
+      <button type="button" id="replicaConfirmBtn" onclick="confirmarReplicacao()" disabled
+              class="px-4 py-2 text-sm font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-lg transition-colors disabled:opacity-40 disabled:cursor-not-allowed">
+        Replicar
+      </button>
+    </div>
+  </div>
+</div>
+
+{# ── Modal de resolução de conflito ── #}
+<div id="replicaConflictModal"
+     class="hidden fixed inset-0 z-[60] bg-black/50 flex items-center justify-center p-4">
+  <div class="bg-white rounded-2xl shadow-2xl w-full max-w-md p-6">
+    <div class="flex items-start gap-3 mb-4">
+      <div class="shrink-0 w-9 h-9 rounded-full bg-amber-100 flex items-center justify-center">
+        <svg class="w-5 h-5 text-amber-600" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+          <path stroke-linecap="round" stroke-linejoin="round"
+                d="M12 9v2m0 4h.01M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z"/>
+        </svg>
+      </div>
+      <div>
+        <h3 class="font-bold text-slate-800 text-sm mb-1">Conflito detectado</h3>
+        <p id="replicaConflictMsg" class="text-sm text-slate-600 leading-relaxed"></p>
+      </div>
+    </div>
+    <div class="flex flex-col gap-2">
+      <button type="button" onclick="resolverConflito('overwrite')"
+              class="w-full px-4 py-2.5 bg-amber-600 hover:bg-amber-700 text-white text-sm font-semibold rounded-lg transition-colors">
+        Substituir todos (sobrescreve os dias conflitantes)
+      </button>
+      <button type="button" onclick="resolverConflito('skip')"
+              class="w-full px-4 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-sm font-semibold rounded-lg transition-colors">
+        Pular os conflitantes (replica só os dias livres)
+      </button>
+      <button type="button" onclick="document.getElementById('replicaConflictModal').classList.add('hidden')"
+              class="w-full px-4 py-2 text-slate-400 hover:text-slate-600 text-sm rounded-lg transition-colors">
+        Voltar (rever seleção)
+      </button>
+    </div>
+  </div>
+</div>
+
+{# ── Banner de sucesso da replicação ── #}
+<div id="replicaSuccessBanner"
+     class="hidden fixed bottom-20 left-1/2 -translate-x-1/2 z-50
+            bg-green-600 text-white text-sm font-semibold px-5 py-3 rounded-xl shadow-lg
+            flex items-center gap-2">
+  <svg class="w-4 h-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5">
+    <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"/>
+  </svg>
+  <span id="replicaSuccessMsg"></span>
 </div>
 
 {% endblock %}

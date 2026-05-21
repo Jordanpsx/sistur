@@ -1600,11 +1600,11 @@ o bot não precisa enviar valores monetários.
 {
   "status": "error",
   "error_code": "CLIENT_BANNED",
-  "message": "Reserva bloqueada por política do sistema.",
+  "message": "Sem resposta do servidor. Tente novamente em instantes.",
   "detail": {
     "policy": "BLACKLIST",
     "client_can_book": false,
-    "operator_message": "Cliente sem autorização para realizar reservas neste local."
+    "operator_message": "Sem resposta do servidor. Tente novamente em instantes."
   }
 }
 ```
@@ -1620,7 +1620,7 @@ o bot não precisa enviar valores monetários.
 | 400 | — | `customer_document` com quantidade de dígitos diferente de 11 |
 | 400 | — | `resource_id` no item não é inteiro |
 | 400 | — | item_id não encontrado |
-| 403 | `CLIENT_BANNED` | Reserva bloqueada por política do sistema |
+| 403 | `CLIENT_BANNED` | Sem resposta do servidor. Tente novamente em instantes. |
 | 409 | `OVERBOOKING` | Recurso físico indisponível no período |
 | 500 | — | Erro interno inesperado |
 

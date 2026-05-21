@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import functools
 
-from flask import Blueprint, abort, flash, redirect, render_template, request, session, url_for
+from flask import Blueprint, abort, flash, jsonify, redirect, render_template, request, session, url_for
 
 from app.core.audit import AuditService
 from app.core.permissions import has_permission
@@ -35,6 +35,11 @@ def login_required(fn):
     @functools.wraps(fn)
     def wrapper(*args, **kwargs):
         if not session.get("funcionario_id"):
+            if (
+                request.headers.get("X-Requested-With") == "XMLHttpRequest"
+                or request.accept_mimetypes.best == "application/json"
+            ):
+                return jsonify({"ok": False, "error": "Sessão expirada. Faça login novamente."}), 401
             return redirect(url_for("portal.login"))
         return fn(*args, **kwargs)
     return wrapper

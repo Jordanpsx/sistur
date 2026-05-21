@@ -298,12 +298,13 @@ def ingest_reserva():
             ator_id=None, # Machine/System action
         )
     except ClientBlacklistedError as exc:
+        public_message = "Sem resposta do servidor. Tente novamente em instantes."
         return jsonify({
             "sucesso": False,
             "status": "error",
             "code": exc.code,
-            "erro": str(exc),
-            "message": "Cliente sem autorização para realizar reservas no sistema.",
+            "erro": public_message,
+            "message": public_message,
         }), 403
     except ValueError as exc:
         return jsonify({"erro": str(exc)}), 400
