@@ -242,6 +242,145 @@ def bot_status():
     return jsonify({"bot_ativo": ConfiguracaoService.is_bot_ativo()}), 200
 
 
+@bp.route("/conversations/upsert-state", methods=["POST"])
+@_require_bot_api_key
+def upsert_conversation_state():
+    """Cria ou atualiza o estado estruturado de uma conversa do bot.
+
+    O n8n deve chamar este endpoint no começo do fluxo com os dados extraídos
+    do payload Chatwoot. Nesta fase, o estado é observacional: persiste fatos
+    para debug e contexto, sem ainda comandar decisões do agente.
+    """
+    from app.services.bot_conversation_state_service import BotConversationStateService
+
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict):
+        return jsonify({"status": "error", "message": "Body JSON ausente ou inválido."}), 400
+
+    try:
+        state = BotConversationStateService.upsert_state(body)
+        return jsonify({
+            "status": "success",
+            "data": BotConversationStateService.serialize(state),
+        }), 200
+    except ValueError as exc:
+        return jsonify({"status": "error", "message": str(exc)}), 400
+    except Exception:
+        logger.exception("Erro ao atualizar estado da conversa do bot.")
+        return jsonify({"status": "error", "message": "Erro interno no servidor."}), 500
+
+
+@bp.route("/conversations/state", methods=["GET"])
+@_require_bot_api_key
+def get_conversation_state():
+    """Consulta o estado estruturado de uma conversa do bot."""
+    from app.services.bot_conversation_state_service import BotConversationStateService
+
+    conversation_id = request.args.get("conversation_id", "").strip()
+    provider = request.args.get("provider", "chatwoot").strip() or "chatwoot"
+    if not conversation_id:
+        return jsonify({"status": "error", "message": "Parâmetro 'conversation_id' é obrigatório."}), 400
+
+    try:
+        state = BotConversationStateService.get_state(conversation_id, provider)
+    except ValueError as exc:
+        return jsonify({"status": "error", "message": str(exc)}), 400
+
+    if state is None:
+        return jsonify({"status": "error", "message": "Estado da conversa não encontrado."}), 404
+
+    return jsonify({
+        "status": "success",
+        "data": BotConversationStateService.serialize(state),
+    }), 200
+
+
+@bp.route("/conversations/draft", methods=["GET"])
+@_require_bot_api_key
+def get_conversation_draft():
+    """Consulta o rascunho estruturado de reserva da conversa."""
+    from app.services.bot_conversation_state_service import BotConversationStateService
+
+    conversation_id = request.args.get("conversation_id", "").strip()
+    provider = request.args.get("provider", "chatwoot").strip() or "chatwoot"
+    if not conversation_id:
+        return jsonify({"status": "error", "message": "Parâmetro 'conversation_id' é obrigatório."}), 400
+
+    try:
+        state = BotConversationStateService.get_state(conversation_id, provider)
+    except ValueError as exc:
+        return jsonify({"status": "error", "message": str(exc)}), 400
+
+    if state is None:
+        return jsonify({"status": "error", "message": "Estado da conversa não encontrado."}), 404
+
+    return jsonify({
+        "status": "success",
+        "data": BotConversationStateService.serialize_with_draft_summary(state),
+    }), 200
+
+
+@bp.route("/conversations/draft/upsert", methods=["POST"])
+@_require_bot_api_key
+def upsert_conversation_draft():
+    """Cria ou atualiza o rascunho de reserva da conversa.
+
+    Body JSON:
+        provider        (str, opcional): padrão "chatwoot".
+        conversation_id (str, obrigatório)
+        replace         (bool, opcional): substitui o draft em vez de mesclar.
+        draft_patch     (object, obrigatório): campos parciais do rascunho.
+
+    Campos aceitos em draft_patch:
+        source_name, category_name, customer_name, customer_document,
+        customer_phone, check_in_date, check_out_date, items, notes.
+    """
+    from app.services.bot_conversation_state_service import BotConversationStateService
+
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict):
+        return jsonify({"status": "error", "message": "Body JSON ausente ou inválido."}), 400
+
+    try:
+        state = BotConversationStateService.upsert_draft(body)
+    except ValueError as exc:
+        return jsonify({"status": "error", "message": str(exc)}), 400
+    except Exception:
+        logger.exception("Erro ao atualizar rascunho da conversa do bot.")
+        return jsonify({"status": "error", "message": "Erro interno no servidor."}), 500
+
+    return jsonify({
+        "status": "success",
+        "data": BotConversationStateService.serialize_with_draft_summary(state),
+    }), 200
+
+
+@bp.route("/conversations/draft", methods=["DELETE"])
+@_require_bot_api_key
+def clear_conversation_draft():
+    """Limpa o rascunho de reserva e a última cotação da conversa."""
+    from app.services.bot_conversation_state_service import BotConversationStateService
+
+    body = request.get_json(silent=True) or {}
+    conversation_id = str(body.get("conversation_id") or request.args.get("conversation_id") or "").strip()
+    provider = str(body.get("provider") or request.args.get("provider") or "chatwoot").strip() or "chatwoot"
+    if not conversation_id:
+        return jsonify({"status": "error", "message": "conversation_id é obrigatório."}), 400
+
+    try:
+        state = BotConversationStateService.clear_draft(conversation_id, provider)
+    except ValueError as exc:
+        return jsonify({"status": "error", "message": str(exc)}), 404
+    except Exception:
+        logger.exception("Erro ao limpar rascunho da conversa do bot.")
+        return jsonify({"status": "error", "message": "Erro interno no servidor."}), 500
+
+    return jsonify({
+        "status": "success",
+        "data": BotConversationStateService.serialize_with_draft_summary(state),
+    }), 200
+
+
 @bp.route("/now", methods=["GET"])
 @_require_bot_api_key
 def agora():
