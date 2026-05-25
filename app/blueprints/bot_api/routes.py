@@ -261,7 +261,7 @@ def upsert_conversation_state():
         state = BotConversationStateService.upsert_state(body)
         return jsonify({
             "status": "success",
-            "data": BotConversationStateService.serialize(state),
+            "data": BotConversationStateService.serialize_with_draft_summary(state),
         }), 200
     except ValueError as exc:
         return jsonify({"status": "error", "message": str(exc)}), 400

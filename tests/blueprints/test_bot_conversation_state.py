@@ -211,6 +211,43 @@ def test_upsert_draft_reports_missing_fields(client):
     assert response.get_json()["data"]["workflow"]["next_required_field"] == "category_name"
 
 
+def test_upsert_draft_infers_source_name_from_inbox(client, db):
+    src = ReservaSource(
+        name="Cachoeira",
+        display_name="Cachoeira do Girassol",
+        is_active=True,
+        inbox_id=2,
+        inbox_name="Cachoeira_Girassol",
+    )
+    db.session.add(src)
+    db.session.commit()
+
+    client.post(
+        ENDPOINT,
+        headers=_headers(),
+        json={"conversation_id": "62", "inbox_id": 2},
+    )
+    response = client.post(
+        DRAFT_UPSERT_ENDPOINT,
+        headers=_headers(),
+        json={
+            "conversation_id": "62",
+            "draft_patch": {
+                "category_name": "Day Use",
+                "check_in_date": "2026-06-10",
+                "items": [{"item_id": 10, "quantity": 2}],
+            },
+        },
+    )
+
+    assert response.status_code == 200
+    data = response.get_json()["data"]
+    assert data["draft_json"]["source_name"] == "Cachoeira"
+    assert data["draft_summary"]["effective_draft"]["source_name"] == "Cachoeira"
+    assert "source_name" not in data["draft_summary"]["missing_for_quote"]
+    assert data["workflow"]["workflow_state"] == "ready_to_quote"
+
+
 def test_upsert_draft_rejects_invalid_date(client):
     response = client.post(
         DRAFT_UPSERT_ENDPOINT,

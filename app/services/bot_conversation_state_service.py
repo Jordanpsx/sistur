@@ -11,6 +11,7 @@ from typing import Any
 
 from app.extensions import db
 from app.models.bot_conversation_state import BotConversationState
+from app.models.reservas import ReservaSource
 
 
 class BotConversationStateService:
@@ -100,6 +101,21 @@ class BotConversationStateService:
             return None
 
     @classmethod
+    def _source_name_for_inbox(cls, inbox_id: int | None) -> str | None:
+        if not inbox_id:
+            return None
+        source = (
+            db.session.query(ReservaSource)
+            .filter(
+                ReservaSource.inbox_id == inbox_id,
+                ReservaSource.deleted_at.is_(None),
+                ReservaSource.is_active.is_(True),
+            )
+            .first()
+        )
+        return source.name if source else None
+
+    @classmethod
     def _normalize_draft(cls, draft: dict[str, Any]) -> dict[str, Any]:
         normalized: dict[str, Any] = {}
         unknown = set(draft) - cls._DRAFT_ALLOWED_FIELDS
@@ -167,6 +183,7 @@ class BotConversationStateService:
             draft = {}
 
         effective = dict(draft)
+        effective.setdefault("source_name", cls._source_name_for_inbox(state.inbox_id))
         effective.setdefault("customer_name", state.customer_name)
         effective.setdefault("customer_phone", state.customer_phone)
         effective.setdefault("customer_document", state.customer_document)
@@ -375,6 +392,7 @@ class BotConversationStateService:
         normalized_patch = cls._normalize_draft(draft_patch)
         replace = cls._coerce_bool(payload.get("replace", False), "replace")
         next_draft = normalized_patch if replace else {**current_draft, **normalized_patch}
+        next_draft.setdefault("source_name", cls._source_name_for_inbox(state.inbox_id))
 
         state.draft_json = json.dumps(next_draft, ensure_ascii=False, sort_keys=True)
         state.current_intent = "reservation"
