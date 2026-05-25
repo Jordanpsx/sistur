@@ -11,7 +11,7 @@ from typing import Any
 
 from app.extensions import db
 from app.models.bot_conversation_state import BotConversationState
-from app.models.reservas import ReservaSource
+from app.models.reservas import ReservaCategory, ReservaItem, ReservaSource
 
 
 class BotConversationStateService:
@@ -34,6 +34,7 @@ class BotConversationStateService:
         "customer_phone",
         "check_in_date",
         "check_out_date",
+        "people_count",
         "items",
         "notes",
     }
@@ -134,6 +135,11 @@ class BotConversationStateService:
                 draft["customer_document"],
                 "customer_document",
             )
+        if "people_count" in draft:
+            people_count = cls._coerce_int(draft["people_count"], "people_count")
+            if people_count is not None and people_count < 1:
+                raise ValueError("people_count deve ser >= 1.")
+            normalized["people_count"] = people_count
 
         for field in ("check_in_date", "check_out_date"):
             if field in draft:
@@ -177,6 +183,84 @@ class BotConversationStateService:
         return {k: v for k, v in normalized.items() if v is not None}
 
     @classmethod
+    def _category_for_draft(cls, draft: dict[str, Any]) -> ReservaCategory | None:
+        source_name = draft.get("source_name")
+        category_name = draft.get("category_name")
+        if not source_name or not category_name:
+            return None
+        return (
+            db.session.query(ReservaCategory)
+            .join(ReservaSource, ReservaCategory.source_id == ReservaSource.id)
+            .filter(
+                ReservaSource.name == source_name,
+                ReservaSource.deleted_at.is_(None),
+                ReservaCategory.name == category_name,
+                ReservaCategory.deleted_at.is_(None),
+            )
+            .first()
+        )
+
+    @classmethod
+    def _entry_ticket_for_draft(cls, draft: dict[str, Any]) -> ReservaItem | None:
+        category = cls._category_for_draft(draft)
+        if category is None:
+            return None
+        tickets = (
+            db.session.query(ReservaItem)
+            .filter(
+                ReservaItem.category_id == category.id,
+                ReservaItem.is_entry_ticket.is_(True),
+                ReservaItem.deleted_at.is_(None),
+            )
+            .order_by(ReservaItem.name.asc())
+            .all()
+        )
+        if not tickets:
+            return None
+        return next((item for item in tickets if "inteira" in item.name.lower()), tickets[0])
+
+    @classmethod
+    def _merge_people_count_as_entry_ticket(
+        cls,
+        draft: dict[str, Any],
+        *,
+        replace_existing_entry_tickets: bool,
+    ) -> dict[str, Any]:
+        people_count = draft.get("people_count")
+        if not people_count:
+            return draft
+        entry_ticket = cls._entry_ticket_for_draft(draft)
+        if entry_ticket is None:
+            return draft
+
+        next_items: list[dict[str, Any]] = []
+        for item in draft.get("items") or []:
+            item_id = item.get("item_id")
+            item_obj = None
+            if item_id:
+                item_obj = (
+                    db.session.query(ReservaItem)
+                    .filter(ReservaItem.id == item_id, ReservaItem.deleted_at.is_(None))
+                    .first()
+                )
+            if item_obj and item_obj.is_entry_ticket:
+                if not replace_existing_entry_tickets:
+                    next_items.append(item)
+                continue
+            next_items.append(item)
+
+        has_entry_ticket = any(item.get("item_id") == entry_ticket.id for item in next_items)
+        if not has_entry_ticket:
+            next_items.insert(0, {"item_id": entry_ticket.id, "quantity": people_count})
+        elif replace_existing_entry_tickets:
+            for item in next_items:
+                if item.get("item_id") == entry_ticket.id:
+                    item["quantity"] = people_count
+                    break
+
+        return {**draft, "items": next_items}
+
+    @classmethod
     def summarize_draft(cls, state: BotConversationState) -> dict[str, Any]:
         draft = cls._decode_json(state.draft_json) or {}
         if not isinstance(draft, dict):
@@ -187,6 +271,10 @@ class BotConversationStateService:
         effective.setdefault("customer_name", state.customer_name)
         effective.setdefault("customer_phone", state.customer_phone)
         effective.setdefault("customer_document", state.customer_document)
+        effective = cls._merge_people_count_as_entry_ticket(
+            effective,
+            replace_existing_entry_tickets=False,
+        )
 
         missing_for_quote = [
             field for field in sorted(cls._QUOTE_REQUIRED_FIELDS)
@@ -286,6 +374,7 @@ class BotConversationStateService:
             "customer_name": effective.get("customer_name"),
             "customer_document": effective.get("customer_document"),
             "customer_phone": effective.get("customer_phone"),
+            "people_count": effective.get("people_count"),
             "check_in_date": effective.get("check_in_date"),
             "check_out_date": effective.get("check_out_date"),
             "items": effective.get("items"),
@@ -393,6 +482,16 @@ class BotConversationStateService:
         replace = cls._coerce_bool(payload.get("replace", False), "replace")
         next_draft = normalized_patch if replace else {**current_draft, **normalized_patch}
         next_draft.setdefault("source_name", cls._source_name_for_inbox(state.inbox_id))
+        next_draft = cls._merge_people_count_as_entry_ticket(
+            next_draft,
+            replace_existing_entry_tickets="people_count" in normalized_patch,
+        )
+
+        if next_draft != current_draft:
+            state.last_quote_json = None
+            state.awaiting_confirmation = False
+            state.awaiting_payment_method = False
+            state.last_reservation_id = None
 
         state.draft_json = json.dumps(next_draft, ensure_ascii=False, sort_keys=True)
         state.current_intent = "reservation"

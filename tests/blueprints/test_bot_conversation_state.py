@@ -61,10 +61,56 @@ def source_com_item(db):
         price=Decimal("100.00"),
         billing_type="FIXED",
         requires_deposit=False,
+        is_entry_ticket=True,
     )
     db.session.add(item)
     db.session.commit()
     return {"source": src, "category": cat, "item": item}
+
+
+@pytest.fixture
+def source_camping_com_entrada(db):
+    _seed_status_config(db)
+    src = ReservaSource(name="Cachoeira", display_name="Cachoeira", is_active=True)
+    db.session.add(src)
+    db.session.flush()
+    camping = ReservaCategory(source_id=src.id, name="Camping")
+    day_use = ReservaCategory(source_id=src.id, name="Day use")
+    db.session.add_all([camping, day_use])
+    db.session.flush()
+    day_use_entry = ReservaItem(
+        category_id=day_use.id,
+        name="Inteira",
+        price=Decimal("30.00"),
+        billing_type="FIXED",
+        requires_deposit=False,
+        is_entry_ticket=True,
+    )
+    camping_entry = ReservaItem(
+        category_id=camping.id,
+        name="Inteira",
+        price=Decimal("90.00"),
+        billing_type="FIXED",
+        requires_deposit=False,
+        is_entry_ticket=True,
+    )
+    barbecue = ReservaItem(
+        category_id=camping.id,
+        name="Churrasqueira Pequena (A)",
+        price=Decimal("80.00"),
+        billing_type="FIXED",
+        requires_deposit=False,
+        is_entry_ticket=False,
+    )
+    db.session.add_all([day_use_entry, camping_entry, barbecue])
+    db.session.commit()
+    return {
+        "source": src,
+        "camping": camping,
+        "day_use_entry": day_use_entry,
+        "camping_entry": camping_entry,
+        "barbecue": barbecue,
+    }
 
 
 def test_upsert_state_requires_auth(client):
@@ -245,6 +291,92 @@ def test_upsert_draft_infers_source_name_from_inbox(client, db):
     assert data["draft_json"]["source_name"] == "Cachoeira"
     assert data["draft_summary"]["effective_draft"]["source_name"] == "Cachoeira"
     assert "source_name" not in data["draft_summary"]["missing_for_quote"]
+    assert data["workflow"]["workflow_state"] == "ready_to_quote"
+
+
+def test_upsert_draft_people_count_uses_entry_ticket_from_current_category(client, source_camping_com_entrada):
+    response = client.post(
+        DRAFT_UPSERT_ENDPOINT,
+        headers=_headers(),
+        json={
+            "conversation_id": "62",
+            "draft_patch": {
+                "source_name": source_camping_com_entrada["source"].name,
+                "category_name": source_camping_com_entrada["camping"].name,
+                "check_in_date": "2026-06-10",
+                "people_count": 2,
+            },
+        },
+    )
+
+    assert response.status_code == 200
+    data = response.get_json()["data"]
+    assert data["draft_json"]["people_count"] == 2
+    assert data["draft_json"]["items"] == [
+        {"item_id": source_camping_com_entrada["camping_entry"].id, "quantity": 2}
+    ]
+    assert data["draft_summary"]["ready_to_quote"] is True
+
+
+def test_upsert_draft_people_count_replaces_existing_entry_ticket_only(client, source_camping_com_entrada):
+    response = client.post(
+        DRAFT_UPSERT_ENDPOINT,
+        headers=_headers(),
+        json={
+            "conversation_id": "62",
+            "draft_patch": {
+                "source_name": source_camping_com_entrada["source"].name,
+                "category_name": source_camping_com_entrada["camping"].name,
+                "check_in_date": "2026-06-10",
+                "items": [
+                    {"item_id": source_camping_com_entrada["day_use_entry"].id, "quantity": 2},
+                    {"item_id": source_camping_com_entrada["barbecue"].id, "quantity": 1},
+                ],
+                "people_count": 3,
+            },
+        },
+    )
+
+    assert response.status_code == 200
+    data = response.get_json()["data"]
+    assert data["draft_json"]["items"] == [
+        {"item_id": source_camping_com_entrada["camping_entry"].id, "quantity": 3},
+        {"item_id": source_camping_com_entrada["barbecue"].id, "quantity": 1},
+    ]
+
+
+def test_upsert_draft_change_invalidates_previous_quote(client, source_com_item):
+    check_in = date.today() + timedelta(days=30)
+    client.post(
+        DRAFT_UPSERT_ENDPOINT,
+        headers=_headers(),
+        json={
+            "conversation_id": "62",
+            "draft_patch": {
+                "source_name": source_com_item["source"].name,
+                "category_name": source_com_item["category"].name,
+                "customer_name": "Jordan Machado",
+                "check_in_date": check_in.isoformat(),
+                "items": [{"item_id": source_com_item["item"].id, "quantity": 1}],
+            },
+        },
+    )
+    quote = client.post(DRAFT_QUOTE_ENDPOINT, headers=_headers(), json={"conversation_id": "62"})
+    assert quote.status_code == 200
+
+    response = client.post(
+        DRAFT_UPSERT_ENDPOINT,
+        headers=_headers(),
+        json={
+            "conversation_id": "62",
+            "draft_patch": {"items": [{"item_id": source_com_item["item"].id, "quantity": 2}]},
+        },
+    )
+
+    assert response.status_code == 200
+    data = response.get_json()["data"]
+    assert data["last_quote_json"] is None
+    assert data["awaiting_confirmation"] is False
     assert data["workflow"]["workflow_state"] == "ready_to_quote"
 
 
