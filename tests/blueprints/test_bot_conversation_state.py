@@ -319,6 +319,16 @@ def test_quote_draft_uses_persisted_reservation_data(client, source_com_item):
     assert data["state"]["last_quote_json"]["total"] == pytest.approx(200.0)
     assert data["state"]["workflow"]["workflow_state"] == "quoted_waiting_confirmation"
     assert "create_reservation_from_draft" in data["state"]["workflow"]["allowed_actions"]
+    assert data["customer_summary"]["customer"]["name"] == "Jordan Machado"
+    assert data["customer_summary"]["items"][0]["name"] == "Inteira"
+    assert data["customer_summary"]["items"][0]["quantity"] == 2
+    assert "Nome: Jordan Machado" in data["customer_message"]
+    assert "Telefone: 61999990000" in data["customer_message"]
+    assert "Itens de reserva:" in data["customer_message"]
+    assert "- Inteira: 2x" in data["customer_message"]
+    assert "Subtotal: R$ 200,00" in data["customer_message"]
+    assert "Desconto: R$ 0,00" in data["customer_message"]
+    assert "Valor total: R$ 200,00" in data["customer_message"]
 
 
 def test_create_from_draft_requires_prior_quote_and_confirmation(client, source_com_item):
@@ -387,3 +397,11 @@ def test_create_from_draft_after_quote(client, source_com_item):
     assert data["state"]["current_step"] == "reservation_created"
     assert data["state"]["workflow"]["workflow_state"] == "waiting_payment_method"
     assert "generate_pix" in data["state"]["workflow"]["allowed_actions"]
+    assert data["customer_summary"]["reservation_id"] == data["reservation"]["id"]
+    assert data["customer_summary"]["items"][0]["name"] == "Inteira"
+    assert "Reserva criada com sucesso" in data["customer_message"]
+    assert f"Reserva: #{data['reservation']['id']}" in data["customer_message"]
+    assert "Nome: Jordan Machado" in data["customer_message"]
+    assert "Itens de reserva:" in data["customer_message"]
+    assert "- Inteira: 1x" in data["customer_message"]
+    assert "Valor total: R$ 100,00" in data["customer_message"]

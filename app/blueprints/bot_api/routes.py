@@ -381,6 +381,119 @@ def clear_conversation_draft():
     }), 200
 
 
+def _bot_fmt_brl(value: Any) -> str:
+    try:
+        amount = float(value or 0)
+    except (TypeError, ValueError):
+        amount = 0.0
+    return f"R$ {amount:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+
+
+def _bot_fmt_date(value: Any) -> str:
+    if not value:
+        return "Não informado"
+    try:
+        parsed = date.fromisoformat(str(value)[:10])
+    except ValueError:
+        return str(value)
+    return parsed.strftime("%d/%m/%Y")
+
+
+def _bot_customer_reservation_summary(
+    *,
+    draft: dict[str, Any],
+    quote: dict[str, Any],
+    reservation: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    items_source = reservation.get("items") if reservation else quote.get("items_breakdown")
+    items_source = items_source or []
+
+    regular_items: list[dict[str, Any]] = []
+    barbecue_items: list[dict[str, Any]] = []
+    for raw in items_source:
+        item_name = raw.get("item_name") or f"Item {raw.get('item_id')}"
+        unit_price = raw.get("unit_price")
+        quantity = int(raw.get("quantity") or 0)
+        item_total = raw.get("item_total")
+        if item_total is None:
+            item_total = raw.get("locked_price")
+        item_data = {
+            "name": item_name,
+            "quantity": quantity,
+            "unit_price": unit_price,
+            "total": item_total,
+        }
+        if "churrasqueira" in str(item_name).lower():
+            barbecue_items.append(item_data)
+        else:
+            regular_items.append(item_data)
+
+    pricing = reservation.get("pricing") if reservation else quote
+    pricing = pricing or {}
+    summary = {
+        "reservation_id": reservation.get("id") if reservation else None,
+        "customer": {
+            "name": draft.get("customer_name") or "Não informado",
+            "document": draft.get("customer_document") or "Não informado",
+            "phone": draft.get("customer_phone") or "Não informado",
+        },
+        "reservation": {
+            "source_name": draft.get("source_name") or "Não informado",
+            "category_name": draft.get("category_name") or "Não informado",
+            "check_in_date": draft.get("check_in_date"),
+            "check_out_date": draft.get("check_out_date"),
+        },
+        "items": regular_items,
+        "barbecues": barbecue_items,
+        "pricing": {
+            "subtotal": pricing.get("subtotal"),
+            "discount": pricing.get("discount", pricing.get("discount_amount", 0.0)),
+            "service_fee": pricing.get("service_fee", 0.0),
+            "total": pricing.get("total"),
+        },
+    }
+
+    def item_line(item: dict[str, Any]) -> str:
+        unit_price = item.get("unit_price")
+        unit_text = "valor unitário variável" if unit_price is None else f"unit. {_bot_fmt_brl(unit_price)}"
+        return (
+            f"- {item['name']}: {item['quantity']}x "
+            f"({unit_text}) = {_bot_fmt_brl(item.get('total'))}"
+        )
+
+    item_lines = [item_line(item) for item in regular_items] or ["- Nenhum"]
+    barbecue_lines = [item_line(item) for item in barbecue_items] or ["- Nenhuma"]
+    title = "Reserva criada com sucesso" if reservation else "Confirme os dados da sua reserva"
+    suffix = (
+        "\n\nAgora, preciso saber qual método de pagamento você prefere: PIX ou cartão?"
+        if reservation
+        else "\n\nVocê confirma essa reserva?"
+    )
+    reservation_number = f"\nReserva: #{reservation['id']}" if reservation else ""
+
+    message = (
+        f"{title}\n"
+        f"{reservation_number}\n"
+        f"Nome: {summary['customer']['name']}\n"
+        f"CPF: {summary['customer']['document']}\n"
+        f"Telefone: {summary['customer']['phone']}\n\n"
+        f"Local: {summary['reservation']['source_name']}\n"
+        f"Tipo de reserva: {summary['reservation']['category_name']}\n"
+        f"Data: {_bot_fmt_date(summary['reservation']['check_in_date'])}\n\n"
+        "Itens de reserva:\n"
+        f"{chr(10).join(item_lines)}\n\n"
+        "Churrasqueiras:\n"
+        f"{chr(10).join(barbecue_lines)}\n\n"
+        f"Subtotal: {_bot_fmt_brl(summary['pricing']['subtotal'])}\n"
+        f"Desconto: {_bot_fmt_brl(summary['pricing']['discount'])}\n"
+        f"Valor total: {_bot_fmt_brl(summary['pricing']['total'])}"
+        f"{suffix}"
+    )
+
+    summary["customer_message"] = message
+    return summary
+
+
 @bp.route("/conversations/draft/quote", methods=["POST"])
 @_require_bot_api_key
 def quote_conversation_draft():
@@ -426,11 +539,15 @@ def quote_conversation_draft():
     if response.status_code >= 400 or response_json.get("status") != "success":
         return jsonify(response_json or {"status": "error", "message": "Falha ao cotar rascunho."}), response.status_code
 
-    state = BotConversationStateService.store_quote(state, response_json["data"])
+    quote_data = response_json["data"]
+    state = BotConversationStateService.store_quote(state, quote_data)
+    customer_summary = _bot_customer_reservation_summary(draft=draft, quote=quote_data)
     return jsonify({
         "status": "success",
         "data": {
-            "quote": response_json["data"],
+            "quote": quote_data,
+            "customer_summary": customer_summary,
+            "customer_message": customer_summary["customer_message"],
             "state": BotConversationStateService.serialize_with_draft_summary(state),
         },
     }), 200
@@ -501,11 +618,19 @@ def create_reservation_from_conversation_draft():
     if response.status_code >= 400 or response_json.get("status") != "success":
         return jsonify(response_json or {"status": "error", "message": "Falha ao criar reserva."}), response.status_code
 
-    state = BotConversationStateService.store_reservation_created(state, response_json["data"])
+    reservation_data = response_json["data"]
+    state = BotConversationStateService.store_reservation_created(state, reservation_data)
+    customer_summary = _bot_customer_reservation_summary(
+        draft=draft,
+        quote=state.last_quote_json and BotConversationStateService._decode_json(state.last_quote_json) or {},
+        reservation=reservation_data,
+    )
     return jsonify({
         "status": "success",
         "data": {
-            "reservation": response_json["data"],
+            "reservation": reservation_data,
+            "customer_summary": customer_summary,
+            "customer_message": customer_summary["customer_message"],
             "state": BotConversationStateService.serialize_with_draft_summary(state),
         },
     }), 201
