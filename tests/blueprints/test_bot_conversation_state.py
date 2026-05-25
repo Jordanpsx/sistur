@@ -188,6 +188,8 @@ def test_upsert_draft_merges_partial_reservation_data(client):
     assert draft["items"] == [{"item_id": 10, "quantity": 2}]
     assert summary["ready_to_quote"] is True
     assert summary["ready_to_create"] is True
+    assert data["workflow"]["workflow_state"] == "ready_to_quote"
+    assert "quote_draft" in data["workflow"]["allowed_actions"]
 
 
 def test_upsert_draft_reports_missing_fields(client):
@@ -205,6 +207,8 @@ def test_upsert_draft_reports_missing_fields(client):
     assert summary["ready_to_quote"] is False
     assert summary["ready_to_create"] is False
     assert set(summary["missing_for_quote"]) == {"category_name", "check_in_date", "items", "source_name"}
+    assert response.get_json()["data"]["workflow"]["workflow_state"] == "collecting_reservation_data"
+    assert response.get_json()["data"]["workflow"]["next_required_field"] == "category_name"
 
 
 def test_upsert_draft_rejects_invalid_date(client):
@@ -243,6 +247,7 @@ def test_clear_draft(client):
     assert data["draft_json"] is None
     assert data["draft_summary"]["ready_to_quote"] is False
     assert data["current_step"] == "draft_cleared"
+    assert data["workflow"]["workflow_state"] == "message_received"
 
 
 def test_quote_draft_uses_persisted_reservation_data(client, source_com_item):
@@ -275,6 +280,8 @@ def test_quote_draft_uses_persisted_reservation_data(client, source_com_item):
     assert data["state"]["awaiting_confirmation"] is True
     assert data["state"]["current_step"] == "quoted_waiting_confirmation"
     assert data["state"]["last_quote_json"]["total"] == pytest.approx(200.0)
+    assert data["state"]["workflow"]["workflow_state"] == "quoted_waiting_confirmation"
+    assert "create_reservation_from_draft" in data["state"]["workflow"]["allowed_actions"]
 
 
 def test_create_from_draft_requires_prior_quote_and_confirmation(client, source_com_item):
@@ -341,3 +348,5 @@ def test_create_from_draft_after_quote(client, source_com_item):
     assert data["state"]["last_reservation_id"] == data["reservation"]["id"]
     assert data["state"]["awaiting_payment_method"] is True
     assert data["state"]["current_step"] == "reservation_created"
+    assert data["state"]["workflow"]["workflow_state"] == "waiting_payment_method"
+    assert "generate_pix" in data["state"]["workflow"]["allowed_actions"]

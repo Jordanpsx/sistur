@@ -193,6 +193,58 @@ class BotConversationStateService:
         }
 
     @classmethod
+    def summarize_workflow_state(cls, state: BotConversationState) -> dict[str, Any]:
+        draft_summary = cls.summarize_draft(state)
+        has_draft = bool(draft_summary["draft"])
+        has_quote = bool(cls._decode_json(state.last_quote_json))
+        has_reservation = bool(state.last_reservation_id)
+
+        allowed_actions: list[str]
+        missing_fields: list[str] = []
+        next_required_field: str | None = None
+
+        if state.handoff_required:
+            workflow_state = "handoff_required"
+            allowed_actions = ["handoff"]
+            instruction = "Conversa marcada para atendimento humano. Não prossiga com reserva automática."
+        elif has_reservation and state.awaiting_payment_method:
+            workflow_state = "waiting_payment_method"
+            allowed_actions = ["ask_payment_method", "generate_pix", "generate_card_link"]
+            instruction = "Reserva já criada. Pergunte ou use o método de pagamento escolhido pelo cliente."
+        elif has_reservation:
+            workflow_state = "reservation_created"
+            allowed_actions = ["ask_payment_method"]
+            instruction = "Reserva criada. O próximo passo é definir forma de pagamento."
+        elif state.awaiting_confirmation and has_quote:
+            workflow_state = "quoted_waiting_confirmation"
+            allowed_actions = ["ask_confirmation", "create_reservation_from_draft", "update_draft"]
+            instruction = "Cotação já feita. Aguarde confirmação explícita antes de criar a reserva."
+        elif draft_summary["ready_to_quote"]:
+            workflow_state = "ready_to_quote"
+            allowed_actions = ["quote_draft", "update_draft"]
+            instruction = "Rascunho completo para cotação. Cote antes de informar preço ou criar reserva."
+        elif has_draft:
+            workflow_state = "collecting_reservation_data"
+            allowed_actions = ["update_draft", "ask_missing_field"]
+            missing_fields = draft_summary["missing_for_quote"]
+            next_required_field = missing_fields[0] if missing_fields else None
+            instruction = "Rascunho parcial. Peça apenas o próximo campo faltante antes de cotar."
+        else:
+            workflow_state = "message_received"
+            allowed_actions = ["answer", "update_draft", "search_reservations", "handoff"]
+            missing_fields = draft_summary["missing_for_quote"]
+            next_required_field = missing_fields[0] if missing_fields else None
+            instruction = "Sem rascunho ativo. Responda normalmente ou inicie rascunho se houver intenção de reserva."
+
+        return {
+            "workflow_state": workflow_state,
+            "allowed_actions": allowed_actions,
+            "missing_fields": missing_fields,
+            "next_required_field": next_required_field,
+            "instruction": instruction,
+        }
+
+    @classmethod
     def get_effective_draft_for_action(
         cls,
         conversation_id: str,
@@ -326,7 +378,6 @@ class BotConversationStateService:
 
         state.draft_json = json.dumps(next_draft, ensure_ascii=False, sort_keys=True)
         state.current_intent = "reservation"
-        state.current_step = str(payload.get("current_step") or "draft_updated").strip()
 
         if next_draft.get("customer_name"):
             state.customer_name = next_draft["customer_name"]
@@ -334,6 +385,14 @@ class BotConversationStateService:
             state.customer_phone = next_draft["customer_phone"]
         if next_draft.get("customer_document"):
             state.customer_document = next_draft["customer_document"]
+
+        draft_summary = cls.summarize_draft(state)
+        if payload.get("current_step"):
+            state.current_step = str(payload["current_step"]).strip()
+        elif draft_summary["ready_to_quote"]:
+            state.current_step = "ready_to_quote"
+        else:
+            state.current_step = "collecting_reservation_data"
 
         db.session.commit()
         return state
@@ -382,4 +441,5 @@ class BotConversationStateService:
     def serialize_with_draft_summary(cls, state: BotConversationState) -> dict[str, Any]:
         data = cls.serialize(state)
         data["draft_summary"] = cls.summarize_draft(state)
+        data["workflow"] = cls.summarize_workflow_state(state)
         return data
