@@ -1390,33 +1390,47 @@ Os blocos são ordenados do mais estável ao mais volátil para habilitar cache 
 
 ### `GET /api/v1/bot/items`
 
-Catálogo leve de itens de reserva (preços, billing_type) para Function Calling.
+Catálogo de itens de reserva consultado sob demanda pelo bot (tool `ConsultarItensReserva`).
+Por padrão retorna apenas itens com `visible_to_bot=True`. Separa tickets de entrada de adicionais.
 
 **Query parameters:**
 
 | Param | Tipo | Obrig. | Descrição |
 |---|---|---|---|
-| `source_id` | integer | ❌ | Filtra por venue. Omitir = todos os venues. |
+| `source_id` | integer | ❌ | Filtra por ID de venue. |
+| `source_name` | string | ❌ | Filtra por nome de venue (case-insensitive). |
+| `category_name` | string | ❌ | Filtra por nome de categoria (case-insensitive). |
+| `include_hidden` | string | ❌ | `"true"` para incluir itens com `visible_to_bot=False`. |
 
 **Resposta (200):**
 ```json
 {
   "status": "success",
   "data": {
-    "sources": [{"id": 1, "name": "Cachoeira", "categories": [{"id": 2, "name": "Day Use"}]}],
+    "sources": [{"id": 1, "name": "Cachoeira", "categories": [{"id": 2, "name": "Camping"}]}],
     "items": [
       {
-        "id": 3, "name": "Day Use Inteira", "category": "Day Use", "source": "Cachoeira",
-        "source_id": 1, "category_id": 2, "base_price": 120.0,
-        "price_weekday": 100.0, "price_weekend": 120.0, "price_holiday": 150.0,
-        "billing_type": "FIXED", "requires_deposit": false
+        "id": 18, "name": "Camping Inteira", "category": "Camping", "source": "Cachoeira",
+        "source_id": 1, "category_id": 5, "base_price": 80.0,
+        "price_weekday": null, "price_weekend": null, "price_holiday": null,
+        "billing_type": "PER_DAY", "requires_deposit": false,
+        "is_entry_ticket": true, "visible_to_bot": true,
+        "bot_description": "Ingresso de entrada por pessoa por noite de camping."
       }
     ]
   }
 }
 ```
 
-**Erros:** `400` source_id inválido · `500` erro interno
+**Campos relevantes:**
+
+| Campo | Tipo | Descrição |
+|---|---|---|
+| `is_entry_ticket` | boolean | `true` = ticket de entrada/pessoa; `false` = adicional (churrasqueira, barraca, etc.) |
+| `visible_to_bot` | boolean | Controlado pelo admin; `false` = item oculto do bot |
+| `bot_description` | string\|null | Descrição curta definida pelo admin para o bot citar (máx. 300 chars) |
+
+**Erros:** `400` parâmetros inválidos · `500` erro interno
 
 ---
 
