@@ -193,6 +193,60 @@ class BotConversationStateService:
         }
 
     @classmethod
+    def get_effective_draft_for_action(
+        cls,
+        conversation_id: str,
+        provider: str = "chatwoot",
+        *,
+        action: str,
+    ) -> tuple[BotConversationState, dict[str, Any]]:
+        state = cls.get_state(conversation_id, provider)
+        if state is None:
+            raise ValueError("Estado da conversa não encontrado.")
+
+        summary = cls.summarize_draft(state)
+        missing_key = "missing_for_quote" if action == "quote" else "missing_for_create"
+        missing = summary[missing_key]
+        if missing:
+            raise ValueError("Rascunho incompleto. Campos faltantes: " + ", ".join(missing) + ".")
+
+        effective = summary["effective_draft"]
+        return state, {
+            "source_name": effective.get("source_name"),
+            "category_name": effective.get("category_name"),
+            "customer_name": effective.get("customer_name"),
+            "customer_document": effective.get("customer_document"),
+            "customer_phone": effective.get("customer_phone"),
+            "check_in_date": effective.get("check_in_date"),
+            "check_out_date": effective.get("check_out_date"),
+            "items": effective.get("items"),
+        }
+
+    @classmethod
+    def store_quote(cls, state: BotConversationState, quote: dict[str, Any]) -> BotConversationState:
+        state.last_quote_json = json.dumps(quote, ensure_ascii=False, sort_keys=True)
+        state.awaiting_confirmation = True
+        state.awaiting_payment_method = False
+        state.current_intent = "reservation"
+        state.current_step = "quoted_waiting_confirmation"
+        db.session.commit()
+        return state
+
+    @classmethod
+    def store_reservation_created(
+        cls,
+        state: BotConversationState,
+        reservation: dict[str, Any],
+    ) -> BotConversationState:
+        state.last_reservation_id = cls._coerce_int(reservation.get("id"), "reservation.id")
+        state.awaiting_confirmation = False
+        state.awaiting_payment_method = True
+        state.current_intent = "reservation"
+        state.current_step = "reservation_created"
+        db.session.commit()
+        return state
+
+    @classmethod
     def upsert_state(cls, payload: dict[str, Any]) -> BotConversationState:
         conversation_id = str(payload.get("conversation_id") or "").strip()
         if not conversation_id:

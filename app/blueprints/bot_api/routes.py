@@ -381,6 +381,136 @@ def clear_conversation_draft():
     }), 200
 
 
+@bp.route("/conversations/draft/quote", methods=["POST"])
+@_require_bot_api_key
+def quote_conversation_draft():
+    """Cota a reserva usando o rascunho persistido da conversa."""
+    from flask import current_app
+
+    from app.services.bot_conversation_state_service import BotConversationStateService
+
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict):
+        return jsonify({"status": "error", "message": "Body JSON ausente ou inválido."}), 400
+
+    conversation_id = str(body.get("conversation_id") or "").strip()
+    provider = str(body.get("provider") or "chatwoot").strip() or "chatwoot"
+    if not conversation_id:
+        return jsonify({"status": "error", "message": "conversation_id é obrigatório."}), 400
+
+    try:
+        state, draft = BotConversationStateService.get_effective_draft_for_action(
+            conversation_id,
+            provider,
+            action="quote",
+        )
+    except ValueError as exc:
+        return jsonify({"status": "error", "message": str(exc)}), 400
+
+    quote_payload = {
+        "source_name": draft["source_name"],
+        "category_name": draft["category_name"],
+        "check_in_date": draft["check_in_date"],
+        "check_out_date": draft.get("check_out_date"),
+        "items": draft["items"],
+    }
+
+    with current_app.test_client() as client:
+        response = client.post(
+            "/api/v1/bot/reservations/quote",
+            json=quote_payload,
+            headers={"X-Bot-Api-Key": _BOT_API_KEY},
+        )
+
+    response_json = response.get_json(silent=True) or {}
+    if response.status_code >= 400 or response_json.get("status") != "success":
+        return jsonify(response_json or {"status": "error", "message": "Falha ao cotar rascunho."}), response.status_code
+
+    state = BotConversationStateService.store_quote(state, response_json["data"])
+    return jsonify({
+        "status": "success",
+        "data": {
+            "quote": response_json["data"],
+            "state": BotConversationStateService.serialize_with_draft_summary(state),
+        },
+    }), 200
+
+
+@bp.route("/conversations/draft/create-reservation", methods=["POST"])
+@_require_bot_api_key
+def create_reservation_from_conversation_draft():
+    """Cria reserva usando o rascunho persistido e uma cotação anterior."""
+    from flask import current_app
+
+    from app.services.bot_conversation_state_service import BotConversationStateService
+
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict):
+        return jsonify({"status": "error", "message": "Body JSON ausente ou inválido."}), 400
+
+    conversation_id = str(body.get("conversation_id") or "").strip()
+    provider = str(body.get("provider") or "chatwoot").strip() or "chatwoot"
+    confirmed = bool(body.get("confirmed"))
+    if not conversation_id:
+        return jsonify({"status": "error", "message": "conversation_id é obrigatório."}), 400
+    if not confirmed:
+        return jsonify({
+            "status": "error",
+            "message": "Confirmação explícita é obrigatória para criar reserva a partir do rascunho.",
+        }), 400
+
+    try:
+        state, draft = BotConversationStateService.get_effective_draft_for_action(
+            conversation_id,
+            provider,
+            action="create",
+        )
+    except ValueError as exc:
+        return jsonify({"status": "error", "message": str(exc)}), 400
+
+    if not state.last_quote_json:
+        return jsonify({
+            "status": "error",
+            "message": "Cote o rascunho antes de criar a reserva.",
+        }), 409
+
+    create_payload = {
+        "source_name": draft["source_name"],
+        "category_name": draft["category_name"],
+        "customer_name": draft["customer_name"],
+        "customer_document": draft.get("customer_document"),
+        "customer_phone": draft.get("customer_phone"),
+        "check_in_date": draft["check_in_date"],
+        "check_out_date": draft.get("check_out_date"),
+        "items": draft["items"],
+        "metadata_info": {
+            "conversation_id": conversation_id,
+            "provider": provider,
+            "origem_canal": "bot",
+        },
+    }
+
+    with current_app.test_client() as client:
+        response = client.post(
+            "/api/v1/bot/reservations/create",
+            json=create_payload,
+            headers={"X-Bot-Api-Key": _BOT_API_KEY},
+        )
+
+    response_json = response.get_json(silent=True) or {}
+    if response.status_code >= 400 or response_json.get("status") != "success":
+        return jsonify(response_json or {"status": "error", "message": "Falha ao criar reserva."}), response.status_code
+
+    state = BotConversationStateService.store_reservation_created(state, response_json["data"])
+    return jsonify({
+        "status": "success",
+        "data": {
+            "reservation": response_json["data"],
+            "state": BotConversationStateService.serialize_with_draft_summary(state),
+        },
+    }), 201
+
+
 @bp.route("/now", methods=["GET"])
 @_require_bot_api_key
 def agora():
