@@ -471,6 +471,16 @@ def _bot_customer_reservation_summary(
     )
     reservation_number = f"\nReserva: #{reservation['id']}" if reservation else ""
 
+    _checkin = summary['reservation']['check_in_date']
+    _checkout = summary['reservation']['check_out_date']
+    if _checkout and _checkout != _checkin:
+        _date_lines = (
+            f"Check-in: {_bot_fmt_date(_checkin)}\n"
+            f"Check-out: {_bot_fmt_date(_checkout)}"
+        )
+    else:
+        _date_lines = f"Data: {_bot_fmt_date(_checkin)}"
+
     message = (
         f"{title}\n"
         f"{reservation_number}\n"
@@ -479,7 +489,7 @@ def _bot_customer_reservation_summary(
         f"Telefone: {summary['customer']['phone']}\n\n"
         f"Local: {summary['reservation']['source_name']}\n"
         f"Tipo de reserva: {summary['reservation']['category_name']}\n"
-        f"Data: {_bot_fmt_date(summary['reservation']['check_in_date'])}\n\n"
+        f"{_date_lines}\n\n"
         "Itens de reserva:\n"
         f"{chr(10).join(item_lines)}\n\n"
         "Churrasqueiras:\n"
