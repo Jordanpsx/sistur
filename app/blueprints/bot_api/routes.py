@@ -242,6 +242,410 @@ def bot_status():
     return jsonify({"bot_ativo": ConfiguracaoService.is_bot_ativo()}), 200
 
 
+@bp.route("/conversations/upsert-state", methods=["POST"])
+@_require_bot_api_key
+def upsert_conversation_state():
+    """Cria ou atualiza o estado estruturado de uma conversa do bot.
+
+    O n8n deve chamar este endpoint no começo do fluxo com os dados extraídos
+    do payload Chatwoot. Nesta fase, o estado é observacional: persiste fatos
+    para debug e contexto, sem ainda comandar decisões do agente.
+    """
+    from app.services.bot_conversation_state_service import BotConversationStateService
+
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict):
+        return jsonify({"status": "error", "message": "Body JSON ausente ou inválido."}), 400
+
+    try:
+        state = BotConversationStateService.upsert_state(body)
+        return jsonify({
+            "status": "success",
+            "data": BotConversationStateService.serialize_with_draft_summary(state),
+        }), 200
+    except ValueError as exc:
+        return jsonify({"status": "error", "message": str(exc)}), 400
+    except Exception:
+        logger.exception("Erro ao atualizar estado da conversa do bot.")
+        return jsonify({"status": "error", "message": "Erro interno no servidor."}), 500
+
+
+@bp.route("/conversations/state", methods=["GET"])
+@_require_bot_api_key
+def get_conversation_state():
+    """Consulta o estado estruturado de uma conversa do bot."""
+    from app.services.bot_conversation_state_service import BotConversationStateService
+
+    conversation_id = request.args.get("conversation_id", "").strip()
+    provider = request.args.get("provider", "chatwoot").strip() or "chatwoot"
+    if not conversation_id:
+        return jsonify({"status": "error", "message": "Parâmetro 'conversation_id' é obrigatório."}), 400
+
+    try:
+        state = BotConversationStateService.get_state(conversation_id, provider)
+    except ValueError as exc:
+        return jsonify({"status": "error", "message": str(exc)}), 400
+
+    if state is None:
+        return jsonify({"status": "error", "message": "Estado da conversa não encontrado."}), 404
+
+    return jsonify({
+        "status": "success",
+        "data": BotConversationStateService.serialize(state),
+    }), 200
+
+
+@bp.route("/conversations/draft", methods=["GET"])
+@_require_bot_api_key
+def get_conversation_draft():
+    """Consulta o rascunho estruturado de reserva da conversa."""
+    from app.services.bot_conversation_state_service import BotConversationStateService
+
+    conversation_id = request.args.get("conversation_id", "").strip()
+    provider = request.args.get("provider", "chatwoot").strip() or "chatwoot"
+    if not conversation_id:
+        return jsonify({"status": "error", "message": "Parâmetro 'conversation_id' é obrigatório."}), 400
+
+    try:
+        state = BotConversationStateService.get_state(conversation_id, provider)
+    except ValueError as exc:
+        return jsonify({"status": "error", "message": str(exc)}), 400
+
+    if state is None:
+        return jsonify({"status": "error", "message": "Estado da conversa não encontrado."}), 404
+
+    return jsonify({
+        "status": "success",
+        "data": BotConversationStateService.serialize_with_draft_summary(state),
+    }), 200
+
+
+@bp.route("/conversations/draft/upsert", methods=["POST"])
+@_require_bot_api_key
+def upsert_conversation_draft():
+    """Cria ou atualiza o rascunho de reserva da conversa.
+
+    Body JSON:
+        provider        (str, opcional): padrão "chatwoot".
+        conversation_id (str, obrigatório)
+        replace         (bool, opcional): substitui o draft em vez de mesclar.
+        draft_patch     (object, obrigatório): campos parciais do rascunho.
+
+    Campos aceitos em draft_patch:
+        source_name, category_name, customer_name, customer_document,
+        customer_phone, check_in_date, check_out_date, items, notes.
+    """
+    from app.services.bot_conversation_state_service import BotConversationStateService
+
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict):
+        return jsonify({"status": "error", "message": "Body JSON ausente ou inválido."}), 400
+
+    try:
+        state = BotConversationStateService.upsert_draft(body)
+    except ValueError as exc:
+        return jsonify({"status": "error", "message": str(exc)}), 400
+    except Exception:
+        logger.exception("Erro ao atualizar rascunho da conversa do bot.")
+        return jsonify({"status": "error", "message": "Erro interno no servidor."}), 500
+
+    return jsonify({
+        "status": "success",
+        "data": BotConversationStateService.serialize_with_draft_summary(state),
+    }), 200
+
+
+@bp.route("/conversations/draft", methods=["DELETE"])
+@_require_bot_api_key
+def clear_conversation_draft():
+    """Limpa o rascunho de reserva e a última cotação da conversa."""
+    from app.services.bot_conversation_state_service import BotConversationStateService
+
+    body = request.get_json(silent=True) or {}
+    conversation_id = str(body.get("conversation_id") or request.args.get("conversation_id") or "").strip()
+    provider = str(body.get("provider") or request.args.get("provider") or "chatwoot").strip() or "chatwoot"
+    if not conversation_id:
+        return jsonify({"status": "error", "message": "conversation_id é obrigatório."}), 400
+
+    try:
+        state = BotConversationStateService.clear_draft(conversation_id, provider)
+    except ValueError as exc:
+        return jsonify({"status": "error", "message": str(exc)}), 404
+    except Exception:
+        logger.exception("Erro ao limpar rascunho da conversa do bot.")
+        return jsonify({"status": "error", "message": "Erro interno no servidor."}), 500
+
+    return jsonify({
+        "status": "success",
+        "data": BotConversationStateService.serialize_with_draft_summary(state),
+    }), 200
+
+
+def _bot_fmt_brl(value: Any) -> str:
+    try:
+        amount = float(value or 0)
+    except (TypeError, ValueError):
+        amount = 0.0
+    return f"R$ {amount:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+
+
+def _bot_fmt_date(value: Any) -> str:
+    if not value:
+        return "Não informado"
+    try:
+        parsed = date.fromisoformat(str(value)[:10])
+    except ValueError:
+        return str(value)
+    return parsed.strftime("%d/%m/%Y")
+
+
+def _bot_customer_reservation_summary(
+    *,
+    draft: dict[str, Any],
+    quote: dict[str, Any],
+    reservation: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    items_source = reservation.get("items") if reservation else quote.get("items_breakdown")
+    items_source = items_source or []
+
+    regular_items: list[dict[str, Any]] = []
+    barbecue_items: list[dict[str, Any]] = []
+    for raw in items_source:
+        item_name = raw.get("item_name") or f"Item {raw.get('item_id')}"
+        unit_price = raw.get("unit_price")
+        quantity = int(raw.get("quantity") or 0)
+        item_total = raw.get("item_total")
+        if item_total is None:
+            item_total = raw.get("locked_price")
+        item_data = {
+            "name": item_name,
+            "quantity": quantity,
+            "unit_price": unit_price,
+            "total": item_total,
+        }
+        if "churrasqueira" in str(item_name).lower():
+            barbecue_items.append(item_data)
+        else:
+            regular_items.append(item_data)
+
+    pricing = reservation.get("pricing") if reservation else quote
+    pricing = pricing or {}
+    summary = {
+        "reservation_id": reservation.get("id") if reservation else None,
+        "customer": {
+            "name": draft.get("customer_name") or "Não informado",
+            "document": draft.get("customer_document") or "Não informado",
+            "phone": draft.get("customer_phone") or "Não informado",
+        },
+        "reservation": {
+            "source_name": draft.get("source_name") or "Não informado",
+            "category_name": draft.get("category_name") or "Não informado",
+            "check_in_date": draft.get("check_in_date"),
+            "check_out_date": draft.get("check_out_date"),
+        },
+        "items": regular_items,
+        "barbecues": barbecue_items,
+        "pricing": {
+            "subtotal": pricing.get("subtotal"),
+            "discount": pricing.get("discount", pricing.get("discount_amount", 0.0)),
+            "service_fee": pricing.get("service_fee", 0.0),
+            "total": pricing.get("total"),
+        },
+    }
+
+    def item_line(item: dict[str, Any]) -> str:
+        unit_price = item.get("unit_price")
+        unit_text = "valor unitário variável" if unit_price is None else f"unit. {_bot_fmt_brl(unit_price)}"
+        return (
+            f"- {item['name']}: {item['quantity']}x "
+            f"({unit_text}) = {_bot_fmt_brl(item.get('total'))}"
+        )
+
+    item_lines = [item_line(item) for item in regular_items] or ["- Nenhum"]
+    barbecue_lines = [item_line(item) for item in barbecue_items] or ["- Nenhuma"]
+    title = "Reserva criada com sucesso" if reservation else "Confirme os dados da sua reserva"
+    suffix = (
+        "\n\nAgora, preciso saber qual método de pagamento você prefere: PIX ou cartão?"
+        if reservation
+        else "\n\nVocê confirma essa reserva?"
+    )
+    reservation_number = f"\nReserva: #{reservation['id']}" if reservation else ""
+
+    _checkin = summary['reservation']['check_in_date']
+    _checkout = summary['reservation']['check_out_date']
+    if _checkout and _checkout != _checkin:
+        _date_lines = (
+            f"Check-in: {_bot_fmt_date(_checkin)}\n"
+            f"Check-out: {_bot_fmt_date(_checkout)}"
+        )
+    else:
+        _date_lines = f"Data: {_bot_fmt_date(_checkin)}"
+
+    message = (
+        f"{title}\n"
+        f"{reservation_number}\n"
+        f"Nome: {summary['customer']['name']}\n"
+        f"CPF: {summary['customer']['document']}\n"
+        f"Telefone: {summary['customer']['phone']}\n\n"
+        f"Local: {summary['reservation']['source_name']}\n"
+        f"Tipo de reserva: {summary['reservation']['category_name']}\n"
+        f"{_date_lines}\n\n"
+        "Itens de reserva:\n"
+        f"{chr(10).join(item_lines)}\n\n"
+        "Churrasqueiras:\n"
+        f"{chr(10).join(barbecue_lines)}\n\n"
+        f"Subtotal: {_bot_fmt_brl(summary['pricing']['subtotal'])}\n"
+        f"Desconto: {_bot_fmt_brl(summary['pricing']['discount'])}\n"
+        f"Valor total: {_bot_fmt_brl(summary['pricing']['total'])}"
+        f"{suffix}"
+    )
+
+    summary["customer_message"] = message
+    return summary
+
+
+@bp.route("/conversations/draft/quote", methods=["POST"])
+@_require_bot_api_key
+def quote_conversation_draft():
+    """Cota a reserva usando o rascunho persistido da conversa."""
+    from flask import current_app
+
+    from app.services.bot_conversation_state_service import BotConversationStateService
+
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict):
+        return jsonify({"status": "error", "message": "Body JSON ausente ou inválido."}), 400
+
+    conversation_id = str(body.get("conversation_id") or "").strip()
+    provider = str(body.get("provider") or "chatwoot").strip() or "chatwoot"
+    if not conversation_id:
+        return jsonify({"status": "error", "message": "conversation_id é obrigatório."}), 400
+
+    try:
+        state, draft = BotConversationStateService.get_effective_draft_for_action(
+            conversation_id,
+            provider,
+            action="quote",
+        )
+    except ValueError as exc:
+        return jsonify({"status": "error", "message": str(exc)}), 400
+
+    quote_payload = {
+        "source_name": draft["source_name"],
+        "category_name": draft["category_name"],
+        "check_in_date": draft["check_in_date"],
+        "check_out_date": draft.get("check_out_date"),
+        "items": draft["items"],
+    }
+
+    with current_app.test_client() as client:
+        response = client.post(
+            "/api/v1/bot/reservations/quote",
+            json=quote_payload,
+            headers={"X-Bot-Api-Key": _BOT_API_KEY},
+        )
+
+    response_json = response.get_json(silent=True) or {}
+    if response.status_code >= 400 or response_json.get("status") != "success":
+        return jsonify(response_json or {"status": "error", "message": "Falha ao cotar rascunho."}), response.status_code
+
+    quote_data = response_json["data"]
+    state = BotConversationStateService.store_quote(state, quote_data)
+    customer_summary = _bot_customer_reservation_summary(draft=draft, quote=quote_data)
+    return jsonify({
+        "status": "success",
+        "data": {
+            "quote": quote_data,
+            "customer_summary": customer_summary,
+            "customer_message": customer_summary["customer_message"],
+            "state": BotConversationStateService.serialize_with_draft_summary(state),
+        },
+    }), 200
+
+
+@bp.route("/conversations/draft/create-reservation", methods=["POST"])
+@_require_bot_api_key
+def create_reservation_from_conversation_draft():
+    """Cria reserva usando o rascunho persistido e uma cotação anterior."""
+    from flask import current_app
+
+    from app.services.bot_conversation_state_service import BotConversationStateService
+
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict):
+        return jsonify({"status": "error", "message": "Body JSON ausente ou inválido."}), 400
+
+    conversation_id = str(body.get("conversation_id") or "").strip()
+    provider = str(body.get("provider") or "chatwoot").strip() or "chatwoot"
+    confirmed = bool(body.get("confirmed"))
+    if not conversation_id:
+        return jsonify({"status": "error", "message": "conversation_id é obrigatório."}), 400
+    if not confirmed:
+        return jsonify({
+            "status": "error",
+            "message": "Confirmação explícita é obrigatória para criar reserva a partir do rascunho.",
+        }), 400
+
+    try:
+        state, draft = BotConversationStateService.get_effective_draft_for_action(
+            conversation_id,
+            provider,
+            action="create",
+        )
+    except ValueError as exc:
+        return jsonify({"status": "error", "message": str(exc)}), 400
+
+    if not state.last_quote_json:
+        return jsonify({
+            "status": "error",
+            "message": "Cote o rascunho antes de criar a reserva.",
+        }), 409
+
+    create_payload = {
+        "source_name": draft["source_name"],
+        "category_name": draft["category_name"],
+        "customer_name": draft["customer_name"],
+        "customer_document": draft.get("customer_document"),
+        "customer_phone": draft.get("customer_phone"),
+        "check_in_date": draft["check_in_date"],
+        "check_out_date": draft.get("check_out_date"),
+        "items": draft["items"],
+        "metadata_info": {
+            "conversation_id": conversation_id,
+            "provider": provider,
+            "origem_canal": "bot",
+        },
+    }
+
+    with current_app.test_client() as client:
+        response = client.post(
+            "/api/v1/bot/reservations/create",
+            json=create_payload,
+            headers={"X-Bot-Api-Key": _BOT_API_KEY},
+        )
+
+    response_json = response.get_json(silent=True) or {}
+    if response.status_code >= 400 or response_json.get("status") != "success":
+        return jsonify(response_json or {"status": "error", "message": "Falha ao criar reserva."}), response.status_code
+
+    reservation_data = response_json["data"]
+    state = BotConversationStateService.store_reservation_created(state, reservation_data)
+    customer_summary = _bot_customer_reservation_summary(
+        draft=draft,
+        quote=state.last_quote_json and BotConversationStateService._decode_json(state.last_quote_json) or {},
+        reservation=reservation_data,
+    )
+    return jsonify({
+        "status": "success",
+        "data": {
+            "reservation": reservation_data,
+            "customer_summary": customer_summary,
+            "customer_message": customer_summary["customer_message"],
+            "state": BotConversationStateService.serialize_with_draft_summary(state),
+        },
+    }), 201
+
+
 @bp.route("/now", methods=["GET"])
 @_require_bot_api_key
 def agora():
@@ -334,56 +738,36 @@ def listar_categories():
 @bp.route("/items", methods=["GET"])
 @_require_bot_api_key
 def listar_itens():
-    """Retorna catálogo leve de itens de reserva para Function Calling do Gemini.
+    """Retorna catálogo de itens de reserva visíveis ao bot (Function Calling).
 
-    Projetado para ser cacheável no n8n (dados mudam raramente).
-    Retorna apenas campos necessários para o bot citar preços e nomes.
+    Filtra apenas itens com visible_to_bot=True por padrão, permitindo que o
+    administrador oculte itens internos sem removê-los do catálogo admin.
 
     Query Params:
-        source_id (int, optional): Filtra por venue específico. Omitir = todos os venues.
+        source_id (int, optional):      Filtra por venue ID.
+        source_name (str, optional):    Filtra por nome do venue (ex: "Cachoeira").
+        category_name (str, optional):  Filtra por nome de categoria (ex: "Camping").
+        include_hidden (bool, optional): Se "true", inclui itens com visible_to_bot=False.
 
     Returns:
         200 — {status, data: {sources: [...], items: [...]}}
 
         Cada item contém:
             id, name, category, source, base_price, billing_type,
-            price_weekday, price_weekend, price_holiday, requires_deposit
+            price_weekday, price_weekend, price_holiday, requires_deposit,
+            is_entry_ticket, visible_to_bot, bot_description
 
-        Cada source contém:
-            id, name, categories: [{id, name}]
-
-        400 — source_id não é inteiro válido.
+        400 — parâmetro inválido.
         500 — Erro interno.
-
-    Example response:
-        {
-          "status": "success",
-          "data": {
-            "sources": [{"id": 1, "name": "Cachoeira", "categories": [...]}],
-            "items": [
-              {
-                "id": 3,
-                "name": "Day Use Inteira",
-                "category": "Day Use",
-                "source": "Cachoeira",
-                "source_id": 1,
-                "category_id": 2,
-                "base_price": 120.0,
-                "price_weekday": 100.0,
-                "price_weekend": 120.0,
-                "price_holiday": 150.0,
-                "billing_type": "FIXED",
-                "requires_deposit": false
-              }
-            ]
-          }
-        }
     """
     from app.extensions import db
     from app.models.reservas import ReservaCategory, ReservaItem, ReservaSource
 
-    # Optional filter by source
     source_id_raw = request.args.get("source_id")
+    source_name = request.args.get("source_name", "").strip() or None
+    category_name = request.args.get("category_name", "").strip() or None
+    include_hidden = request.args.get("include_hidden", "").lower() == "true"
+
     source_id: int | None = None
     if source_id_raw is not None:
         try:
@@ -392,7 +776,6 @@ def listar_itens():
             return jsonify({"status": "error", "message": "source_id deve ser um inteiro."}), 400
 
     try:
-        # Single query joining source → category → item
         q = (
             db.session.query(ReservaItem)
             .join(ReservaCategory, ReservaItem.category_id == ReservaCategory.id)
@@ -405,12 +788,17 @@ def listar_itens():
             )
             .order_by(ReservaSource.name, ReservaCategory.name, ReservaItem.name)
         )
+        if not include_hidden:
+            q = q.filter(ReservaItem.visible_to_bot.is_(True))
         if source_id is not None:
             q = q.filter(ReservaSource.id == source_id)
+        if source_name is not None:
+            q = q.filter(ReservaSource.name == source_name)
+        if category_name is not None:
+            q = q.filter(ReservaCategory.name == category_name)
 
         items = q.all()
 
-        # Build flat items list
         items_data: list[dict[str, Any]] = []
         seen_sources: dict[int, dict[str, Any]] = {}
 
@@ -418,12 +806,10 @@ def listar_itens():
             cat = item.category
             src = cat.source
 
-            # Track sources
             if src.id not in seen_sources:
                 seen_sources[src.id] = {"id": src.id, "name": src.name, "categories": []}
             src_entry = seen_sources[src.id]
 
-            # Add category once per source
             cat_ids = [c["id"] for c in src_entry["categories"]]
             if cat.id not in cat_ids:
                 src_entry["categories"].append({"id": cat.id, "name": cat.name})
@@ -441,6 +827,9 @@ def listar_itens():
                 "price_holiday": float(item.price_holiday) if item.price_holiday is not None else None,
                 "billing_type": item.billing_type.value if item.billing_type else None,
                 "requires_deposit": item.requires_deposit,
+                "is_entry_ticket": item.is_entry_ticket,
+                "visible_to_bot": item.visible_to_bot,
+                "bot_description": item.bot_description,
             })
 
         return jsonify({

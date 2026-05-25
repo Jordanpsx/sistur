@@ -602,6 +602,11 @@ class ReservaItem(db.Model):
     is_entry_ticket: Se True, cada unidade vendida deste item representa uma pessoa entrando
                      no local. Usado para calcular contadores de "pessoas esperadas" e
                      "novas entradas" na visão semanal do dashboard sem lógica hardcoded.
+    visible_to_bot: Se True, o item pode ser citado pelo bot de WhatsApp e aparece na
+                    ferramenta ConsultarItensReserva. False oculta o item do bot sem
+                    removê-lo do catálogo admin (ex: itens internos, estacionamento).
+    bot_description: Descrição curta opcional exibida pelo bot ao listar itens ao cliente
+                     (max 300 chars). Evita que o LLM invente descrições genéricas.
     emoji_label: Emoji associado ao item para o relatório simplificado (ex: "🍖", "💧").
                  Nullable — itens sem emoji usam o nome como fallback no relatório WhatsApp.
     group_id: Grupo de visualização admin (opcional). Exibe como '[Grupo] - Nome' no painel.
@@ -632,6 +637,8 @@ class ReservaItem(db.Model):
     billing_type = db.Column(db.Enum(BillingType), nullable=False)
     requires_deposit = db.Column(db.Boolean, default=False, nullable=False)
     is_entry_ticket = db.Column(db.Boolean, nullable=False, default=False, server_default="0")
+    visible_to_bot = db.Column(db.Boolean, nullable=False, default=True, server_default="1")
+    bot_description = db.Column(db.String(300), nullable=True)
     emoji_label = db.Column(db.String(10), nullable=True)
     deleted_at = db.Column(db.DateTime, nullable=True, default=None)
     criado_em = db.Column(

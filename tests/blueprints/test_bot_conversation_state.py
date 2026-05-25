@@ -1,0 +1,539 @@
+# Copyright (c) 2026 Jordan Barbosa Machado — All Rights Reserved
+
+"""Testes dos endpoints de estado estruturado da conversa do bot."""
+
+from __future__ import annotations
+
+from datetime import date, timedelta
+from decimal import Decimal
+
+import pytest
+
+from app.models.reservas import ReservaCategory, ReservaItem, ReservaSource, ReservaStatusConfig
+
+
+ENDPOINT = "/api/v1/bot/conversations/upsert-state"
+GET_ENDPOINT = "/api/v1/bot/conversations/state"
+DRAFT_ENDPOINT = "/api/v1/bot/conversations/draft"
+DRAFT_UPSERT_ENDPOINT = "/api/v1/bot/conversations/draft/upsert"
+DRAFT_QUOTE_ENDPOINT = "/api/v1/bot/conversations/draft/quote"
+DRAFT_CREATE_ENDPOINT = "/api/v1/bot/conversations/draft/create-reservation"
+VALID_KEY = "test-bot-key-12345"
+
+
+@pytest.fixture(autouse=True)
+def _patch_bot_key(monkeypatch):
+    monkeypatch.setattr("app.blueprints.bot_api.routes._BOT_API_KEY", VALID_KEY)
+
+
+def _headers(key: str = VALID_KEY) -> dict[str, str]:
+    return {"X-Bot-Api-Key": key, "Content-Type": "application/json"}
+
+
+def _seed_status_config(db) -> None:
+    existing = {
+        r.internal_name
+        for r in db.session.query(ReservaStatusConfig.internal_name).all()
+    }
+    for name, blocks in [("PAID", True), ("PENDING", True), ("PARTIALLY_PAID", True)]:
+        if name not in existing:
+            db.session.add(ReservaStatusConfig(
+                internal_name=name,
+                label=name.capitalize(),
+                color_hex="#000000",
+                blocks_resource=blocks,
+            ))
+    db.session.flush()
+
+
+@pytest.fixture
+def source_com_item(db):
+    _seed_status_config(db)
+    src = ReservaSource(name="Cachoeira", display_name="Cachoeira", is_active=True)
+    db.session.add(src)
+    db.session.flush()
+    cat = ReservaCategory(source_id=src.id, name="Day Use")
+    db.session.add(cat)
+    db.session.flush()
+    item = ReservaItem(
+        category_id=cat.id,
+        name="Inteira",
+        price=Decimal("100.00"),
+        billing_type="FIXED",
+        requires_deposit=False,
+        is_entry_ticket=True,
+    )
+    db.session.add(item)
+    db.session.commit()
+    return {"source": src, "category": cat, "item": item}
+
+
+@pytest.fixture
+def source_camping_com_entrada(db):
+    _seed_status_config(db)
+    src = ReservaSource(name="Cachoeira", display_name="Cachoeira", is_active=True)
+    db.session.add(src)
+    db.session.flush()
+    camping = ReservaCategory(source_id=src.id, name="Camping")
+    day_use = ReservaCategory(source_id=src.id, name="Day use")
+    db.session.add_all([camping, day_use])
+    db.session.flush()
+    day_use_entry = ReservaItem(
+        category_id=day_use.id,
+        name="Inteira",
+        price=Decimal("30.00"),
+        billing_type="FIXED",
+        requires_deposit=False,
+        is_entry_ticket=True,
+    )
+    camping_entry = ReservaItem(
+        category_id=camping.id,
+        name="Inteira",
+        price=Decimal("90.00"),
+        billing_type="FIXED",
+        requires_deposit=False,
+        is_entry_ticket=True,
+    )
+    barbecue = ReservaItem(
+        category_id=camping.id,
+        name="Churrasqueira Pequena (A)",
+        price=Decimal("80.00"),
+        billing_type="FIXED",
+        requires_deposit=False,
+        is_entry_ticket=False,
+    )
+    db.session.add_all([day_use_entry, camping_entry, barbecue])
+    db.session.commit()
+    return {
+        "source": src,
+        "camping": camping,
+        "day_use_entry": day_use_entry,
+        "camping_entry": camping_entry,
+        "barbecue": barbecue,
+    }
+
+
+def test_upsert_state_requires_auth(client):
+    response = client.post(ENDPOINT, json={"conversation_id": "62"})
+    assert response.status_code == 401
+
+
+def test_upsert_state_creates_and_normalizes_payload(client):
+    response = client.post(
+        ENDPOINT,
+        headers=_headers(),
+        json={
+            "provider": "Chatwoot",
+            "conversation_id": "62",
+            "inbox_id": "2",
+            "contact_id": 4170,
+            "customer_phone": "+55 (61) 93672-8855",
+            "customer_name": "Cliente Teste",
+            "customer_document": "123.456.789-09",
+            "current_step": "message_received",
+            "metadata_json": {"message_id": 15855, "source": "n8n"},
+            "awaiting_confirmation": "sim",
+        },
+    )
+
+    assert response.status_code == 200
+    data = response.get_json()["data"]
+    assert data["provider"] == "chatwoot"
+    assert data["conversation_id"] == "62"
+    assert data["inbox_id"] == 2
+    assert data["contact_id"] == "4170"
+    assert data["customer_phone"] == "5561936728855"
+    assert data["customer_document"] == "12345678909"
+    assert data["metadata_json"] == {"message_id": 15855, "source": "n8n"}
+    assert data["awaiting_confirmation"] is True
+
+
+def test_upsert_state_updates_existing_conversation(client):
+    first = client.post(
+        ENDPOINT,
+        headers=_headers(),
+        json={"conversation_id": "62", "customer_name": "Nome Antigo"},
+    )
+    second = client.post(
+        ENDPOINT,
+        headers=_headers(),
+        json={"conversation_id": "62", "customer_name": "Nome Novo", "current_intent": "reservation"},
+    )
+
+    assert first.status_code == 200
+    assert second.status_code == 200
+    assert first.get_json()["data"]["id"] == second.get_json()["data"]["id"]
+    assert second.get_json()["data"]["customer_name"] == "Nome Novo"
+    assert second.get_json()["data"]["current_intent"] == "reservation"
+
+
+def test_get_state_returns_existing_state(client):
+    client.post(
+        ENDPOINT,
+        headers=_headers(),
+        json={"conversation_id": "abc-123", "customer_phone": "61999990000"},
+    )
+
+    response = client.get(f"{GET_ENDPOINT}?conversation_id=abc-123", headers=_headers())
+
+    assert response.status_code == 200
+    assert response.get_json()["data"]["customer_phone"] == "61999990000"
+
+
+def test_get_state_returns_404_for_missing_state(client):
+    response = client.get(f"{GET_ENDPOINT}?conversation_id=missing", headers=_headers())
+    assert response.status_code == 404
+
+
+def test_upsert_state_rejects_invalid_json_field(client):
+    response = client.post(
+        ENDPOINT,
+        headers=_headers(),
+        json={"conversation_id": "62", "draft_json": "not-json-object"},
+    )
+
+    assert response.status_code == 400
+    assert "draft_json" in response.get_json()["message"]
+
+
+def test_upsert_draft_merges_partial_reservation_data(client):
+    first = client.post(
+        DRAFT_UPSERT_ENDPOINT,
+        headers=_headers(),
+        json={
+            "conversation_id": "62",
+            "draft_patch": {
+                "source_name": "Cachoeira",
+                "category_name": "Day Use",
+                "customer_phone": "+55 (61) 93672-8855",
+            },
+        },
+    )
+    second = client.post(
+        DRAFT_UPSERT_ENDPOINT,
+        headers=_headers(),
+        json={
+            "conversation_id": "62",
+            "draft_patch": {
+                "customer_name": "Jordan Machado",
+                "check_in_date": "2026-06-10",
+                "items": [{"item_id": "10", "quantity": "2"}],
+            },
+        },
+    )
+
+    assert first.status_code == 200
+    assert second.status_code == 200
+    data = second.get_json()["data"]
+    draft = data["draft_json"]
+    summary = data["draft_summary"]
+    assert draft["source_name"] == "Cachoeira"
+    assert draft["category_name"] == "Day Use"
+    assert draft["customer_phone"] == "5561936728855"
+    assert draft["customer_name"] == "Jordan Machado"
+    assert draft["items"] == [{"item_id": 10, "quantity": 2}]
+    assert summary["ready_to_quote"] is True
+    assert summary["ready_to_create"] is True
+    assert data["workflow"]["workflow_state"] == "ready_to_quote"
+    assert "quote_draft" in data["workflow"]["allowed_actions"]
+
+
+def test_upsert_draft_reports_missing_fields(client):
+    response = client.post(
+        DRAFT_UPSERT_ENDPOINT,
+        headers=_headers(),
+        json={
+            "conversation_id": "62",
+            "draft_patch": {"customer_name": "Jordan Machado"},
+        },
+    )
+
+    assert response.status_code == 200
+    summary = response.get_json()["data"]["draft_summary"]
+    assert summary["ready_to_quote"] is False
+    assert summary["ready_to_create"] is False
+    assert set(summary["missing_for_quote"]) == {"category_name", "check_in_date", "items", "source_name"}
+    assert response.get_json()["data"]["workflow"]["workflow_state"] == "collecting_reservation_data"
+    assert response.get_json()["data"]["workflow"]["next_required_field"] == "category_name"
+
+
+def test_upsert_draft_infers_source_name_from_inbox(client, db):
+    src = ReservaSource(
+        name="Cachoeira",
+        display_name="Cachoeira do Girassol",
+        is_active=True,
+        inbox_id=2,
+        inbox_name="Cachoeira_Girassol",
+    )
+    db.session.add(src)
+    db.session.commit()
+
+    client.post(
+        ENDPOINT,
+        headers=_headers(),
+        json={"conversation_id": "62", "inbox_id": 2},
+    )
+    response = client.post(
+        DRAFT_UPSERT_ENDPOINT,
+        headers=_headers(),
+        json={
+            "conversation_id": "62",
+            "draft_patch": {
+                "category_name": "Day Use",
+                "check_in_date": "2026-06-10",
+                "items": [{"item_id": 10, "quantity": 2}],
+            },
+        },
+    )
+
+    assert response.status_code == 200
+    data = response.get_json()["data"]
+    assert data["draft_json"]["source_name"] == "Cachoeira"
+    assert data["draft_summary"]["effective_draft"]["source_name"] == "Cachoeira"
+    assert "source_name" not in data["draft_summary"]["missing_for_quote"]
+    assert data["workflow"]["workflow_state"] == "ready_to_quote"
+
+
+def test_upsert_draft_people_count_uses_entry_ticket_from_current_category(client, source_camping_com_entrada):
+    response = client.post(
+        DRAFT_UPSERT_ENDPOINT,
+        headers=_headers(),
+        json={
+            "conversation_id": "62",
+            "draft_patch": {
+                "source_name": source_camping_com_entrada["source"].name,
+                "category_name": source_camping_com_entrada["camping"].name,
+                "check_in_date": "2026-06-10",
+                "people_count": 2,
+            },
+        },
+    )
+
+    assert response.status_code == 200
+    data = response.get_json()["data"]
+    assert data["draft_json"]["people_count"] == 2
+    assert data["draft_json"]["items"] == [
+        {"item_id": source_camping_com_entrada["camping_entry"].id, "quantity": 2}
+    ]
+    assert data["draft_summary"]["ready_to_quote"] is True
+
+
+def test_upsert_draft_people_count_replaces_existing_entry_ticket_only(client, source_camping_com_entrada):
+    response = client.post(
+        DRAFT_UPSERT_ENDPOINT,
+        headers=_headers(),
+        json={
+            "conversation_id": "62",
+            "draft_patch": {
+                "source_name": source_camping_com_entrada["source"].name,
+                "category_name": source_camping_com_entrada["camping"].name,
+                "check_in_date": "2026-06-10",
+                "items": [
+                    {"item_id": source_camping_com_entrada["day_use_entry"].id, "quantity": 2},
+                    {"item_id": source_camping_com_entrada["barbecue"].id, "quantity": 1},
+                ],
+                "people_count": 3,
+            },
+        },
+    )
+
+    assert response.status_code == 200
+    data = response.get_json()["data"]
+    assert data["draft_json"]["items"] == [
+        {"item_id": source_camping_com_entrada["camping_entry"].id, "quantity": 3},
+        {"item_id": source_camping_com_entrada["barbecue"].id, "quantity": 1},
+    ]
+
+
+def test_upsert_draft_change_invalidates_previous_quote(client, source_com_item):
+    check_in = date.today() + timedelta(days=30)
+    client.post(
+        DRAFT_UPSERT_ENDPOINT,
+        headers=_headers(),
+        json={
+            "conversation_id": "62",
+            "draft_patch": {
+                "source_name": source_com_item["source"].name,
+                "category_name": source_com_item["category"].name,
+                "customer_name": "Jordan Machado",
+                "check_in_date": check_in.isoformat(),
+                "items": [{"item_id": source_com_item["item"].id, "quantity": 1}],
+            },
+        },
+    )
+    quote = client.post(DRAFT_QUOTE_ENDPOINT, headers=_headers(), json={"conversation_id": "62"})
+    assert quote.status_code == 200
+
+    response = client.post(
+        DRAFT_UPSERT_ENDPOINT,
+        headers=_headers(),
+        json={
+            "conversation_id": "62",
+            "draft_patch": {"items": [{"item_id": source_com_item["item"].id, "quantity": 2}]},
+        },
+    )
+
+    assert response.status_code == 200
+    data = response.get_json()["data"]
+    assert data["last_quote_json"] is None
+    assert data["awaiting_confirmation"] is False
+    assert data["workflow"]["workflow_state"] == "ready_to_quote"
+
+
+def test_upsert_draft_rejects_invalid_date(client):
+    response = client.post(
+        DRAFT_UPSERT_ENDPOINT,
+        headers=_headers(),
+        json={
+            "conversation_id": "62",
+            "draft_patch": {"check_in_date": "10/06/2026"},
+        },
+    )
+
+    assert response.status_code == 400
+    assert "check_in_date" in response.get_json()["message"]
+
+
+def test_clear_draft(client):
+    client.post(
+        DRAFT_UPSERT_ENDPOINT,
+        headers=_headers(),
+        json={
+            "conversation_id": "62",
+            "draft_patch": {
+                "source_name": "Cachoeira",
+                "category_name": "Day Use",
+                "check_in_date": "2026-06-10",
+                "items": [{"item_id": 10, "quantity": 1}],
+            },
+        },
+    )
+
+    response = client.delete(DRAFT_ENDPOINT, headers=_headers(), json={"conversation_id": "62"})
+
+    assert response.status_code == 200
+    data = response.get_json()["data"]
+    assert data["draft_json"] is None
+    assert data["draft_summary"]["ready_to_quote"] is False
+    assert data["current_step"] == "draft_cleared"
+    assert data["workflow"]["workflow_state"] == "message_received"
+
+
+def test_quote_draft_uses_persisted_reservation_data(client, source_com_item):
+    check_in = date.today() + timedelta(days=30)
+    client.post(
+        DRAFT_UPSERT_ENDPOINT,
+        headers=_headers(),
+        json={
+            "conversation_id": "62",
+            "draft_patch": {
+                "source_name": source_com_item["source"].name,
+                "category_name": source_com_item["category"].name,
+                "customer_name": "Jordan Machado",
+                "customer_phone": "61999990000",
+                "check_in_date": check_in.isoformat(),
+                "items": [{"item_id": source_com_item["item"].id, "quantity": 2}],
+            },
+        },
+    )
+
+    response = client.post(
+        DRAFT_QUOTE_ENDPOINT,
+        headers=_headers(),
+        json={"conversation_id": "62"},
+    )
+
+    assert response.status_code == 200
+    data = response.get_json()["data"]
+    assert data["quote"]["total"] == pytest.approx(200.0)
+    assert data["state"]["awaiting_confirmation"] is True
+    assert data["state"]["current_step"] == "quoted_waiting_confirmation"
+    assert data["state"]["last_quote_json"]["total"] == pytest.approx(200.0)
+    assert data["state"]["workflow"]["workflow_state"] == "quoted_waiting_confirmation"
+    assert "create_reservation_from_draft" in data["state"]["workflow"]["allowed_actions"]
+    assert data["customer_summary"]["customer"]["name"] == "Jordan Machado"
+    assert data["customer_summary"]["items"][0]["name"] == "Inteira"
+    assert data["customer_summary"]["items"][0]["quantity"] == 2
+    assert "Nome: Jordan Machado" in data["customer_message"]
+    assert "Telefone: 61999990000" in data["customer_message"]
+    assert "Itens de reserva:" in data["customer_message"]
+    assert "- Inteira: 2x" in data["customer_message"]
+    assert "Subtotal: R$ 200,00" in data["customer_message"]
+    assert "Desconto: R$ 0,00" in data["customer_message"]
+    assert "Valor total: R$ 200,00" in data["customer_message"]
+
+
+def test_create_from_draft_requires_prior_quote_and_confirmation(client, source_com_item):
+    check_in = date.today() + timedelta(days=30)
+    client.post(
+        DRAFT_UPSERT_ENDPOINT,
+        headers=_headers(),
+        json={
+            "conversation_id": "62",
+            "draft_patch": {
+                "source_name": source_com_item["source"].name,
+                "category_name": source_com_item["category"].name,
+                "customer_name": "Jordan Machado",
+                "check_in_date": check_in.isoformat(),
+                "items": [{"item_id": source_com_item["item"].id, "quantity": 1}],
+            },
+        },
+    )
+
+    no_confirm = client.post(
+        DRAFT_CREATE_ENDPOINT,
+        headers=_headers(),
+        json={"conversation_id": "62"},
+    )
+    no_quote = client.post(
+        DRAFT_CREATE_ENDPOINT,
+        headers=_headers(),
+        json={"conversation_id": "62", "confirmed": True},
+    )
+
+    assert no_confirm.status_code == 400
+    assert no_quote.status_code == 409
+
+
+def test_create_from_draft_after_quote(client, source_com_item):
+    check_in = date.today() + timedelta(days=30)
+    client.post(
+        DRAFT_UPSERT_ENDPOINT,
+        headers=_headers(),
+        json={
+            "conversation_id": "62",
+            "draft_patch": {
+                "source_name": source_com_item["source"].name,
+                "category_name": source_com_item["category"].name,
+                "customer_name": "Jordan Machado",
+                "customer_phone": "61999990000",
+                "check_in_date": check_in.isoformat(),
+                "items": [{"item_id": source_com_item["item"].id, "quantity": 1}],
+            },
+        },
+    )
+    quote = client.post(DRAFT_QUOTE_ENDPOINT, headers=_headers(), json={"conversation_id": "62"})
+    assert quote.status_code == 200
+
+    response = client.post(
+        DRAFT_CREATE_ENDPOINT,
+        headers=_headers(),
+        json={"conversation_id": "62", "confirmed": True},
+    )
+
+    assert response.status_code == 201
+    data = response.get_json()["data"]
+    assert data["reservation"]["customer_name"] == "Jordan Machado"
+    assert data["state"]["last_reservation_id"] == data["reservation"]["id"]
+    assert data["state"]["awaiting_payment_method"] is True
+    assert data["state"]["current_step"] == "reservation_created"
+    assert data["state"]["workflow"]["workflow_state"] == "waiting_payment_method"
+    assert "generate_pix" in data["state"]["workflow"]["allowed_actions"]
+    assert data["customer_summary"]["reservation_id"] == data["reservation"]["id"]
+    assert data["customer_summary"]["items"][0]["name"] == "Inteira"
+    assert "Reserva criada com sucesso" in data["customer_message"]
+    assert f"Reserva: #{data['reservation']['id']}" in data["customer_message"]
+    assert "Nome: Jordan Machado" in data["customer_message"]
+    assert "Itens de reserva:" in data["customer_message"]
+    assert "- Inteira: 1x" in data["customer_message"]
+    assert "Valor total: R$ 100,00" in data["customer_message"]
