@@ -255,6 +255,7 @@ class BotContextService(BaseService):
                         "price": float(item.price) if item.price is not None else None,
                         "billing_type": item.billing_type.value if item.billing_type else None,
                         "requires_deposit": item.requires_deposit,
+                        "is_entry_ticket": item.is_entry_ticket,
                     })
                 categorias_data.append({"id": cat.id, "name": cat.name, "items": itens_data})
             resultado.append({
