@@ -5,6 +5,7 @@
 > **Autenticação:** Header `X-Bot-Api-Key: <BOT_API_KEY>` (variável de ambiente na VPS)
 > **Consumidor principal:** Workflow n8n + Gemini Function Calling
 > **Catálogo resumido:** [`docs/api_catalog.md`](../api_catalog.md) — seção *Bot Intelligence*
+> **Registro de mudanças recentes:** [`ALTERACOES_SISTUR_BOT_RESERVAS_2026-05-25.md`](ALTERACOES_SISTUR_BOT_RESERVAS_2026-05-25.md)
 
 ---
 
