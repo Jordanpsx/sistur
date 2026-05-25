@@ -5119,6 +5119,8 @@ def admin_criar_item():
     billing_type = request.form.get("billing_type", "").strip()
     requires_deposit = request.form.get("requires_deposit") == "on"
     is_entry_ticket = request.form.get("is_entry_ticket") == "on"
+    visible_to_bot = request.form.get("visible_to_bot") == "on"
+    bot_description = request.form.get("bot_description", "").strip() or None
     emoji_label = request.form.get("emoji_label", "").strip() or None
     internal_slug = request.form.get("internal_slug", "").strip() or None
     price_weekday_input = request.form.get("price_weekday", "").strip() or None
@@ -5264,6 +5266,8 @@ def admin_criar_item():
         billing_type=billing_type,
         requires_deposit=requires_deposit,
         is_entry_ticket=is_entry_ticket,
+        visible_to_bot=visible_to_bot,
+        bot_description=bot_description,
         emoji_label=emoji_label,
     )
     db.session.add(item)
@@ -5319,6 +5323,8 @@ def admin_editar_item(item_id):
     billing_type = request.form.get("billing_type", "").strip()
     requires_deposit = request.form.get("requires_deposit") == "on"
     is_entry_ticket = request.form.get("is_entry_ticket") == "on"
+    visible_to_bot = request.form.get("visible_to_bot") == "on"
+    bot_description = request.form.get("bot_description", "").strip() or None
     emoji_label = request.form.get("emoji_label", "").strip() or None
     internal_slug = request.form.get("internal_slug", "").strip() or None
     price_weekday_input = request.form.get("price_weekday", "").strip() or None
@@ -5464,6 +5470,8 @@ def admin_editar_item(item_id):
     item.billing_type = billing_type
     item.requires_deposit = requires_deposit
     item.is_entry_ticket = is_entry_ticket
+    item.visible_to_bot = visible_to_bot
+    item.bot_description = bot_description
     item.emoji_label = emoji_label
     db.session.commit()
 

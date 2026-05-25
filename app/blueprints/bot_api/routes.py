@@ -728,56 +728,36 @@ def listar_categories():
 @bp.route("/items", methods=["GET"])
 @_require_bot_api_key
 def listar_itens():
-    """Retorna catálogo leve de itens de reserva para Function Calling do Gemini.
+    """Retorna catálogo de itens de reserva visíveis ao bot (Function Calling).
 
-    Projetado para ser cacheável no n8n (dados mudam raramente).
-    Retorna apenas campos necessários para o bot citar preços e nomes.
+    Filtra apenas itens com visible_to_bot=True por padrão, permitindo que o
+    administrador oculte itens internos sem removê-los do catálogo admin.
 
     Query Params:
-        source_id (int, optional): Filtra por venue específico. Omitir = todos os venues.
+        source_id (int, optional):      Filtra por venue ID.
+        source_name (str, optional):    Filtra por nome do venue (ex: "Cachoeira").
+        category_name (str, optional):  Filtra por nome de categoria (ex: "Camping").
+        include_hidden (bool, optional): Se "true", inclui itens com visible_to_bot=False.
 
     Returns:
         200 — {status, data: {sources: [...], items: [...]}}
 
         Cada item contém:
             id, name, category, source, base_price, billing_type,
-            price_weekday, price_weekend, price_holiday, requires_deposit
+            price_weekday, price_weekend, price_holiday, requires_deposit,
+            is_entry_ticket, visible_to_bot, bot_description
 
-        Cada source contém:
-            id, name, categories: [{id, name}]
-
-        400 — source_id não é inteiro válido.
+        400 — parâmetro inválido.
         500 — Erro interno.
-
-    Example response:
-        {
-          "status": "success",
-          "data": {
-            "sources": [{"id": 1, "name": "Cachoeira", "categories": [...]}],
-            "items": [
-              {
-                "id": 3,
-                "name": "Day Use Inteira",
-                "category": "Day Use",
-                "source": "Cachoeira",
-                "source_id": 1,
-                "category_id": 2,
-                "base_price": 120.0,
-                "price_weekday": 100.0,
-                "price_weekend": 120.0,
-                "price_holiday": 150.0,
-                "billing_type": "FIXED",
-                "requires_deposit": false
-              }
-            ]
-          }
-        }
     """
     from app.extensions import db
     from app.models.reservas import ReservaCategory, ReservaItem, ReservaSource
 
-    # Optional filter by source
     source_id_raw = request.args.get("source_id")
+    source_name = request.args.get("source_name", "").strip() or None
+    category_name = request.args.get("category_name", "").strip() or None
+    include_hidden = request.args.get("include_hidden", "").lower() == "true"
+
     source_id: int | None = None
     if source_id_raw is not None:
         try:
@@ -786,7 +766,6 @@ def listar_itens():
             return jsonify({"status": "error", "message": "source_id deve ser um inteiro."}), 400
 
     try:
-        # Single query joining source → category → item
         q = (
             db.session.query(ReservaItem)
             .join(ReservaCategory, ReservaItem.category_id == ReservaCategory.id)
@@ -799,12 +778,17 @@ def listar_itens():
             )
             .order_by(ReservaSource.name, ReservaCategory.name, ReservaItem.name)
         )
+        if not include_hidden:
+            q = q.filter(ReservaItem.visible_to_bot.is_(True))
         if source_id is not None:
             q = q.filter(ReservaSource.id == source_id)
+        if source_name is not None:
+            q = q.filter(ReservaSource.name == source_name)
+        if category_name is not None:
+            q = q.filter(ReservaCategory.name == category_name)
 
         items = q.all()
 
-        # Build flat items list
         items_data: list[dict[str, Any]] = []
         seen_sources: dict[int, dict[str, Any]] = {}
 
@@ -812,12 +796,10 @@ def listar_itens():
             cat = item.category
             src = cat.source
 
-            # Track sources
             if src.id not in seen_sources:
                 seen_sources[src.id] = {"id": src.id, "name": src.name, "categories": []}
             src_entry = seen_sources[src.id]
 
-            # Add category once per source
             cat_ids = [c["id"] for c in src_entry["categories"]]
             if cat.id not in cat_ids:
                 src_entry["categories"].append({"id": cat.id, "name": cat.name})
@@ -835,6 +817,9 @@ def listar_itens():
                 "price_holiday": float(item.price_holiday) if item.price_holiday is not None else None,
                 "billing_type": item.billing_type.value if item.billing_type else None,
                 "requires_deposit": item.requires_deposit,
+                "is_entry_ticket": item.is_entry_ticket,
+                "visible_to_bot": item.visible_to_bot,
+                "bot_description": item.bot_description,
             })
 
         return jsonify({

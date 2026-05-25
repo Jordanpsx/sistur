@@ -227,7 +227,7 @@
       </div>
 
       <!-- Entry ticket checkbox -->
-      <div class="mb-6">
+      <div class="mb-4">
         <label class="r-check-wrap" for="is_entry_ticket">
           <input type="checkbox"
                  id="is_entry_ticket"
@@ -239,6 +239,39 @@
           Quando marcado, cada unidade vendida deste item conta como uma pessoa.
           Isso alimenta os contadores <em>Pessoas Presentes</em> e <em>Novas Entradas</em>
           na visão semanal do dashboard.
+        </p>
+      </div>
+
+      <!-- Bot visibility -->
+      <div class="mb-4">
+        <label class="r-check-wrap" for="visible_to_bot">
+          <input type="checkbox"
+                 id="visible_to_bot"
+                 name="visible_to_bot"
+                 {% if not item or item.visible_to_bot %}checked{% endif %} />
+          <span>Visível para o bot de WhatsApp?</span>
+        </label>
+        <p class="r-hint mt-1 ml-6">
+          Quando marcado, o bot pode citar e oferecer este item ao cliente.
+          Desmarque para itens internos (ex: estacionamento, uso administrativo).
+        </p>
+      </div>
+
+      <!-- Bot description -->
+      <div class="mb-6">
+        <label class="r-label" for="bot_description">
+          Descrição para o Bot <span class="text-slate-400 font-normal">(opcional)</span>
+        </label>
+        <textarea id="bot_description"
+                  name="bot_description"
+                  class="r-input"
+                  rows="2"
+                  maxlength="300"
+                  placeholder="Ex: Churrasqueira com cobertura para até 10 pessoas, área A – som permitido."
+                  >{{ item.bot_description if item and item.bot_description else '' }}</textarea>
+        <p class="r-hint">
+          Descrição curta exibida pelo bot ao listar opções ao cliente (máx. 300 caracteres).
+          Evita que o assistente invente detalhes. Deixe vazio para o bot usar só o nome.
         </p>
       </div>
 

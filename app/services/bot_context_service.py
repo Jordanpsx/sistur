@@ -213,25 +213,19 @@ class BotContextService(BaseService):
 
     @staticmethod
     def _live_reserva() -> dict[str, Any]:
-        """Retorna fontes de reserva ativas e suas categorias/itens disponíveis.
+        """Retorna fontes e categorias ativas (sem itens — buscados via tool sob demanda).
 
-        Usa joinedload para evitar N+1 queries: busca fontes, categorias e itens
-        em uma única query com JOINs.
+        O catálogo completo de itens foi removido do contexto para reduzir tokens e
+        evitar que o LLM confunda itens. O agente deve chamar ConsultarItensReserva
+        quando precisar de itens específicos de uma categoria.
 
         Returns:
-            Dicionário com lista de fontes ativas, cada uma com suas categorias
-            e itens (nome, preço, tipo de cobrança).
+            Dicionário com lista de fontes ativas e suas categorias (sem itens).
         """
-        from sqlalchemy.orm import joinedload
-
-        from app.models.reservas import ReservaCategory, ReservaItem, ReservaSource
+        from app.models.reservas import ReservaCategory, ReservaSource
 
         fontes = (
             db.session.query(ReservaSource)
-            .options(
-                joinedload(ReservaSource.categories)
-                .joinedload(ReservaCategory.items)
-            )
             .filter(
                 ReservaSource.is_active.is_(True),
                 ReservaSource.deleted_at.is_(None),
@@ -241,23 +235,11 @@ class BotContextService(BaseService):
 
         resultado: list[dict[str, Any]] = []
         for fonte in fontes:
-            categorias_data: list[dict[str, Any]] = []
-            for cat in fonte.categories:
-                if cat.deleted_at is not None:
-                    continue
-                itens_data: list[dict[str, Any]] = []
-                for item in cat.items:
-                    if item.deleted_at is not None:
-                        continue
-                    itens_data.append({
-                        "id": item.id,
-                        "name": item.name,
-                        "price": float(item.price) if item.price is not None else None,
-                        "billing_type": item.billing_type.value if item.billing_type else None,
-                        "requires_deposit": item.requires_deposit,
-                        "is_entry_ticket": item.is_entry_ticket,
-                    })
-                categorias_data.append({"id": cat.id, "name": cat.name, "items": itens_data})
+            categorias_data = [
+                {"id": cat.id, "name": cat.name}
+                for cat in fonte.categories
+                if cat.deleted_at is None
+            ]
             resultado.append({
                 "source_id": fonte.id,
                 "source_name": fonte.name,
