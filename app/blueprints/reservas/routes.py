@@ -1291,15 +1291,18 @@ def simular_preco():
         except (ValueError, TypeError):
             return jsonify({"erro": "category_id deve ser um número inteiro."}), 400
 
-    # manual_discount_amount opcional — desconto manual em R$ (operador de balcão)
-    manual_discount_amount = 0.0
-    if "manual_discount_amount" in data:
+    # manual_discount_percent opcional — desconto manual em % (operador de balcão)
+    # Aceita também o campo legado manual_discount_amount por compatibilidade retroativa.
+    manual_discount_percent = 0.0
+    if "manual_discount_percent" in data:
         try:
-            manual_discount_amount = float(data["manual_discount_amount"])
-            if manual_discount_amount < 0:
-                return jsonify({"erro": "manual_discount_amount não pode ser negativo."}), 400
+            manual_discount_percent = float(data["manual_discount_percent"])
+            if manual_discount_percent < 0:
+                return jsonify({"erro": "manual_discount_percent não pode ser negativo."}), 400
+            if manual_discount_percent > 100:
+                return jsonify({"erro": "manual_discount_percent não pode ser maior que 100."}), 400
         except (ValueError, TypeError):
-            return jsonify({"erro": "manual_discount_amount deve ser um número."}), 400
+            return jsonify({"erro": "manual_discount_percent deve ser um número."}), 400
 
     # Calcular preço
     try:
@@ -1309,7 +1312,7 @@ def simular_preco():
             check_out_date=check_out_date,
             items=data["items"],
             category_id=category_id,
-            manual_discount_amount=manual_discount_amount,
+            manual_discount_percent=manual_discount_percent,
         )
     except ValueError as exc:
         return jsonify({
@@ -1919,7 +1922,7 @@ def admin_nova_reserva_submit():
         "email": email,
         "check_in_date": check_in_str,
         "check_out_date": check_out_str,
-        "manual_discount_amount": request.form.get("manual_discount_amount", "0"),
+        "manual_discount_percent": request.form.get("manual_discount_percent", "0"),
         "balcao_status": request.form.get("balcao_status", ""),
     }
 
@@ -2005,16 +2008,18 @@ def admin_nova_reserva_submit():
     if not itens_form:
         return _erro("Selecione ao menos um item com quantidade maior que zero.")
 
-    # Desconto manual — valor em R$ informado pelo operador
-    manual_discount_raw = request.form.get("manual_discount_amount", "0").strip().replace(",", ".")
+    # Desconto manual — percentual informado pelo operador (ex: "10" = 10%)
+    manual_discount_raw = request.form.get("manual_discount_percent", "0").strip().replace(",", ".")
     try:
-        manual_discount_amount = float(manual_discount_raw) if manual_discount_raw else 0.0
-        if manual_discount_amount < 0:
+        manual_discount_percent = float(manual_discount_raw) if manual_discount_raw else 0.0
+        if manual_discount_percent < 0:
             return _erro("Desconto manual não pode ser negativo.")
+        if manual_discount_percent > 100:
+            return _erro("Desconto manual não pode ser maior que 100%.")
     except (ValueError, TypeError):
-        manual_discount_amount = 0.0
+        manual_discount_percent = 0.0
 
-    # Calcular preços server-side (com category_id e desconto manual)
+    # Calcular preços server-side (com category_id e desconto manual em %)
     try:
         pricing = ReservaPricingService.calculate(
             source_id=source_id,
@@ -2022,7 +2027,7 @@ def admin_nova_reserva_submit():
             check_out_date=check_out or check_in,
             items=itens_form,
             category_id=category_id,
-            manual_discount_amount=manual_discount_amount,
+            manual_discount_percent=manual_discount_percent,
         )
     except ValueError as exc:
         return _erro(f"Erro no cálculo de preço: {exc}")
@@ -2074,7 +2079,7 @@ def admin_nova_reserva_submit():
             check_out_date=check_out,
             items_payload=items_payload,
             metadata_info=metadata,
-            manual_discount_amount=manual_discount_amount,
+            manual_discount_percent=manual_discount_percent,
             force_overbooking=force_overbooking,
             ator_id=_get_ator_id(),
         )

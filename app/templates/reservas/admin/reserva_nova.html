@@ -245,28 +245,29 @@
           {# Automatic discounts (rendered by JS) #}
           <div id="preview-auto-discounts"></div>
 
-          {# Manual discount row #}
+          {# Manual discount row — percentage input #}
           <div class="flex items-center justify-between gap-3 py-1 px-3 bg-amber-50
                       border border-amber-200 rounded-lg mt-2">
             <label for="manual-discount-input"
                    class="text-sm font-semibold text-amber-800 shrink-0 cursor-pointer select-none">
-              &#9999;&#65039; Desconto Manual (R$)
+              &#9999;&#65039; Desconto Manual (%)
             </label>
             <div class="flex items-center gap-2">
-              <span id="manual-discount-pct"
+              <span id="manual-discount-value"
                     class="text-xs text-amber-600 font-medium tabular-nums hidden"></span>
               <div class="relative">
-                <span class="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400 text-xs
-                             pointer-events-none select-none">R$</span>
                 <input type="number"
                        id="manual-discount-input"
-                       min="0" step="0.01" placeholder="0,00"
-                       class="pl-7 pr-2 py-1.5 text-right text-sm font-mono font-semibold
-                              border border-amber-300 rounded-lg w-28 focus:outline-none
+                       min="0" max="100" step="0.01" placeholder="0"
+                       value="{{ form_values.get('manual_discount_percent', '0') }}"
+                       class="pl-2 pr-7 py-1.5 text-right text-sm font-mono font-semibold
+                              border border-amber-300 rounded-lg w-24 focus:outline-none
                               focus:ring-2 focus:ring-amber-400 bg-white text-amber-900" />
+                <span class="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 text-xs
+                             pointer-events-none select-none">%</span>
               </div>
-              <input type="hidden" name="manual_discount_amount" id="manual_discount_amount"
-                     value="{{ form_values.get('manual_discount_amount', '0') }}" />
+              <input type="hidden" name="manual_discount_percent" id="manual_discount_percent"
+                     value="{{ form_values.get('manual_discount_percent', '0') }}" />
             </div>
           </div>
 
@@ -756,14 +757,14 @@
   var previewFee        = document.getElementById('preview-fee');
   var previewTotal      = document.getElementById('preview-total');
   var manualInput       = document.getElementById('manual-discount-input');
-  var manualHidden      = document.getElementById('manual_discount_amount');
-  var manualPct         = document.getElementById('manual-discount-pct');
+  var manualHidden      = document.getElementById('manual_discount_percent');
+  var manualValueHint   = document.getElementById('manual-discount-value');
   var previewTimer      = null;
   var lastPreviewData   = null;
 
-  // Restore manual discount after POST error
+  // Restore manual discount percent after POST error
   var savedManual = parseFloat(manualHidden.value) || 0;
-  if (savedManual > 0) manualInput.value = savedManual.toFixed(2);
+  if (savedManual > 0) manualInput.value = savedManual;
 
   function fmtBRL(val) {
     return 'R$\u00a0' + Number(val).toLocaleString('pt-BR', {
@@ -794,7 +795,7 @@
       check_in_date:         ciVal.split('T')[0],
       check_out_date:        (coVal || ciVal).split('T')[0],
       items:                 items,
-      manual_discount_amount: parseFloat(manualInput.value) || 0,
+      manual_discount_percent: parseFloat(manualInput.value) || 0,
     };
     return payload;
   }
@@ -854,17 +855,16 @@
       );
     }
     if (details.manual_discount && details.manual_discount.amount > 0) {
-      // manual discount was already included in the simulate call — show it reflected in auto block
       previewAutoDisc.insertAdjacentHTML('beforeend',
         '<div class="flex justify-between text-amber-700">' +
-          '<span>&#9999;&#65039; Desconto Manual</span>' +
+          '<span>&#9999;&#65039; Desconto Manual (' + details.manual_discount.percent + '%)</span>' +
           '<span class="font-medium tabular-nums">− ' + fmtBRL(details.manual_discount.amount) + '</span>' +
         '</div>'
       );
     }
 
-    // Update manual discount % hint
-    updateManualPctHint(data.subtotal);
+    // Update manual discount R$ hint
+    updateManualValueHint(data.subtotal);
 
     // Service fee
     if (data.service_fee && data.service_fee > 0) {
@@ -892,14 +892,14 @@
     lastPreviewData = null;
   }
 
-  function updateManualPctHint(subtotal) {
-    var manualVal = parseFloat(manualInput.value) || 0;
-    if (manualVal > 0 && subtotal > 0) {
-      var pct = (manualVal / subtotal * 100).toFixed(1);
-      manualPct.textContent = '(' + pct + '%)';
-      manualPct.classList.remove('hidden');
+  function updateManualValueHint(subtotal) {
+    var pct = parseFloat(manualInput.value) || 0;
+    if (pct > 0 && subtotal > 0) {
+      var valor = (subtotal * pct / 100);
+      manualValueHint.textContent = '≈ ' + fmtBRL(valor);
+      manualValueHint.classList.remove('hidden');
     } else {
-      manualPct.classList.add('hidden');
+      manualValueHint.classList.add('hidden');
     }
   }
 
@@ -929,10 +929,11 @@
     triggerPreviewFetch(400);
   }
 
-  // Manual discount input events
+  // Manual discount input events — sync hidden field and refresh preview
   manualInput.addEventListener('input', function () {
-    manualHidden.value = parseFloat(this.value) || 0;
-    if (lastPreviewData) updateManualPctHint(lastPreviewData.subtotal);
+    var pct = parseFloat(this.value) || 0;
+    manualHidden.value = pct;
+    if (lastPreviewData) updateManualValueHint(lastPreviewData.subtotal);
     triggerPreviewFetch(600);
   });
 

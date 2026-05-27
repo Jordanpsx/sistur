@@ -851,6 +851,11 @@ class Reserva(db.Model):
     # Nota visível no relatório diário (copiada entre versões)
     nota_relatorio = db.Column(db.Text, nullable=True)
     agreed_notices_json = db.Column(db.JSON, nullable=True, default=None)
+    # Desconto manual em % aplicado pelo operador de balcão (ex: 10.00 = 10%).
+    # Salvo como percentual para que seja reaplicado proporcionalmente ao subtotal
+    # em toda nova versão (edições, mudança de status, adição de itens).
+    # NULL = sem desconto manual. Substituiu o antigo _manual_discount_amount em metadata_info.
+    desconto_percentual_manual = db.Column(db.Numeric(5, 2), nullable=True, default=None)
     # Sinaliza que esta reserva (PENDING) entraria em conflito com reservas já pagas
     # se confirmada. Não bloqueia a criação — serve de alerta visual para o operador.
     # Migration: ALTER TABLE sistur_reservas ADD COLUMN overbooking_risco TINYINT(1) NOT NULL DEFAULT 0;
