@@ -17,6 +17,10 @@ from app.models.reservas import ReservaCategory, ReservaItem, ReservaSource
 class BotConversationStateService:
     """Operações de upsert e consulta do estado de conversa."""
 
+    _CHILD_EXEMPT_MAX_AGE = 5
+    _CHILD_HALF_MAX_AGE = 12
+    _SENIOR_HALF_MIN_AGE = 60
+
     _STRING_FIELDS = {
         "contact_id",
         "customer_name",
@@ -187,6 +191,28 @@ class BotConversationStateService:
             number = cls._coerce_non_negative_int(raw_value, f"entry_counts.{raw_key}") or 0
             counts[key] += number
         return {k: v for k, v in counts.items() if v > 0}
+
+    @classmethod
+    def _entry_kind_for_age(cls, age: int) -> str:
+        if age >= cls._SENIOR_HALF_MIN_AGE:
+            return "half"
+        if age <= cls._CHILD_EXEMPT_MAX_AGE:
+            return "exempt"
+        if age <= cls._CHILD_HALF_MAX_AGE:
+            return "half"
+        return "full"
+
+    @classmethod
+    def _entry_counts_from_ages(cls, ages: list[int]) -> dict[str, int]:
+        counts = {"full": 0, "half": 0, "exempt": 0}
+        for age in ages:
+            counts[cls._entry_kind_for_age(age)] += 1
+        return {k: v for k, v in counts.items() if v > 0}
+
+    @staticmethod
+    def _sum_entry_counts(counts: dict[str, int]) -> int:
+        return sum(int(v or 0) for v in counts.values())
+
     @classmethod
     def _source_name_for_inbox(cls, inbox_id: int | None) -> str | None:
         if not inbox_id:
@@ -228,6 +254,7 @@ class BotConversationStateService:
             normalized["people_count"] = people_count
         if "entry_counts" in draft:
             normalized["entry_counts"] = cls._normalize_entry_counts(draft["entry_counts"])
+            normalized["entry_counts_source"] = "explicit"
         flat_entry_counts: dict[str, int] = {}
         for field, key in (
             ("full_count", "full"),
@@ -241,6 +268,7 @@ class BotConversationStateService:
         if flat_entry_counts:
             current_counts = normalized.get("entry_counts", {})
             normalized["entry_counts"] = {**current_counts, **flat_entry_counts}
+            normalized["entry_counts_source"] = "explicit"
         for field in ("children_count", "senior_count"):
             if field in draft:
                 value = cls._coerce_non_negative_int(draft[field], field)
@@ -354,14 +382,31 @@ class BotConversationStateService:
     @classmethod
     def _effective_entry_counts(cls, draft: dict[str, Any]) -> dict[str, int]:
         counts = dict(draft.get("entry_counts") or {})
-        if not counts and draft.get("people_count"):
-            counts["full"] = int(draft["people_count"])
+        source = str(draft.get("entry_counts_source") or "").strip().lower()
+        fixed_counts = bool(counts and source in {"explicit", "policy"})
+        people_count = int(draft.get("people_count") or 0)
+        guest_ages = draft.get("guest_ages") or []
+        children_ages = draft.get("children_ages") or []
+
+        if guest_ages and people_count and len(guest_ages) == people_count and not fixed_counts:
+            return cls._entry_counts_from_ages(guest_ages)
+
+        if not counts and people_count:
+            counts["full"] = people_count
+
+        if children_ages and not fixed_counts:
+            child_counts = cls._entry_counts_from_ages(children_ages)
+            child_total = cls._sum_entry_counts(child_counts)
+            counts["full"] = max(0, counts.get("full", 0) - child_total)
+            for kind, quantity in child_counts.items():
+                counts[kind] = counts.get(kind, 0) + quantity
+
         senior_count = int(draft.get("senior_count") or 0)
-        if senior_count and not draft.get("entry_counts"):
+        if senior_count and not fixed_counts:
             counts["half"] = counts.get("half", 0) + senior_count
             counts["full"] = max(0, counts.get("full", 0) - senior_count)
-        guest_ages = draft.get("guest_ages") or []
-        if guest_ages and not draft.get("entry_counts"):
+
+        if guest_ages and not fixed_counts and not (people_count and len(guest_ages) == people_count):
             senior_from_ages = sum(1 for age in guest_ages if age >= 60)
             if senior_from_ages:
                 counts["half"] = counts.get("half", 0) + senior_from_ages
@@ -407,10 +452,16 @@ class BotConversationStateService:
         if not entry_items:
             return draft
         total_people = sum(item["quantity"] for item in entry_items)
+        entry_counts_source = draft.get("entry_counts_source")
+        if entry_counts_source != "explicit" and {"children_ages", "guest_ages", "senior_count"} & set(draft):
+            entry_counts_source = "policy"
+        elif not entry_counts_source and draft.get("people_count"):
+            entry_counts_source = "people_count"
         return {
             **draft,
             "people_count": draft.get("people_count") or total_people,
             "entry_counts": counts,
+            "entry_counts_source": entry_counts_source,
             "items": entry_items + next_items,
         }
 
@@ -421,12 +472,68 @@ class BotConversationStateService:
         full_count = counts.get("full", 0)
         children_count = int(draft.get("children_count") or 0)
         children_ages = draft.get("children_ages") or []
+        people_count = int(draft.get("people_count") or 0)
 
         if full_count > 1 and "children_checked" not in draft:
             missing.append("children_check")
-        if draft.get("children_checked") is True and children_count > 0 and not children_ages:
+        if draft.get("children_checked") is True and children_count > 0 and len(children_ages) < children_count:
             missing.append("children_ages")
+        if people_count and cls._sum_entry_counts(counts) != people_count:
+            missing.append("entry_counts_mismatch")
         return missing
+
+    @classmethod
+    def _entry_policy(cls) -> dict[str, int]:
+        return {
+            "child_exempt_max_age": cls._CHILD_EXEMPT_MAX_AGE,
+            "child_half_max_age": cls._CHILD_HALF_MAX_AGE,
+            "senior_half_min_age": cls._SENIOR_HALF_MIN_AGE,
+        }
+
+    @classmethod
+    def _field_prompt(cls, field: str) -> dict[str, str]:
+        prompts = {
+            "category_name": {
+                "blocking_reason": "reservation_category_missing",
+                "next_question": "Pergunte se a reserva é para Day Use ou Camping.",
+            },
+            "check_in_date": {
+                "blocking_reason": "check_in_date_missing",
+                "next_question": "Pergunte a data de entrada da reserva.",
+            },
+            "check_out_date": {
+                "blocking_reason": "check_out_date_missing_for_camping",
+                "next_question": "Como é Camping, pergunte a data de saída/check-out.",
+            },
+            "items": {
+                "blocking_reason": "reservation_items_missing",
+                "next_question": "Pergunte quais entradas ou itens adicionais o cliente deseja reservar.",
+            },
+            "source_name": {
+                "blocking_reason": "source_missing",
+                "next_question": "Identifique internamente o local pelo inbox do Chatwoot antes de continuar.",
+            },
+            "customer_name": {
+                "blocking_reason": "customer_name_missing",
+                "next_question": "Pergunte o nome do cliente para concluir a reserva.",
+            },
+            "children_check": {
+                "blocking_reason": "children_check_required",
+                "next_question": "Antes de cotar, pergunte se alguma das pessoas é criança.",
+            },
+            "children_ages": {
+                "blocking_reason": "children_ages_required",
+                "next_question": "Pergunte a idade de cada criança para aplicar inteira, meia-entrada ou isenção corretamente.",
+            },
+            "entry_counts_mismatch": {
+                "blocking_reason": "entry_counts_mismatch",
+                "next_question": "Confirme a quantidade total de pessoas e quantas são inteira, meia-entrada ou isentas.",
+            },
+        }
+        return prompts.get(field, {
+            "blocking_reason": f"{field}_missing",
+            "next_question": f"Pergunte o campo faltante: {field}.",
+        })
 
     @classmethod
     def summarize_draft(cls, state: BotConversationState) -> dict[str, Any]:
@@ -465,14 +572,23 @@ class BotConversationStateService:
             missing_for_quote = sorted(set(missing_for_quote + entry_missing))
             missing_for_create = sorted(set(missing_for_create + entry_missing))
 
+        next_missing_field = missing_for_quote[0] if missing_for_quote else None
+        prompt = cls._field_prompt(next_missing_field) if next_missing_field else {
+            "blocking_reason": None,
+            "next_question": None,
+        }
+
         return {
             "draft": draft,
             "effective_draft": effective,
             "entry_counts": cls._effective_entry_counts(effective),
+            "entry_policy": cls._entry_policy(),
             "missing_for_quote": missing_for_quote,
             "missing_for_create": missing_for_create,
             "ready_to_quote": not missing_for_quote,
             "ready_to_create": not missing_for_create,
+            "blocking_reason": prompt["blocking_reason"],
+            "next_question": prompt["next_question"],
         }
 
     @classmethod
@@ -511,19 +627,21 @@ class BotConversationStateService:
             allowed_actions = ["update_draft", "ask_missing_field"]
             missing_fields = draft_summary["missing_for_quote"]
             next_required_field = missing_fields[0] if missing_fields else None
-            instruction = "Rascunho parcial. Peça apenas o próximo campo faltante antes de cotar."
+            instruction = draft_summary["next_question"] or "Rascunho parcial. Peça apenas o próximo campo faltante antes de cotar."
         else:
             workflow_state = "message_received"
             allowed_actions = ["answer", "update_draft", "search_reservations", "handoff"]
             missing_fields = draft_summary["missing_for_quote"]
             next_required_field = missing_fields[0] if missing_fields else None
-            instruction = "Sem rascunho ativo. Responda normalmente ou inicie rascunho se houver intenção de reserva."
+            instruction = draft_summary["next_question"] or "Sem rascunho ativo. Responda normalmente ou inicie rascunho se houver intenção de reserva."
 
         return {
             "workflow_state": workflow_state,
             "allowed_actions": allowed_actions,
             "missing_fields": missing_fields,
             "next_required_field": next_required_field,
+            "blocking_reason": draft_summary["blocking_reason"],
+            "next_question": draft_summary["next_question"],
             "instruction": instruction,
         }
 
@@ -664,7 +782,16 @@ class BotConversationStateService:
         next_draft = cls._merge_entry_counts_as_tickets(
             next_draft,
             replace_existing_entry_tickets=bool(
-                {"people_count", "entry_counts", "full_count", "half_count", "exempt_count", "senior_count", "guest_ages"}
+                {
+                    "people_count",
+                    "entry_counts",
+                    "full_count",
+                    "half_count",
+                    "exempt_count",
+                    "children_ages",
+                    "senior_count",
+                    "guest_ages",
+                }
                 & set(draft_patch)
             ),
         )
