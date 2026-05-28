@@ -87,6 +87,7 @@ class ReservaService(BaseService):
         "discount_amount",
         "service_fee_amount",
         "total_amount",
+        "desconto_percentual_manual",
     ]
 
     @classmethod
@@ -125,7 +126,7 @@ class ReservaService(BaseService):
         items_payload: list[dict],
         metadata_info: dict | None = None,
         template_id: int | None = None,
-        manual_discount_amount: float = 0.0,
+        manual_discount_percent: float = 0.0,
         force_overbooking: bool = False,
         *,
         ator_id: int | None = None,
@@ -157,8 +158,10 @@ class ReservaService(BaseService):
             check_out_date: Data de check-out (opcional)
             items_payload: Lista de dicts com "item_id", "quantity", "price_override" (total esperado do frontend)
             metadata_info: Dicionário de metadados genéricos adicionais (opcional)
-            manual_discount_amount: Desconto manual em R$ aplicado pelo operador (balcão).
-                Somado aos descontos automáticos antes do cálculo da taxa de serviço.
+            manual_discount_percent: Percentual de desconto manual aplicado pelo operador (balcão).
+                Ex: 10.0 = 10% de desconto sobre o subtotal. Salvo em
+                Reserva.desconto_percentual_manual e reaplicado em todas as versões
+                futuras da reserva (ao adicionar itens, mudar status, etc.).
             force_overbooking: Quando True, ignora conflitos de disponibilidade e
                 permite a criação mesmo com recursos já reservados. Exclusivo para
                 operadores autorizados (balcão).
@@ -366,7 +369,7 @@ class ReservaService(BaseService):
             items=[{"item_id": entry["item"].id, "quantity": entry["quantity"]}
                    for entry in validated_items],
             category_id=category.id,
-            manual_discount_amount=manual_discount_amount,
+            manual_discount_percent=manual_discount_percent,
         )
 
         server_total = Decimal(str(pricing_result["total"]))
@@ -407,10 +410,12 @@ class ReservaService(BaseService):
 
         group_id = str(uuid.uuid4())
 
-        # Registrar desconto manual nos metadados para trilha de auditoria
-        if manual_discount_amount and manual_discount_amount > 0:
-            metadata_info = dict(metadata_info or {})
-            metadata_info["_manual_discount_amount"] = round(float(manual_discount_amount), 2)
+        # Normalizar percentual para Decimal (None quando zero — sem desconto manual)
+        desconto_pct_manual = (
+            Decimal(str(round(manual_discount_percent, 2)))
+            if manual_discount_percent and manual_discount_percent > 0
+            else None
+        )
 
         reserva = Reserva(
             group_id=group_id,
@@ -431,6 +436,7 @@ class ReservaService(BaseService):
             discount_amount=Decimal(str(pricing_result["discount_amount"])),
             service_fee_amount=Decimal(str(pricing_result["service_fee"])),
             total_amount=server_total,
+            desconto_percentual_manual=desconto_pct_manual,
             criado_por_id=ator_id,
         )
         db.session.add(reserva)
@@ -717,6 +723,7 @@ class ReservaService(BaseService):
         check_in_date: date | None = None,
         check_out_date: date | None = None,
         status: str | None = None,
+        manual_discount_percent: float | None = None,
         ator_id: int | None = None,
     ) -> Reserva:
         """Atualiza uma reserva criando nova versão imutável (group_id + version+1).
@@ -728,6 +735,11 @@ class ReservaService(BaseService):
         Se o total recalculado for diferente do anterior e o status era PAID,
         o sistema automaticamente rebaixa para PENDING (cliente deve diferença).
 
+        O desconto percentual manual é herdado automaticamente da versão anterior
+        quando não fornecido explicitamente. Isso garante que:
+          - Mudanças de status preservem o desconto original (Ex. 1: PAID→EM_USO)
+          - Adição de itens aplique o mesmo percentual ao novo subtotal (Ex. 2)
+
         Args:
             reserva_id: ID da versão atual da reserva a ser editada.
             items_payload: Lista de dicts com 'item_id', 'quantity', 'price_override'.
@@ -737,6 +749,8 @@ class ReservaService(BaseService):
             check_in_date: Nova data de check-in (opcional).
             check_out_date: Nova data de check-out (opcional).
             status: Novo status (PENDING, PAID, COMPLETED, CANCELED) — opcional. Se omitido, herda anterior.
+            manual_discount_percent: Percentual de desconto manual (0–100). None = herda da versão
+                anterior. 0.0 = remove o desconto manual explicitamente.
             ator_id: ID do usuário executando a ação (para auditoria).
 
         Returns:
@@ -755,6 +769,23 @@ class ReservaService(BaseService):
 
         snapshot_anterior = cls._snapshot(reserva_anterior, cls._CAMPOS_SNAPSHOT)
 
+        # Resolver desconto percentual manual efetivo:
+        # - None explícito → herdar da versão anterior (comportamento padrão)
+        # - 0.0 explícito → remover desconto manual
+        # - > 0 explícito → usar novo valor fornecido
+        if manual_discount_percent is None:
+            efetivo_desconto_pct = (
+                float(reserva_anterior.desconto_percentual_manual)
+                if reserva_anterior.desconto_percentual_manual is not None
+                else 0.0
+            )
+        else:
+            efetivo_desconto_pct = max(0.0, float(manual_discount_percent))
+
+        efetivo_desconto_pct_decimal = (
+            Decimal(str(round(efetivo_desconto_pct, 2))) if efetivo_desconto_pct > 0 else None
+        )
+
         # Resolver datas efetivas (override ou herdar do anterior)
         efetivo_check_in = check_in_date if check_in_date is not None else reserva_anterior.check_in_date
         efetivo_check_out = check_out_date if check_out_date is not None else (reserva_anterior.check_out_date or reserva_anterior.check_in_date)
@@ -771,6 +802,7 @@ class ReservaService(BaseService):
                 check_out_date=efetivo_check_out,
                 items=items_payload,
                 category_id=reserva_anterior.category_id,
+                manual_discount_percent=efetivo_desconto_pct,
             )
             frontend_total = sum(
                 float(it.get("price_override", 0)) for it in items_payload
@@ -888,6 +920,7 @@ class ReservaService(BaseService):
             discount_amount=Decimal(str(pricing["discount_amount"])) if pricing else reserva_anterior.discount_amount,
             service_fee_amount=Decimal(str(pricing["service_fee"])) if pricing else reserva_anterior.service_fee_amount,
             total_amount=novo_total,
+            desconto_percentual_manual=efetivo_desconto_pct_decimal,
             criado_por_id=ator_id,
             notas_operador=reserva_anterior.notas_operador,
             nota_relatorio=reserva_anterior.nota_relatorio,  # preserva nota de relatório entre versões
@@ -1024,6 +1057,7 @@ class ReservaService(BaseService):
             discount_amount=reserva.discount_amount,
             service_fee_amount=reserva.service_fee_amount,
             total_amount=reserva.total_amount,
+            desconto_percentual_manual=reserva.desconto_percentual_manual,
         )
         db.session.add(nova)
         db.session.flush()

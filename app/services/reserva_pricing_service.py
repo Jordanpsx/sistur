@@ -46,7 +46,7 @@ class ReservaPricingService:
         check_out_date: Union[date, datetime],
         items: list[dict[str, Any]],
         category_id: int | None = None,
-        manual_discount_amount: float = 0.0,
+        manual_discount_percent: float = 0.0,
     ) -> dict[str, Any]:
         """Calcula total da reserva com descontos e taxas.
 
@@ -63,9 +63,11 @@ class ReservaPricingService:
             category_id:    ID da ReservaCategory, opcional. Quando fornecido, regras
                             de desconto específicas da categoria têm prioridade sobre
                             regras da fonte. None = considera apenas regras da fonte.
-            manual_discount_amount: Valor em R$ de desconto manual aplicado pelo operador
-                            (ex: desconto de balcão). Somado aos descontos automáticos.
-                            Limitado ao subtotal (resultado nunca negativo).
+            manual_discount_percent: Percentual de desconto manual aplicado pelo operador
+                            (ex: 10.0 = 10%). Aplicado sobre o subtotal e somado aos
+                            descontos automáticos. Limitado ao subtotal (resultado ≥ 0).
+                            Usar percentual garante que o desconto seja proporcional ao
+                            subtotal correto após adição ou remoção de itens.
 
         Returns:
             Dict com:
@@ -342,13 +344,19 @@ class ReservaPricingService:
                     "amount": float(flat_discount),
                 }
 
-        # 4c. Desconto manual (operador de balcão)
-        if manual_discount_amount and manual_discount_amount > 0:
-            manual_d = Decimal(str(manual_discount_amount)).quantize(
+        # 4c. Desconto manual do operador (percentual sobre subtotal)
+        # Uso de percentual garante proporcionalidade: ao adicionar novos itens
+        # o desconto cresce junto, preservando o benefício acordado com o cliente.
+        if manual_discount_percent and manual_discount_percent > 0:
+            manual_pct = Decimal(str(manual_discount_percent))
+            manual_d = (subtotal * manual_pct / Decimal("100")).quantize(
                 Decimal("0.01"), rounding=ROUND_HALF_UP
             )
             discount_amount += manual_d
-            discount_details["manual_discount"] = {"amount": float(manual_d)}
+            discount_details["manual_discount"] = {
+                "percent": float(manual_pct),
+                "amount": float(manual_d),
+            }
 
         discount_amount = min(discount_amount, subtotal)
 

@@ -677,7 +677,7 @@ class TestCalculateDailyProratedHourly:
                 check_in_date=ci,
                 check_out_date=co,
                 items=[{"item_id": item.id, "quantity": 1}],
-                manual_discount_amount=25.00,
+                manual_discount_percent=20.0,
             )
             assert r["subtotal"] == pytest.approx(125.00)
             assert r["discount_amount"] == pytest.approx(25.00)

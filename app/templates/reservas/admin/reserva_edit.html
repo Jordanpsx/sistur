@@ -520,8 +520,9 @@
   });
 
   // ── Previsão de preço via API simulate ───────────────────────────────────
-  const SIMULATE_SOURCE_ID   = {{ reserva.source_id or 'null' }};
-  const SIMULATE_CATEGORY_ID = {{ reserva.category_id or 'null' }};
+  const SIMULATE_SOURCE_ID       = {{ reserva.source_id or 'null' }};
+  const SIMULATE_CATEGORY_ID     = {{ reserva.category_id or 'null' }};
+  const SIMULATE_MANUAL_DISC_PCT = {{ reserva.desconto_percentual_manual | float if reserva.desconto_percentual_manual else 0 }};
 
   const itemData = [
     {% for item in itens_disponiveis %}
@@ -564,10 +565,16 @@
       subEl.textContent = fmtBRL(data.subtotal);
       subRow.classList.remove('hidden');
 
-      // Mostrar linha de desconto com percentual se disponível
-      var label = 'Desconto antecipado';
-      var ab = (data.discount_details || {}).advance_booking;
-      if (ab && ab.percent) label = 'Desconto antecipado (' + ab.percent + '%)';
+      // Escolhe label: manual tem prioridade; fallback para antecipado
+      var label = 'Desconto';
+      var details = data.discount_details || {};
+      var md = details.manual_discount;
+      var ab = details.advance_booking;
+      if (md && md.percent) {
+        label = 'Desconto manual (' + md.percent + '%)';
+      } else if (ab && ab.percent) {
+        label = 'Desconto antecipado (' + ab.percent + '%)';
+      }
       discLabelEl.textContent = label;
       discEl.textContent = '− ' + fmtBRL(discountAmt);
       discRow.classList.remove('hidden');
@@ -594,11 +601,12 @@
 
     previewTimer = setTimeout(function () {
       var payload = {
-        source_id:      SIMULATE_SOURCE_ID,
-        category_id:    SIMULATE_CATEGORY_ID,
-        check_in_date:  ciVal,                     // datetime completo → pró-rata correto
-        check_out_date: coVal || ciVal,
-        items:          items,
+        source_id:               SIMULATE_SOURCE_ID,
+        category_id:             SIMULATE_CATEGORY_ID,
+        check_in_date:           ciVal,
+        check_out_date:          coVal || ciVal,
+        items:                   items,
+        manual_discount_percent: SIMULATE_MANUAL_DISC_PCT || undefined,
       };
       fetch('/reservas/api/public/simular', {
         method:  'POST',

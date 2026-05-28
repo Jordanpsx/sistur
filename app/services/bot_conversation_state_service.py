@@ -35,6 +35,15 @@ class BotConversationStateService:
         "check_in_date",
         "check_out_date",
         "people_count",
+        "entry_counts",
+        "full_count",
+        "half_count",
+        "exempt_count",
+        "children_checked",
+        "children_count",
+        "children_ages",
+        "senior_count",
+        "guest_ages",
         "items",
         "notes",
     }
@@ -70,6 +79,13 @@ class BotConversationStateService:
         except (TypeError, ValueError) as exc:
             raise ValueError(f"{field_name} deve ser inteiro.") from exc
 
+    @classmethod
+    def _coerce_non_negative_int(cls, value: Any, field_name: str) -> int | None:
+        number = cls._coerce_int(value, field_name)
+        if number is not None and number < 0:
+            raise ValueError(f"{field_name} deve ser >= 0.")
+        return number
+
     @staticmethod
     def _coerce_bool(value: Any, field_name: str) -> bool:
         if isinstance(value, bool):
@@ -101,6 +117,76 @@ class BotConversationStateService:
         except (TypeError, json.JSONDecodeError):
             return None
 
+    @staticmethod
+    def _category_slug(value: Any) -> str:
+        text = str(value or "").strip().lower()
+        return re.sub(r"[^a-z0-9]+", "", text)
+
+    @classmethod
+    def _is_day_use_draft(cls, draft: dict[str, Any]) -> bool:
+        slug = cls._category_slug(draft.get("category_name"))
+        return slug in {"dayuse", "dayuso"} or "dayuse" in slug
+
+    @classmethod
+    def _requires_checkout(cls, draft: dict[str, Any]) -> bool:
+        return "camping" in cls._category_slug(draft.get("category_name"))
+
+    @classmethod
+    def _normalize_age_list(cls, value: Any, field_name: str) -> list[int]:
+        if value in (None, ""):
+            return []
+        if not isinstance(value, list):
+            raise ValueError(f"{field_name} deve ser uma lista.")
+        ages: list[int] = []
+        for idx, raw in enumerate(value):
+            age = cls._coerce_non_negative_int(raw, f"{field_name}[{idx}]")
+            if age is None:
+                continue
+            if age > 130:
+                raise ValueError(f"{field_name}[{idx}] deve ser uma idade plausível.")
+            ages.append(age)
+        return ages
+
+    @classmethod
+    def _normalize_entry_counts(cls, value: Any) -> dict[str, int]:
+        if value in (None, ""):
+            return {}
+        if not isinstance(value, dict):
+            raise ValueError("entry_counts deve ser um objeto JSON.")
+
+        aliases = {
+            "full": "full",
+            "full_count": "full",
+            "inteira": "full",
+            "inteiras": "full",
+            "adult": "full",
+            "adults": "full",
+            "adulto": "full",
+            "adultos": "full",
+            "half": "half",
+            "half_count": "half",
+            "meia": "half",
+            "meias": "half",
+            "meia_entrada": "half",
+            "senior": "half",
+            "seniors": "half",
+            "idoso": "half",
+            "idosos": "half",
+            "exempt": "exempt",
+            "exempt_count": "exempt",
+            "isento": "exempt",
+            "isentos": "exempt",
+            "isenta": "exempt",
+            "isentas": "exempt",
+        }
+        counts = {"full": 0, "half": 0, "exempt": 0}
+        for raw_key, raw_value in value.items():
+            key = aliases.get(str(raw_key).strip().lower())
+            if key is None:
+                raise ValueError(f"entry_counts.{raw_key} não é suportado.")
+            number = cls._coerce_non_negative_int(raw_value, f"entry_counts.{raw_key}") or 0
+            counts[key] += number
+        return {k: v for k, v in counts.items() if v > 0}
     @classmethod
     def _source_name_for_inbox(cls, inbox_id: int | None) -> str | None:
         if not inbox_id:
@@ -140,6 +226,32 @@ class BotConversationStateService:
             if people_count is not None and people_count < 1:
                 raise ValueError("people_count deve ser >= 1.")
             normalized["people_count"] = people_count
+        if "entry_counts" in draft:
+            normalized["entry_counts"] = cls._normalize_entry_counts(draft["entry_counts"])
+        flat_entry_counts: dict[str, int] = {}
+        for field, key in (
+            ("full_count", "full"),
+            ("half_count", "half"),
+            ("exempt_count", "exempt"),
+        ):
+            if field in draft:
+                value = cls._coerce_non_negative_int(draft[field], field) or 0
+                if value > 0:
+                    flat_entry_counts[key] = value
+        if flat_entry_counts:
+            current_counts = normalized.get("entry_counts", {})
+            normalized["entry_counts"] = {**current_counts, **flat_entry_counts}
+        for field in ("children_count", "senior_count"):
+            if field in draft:
+                value = cls._coerce_non_negative_int(draft[field], field)
+                if value is not None:
+                    normalized[field] = value
+        if "children_checked" in draft:
+            normalized["children_checked"] = cls._coerce_bool(draft["children_checked"], "children_checked")
+        if "children_ages" in draft:
+            normalized["children_ages"] = cls._normalize_age_list(draft["children_ages"], "children_ages")
+        if "guest_ages" in draft:
+            normalized["guest_ages"] = cls._normalize_age_list(draft["guest_ages"], "guest_ages")
 
         for field in ("check_in_date", "check_out_date"):
             if field in draft:
@@ -183,6 +295,12 @@ class BotConversationStateService:
         return {k: v for k, v in normalized.items() if v is not None}
 
     @classmethod
+    def _apply_category_date_policy(cls, draft: dict[str, Any]) -> dict[str, Any]:
+        if cls._is_day_use_draft(draft) and draft.get("check_out_date"):
+            return {k: v for k, v in draft.items() if k != "check_out_date"}
+        return draft
+
+    @classmethod
     def _category_for_draft(cls, draft: dict[str, Any]) -> ReservaCategory | None:
         source_name = draft.get("source_name")
         category_name = draft.get("category_name")
@@ -201,11 +319,11 @@ class BotConversationStateService:
         )
 
     @classmethod
-    def _entry_ticket_for_draft(cls, draft: dict[str, Any]) -> ReservaItem | None:
+    def _entry_tickets_for_draft(cls, draft: dict[str, Any]) -> list[ReservaItem]:
         category = cls._category_for_draft(draft)
         if category is None:
-            return None
-        tickets = (
+            return []
+        return (
             db.session.query(ReservaItem)
             .filter(
                 ReservaItem.category_id == category.id,
@@ -215,22 +333,50 @@ class BotConversationStateService:
             .order_by(ReservaItem.name.asc())
             .all()
         )
-        if not tickets:
-            return None
-        return next((item for item in tickets if "inteira" in item.name.lower()), tickets[0])
 
     @classmethod
-    def _merge_people_count_as_entry_ticket(
+    def _entry_ticket_for_kind(cls, draft: dict[str, Any], kind: str) -> ReservaItem | None:
+        tickets = cls._entry_tickets_for_draft(draft)
+        if not tickets:
+            return None
+        matchers = {
+            "full": lambda name: "inteira" in name and "meia" not in name,
+            "half": lambda name: "meia" in name,
+            "exempt": lambda name: "isento" in name or "isenta" in name,
+        }
+        matcher = matchers.get(kind)
+        if matcher:
+            found = next((item for item in tickets if matcher(item.name.lower())), None)
+            if found:
+                return found
+        return tickets[0] if kind == "full" else None
+
+    @classmethod
+    def _effective_entry_counts(cls, draft: dict[str, Any]) -> dict[str, int]:
+        counts = dict(draft.get("entry_counts") or {})
+        if not counts and draft.get("people_count"):
+            counts["full"] = int(draft["people_count"])
+        senior_count = int(draft.get("senior_count") or 0)
+        if senior_count and not draft.get("entry_counts"):
+            counts["half"] = counts.get("half", 0) + senior_count
+            counts["full"] = max(0, counts.get("full", 0) - senior_count)
+        guest_ages = draft.get("guest_ages") or []
+        if guest_ages and not draft.get("entry_counts"):
+            senior_from_ages = sum(1 for age in guest_ages if age >= 60)
+            if senior_from_ages:
+                counts["half"] = counts.get("half", 0) + senior_from_ages
+                counts["full"] = max(0, counts.get("full", 0) - senior_from_ages)
+        return {k: int(v) for k, v in counts.items() if int(v or 0) > 0}
+
+    @classmethod
+    def _merge_entry_counts_as_tickets(
         cls,
         draft: dict[str, Any],
         *,
         replace_existing_entry_tickets: bool,
     ) -> dict[str, Any]:
-        people_count = draft.get("people_count")
-        if not people_count:
-            return draft
-        entry_ticket = cls._entry_ticket_for_draft(draft)
-        if entry_ticket is None:
+        counts = cls._effective_entry_counts(draft)
+        if not counts:
             return draft
 
         next_items: list[dict[str, Any]] = []
@@ -249,16 +395,38 @@ class BotConversationStateService:
                 continue
             next_items.append(item)
 
-        has_entry_ticket = any(item.get("item_id") == entry_ticket.id for item in next_items)
-        if not has_entry_ticket:
-            next_items.insert(0, {"item_id": entry_ticket.id, "quantity": people_count})
-        elif replace_existing_entry_tickets:
-            for item in next_items:
-                if item.get("item_id") == entry_ticket.id:
-                    item["quantity"] = people_count
-                    break
+        entry_items: list[dict[str, int]] = []
+        for kind in ("full", "half", "exempt"):
+            quantity = counts.get(kind, 0)
+            if quantity <= 0:
+                continue
+            ticket = cls._entry_ticket_for_kind(draft, kind)
+            if ticket is not None:
+                entry_items.append({"item_id": ticket.id, "quantity": quantity})
 
-        return {**draft, "items": next_items}
+        if not entry_items:
+            return draft
+        total_people = sum(item["quantity"] for item in entry_items)
+        return {
+            **draft,
+            "people_count": draft.get("people_count") or total_people,
+            "entry_counts": counts,
+            "items": entry_items + next_items,
+        }
+
+    @classmethod
+    def _entry_policy_missing_fields(cls, draft: dict[str, Any]) -> list[str]:
+        missing: list[str] = []
+        counts = cls._effective_entry_counts(draft)
+        full_count = counts.get("full", 0)
+        children_count = int(draft.get("children_count") or 0)
+        children_ages = draft.get("children_ages") or []
+
+        if full_count > 1 and "children_checked" not in draft:
+            missing.append("children_check")
+        if draft.get("children_checked") is True and children_count > 0 and not children_ages:
+            missing.append("children_ages")
+        return missing
 
     @classmethod
     def summarize_draft(cls, state: BotConversationState) -> dict[str, Any]:
@@ -271,7 +439,8 @@ class BotConversationStateService:
         effective.setdefault("customer_name", state.customer_name)
         effective.setdefault("customer_phone", state.customer_phone)
         effective.setdefault("customer_document", state.customer_document)
-        effective = cls._merge_people_count_as_entry_ticket(
+        effective = cls._apply_category_date_policy(effective)
+        effective = cls._merge_entry_counts_as_tickets(
             effective,
             replace_existing_entry_tickets=False,
         )
@@ -287,10 +456,19 @@ class BotConversationStateService:
         if not effective.get("items"):
             missing_for_quote = sorted(set(missing_for_quote + ["items"]))
             missing_for_create = sorted(set(missing_for_create + ["items"]))
+        if cls._requires_checkout(effective) and not effective.get("check_out_date"):
+            missing_for_quote = sorted(set(missing_for_quote + ["check_out_date"]))
+            missing_for_create = sorted(set(missing_for_create + ["check_out_date"]))
+
+        entry_missing = cls._entry_policy_missing_fields(effective)
+        if entry_missing:
+            missing_for_quote = sorted(set(missing_for_quote + entry_missing))
+            missing_for_create = sorted(set(missing_for_create + entry_missing))
 
         return {
             "draft": draft,
             "effective_draft": effective,
+            "entry_counts": cls._effective_entry_counts(effective),
             "missing_for_quote": missing_for_quote,
             "missing_for_create": missing_for_create,
             "ready_to_quote": not missing_for_quote,
@@ -482,9 +660,13 @@ class BotConversationStateService:
         replace = cls._coerce_bool(payload.get("replace", False), "replace")
         next_draft = normalized_patch if replace else {**current_draft, **normalized_patch}
         next_draft.setdefault("source_name", cls._source_name_for_inbox(state.inbox_id))
-        next_draft = cls._merge_people_count_as_entry_ticket(
+        next_draft = cls._apply_category_date_policy(next_draft)
+        next_draft = cls._merge_entry_counts_as_tickets(
             next_draft,
-            replace_existing_entry_tickets="people_count" in normalized_patch,
+            replace_existing_entry_tickets=bool(
+                {"people_count", "entry_counts", "full_count", "half_count", "exempt_count", "senior_count", "guest_ages"}
+                & set(draft_patch)
+            ),
         )
 
         if next_draft != current_draft:
