@@ -314,8 +314,9 @@ def ingest_reserva():
         return jsonify({"erro": str(exc)}), 400
 
     return jsonify({
-        "sucesso": True,
-        "reserva_id": reserva.id,
-        "group_id": reserva.group_id,
-        "expires_at": reserva.expires_at.isoformat() if reserva.expires_at else None,
+        "sucesso":      True,
+        "reserva_id":  reserva.id,
+        "group_id":    reserva.group_id,
+        "expires_at":  reserva.expires_at.isoformat() if reserva.expires_at else None,
+        "total_amount": float(reserva.total_amount) if reserva.total_amount is not None else None,
     }), 201
