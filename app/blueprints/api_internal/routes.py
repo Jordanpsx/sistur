@@ -269,6 +269,7 @@ def ingest_reserva():
     data.pop("check_in_date")
     data.pop("check_out_date", None)
     customer_document = data.pop("customer_document", None)
+    customer_phone    = (data.pop("customer_phone", None) or "").strip() or None
     origin_str = data.pop("origin", "WEB")
 
     if has_items_array:
@@ -282,6 +283,9 @@ def ingest_reserva():
     # metadata_info explícito se presente; campos restantes são incorporados
     explicit_meta = data.pop("metadata_info", {}) or {}
     metadata_info = {**data, **explicit_meta}
+    # Injeta telefone do cliente (chave padrão usada pelo admin e bot_api)
+    if customer_phone and "telefone" not in metadata_info:
+        metadata_info["telefone"] = customer_phone
 
     try:
         from app.services.blacklist_service import ClientBlacklistedError
