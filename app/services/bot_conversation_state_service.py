@@ -549,7 +549,7 @@ class BotConversationStateService:
         effective = cls._apply_category_date_policy(effective)
         effective = cls._merge_entry_counts_as_tickets(
             effective,
-            replace_existing_entry_tickets=False,
+            replace_existing_entry_tickets=True,
         )
 
         missing_for_quote = [
