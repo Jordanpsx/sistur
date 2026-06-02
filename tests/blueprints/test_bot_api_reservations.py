@@ -54,6 +54,7 @@ from app.models.reservas import (
     BillingType,
     Reserva,
     ReservaCategory,
+    ReservaGroup,
     ReservaItem,
     ReservaItemLink,
     ReservaOrigin,
@@ -119,6 +120,7 @@ def _make_item(
     name: str = "Inteira",
     price: float = 100.0,
     billing_type: str = "FIXED",
+    group_id: int | None = None,
 ) -> ReservaItem:
     item = ReservaItem(
         category_id=category.id,
@@ -126,21 +128,38 @@ def _make_item(
         price=Decimal(str(price)),
         billing_type=billing_type,
         requires_deposit=False,
+        group_id=group_id,
     )
     db.session.add(item)
     db.session.flush()
     return item
 
 
-def _make_resource(db, source: ReservaSource, *, stock: int = 1) -> ReservaResource:
+def _make_resource(
+    db,
+    source: ReservaSource,
+    *,
+    stock: int = 1,
+    name: str | None = None,
+    group_id: int | None = None,
+) -> ReservaResource:
     res = ReservaResource(
         source_id=source.id,
-        name=f"Recurso-{uuid.uuid4().hex[:6]}",
+        name=name or f"Recurso-{uuid.uuid4().hex[:6]}",
         stock_quantity=stock,
+        group_id=group_id,
     )
     db.session.add(res)
     db.session.flush()
     return res
+
+
+def _make_group(db, source: ReservaSource, *, name: str = "Churrasqueiras pequenas (A)") -> ReservaGroup:
+    """Cria um agrupamento de reserva dentro de uma fonte."""
+    group = ReservaGroup(source_id=source.id, name=name)
+    db.session.add(group)
+    db.session.flush()
+    return group
 
 
 def _make_blocking_reserva(
@@ -157,6 +176,7 @@ def _make_blocking_reserva(
         origin=ReservaOrigin.WEB,
         customer_name="Bloqueador",
         total_amount=Decimal("100.00"),
+        source_id=resource.source_id,
         check_in_date=datetime.combine(check_in, datetime.min.time()),
         check_out_date=datetime.combine(check_out, datetime.min.time()),
     )
@@ -198,6 +218,37 @@ def source_com_recurso(db):
     item = _make_item(db, cat, name="Site", price=200.0, billing_type="FIXED")
     db.session.commit()
     return {"source": src, "category": cat, "item": item, "resource": resource}
+
+
+@pytest.fixture
+def source_com_churrasqueira_agrupada(db):
+    """Source com item comercial e churrasqueiras físicas no mesmo agrupamento."""
+    _seed_status_config(db)
+    src = _make_source(db, name="Cachoeira Agrupada")
+    cat = _make_category(db, src, name="Day Use")
+    grupo = _make_group(db, src)
+    item = _make_item(
+        db,
+        cat,
+        name="Churrasqueira Pequena (A)",
+        price=65.0,
+        billing_type="FIXED",
+        group_id=grupo.id,
+    )
+    a2 = _make_resource(db, src, stock=1, name="Churrasqueira A2", group_id=grupo.id)
+    a3 = _make_resource(db, src, stock=1, name="Churrasqueira A3", group_id=grupo.id)
+    outro_grupo = _make_group(db, src, name="Churrasqueiras grandes (A)")
+    grande = _make_resource(db, src, stock=1, name="Churrasqueira Grande A1", group_id=outro_grupo.id)
+    db.session.commit()
+    return {
+        "source": src,
+        "category": cat,
+        "group": grupo,
+        "item": item,
+        "a2": a2,
+        "a3": a3,
+        "grande": grande,
+    }
 
 
 @pytest.fixture(autouse=True)
@@ -525,6 +576,28 @@ class TestCriarReserva:
             assert link is not None
             assert link.resource_id == src["resource"].id
 
+    def test_item_agrupado_retorna_recurso_autoalocado(self, client, db, source_com_churrasqueira_agrupada):
+        """Item sem resource_id deve autoalocar recurso do mesmo group_id e retorná-lo ao bot."""
+        src = source_com_churrasqueira_agrupada
+        ci = _check_in_weekday()
+        co = ci + timedelta(days=1)
+        payload = {
+            "source_name": src["source"].name,
+            "category_name": src["category"].name,
+            "customer_name": "Cliente Churrasqueira",
+            "check_in_date": ci.isoformat(),
+            "check_out_date": co.isoformat(),
+            "items": [{"item_id": src["item"].id, "quantity": 1}],
+        }
+        resp = client.post(ENDPOINT, json=payload, headers=_headers())
+        assert resp.status_code == 201
+
+        item_data = resp.get_json()["data"]["items"][0]
+        assert item_data["resource_id"] == src["a2"].id
+        assert item_data["resource_name"] == "Churrasqueira A2"
+        assert item_data["group_id"] == src["group"].id
+        assert item_data["group_path"] == "Churrasqueiras pequenas (A)"
+
     def test_expires_at_presente_na_resposta(self, client, db, source_com_item):
         """expires_at deve estar presente e ser uma string ISO datetime."""
         ci = _check_in_weekday()
@@ -541,6 +614,70 @@ class TestCriarReserva:
         assert resp.status_code == 201
         total = resp.get_json()["data"]["pricing"]["total"]
         assert total >= 0
+
+
+# ---------------------------------------------------------------------------
+# Recursos físicos por agrupamento para bot
+# ---------------------------------------------------------------------------
+
+
+class TestRecursosPorAgrupamento:
+    """Testa a consulta bot-friendly de recursos equivalentes por group_id."""
+
+    def test_catalogo_itens_expoe_agrupamento(self, client, source_com_churrasqueira_agrupada):
+        """GET /items deve expor group_id e sinalizar uso de recurso físico."""
+        src = source_com_churrasqueira_agrupada
+        resp = client.get(
+            f"/api/v1/bot/items?source_name={src['source'].name}&category_name={src['category'].name}",
+            headers=_headers(),
+        )
+        assert resp.status_code == 200
+        items = resp.get_json()["data"]["items"]
+        churrasqueira = next(i for i in items if i["id"] == src["item"].id)
+        assert churrasqueira["group_id"] == src["group"].id
+        assert churrasqueira["group_name"] == "Churrasqueiras pequenas (A)"
+        assert churrasqueira["group_path"] == "Churrasqueiras pequenas (A)"
+        assert churrasqueira["uses_physical_resource"] is True
+
+    def test_recursos_disponiveis_filtra_mesmo_agrupamento(self, client, source_com_churrasqueira_agrupada):
+        """GET /resources/availability deve retornar apenas recursos do grupo do item."""
+        src = source_com_churrasqueira_agrupada
+        ci = _check_in_weekday()
+        resp = client.get(
+            (
+                "/api/v1/bot/resources/availability"
+                f"?item_id={src['item'].id}&check_in_date={ci.isoformat()}"
+            ),
+            headers=_headers(),
+        )
+        assert resp.status_code == 200
+        data = resp.get_json()["data"]
+        resource_names = {resource["name"] for resource in data["resources"]}
+        assert resource_names == {"Churrasqueira A2", "Churrasqueira A3"}
+        assert data["available_count"] == 2
+        assert data["item"]["group_id"] == src["group"].id
+
+    def test_recursos_disponiveis_remove_ocupado(self, client, db, source_com_churrasqueira_agrupada):
+        """Recurso ocupado por reserva bloqueante deve aparecer indisponível."""
+        src = source_com_churrasqueira_agrupada
+        ci = _check_in_weekday()
+        co = ci + timedelta(days=1)
+        _make_blocking_reserva(db, src["a2"], ci, co)
+
+        resp = client.get(
+            (
+                "/api/v1/bot/resources/availability"
+                f"?item_id={src['item'].id}&check_in_date={ci.isoformat()}"
+                f"&check_out_date={co.isoformat()}"
+            ),
+            headers=_headers(),
+        )
+        assert resp.status_code == 200
+        resources = {resource["name"]: resource for resource in resp.get_json()["data"]["resources"]}
+        assert resources["Churrasqueira A2"]["is_available"] is False
+        assert resources["Churrasqueira A2"]["available"] == 0
+        assert resources["Churrasqueira A3"]["is_available"] is True
+        assert resp.get_json()["data"]["available_count"] == 1
 
 
 # ---------------------------------------------------------------------------

@@ -18,6 +18,9 @@ GET /api/v1/bot/items?source_id=<id>
 GET /api/v1/bot/availability?item_id=<id>&date=YYYY-MM-DD[&checkout=YYYY-MM-DD][&qty=<n>]
     Disponibilidade e preço real na data (usa ReservaPricingService).
 
+GET /api/v1/bot/resources/availability?item_id=<id>&check_in_date=YYYY-MM-DD[&check_out_date=YYYY-MM-DD]
+    Recursos físicos disponíveis no mesmo agrupamento do item comercial.
+
 GET /api/v1/bot/locations
     Lista leve de venues/inboxes ativos (id, name, display_name, slug).
 
@@ -422,6 +425,9 @@ def _bot_customer_reservation_summary(
             "quantity": quantity,
             "unit_price": unit_price,
             "total": item_total,
+            "resource_id": raw.get("resource_id"),
+            "resource_name": raw.get("resource_name") or raw.get("resource"),
+            "group_path": raw.get("group_path"),
         }
         if "churrasqueira" in str(item_name).lower():
             barbecue_items.append(item_data)
@@ -456,8 +462,9 @@ def _bot_customer_reservation_summary(
     def item_line(item: dict[str, Any]) -> str:
         unit_price = item.get("unit_price")
         unit_text = "valor unitário variável" if unit_price is None else f"unit. {_bot_fmt_brl(unit_price)}"
+        resource_text = f" - {item['resource_name']}" if item.get("resource_name") else ""
         return (
-            f"- {item['name']}: {item['quantity']}x "
+            f"- {item['name']}{resource_text}: {item['quantity']}x "
             f"({unit_text}) = {_bot_fmt_brl(item.get('total'))}"
         )
 
@@ -755,7 +762,8 @@ def listar_itens():
         Cada item contém:
             id, name, category, source, base_price, billing_type,
             price_weekday, price_weekend, price_holiday, requires_deposit,
-            is_entry_ticket, visible_to_bot, bot_description
+            is_entry_ticket, visible_to_bot, bot_description, group_id, group_name,
+            group_path, uses_physical_resource
 
         400 — parâmetro inválido.
         500 — Erro interno.
@@ -821,6 +829,10 @@ def listar_itens():
                 "source": src.name,
                 "source_id": src.id,
                 "category_id": cat.id,
+                "group_id": item.group_id,
+                "group_name": item.group.name if item.group and item.group.deleted_at is None else None,
+                "group_path": item.group.display_path if item.group and item.group.deleted_at is None else None,
+                "uses_physical_resource": item.group_id is not None,
                 "base_price": float(item.price) if item.price is not None else None,
                 "price_weekday": float(item.price_weekday) if item.price_weekday is not None else None,
                 "price_weekend": float(item.price_weekend) if item.price_weekend is not None else None,
@@ -843,6 +855,137 @@ def listar_itens():
     except Exception:
         logger.exception("Erro ao listar itens para o bot.")
         return jsonify({"status": "error", "message": "Erro interno no servidor."}), 500
+
+
+# ---------------------------------------------------------------------------
+# GET /api/v1/bot/resources/availability
+# ---------------------------------------------------------------------------
+
+@bp.route("/resources/availability", methods=["GET"])
+@_require_bot_api_key
+def listar_recursos_disponiveis_por_item():
+    """Lista recursos físicos disponíveis no mesmo agrupamento de um item comercial.
+
+    O contrato operacional do módulo de reservas é que ``ReservaItem.group_id`` e
+    ``ReservaResource.group_id`` representam equivalência. Assim, ao selecionar
+    "Churrasqueira Pequena (A)", o bot pode consultar este endpoint para obter
+    as churrasqueiras físicas disponíveis dentro do mesmo agrupamento.
+
+    Query Params:
+        item_id (int): ID do item comercial/tarifa.
+        check_in_date (str): Data de início no formato YYYY-MM-DD.
+        check_out_date (str, opcional): Data final no formato YYYY-MM-DD. Quando
+            ausente ou igual ao check-in, usa check_in + 1 dia.
+
+    Returns:
+        JSON com o item, agrupamento e lista de recursos físicos equivalentes.
+    """
+    from app.extensions import db
+    from app.models.reservas import ReservaItem
+    from app.services.reserva_service import ReservaService
+
+    item_id_raw = request.args.get("item_id", "").strip()
+    check_in_raw = request.args.get("check_in_date", "").strip()
+    check_out_raw = request.args.get("check_out_date", "").strip()
+
+    if not item_id_raw:
+        return jsonify({"status": "error", "message": "Parâmetro 'item_id' é obrigatório."}), 400
+    if not check_in_raw:
+        return jsonify({"status": "error", "message": "Parâmetro 'check_in_date' é obrigatório."}), 400
+
+    try:
+        item_id = int(item_id_raw)
+    except ValueError:
+        return jsonify({"status": "error", "message": "item_id deve ser um inteiro."}), 400
+
+    try:
+        check_in = date.fromisoformat(check_in_raw)
+        check_out = date.fromisoformat(check_out_raw) if check_out_raw else check_in + timedelta(days=1)
+    except ValueError:
+        return jsonify({"status": "error", "message": "Datas devem usar o formato YYYY-MM-DD."}), 400
+
+    if check_out <= check_in:
+        check_out = check_in + timedelta(days=1)
+
+    item = (
+        db.session.query(ReservaItem)
+        .filter(
+            ReservaItem.id == item_id,
+            ReservaItem.deleted_at.is_(None),
+        )
+        .first()
+    )
+    if item is None:
+        return jsonify({"status": "error", "message": f"Item {item_id} não encontrado."}), 404
+    if item.category is None or item.category.deleted_at is not None:
+        return jsonify({"status": "error", "message": f"Categoria do item {item_id} não encontrada."}), 400
+    if item.group_id is None:
+        return jsonify({
+            "status": "success",
+            "data": {
+                "item": {
+                    "id": item.id,
+                    "name": item.name,
+                    "category_name": item.category.name,
+                    "source_name": item.category.source.name if item.category.source else None,
+                    "group_id": None,
+                    "group_name": None,
+                    "group_path": None,
+                    "uses_physical_resource": False,
+                },
+                "resources": [],
+                "available_count": 0,
+                "instrucao": "Este item não possui agrupamento e não exige recurso físico específico.",
+            },
+        }), 200
+
+    recursos = ReservaService.verificar_disponibilidade_recursos(
+        source_id=item.category.source_id,
+        check_in=check_in,
+        check_out=check_out,
+    )
+    recursos_do_grupo = [
+        {
+            "resource_id": recurso["resource_id"],
+            "name": recurso["name"],
+            "description": recurso.get("description"),
+            "image_url": recurso.get("image_url"),
+            "stock_quantity": recurso.get("stock_quantity"),
+            "consumed": recurso.get("consumed"),
+            "available": recurso.get("available"),
+            "is_available": recurso.get("is_available"),
+            "group_id": recurso.get("group_id"),
+            "group_name": recurso.get("group_name"),
+            "group_path": recurso.get("group_path"),
+        }
+        for recurso in recursos
+        if recurso.get("group_id") == item.group_id
+    ]
+
+    return jsonify({
+        "status": "success",
+        "data": {
+            "item": {
+                "id": item.id,
+                "name": item.name,
+                "category_name": item.category.name,
+                "source_name": item.category.source.name if item.category.source else None,
+                "group_id": item.group_id,
+                "group_name": item.group.name if item.group and item.group.deleted_at is None else None,
+                "group_path": item.group.display_path if item.group and item.group.deleted_at is None else None,
+                "uses_physical_resource": True,
+            },
+            "check_in_date": check_in.isoformat(),
+            "check_out_date": check_out.isoformat(),
+            "resources": recursos_do_grupo,
+            "available_count": sum(1 for recurso in recursos_do_grupo if recurso["is_available"]),
+            "instrucao": (
+                "Use resource_id em AtualizarRascunhoReserva quando o cliente escolher "
+                "uma unidade física. Se resource_id for omitido, o Sistur autoaloca "
+                "um recurso disponível do mesmo agrupamento ao criar a reserva."
+            ),
+        },
+    }), 200
 
 
 # ---------------------------------------------------------------------------
@@ -1912,6 +2055,19 @@ def criar_reserva():
             "item_id": lk.item_id,
             "item_name": lk.item.name if lk.item else None,
             "quantity": lk.quantity,
+            "resource_id": lk.resource_id,
+            "resource_name": lk.resource.name if lk.resource else None,
+            "group_id": lk.item.group_id if lk.item else None,
+            "group_name": (
+                lk.item.group.name
+                if lk.item and lk.item.group and lk.item.group.deleted_at is None
+                else None
+            ),
+            "group_path": (
+                lk.item.group.display_path
+                if lk.item and lk.item.group and lk.item.group.deleted_at is None
+                else None
+            ),
             "locked_price": float(lk.locked_price) if lk.locked_price is not None else None,
             "unit_price": float(lk.unit_price) if lk.unit_price is not None else None,
             "item_total": float(lk.item_total) if lk.item_total is not None else None,
