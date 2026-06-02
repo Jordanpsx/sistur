@@ -1412,6 +1412,9 @@ Por padrão retorna apenas itens com `visible_to_bot=True`. Separa tickets de en
       {
         "id": 18, "name": "Camping Inteira", "category": "Camping", "source": "Cachoeira",
         "source_id": 1, "category_id": 5, "base_price": 80.0,
+        "group_id": 8, "group_name": "Churrasqueiras pequenas (A)",
+        "group_path": "Churrasqueiras > ÁREA A > Churrasqueiras pequenas (A)",
+        "uses_physical_resource": true,
         "price_weekday": null, "price_weekend": null, "price_holiday": null,
         "billing_type": "PER_DAY", "requires_deposit": false,
         "is_entry_ticket": true, "visible_to_bot": true,
@@ -1429,8 +1432,67 @@ Por padrão retorna apenas itens com `visible_to_bot=True`. Separa tickets de en
 | `is_entry_ticket` | boolean | `true` = ticket de entrada/pessoa; `false` = adicional (churrasqueira, barraca, etc.) |
 | `visible_to_bot` | boolean | Controlado pelo admin; `false` = item oculto do bot |
 | `bot_description` | string\|null | Descrição curta definida pelo admin para o bot citar (máx. 300 chars) |
+| `group_id` | integer\|null | Agrupamento que liga item comercial a recursos físicos equivalentes |
+| `uses_physical_resource` | boolean | `true` quando o item pode receber recurso físico pelo mesmo agrupamento |
 
 **Erros:** `400` parâmetros inválidos · `500` erro interno
+
+---
+
+### `GET /api/v1/bot/resources/availability`
+
+Lista recursos físicos disponíveis no mesmo agrupamento (`group_id`) de um item
+comercial. Usado pelo bot para churrasqueiras e outros adicionais que precisam
+ser vinculados a um ativo físico.
+
+**Query parameters:**
+
+| Param | Tipo | Obrig. | Descrição |
+|---|---|---|---|
+| `item_id` | integer | ✅ | ID do ReservaItem comercial/tarifa |
+| `check_in_date` | string | ✅ | Data de início (YYYY-MM-DD) |
+| `check_out_date` | string | ❌ | Data final (YYYY-MM-DD). Padrão: `check_in + 1 dia` |
+
+**Resposta (200):**
+```json
+{
+  "status": "success",
+  "data": {
+    "item": {
+      "id": 10,
+      "name": "Churrasqueira Pequena (A)",
+      "category_name": "Day Use",
+      "source_name": "Cachoeira",
+      "group_id": 8,
+      "group_name": "Churrasqueiras pequenas (A)",
+      "group_path": "Churrasqueiras > ÁREA A > Churrasqueiras pequenas (A)",
+      "uses_physical_resource": true
+    },
+    "check_in_date": "2026-06-10",
+    "check_out_date": "2026-06-11",
+    "resources": [
+      {
+        "resource_id": 21,
+        "name": "Churrasqueira A2",
+        "stock_quantity": 1,
+        "consumed": 0,
+        "available": 1,
+        "is_available": true,
+        "group_id": 8,
+        "group_name": "Churrasqueiras pequenas (A)",
+        "group_path": "Churrasqueiras > ÁREA A > Churrasqueiras pequenas (A)"
+      }
+    ],
+    "available_count": 1
+  }
+}
+```
+
+**Regra de criação:** se `items[].resource_id` for enviado no rascunho/criação,
+o Sistur vincula esse recurso. Se for omitido e o item tiver `group_id`, o
+serviço autoaloca um recurso disponível do mesmo agrupamento.
+
+**Erros:** `400` params ausentes/inválidos · `401` chave inválida · `404` item não encontrado · `500` erro interno
 
 ---
 

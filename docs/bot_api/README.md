@@ -198,6 +198,10 @@ Retorna catálogo leve de itens de reserva para Function Calling do Gemini.
         "source": "Cachoeira",
         "source_id": 1,
         "category_id": 2,
+        "group_id": 8,
+        "group_name": "Churrasqueiras pequenas (A)",
+        "group_path": "Churrasqueiras > ÁREA A > Churrasqueiras pequenas (A)",
+        "uses_physical_resource": true,
         "base_price": 120.0,
         "price_weekday": 100.0,
         "price_weekend": 120.0,
@@ -216,6 +220,69 @@ Retorna catálogo leve de itens de reserva para Function Calling do Gemini.
 |---|---|
 | `400` | `source_id` não é inteiro válido |
 | `500` | Erro interno |
+
+---
+
+### `GET /api/v1/bot/resources/availability`
+
+Retorna os recursos físicos disponíveis no mesmo agrupamento (`group_id`) de um
+item comercial. Este endpoint formaliza a regra interna de reservas: quando
+`ReservaItem.group_id == ReservaResource.group_id`, o item/tarifa pode ser
+vinculado a qualquer recurso físico disponível daquele agrupamento.
+
+Uso principal: churrasqueiras. O bot consulta o item “Churrasqueira Pequena (A)”,
+envia o `item_id` e a data, e recebe recursos como “Churrasqueira A2” e
+“Churrasqueira A3” com seus respectivos `resource_id`.
+
+**Query Params:**
+
+| Param | Tipo | Obrigatório | Descrição |
+|---|---|---|---|
+| `item_id` | int | ✅ | ID do item comercial (`ReservaItem.id`) |
+| `check_in_date` | string | ✅ | Data de início em `YYYY-MM-DD` |
+| `check_out_date` | string | ❌ | Data final em `YYYY-MM-DD`; se ausente, usa `check_in + 1 dia` |
+
+**Resposta (200):**
+```json
+{
+  "status": "success",
+  "data": {
+    "item": {
+      "id": 10,
+      "name": "Churrasqueira Pequena (A)",
+      "category_name": "Day Use",
+      "source_name": "Cachoeira",
+      "group_id": 8,
+      "group_name": "Churrasqueiras pequenas (A)",
+      "group_path": "Churrasqueiras > ÁREA A > Churrasqueiras pequenas (A)",
+      "uses_physical_resource": true
+    },
+    "check_in_date": "2026-06-10",
+    "check_out_date": "2026-06-11",
+    "resources": [
+      {
+        "resource_id": 21,
+        "name": "Churrasqueira A2",
+        "stock_quantity": 1,
+        "consumed": 0,
+        "available": 1,
+        "is_available": true,
+        "group_id": 8,
+        "group_name": "Churrasqueiras pequenas (A)",
+        "group_path": "Churrasqueiras > ÁREA A > Churrasqueiras pequenas (A)"
+      }
+    ],
+    "available_count": 1
+  }
+}
+```
+
+**Regra para criação:**
+
+- Se o bot salvar `items[].resource_id` no rascunho, o Sistur vincula exatamente
+  esse recurso físico.
+- Se `resource_id` for omitido e o item tiver `group_id`, o Sistur autoaloca um
+  recurso disponível do mesmo agrupamento no momento de criar a reserva.
 
 ---
 
