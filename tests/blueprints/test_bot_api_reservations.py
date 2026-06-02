@@ -176,6 +176,7 @@ def _make_blocking_reserva(
         origin=ReservaOrigin.WEB,
         customer_name="Bloqueador",
         total_amount=Decimal("100.00"),
+        source_id=resource.source_id,
         check_in_date=datetime.combine(check_in, datetime.min.time()),
         check_out_date=datetime.combine(check_out, datetime.min.time()),
     )
