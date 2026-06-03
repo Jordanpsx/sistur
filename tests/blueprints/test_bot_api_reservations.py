@@ -549,6 +549,41 @@ class TestCriarReserva:
         expected_co = (ci + timedelta(days=1)).isoformat()
         assert data["check_out_date"] == expected_co
 
+    def test_single_day_category_ignora_checkout_posterior(self, client, db, source_com_item):
+        """Categoria de dia único não deve persistir check-out, mesmo se enviado."""
+        source_com_item["category"].single_day_only = True
+        db.session.commit()
+        ci = _check_in_weekday()
+        payload = self._payload(source_com_item, check_in=ci)
+
+        resp = client.post(ENDPOINT, json=payload, headers=_headers())
+
+        assert resp.status_code == 201
+        data = resp.get_json()["data"]
+        assert data["check_in_date"] == ci.isoformat()
+        assert data["check_out_date"] is None
+
+    def test_quote_single_day_category_retorna_checkout_nulo(self, client, db, source_com_item):
+        """Cotação do bot deve refletir que categoria de dia único não tem check-out."""
+        source_com_item["category"].single_day_only = True
+        db.session.commit()
+        ci = _check_in_weekday()
+        payload = {
+            "source_name": source_com_item["source"].name,
+            "category_name": source_com_item["category"].name,
+            "check_in_date": ci.isoformat(),
+            "check_out_date": (ci + timedelta(days=1)).isoformat(),
+            "items": [{"item_id": source_com_item["item"].id, "quantity": 1}],
+        }
+
+        resp = client.post("/api/v1/bot/reservations/quote", json=payload, headers=_headers())
+
+        assert resp.status_code == 200
+        data = resp.get_json()["data"]
+        assert data["check_in_date"] == ci.isoformat()
+        assert data["check_out_date"] is None
+        assert data["total"] is not None
+
     def test_resource_id_por_item_persistido(self, client, db, source_com_recurso):
         """resource_id informado por item é persistido no ReservaItemLink."""
         _seed_status_config(db)

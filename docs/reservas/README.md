@@ -773,7 +773,7 @@ Create a new booking with items. Returns a 15-minute soft lock via `expires_at` 
 - `customer_document` (string, optional): CPF or CNPJ of the customer.
 - `origin` (enum, required): Must be `"WEB"` or `"BALCAO"`.
 - `check_in_date` (string YYYY-MM-DD, required): Check-in date.
-- `check_out_date` (string YYYY-MM-DD, optional): Check-out date. If omitted, defaults to single-day booking (same as check-in).
+- `check_out_date` (string YYYY-MM-DD, optional): Check-out date. Categories configured as `single_day_only` ignore checkout and are stored as single-day bookings.
 - `items` (array, required): At least one item must be specified.
   - `item_id` (int, required): ID of the item to book.
   - `resource_id` (int, optional): ID of the physical resource to assign. `null` or omitted = item does not require a resource.
@@ -921,7 +921,7 @@ Endpoint headless para ingestion de reservas por sistemas internos via Bearer to
 
 | Campo | Tipo | Descrição |
 |---|---|---|
-| `check_out_date` | string YYYY-MM-DD | Data de saída. Para Day Use, deve ser `check_in + 1 dia` |
+| `check_out_date` | string YYYY-MM-DD | Data de saída. Categorias de dia único ignoram checkout e são gravadas sem saída |
 | `customer_document` | string | CPF ou CNPJ |
 | `origin` | string | `"WEB"` ou `"BALCAO"`. Padrão: `"WEB"` |
 | `quantity` | int | (Formato 1 apenas) Quantidade. Padrão: 1 |

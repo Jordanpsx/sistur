@@ -68,6 +68,20 @@ logger = logging.getLogger(__name__)
 _BOT_API_KEY: str = os.environ.get("BOT_API_KEY", "")
 
 
+def _bot_effective_checkout(
+    category: Any,
+    check_in: date,
+    requested_check_out: date | None,
+) -> tuple[date | None, date]:
+    """Normaliza checkout conforme regra da categoria para rotas do bot."""
+    if category is not None and getattr(category, "single_day_only", False):
+        return None, check_in
+    check_out = requested_check_out or (check_in + timedelta(days=1))
+    if check_out == check_in:
+        check_out = check_in + timedelta(days=1)
+    return check_out, check_out
+
+
 # ---------------------------------------------------------------------------
 # Auth decorator — shared by all routes in this blueprint
 # ---------------------------------------------------------------------------
@@ -1815,22 +1829,17 @@ def criar_reserva():
             "message": "Formato de 'check_in_date' inválido. Use YYYY-MM-DD.",
         }), 400
 
+    requested_check_out = None
     if check_out_raw:
         try:
-            check_out = date.fromisoformat(check_out_raw)
+            requested_check_out = date.fromisoformat(check_out_raw)
         except ValueError:
             return jsonify({
                 "status": "error",
                 "message": "Formato de 'check_out_date' inválido. Use YYYY-MM-DD.",
             }), 400
-    else:
-        check_out = check_in + timedelta(days=1)
 
-    if check_out == check_in:
-        # Day Use e modalidades de mesmo dia: auto-ajusta check_out para check_in + 1 dia
-        # pois o bot frequentemente envia datas iguais para reservas de um único dia.
-        check_out = check_in + timedelta(days=1)
-    elif check_out < check_in:
+    if requested_check_out and requested_check_out < check_in:
         return jsonify({
             "status": "error",
             "message": "'check_out_date' deve ser posterior a 'check_in_date'.",
@@ -1940,10 +1949,12 @@ def criar_reserva():
                         ),
                     }), 400
 
+        check_out, pricing_check_out = _bot_effective_checkout(category, check_in, requested_check_out)
+
         pricing = ReservaPricingService.calculate(
             source_id=source.id,
             check_in_date=check_in,
-            check_out_date=check_out,
+            check_out_date=pricing_check_out,
             items=items_list,
             category_id=category.id if category else None,
         )
@@ -2163,10 +2174,8 @@ def cotar_reserva():
 
     try:
         check_in = date.fromisoformat(check_in_raw)
-        check_out = date.fromisoformat(check_out_raw) if check_out_raw else check_in + timedelta(days=1)
-        if check_out == check_in:
-            check_out = check_in + timedelta(days=1)
-        elif check_out < check_in:
+        requested_check_out = date.fromisoformat(check_out_raw) if check_out_raw else None
+        if requested_check_out and requested_check_out < check_in:
             return jsonify({"status": "error", "message": "'check_out_date' deve ser posterior a 'check_in_date'."}), 400
     except ValueError:
         return jsonify({"status": "error", "message": "Datas inválidas. Use o formato YYYY-MM-DD."}), 400
@@ -2229,10 +2238,12 @@ def cotar_reserva():
                         ),
                     }), 400
 
+        check_out, pricing_check_out = _bot_effective_checkout(category, check_in, requested_check_out)
+
         pricing = ReservaPricingService.calculate(
             source_id=source.id,
             check_in_date=check_in,
-            check_out_date=check_out,
+            check_out_date=pricing_check_out,
             items=items_list,
             category_id=category.id if category else None,
         )
@@ -2258,6 +2269,8 @@ def cotar_reserva():
             "total": pricing.get("total"),
             "items_breakdown": pricing.get("items_breakdown", []),
             "day_type": day_type,
+            "check_in_date": check_in.isoformat(),
+            "check_out_date": check_out.isoformat() if check_out else None,
         },
     }), 200
 
@@ -2531,7 +2544,8 @@ def tools_definition():
                         "type": "string",
                         "description": (
                             "Data de check-out no formato YYYY-MM-DD. "
-                            "Opcional: se omitido, assume check_in_date + 1 dia."
+                            "Opcional: se omitido, assume check_in_date + 1 dia para estadias. "
+                            "Categorias de dia único, como Day Use configurado no Sistur, ignoram este campo."
                         ),
                     },
                     "items": {
@@ -2669,7 +2683,7 @@ def tools_definition():
                         "description": (
                             "Data de check-out no formato YYYY-MM-DD. "
                             "Opcional: se omitido, assume check_in + 1 dia. "
-                            "Para visitas de um dia, pode omitir."
+                            "Para visitas de um dia, omita."
                         ),
                     },
                 },

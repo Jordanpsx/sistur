@@ -581,6 +581,34 @@ def test_item_sem_grupo_nao_recebe_auto_assignment(db):
     )
 
 
+def test_categoria_dia_unico_normaliza_checkout(db):
+    """Categoria single_day_only deve persistir a reserva sem check-out."""
+    source = ReservaSource(name="Parque")
+    cat = ReservaCategory(name="Day Use", source=source, single_day_only=True)
+    item = ReservaItem(
+        name="Entrada",
+        billing_type=BillingType.FIXED,
+        price=50.0,
+        category=cat,
+    )
+    db.session.add_all([cat, item])
+    db.session.commit()
+
+    check_in = date.today()
+    reserva = ReservaService.criar(
+        source_name="Parque",
+        category_name="Day Use",
+        customer_name="Visitante Teste",
+        customer_document="12345678901",
+        origin="BALCAO",
+        check_in_date=check_in,
+        check_out_date=check_in + timedelta(days=1),
+        items_payload=[{"item_id": item.id, "quantity": 1, "price_override": "50.00"}],
+    )
+
+    assert reserva.check_out_date is None
+
+
 def test_link_resource_name_acessivel_apos_reserva(db, churrasqueiras):
     """link.resource.name deve ser acessível após a reserva (usado em detalhe.html).
 

@@ -113,6 +113,16 @@ class ReservaService(BaseService):
         ) or 0
         return f"Balcão {count + 1}"
 
+    @staticmethod
+    def _normalize_single_day_checkout(
+        category: ReservaCategory,
+        check_out_date: date | datetime | None,
+    ) -> date | datetime | None:
+        """Remove check-out de categorias configuradas como dia único."""
+        if category.single_day_only:
+            return None
+        return check_out_date
+
     @classmethod
     def criar(
         cls,
@@ -265,6 +275,8 @@ class ReservaService(BaseService):
                     raise ValueError(
                         f"Falha ao criar/recuperar categoria '{category_name}'."
                     )
+
+        check_out_date = cls._normalize_single_day_checkout(category, check_out_date)
 
         # 7. Process items and validate stock
         validated_items = []

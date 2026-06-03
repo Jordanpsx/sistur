@@ -440,6 +440,7 @@ class ReservaCategory(db.Model):
         index=True,
     )
     name = db.Column(db.String(100), nullable=False)
+    single_day_only = db.Column(db.Boolean, nullable=False, default=False)
     deleted_at = db.Column(db.DateTime, nullable=True, default=None)
     criado_em = db.Column(
         db.DateTime,
