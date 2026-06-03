@@ -336,7 +336,10 @@ def upsert_conversation_draft():
 
     Campos aceitos em draft_patch:
         source_name, category_name, customer_name, customer_document,
-        customer_phone, check_in_date, check_out_date, items, notes.
+        customer_phone, check_in_date, check_out_date, people_count,
+        entry_counts, entry_age_details, entry_counts_confirmed,
+        children_checked, children_count, children_ages, senior_count,
+        guest_ages, items, notes.
     """
     from app.services.bot_conversation_state_service import BotConversationStateService
 

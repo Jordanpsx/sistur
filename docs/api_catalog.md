@@ -1496,6 +1496,31 @@ serviço autoaloca um recurso disponível do mesmo agrupamento.
 
 ---
 
+### `POST /api/v1/bot/conversations/draft/upsert`
+
+Atualiza o rascunho de reserva da conversa do bot.
+
+Campos relevantes para entradas:
+
+| Campo | Descrição |
+|---|---|
+| `people_count` | Total de pessoas da reserva |
+| `entry_counts.full` | Quantidade de entradas inteiras; não exige idade explícita |
+| `entry_counts.half` | Quantidade de meias; exige idades em `entry_age_details.half` |
+| `entry_counts.exempt` | Quantidade de isentos; exige idades em `entry_age_details.exempt` |
+| `entry_age_details.half` | Idades das pessoas de meia-entrada |
+| `entry_age_details.exempt` | Idades das pessoas isentas |
+| `entry_counts_confirmed` | `true` somente após confirmação explícita do cliente |
+
+O Sistur bloqueia cotação/criação quando meia-entrada ou isento não tiver idade,
+quando a idade não justificar a categoria, quando a soma das entradas divergir de
+`people_count`, ou quando a distribuição ainda não foi confirmada pelo cliente.
+
+`draft_summary.entry_confirmation.confirmation_text` retorna o texto-base para o
+bot confirmar a distribuição antes de cotar.
+
+---
+
 ### `GET /api/v1/bot/availability`
 
 Verifica disponibilidade e calcula preço real para um item em uma data, aplicando
