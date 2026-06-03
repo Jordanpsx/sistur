@@ -1667,7 +1667,7 @@ o bot não precisa enviar valores monetários.
 | `customer_document` | string | ❌ | CPF com 11 dígitos (com ou sem formatação). 400 se dígitos ≠ 11. |
 | `customer_phone` | string | ❌ | Telefone do cliente. Gravado em `metadata_info.telefone`. |
 | `check_in_date` | string | ✅ | Data de check-in (YYYY-MM-DD) |
-| `check_out_date` | string | ❌ | Data de check-out (YYYY-MM-DD). Padrão: check_in + 1 dia |
+| `check_out_date` | string | ❌ | Data de check-out (YYYY-MM-DD). Padrão: check-in + 1 dia para estadias; categorias de dia único ignoram checkout |
 | `items` | array | ✅ | `[{"item_id": int, "quantity": int, "resource_id": int}]` — quantity e resource_id são opcionais |
 | `metadata_info` | object | ❌ | Metadados extras livres. `origem_canal` é injetado automaticamente como `"bot"`. |
 

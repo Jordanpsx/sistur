@@ -606,7 +606,7 @@ Executa o **fluxo exato do painel do operador**:
 | `customer_document` | string | ❌ | CPF (11 dígitos, com ou sem formatação). Validado se presente. |
 | `customer_phone` | string | ❌ | Telefone do cliente. Gravado em `metadata_info.telefone`. |
 | `check_in_date` | string (YYYY-MM-DD) | ✅ | Data de check-in |
-| `check_out_date` | string (YYYY-MM-DD) | ❌ | Data de check-out. Default: `check_in + 1 dia`. Se igual a `check_in`, auto-ajustado. |
+| `check_out_date` | string (YYYY-MM-DD) | ❌ | Data de check-out. Default: `check_in + 1 dia` para categorias de estadia. Categorias marcadas como dia único ignoram checkout e gravam reserva sem saída. |
 | `items` | array | ✅ | Lista de itens (ver abaixo) |
 | `metadata_info` | object | ❌ | Metadados extras livres |
 

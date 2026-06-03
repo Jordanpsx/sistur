@@ -1044,6 +1044,7 @@ class MercadoPagoService:
         resource_ids = {link.resource_id for link in links_aprovada}
         if not resource_ids:
             return
+        checkout_aprovada = reserva_aprovada.check_out_date or reserva_aprovada.check_in_date
 
         # Reservas PENDING com datas sobrepostas nos mesmos recursos.
         # Ordenadas por ID (criação) para processar as mais antigas primeiro.
@@ -1057,9 +1058,9 @@ class MercadoPagoService:
                 Reserva.deleted_at.is_(None),
                 Reserva.status == ReservaStatus.PENDING,
                 func.date(Reserva.check_in_date)
-                < func.date(reserva_aprovada.check_out_date),
-                func.date(Reserva.check_out_date)
-                > func.date(reserva_aprovada.check_in_date),
+                <= func.date(checkout_aprovada),
+                func.date(func.coalesce(Reserva.check_out_date, Reserva.check_in_date))
+                >= func.date(reserva_aprovada.check_in_date),
             )
             .distinct()
             .order_by(Reserva.id)

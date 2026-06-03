@@ -4127,6 +4127,7 @@ def admin_criar_categoria():
     if request.method == "POST":
         source_id = request.form.get("source_id", "")
         name = request.form.get("name", "").strip()
+        single_day_only = request.form.get("single_day_only") == "on"
 
         try:
             source_id = int(source_id)
@@ -4172,7 +4173,11 @@ def admin_criar_categoria():
             ), 400
 
         # Create category
-        category = ReservaCategory(source_id=source_id, name=name)
+        category = ReservaCategory(
+            source_id=source_id,
+            name=name,
+            single_day_only=single_day_only,
+        )
         db.session.add(category)
         db.session.commit()
 
@@ -4215,6 +4220,7 @@ def admin_editar_categoria(category_id):
     if request.method == "POST":
         source_id = request.form.get("source_id", "")
         name = request.form.get("name", "").strip()
+        single_day_only = request.form.get("single_day_only") == "on"
 
         try:
             source_id = int(source_id)
@@ -4262,6 +4268,7 @@ def admin_editar_categoria(category_id):
 
         category.source_id = source_id
         category.name = name
+        category.single_day_only = single_day_only
         db.session.commit()
 
     
