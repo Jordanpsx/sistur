@@ -40,6 +40,8 @@ class BotConversationStateService:
         "check_out_date",
         "people_count",
         "entry_counts",
+        "entry_age_details",
+        "entry_counts_confirmed",
         "full_count",
         "half_count",
         "exempt_count",
@@ -214,6 +216,127 @@ class BotConversationStateService:
         return sum(int(v or 0) for v in counts.values())
 
     @classmethod
+    def _normalize_entry_age_details(cls, value: Any) -> dict[str, list[int]]:
+        if value in (None, ""):
+            return {}
+        if not isinstance(value, dict):
+            raise ValueError("entry_age_details deve ser um objeto JSON.")
+
+        aliases = {
+            "half": "half",
+            "half_count": "half",
+            "meia": "half",
+            "meias": "half",
+            "meia_entrada": "half",
+            "meia-entrada": "half",
+            "senior": "half",
+            "seniors": "half",
+            "idoso": "half",
+            "idosos": "half",
+            "exempt": "exempt",
+            "exempt_count": "exempt",
+            "isento": "exempt",
+            "isentos": "exempt",
+            "isenta": "exempt",
+            "isentas": "exempt",
+        }
+        details: dict[str, list[int]] = {"half": [], "exempt": []}
+        for raw_key, raw_value in value.items():
+            key = aliases.get(str(raw_key).strip().lower())
+            if key is None:
+                raise ValueError(f"entry_age_details.{raw_key} não é suportado.")
+            ages = cls._normalize_age_list(raw_value, f"entry_age_details.{raw_key}")
+            details[key].extend(ages)
+        return {k: v for k, v in details.items() if v}
+
+    @classmethod
+    def _entry_age_details_from_known_ages(cls, draft: dict[str, Any]) -> dict[str, list[int]]:
+        inferred: dict[str, list[int]] = {"half": [], "exempt": []}
+        people_count = int(draft.get("people_count") or 0)
+        guest_ages = draft.get("guest_ages") or []
+        children_ages = draft.get("children_ages") or []
+
+        ages_to_classify: list[int] = []
+        if guest_ages and (not people_count or len(guest_ages) == people_count):
+            ages_to_classify = guest_ages
+        elif children_ages:
+            ages_to_classify = children_ages
+
+        for age in ages_to_classify:
+            kind = cls._entry_kind_for_age(age)
+            if kind in inferred:
+                inferred[kind].append(age)
+        return {k: v for k, v in inferred.items() if v}
+
+    @classmethod
+    def _effective_entry_age_details(cls, draft: dict[str, Any]) -> dict[str, list[int]]:
+        explicit = draft.get("entry_age_details") or {}
+        inferred = cls._entry_age_details_from_known_ages(draft)
+        details: dict[str, list[int]] = {}
+        for kind in ("half", "exempt"):
+            if explicit.get(kind):
+                details[kind] = list(explicit[kind])
+            elif inferred.get(kind):
+                details[kind] = list(inferred[kind])
+        return details
+
+    @classmethod
+    def _entry_age_details_invalid(cls, counts: dict[str, int], details: dict[str, list[int]]) -> bool:
+        for kind in ("half", "exempt"):
+            if len(details.get(kind, [])) > int(counts.get(kind, 0) or 0):
+                return True
+            if any(cls._entry_kind_for_age(age) != kind for age in details.get(kind, [])):
+                return True
+        return False
+
+    @classmethod
+    def _entry_confirmation_summary(cls, draft: dict[str, Any]) -> dict[str, Any]:
+        counts = cls._effective_entry_counts(draft)
+        details = cls._effective_entry_age_details(draft)
+        return {
+            "full_count": int(counts.get("full", 0) or 0),
+            "half_count": int(counts.get("half", 0) or 0),
+            "half_ages": details.get("half", []),
+            "exempt_count": int(counts.get("exempt", 0) or 0),
+            "exempt_ages": details.get("exempt", []),
+            "confirmed": draft.get("entry_counts_confirmed") is True,
+            "confirmation_text": cls._entry_confirmation_text(counts, details),
+        }
+
+    @staticmethod
+    def _entry_confirmation_text(counts: dict[str, int], details: dict[str, list[int]]) -> str:
+        full_count = int(counts.get("full", 0) or 0)
+        half_count = int(counts.get("half", 0) or 0)
+        exempt_count = int(counts.get("exempt", 0) or 0)
+        half_ages = details.get("half", [])
+        exempt_ages = details.get("exempt", [])
+
+        lines = [
+            "Confirmando as entradas, são:",
+            "",
+            f"{full_count}x inteiras",
+            "",
+            f"{half_count}x meia-entrada",
+        ]
+        lines.extend(f"- {age} anos" for age in half_ages)
+        lines.extend(["", f"{exempt_count}x isentos"])
+        lines.extend(f"- {age} anos" for age in exempt_ages)
+        lines.extend(["", "Está correto?"])
+        return "\n".join(lines)
+
+    @staticmethod
+    def _entry_confirmation_signature(draft: dict[str, Any]) -> tuple[Any, ...]:
+        return (
+            draft.get("people_count"),
+            draft.get("entry_counts"),
+            draft.get("entry_age_details"),
+            draft.get("children_count"),
+            draft.get("children_ages"),
+            draft.get("guest_ages"),
+            draft.get("senior_count"),
+        )
+
+    @classmethod
     def _source_name_for_inbox(cls, inbox_id: int | None) -> str | None:
         if not inbox_id:
             return None
@@ -255,6 +378,13 @@ class BotConversationStateService:
         if "entry_counts" in draft:
             normalized["entry_counts"] = cls._normalize_entry_counts(draft["entry_counts"])
             normalized["entry_counts_source"] = "explicit"
+        if "entry_age_details" in draft:
+            normalized["entry_age_details"] = cls._normalize_entry_age_details(draft["entry_age_details"])
+        if "entry_counts_confirmed" in draft:
+            normalized["entry_counts_confirmed"] = cls._coerce_bool(
+                draft["entry_counts_confirmed"],
+                "entry_counts_confirmed",
+            )
         flat_entry_counts: dict[str, int] = {}
         for field, key in (
             ("full_count", "full"),
@@ -469,7 +599,10 @@ class BotConversationStateService:
     def _entry_policy_missing_fields(cls, draft: dict[str, Any]) -> list[str]:
         missing: list[str] = []
         counts = cls._effective_entry_counts(draft)
+        details = cls._effective_entry_age_details(draft)
         full_count = counts.get("full", 0)
+        half_count = counts.get("half", 0)
+        exempt_count = counts.get("exempt", 0)
         children_count = int(draft.get("children_count") or 0)
         children_ages = draft.get("children_ages") or []
         people_count = int(draft.get("people_count") or 0)
@@ -478,8 +611,16 @@ class BotConversationStateService:
             missing.append("children_check")
         if draft.get("children_checked") is True and children_count > 0 and len(children_ages) < children_count:
             missing.append("children_ages")
+        if half_count > 0 and len(details.get("half", [])) < half_count:
+            missing.append("entry_half_ages")
+        if exempt_count > 0 and len(details.get("exempt", [])) < exempt_count:
+            missing.append("entry_exempt_ages")
+        if cls._entry_age_details_invalid(counts, details):
+            missing.append("entry_age_details_invalid")
         if people_count and cls._sum_entry_counts(counts) != people_count:
             missing.append("entry_counts_mismatch")
+        if counts and not missing and draft.get("entry_counts_confirmed") is not True:
+            missing.append("entry_counts_confirmation")
         return missing
 
     @classmethod
@@ -528,6 +669,22 @@ class BotConversationStateService:
             "entry_counts_mismatch": {
                 "blocking_reason": "entry_counts_mismatch",
                 "next_question": "Confirme a quantidade total de pessoas e quantas são inteira, meia-entrada ou isentas.",
+            },
+            "entry_half_ages": {
+                "blocking_reason": "entry_half_ages_required",
+                "next_question": "Pergunte a idade de cada pessoa que será meia-entrada antes de cotar.",
+            },
+            "entry_exempt_ages": {
+                "blocking_reason": "entry_exempt_ages_required",
+                "next_question": "Pergunte a idade de cada pessoa isenta antes de cotar.",
+            },
+            "entry_age_details_invalid": {
+                "blocking_reason": "entry_age_details_invalid",
+                "next_question": "Explique que as idades informadas não batem com inteira, meia-entrada ou isento e peça a correção.",
+            },
+            "entry_counts_confirmation": {
+                "blocking_reason": "entry_counts_confirmation_required",
+                "next_question": "Mostre a confirmação das entradas com quantidades e idades de meia-entrada/isentos, e pergunte se está correto antes de cotar.",
             },
         }
         return prompts.get(field, {
@@ -582,6 +739,7 @@ class BotConversationStateService:
             "draft": draft,
             "effective_draft": effective,
             "entry_counts": cls._effective_entry_counts(effective),
+            "entry_confirmation": cls._entry_confirmation_summary(effective),
             "entry_policy": cls._entry_policy(),
             "missing_for_quote": missing_for_quote,
             "missing_for_create": missing_for_create,
@@ -795,6 +953,12 @@ class BotConversationStateService:
                 & set(draft_patch)
             ),
         )
+        if (
+            current_draft.get("entry_counts_confirmed") is True
+            and "entry_counts_confirmed" not in draft_patch
+            and cls._entry_confirmation_signature(current_draft) != cls._entry_confirmation_signature(next_draft)
+        ):
+            next_draft.pop("entry_counts_confirmed", None)
 
         if next_draft != current_draft:
             state.last_quote_json = None

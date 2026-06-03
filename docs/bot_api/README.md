@@ -286,6 +286,47 @@ envia o `item_id` e a data, e recebe recursos como “Churrasqueira A2” e
 
 ---
 
+### `POST /api/v1/bot/conversations/draft/upsert`
+
+Cria ou atualiza o rascunho estruturado de reserva da conversa.
+
+Para entradas, o Sistur é a autoridade de validação:
+
+- `people_count` representa a quantidade total de pessoas.
+- `entry_counts.full` representa entradas inteiras e não exige idade explícita.
+- `entry_counts.half` representa meia-entrada e exige idade em `entry_age_details.half`.
+- `entry_counts.exempt` representa isentos e exige idade em `entry_age_details.exempt`.
+- `entry_counts_confirmed` deve ser `true` somente depois que o cliente confirmar a
+  distribuição de inteiras, meias e isentos.
+- O Sistur bloqueia cotação/criação se a idade não justificar a categoria declarada
+  ou se `full + half + exempt` não bater com `people_count`.
+
+Exemplo de rascunho válido para cotação:
+
+```json
+{
+  "conversation_id": "730",
+  "draft_patch": {
+    "source_name": "Cachoeira",
+    "category_name": "Day use",
+    "check_in_date": "2026-06-04",
+    "people_count": 5,
+    "entry_counts": {"full": 3, "exempt": 2},
+    "entry_age_details": {"exempt": [4, 5]},
+    "entry_counts_confirmed": true,
+    "children_checked": true,
+    "children_count": 2,
+    "children_ages": [4, 5]
+  }
+}
+```
+
+Enquanto a confirmação não existir, `draft_summary.ready_to_quote` permanece `false`
+e `draft_summary.entry_confirmation.confirmation_text` traz o texto-base para o bot
+confirmar com o cliente.
+
+---
+
 ### `GET /api/v1/bot/availability`
 
 Verifica disponibilidade e calcula preço real para um item em uma data específica.

@@ -378,6 +378,8 @@ def test_upsert_draft_entry_counts_resolve_full_half_and_exempt(client, source_c
                 "check_in_date": "2026-06-10",
                 "check_out_date": "2026-06-11",
                 "entry_counts": {"full": 2, "half": 1, "exempt": 1},
+                "entry_age_details": {"half": [10], "exempt": [5]},
+                "entry_counts_confirmed": True,
                 "children_checked": True,
                 "children_count": 1,
                 "children_ages": [5],
@@ -420,6 +422,7 @@ def test_upsert_draft_children_ages_reclassify_people_count(client, source_campi
                 "children_checked": True,
                 "children_count": 2,
                 "children_ages": [5, 10],
+                "entry_counts_confirmed": True,
             },
         },
     )
@@ -479,6 +482,7 @@ def test_upsert_draft_guest_ages_classify_all_people(client, source_camping_com_
                 "children_checked": True,
                 "children_count": 2,
                 "children_ages": [10, 4],
+                "entry_counts_confirmed": True,
             },
         },
     )
@@ -496,6 +500,154 @@ def test_upsert_draft_guest_ages_classify_all_people(client, source_camping_com_
         "child_half_max_age": 12,
         "senior_half_min_age": 60,
     }
+
+
+def test_upsert_draft_entry_counts_require_exempt_ages(client, source_camping_com_entrada):
+    response = client.post(
+        DRAFT_UPSERT_ENDPOINT,
+        headers=_headers(),
+        json={
+            "conversation_id": "62",
+            "draft_patch": {
+                "source_name": source_camping_com_entrada["source"].name,
+                "category_name": "Day use",
+                "check_in_date": "2026-06-10",
+                "people_count": 5,
+                "entry_counts": {"full": 2, "exempt": 3},
+                "children_checked": True,
+                "children_count": 2,
+                "children_ages": [4, 5],
+                "guest_ages": [14, 16],
+            },
+        },
+    )
+
+    assert response.status_code == 200
+    data = response.get_json()["data"]
+    assert data["draft_summary"]["ready_to_quote"] is False
+    assert "entry_exempt_ages" in data["draft_summary"]["missing_for_quote"]
+    assert data["draft_summary"]["blocking_reason"] == "entry_exempt_ages_required"
+    assert data["draft_summary"]["entry_confirmation"]["exempt_ages"] == [4, 5]
+
+
+def test_upsert_draft_entry_age_details_reject_invalid_exempt_age(client, source_camping_com_entrada):
+    response = client.post(
+        DRAFT_UPSERT_ENDPOINT,
+        headers=_headers(),
+        json={
+            "conversation_id": "62",
+            "draft_patch": {
+                "source_name": source_camping_com_entrada["source"].name,
+                "category_name": "Day use",
+                "check_in_date": "2026-06-10",
+                "people_count": 3,
+                "entry_counts": {"full": 2, "exempt": 1},
+                "entry_age_details": {"exempt": [14]},
+                "entry_counts_confirmed": True,
+                "children_checked": True,
+                "children_count": 0,
+            },
+        },
+    )
+
+    assert response.status_code == 200
+    data = response.get_json()["data"]
+    assert data["draft_summary"]["ready_to_quote"] is False
+    assert "entry_age_details_invalid" in data["draft_summary"]["missing_for_quote"]
+    assert data["draft_summary"]["blocking_reason"] == "entry_age_details_invalid"
+
+
+def test_upsert_draft_entry_counts_require_confirmation_before_quote(client, source_camping_com_entrada):
+    response = client.post(
+        DRAFT_UPSERT_ENDPOINT,
+        headers=_headers(),
+        json={
+            "conversation_id": "62",
+            "draft_patch": {
+                "source_name": source_camping_com_entrada["source"].name,
+                "category_name": "Day use",
+                "check_in_date": "2026-06-10",
+                "people_count": 2,
+                "entry_counts": {"full": 2},
+                "children_checked": True,
+                "children_count": 0,
+            },
+        },
+    )
+
+    assert response.status_code == 200
+    data = response.get_json()["data"]
+    assert data["draft_summary"]["ready_to_quote"] is False
+    assert "entry_counts_confirmation" in data["draft_summary"]["missing_for_quote"]
+    assert data["draft_summary"]["blocking_reason"] == "entry_counts_confirmation_required"
+    assert "2x inteiras" in data["draft_summary"]["entry_confirmation"]["confirmation_text"]
+
+
+def test_upsert_draft_confirmed_full_entries_do_not_require_ages(client, source_camping_com_entrada):
+    response = client.post(
+        DRAFT_UPSERT_ENDPOINT,
+        headers=_headers(),
+        json={
+            "conversation_id": "62",
+            "draft_patch": {
+                "source_name": source_camping_com_entrada["source"].name,
+                "category_name": "Day use",
+                "check_in_date": "2026-06-10",
+                "people_count": 2,
+                "entry_counts": {"full": 2},
+                "entry_counts_confirmed": True,
+                "children_checked": True,
+                "children_count": 0,
+            },
+        },
+    )
+
+    assert response.status_code == 200
+    data = response.get_json()["data"]
+    assert data["draft_summary"]["ready_to_quote"] is True
+    assert data["draft_summary"]["entry_counts"] == {"full": 2}
+    assert data["draft_summary"]["entry_confirmation"]["half_ages"] == []
+    assert data["draft_summary"]["entry_confirmation"]["exempt_ages"] == []
+
+
+def test_upsert_draft_entry_change_clears_previous_confirmation(client, source_camping_com_entrada):
+    response = client.post(
+        DRAFT_UPSERT_ENDPOINT,
+        headers=_headers(),
+        json={
+            "conversation_id": "62",
+            "draft_patch": {
+                "source_name": source_camping_com_entrada["source"].name,
+                "category_name": "Day use",
+                "check_in_date": "2026-06-10",
+                "people_count": 2,
+                "entry_counts": {"full": 2},
+                "entry_counts_confirmed": True,
+                "children_checked": True,
+                "children_count": 0,
+            },
+        },
+    )
+    assert response.status_code == 200
+    assert response.get_json()["data"]["draft_summary"]["ready_to_quote"] is True
+
+    response = client.post(
+        DRAFT_UPSERT_ENDPOINT,
+        headers=_headers(),
+        json={
+            "conversation_id": "62",
+            "draft_patch": {
+                "people_count": 3,
+                "entry_counts": {"full": 3},
+            },
+        },
+    )
+
+    assert response.status_code == 200
+    data = response.get_json()["data"]
+    assert "entry_counts_confirmed" not in data["draft_json"]
+    assert data["draft_summary"]["ready_to_quote"] is False
+    assert "entry_counts_confirmation" in data["draft_summary"]["missing_for_quote"]
 
 
 def test_upsert_draft_senior_count_becomes_half_entry(client, source_camping_com_entrada):
@@ -524,6 +676,8 @@ def test_upsert_draft_senior_count_becomes_half_entry(client, source_camping_com
         {"item_id": source_camping_com_entrada["camping_entry"].id, "quantity": 2},
         {"item_id": source_camping_com_entrada["camping_half"].id, "quantity": 1},
     ]
+    assert data["draft_summary"]["ready_to_quote"] is False
+    assert "entry_half_ages" in data["draft_summary"]["missing_for_quote"]
 
 
 def test_upsert_draft_day_use_discards_checkout(client, source_camping_com_entrada):
