@@ -1500,6 +1500,17 @@ serviço autoaloca um recurso disponível do mesmo agrupamento.
 
 Atualiza o rascunho de reserva da conversa do bot.
 
+Campos relevantes para nome do cliente:
+
+| Campo | Descrição |
+|---|---|
+| `customer_name` | Nome do cliente para criação; deve conter nome e sobrenome |
+| `customer_name_source` | Use `"whatsapp_nickname"` quando o nome vier do perfil do WhatsApp |
+| `customer_name_confirmed` | `true` somente após confirmação explícita do cliente |
+
+O Sistur permite cotação sem nome, mas bloqueia criação quando o nome está ausente,
+incompleto, parece nickname/empresa/grupo, ou veio do WhatsApp sem confirmação.
+
 Campos relevantes para entradas:
 
 | Campo | Descrição |

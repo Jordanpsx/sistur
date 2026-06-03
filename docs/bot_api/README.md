@@ -290,6 +290,13 @@ envia o `item_id` e a data, e recebe recursos como “Churrasqueira A2” e
 
 Cria ou atualiza o rascunho estruturado de reserva da conversa.
 
+Para o nome do cliente, o Sistur bloqueia a criação da reserva quando o nome não
+parecer nome completo de pessoa. O bot pode cotar sem nome, mas antes de criar deve
+ter `customer_name` com nome e sobrenome. Quando o nome veio do nickname do WhatsApp,
+envie `customer_name_source: "whatsapp_nickname"` e só envie
+`customer_name_confirmed: true` depois que o cliente confirmar explicitamente que a
+reserva será naquele nome.
+
 Para entradas, o Sistur é a autoridade de validação:
 
 - `people_count` representa a quantidade total de pessoas.
@@ -309,6 +316,9 @@ Exemplo de rascunho válido para cotação:
   "draft_patch": {
     "source_name": "Cachoeira",
     "category_name": "Day use",
+    "customer_name": "Maria Souza",
+    "customer_name_source": "whatsapp_nickname",
+    "customer_name_confirmed": true,
     "check_in_date": "2026-06-04",
     "people_count": 5,
     "entry_counts": {"full": 3, "exempt": 2},
