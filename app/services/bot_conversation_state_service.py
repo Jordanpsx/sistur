@@ -34,6 +34,8 @@ class BotConversationStateService:
         "source_name",
         "category_name",
         "customer_name",
+        "customer_name_source",
+        "customer_name_confirmed",
         "customer_document",
         "customer_phone",
         "check_in_date",
@@ -55,6 +57,25 @@ class BotConversationStateService:
     }
     _QUOTE_REQUIRED_FIELDS = {"source_name", "category_name", "check_in_date", "items"}
     _CREATE_REQUIRED_FIELDS = {"source_name", "category_name", "customer_name", "check_in_date", "items"}
+    _CUSTOMER_NAME_BLOCKED_TERMS = {
+        "adm",
+        "admin",
+        "atendimento",
+        "bot",
+        "cachoeira",
+        "cliente",
+        "contato",
+        "empresa",
+        "familia",
+        "família",
+        "girassol",
+        "grupo",
+        "loja",
+        "pousada",
+        "restaurante",
+        "suporte",
+        "vendas",
+    }
 
     @staticmethod
     def _normalize_provider(value: Any) -> str:
@@ -122,6 +143,44 @@ class BotConversationStateService:
             return json.loads(value)
         except (TypeError, json.JSONDecodeError):
             return None
+
+    @staticmethod
+    def _normalize_name_token(value: str) -> str:
+        text = value.strip().lower()
+        replacements = str.maketrans("áàâãäéèêëíìîïóòôõöúùûüç", "aaaaaeeeeiiiiooooouuuuc")
+        return text.translate(replacements)
+
+    @classmethod
+    def _looks_like_full_person_name(cls, value: Any) -> bool:
+        text = str(value or "").strip()
+        if not text or any(char.isdigit() for char in text):
+            return False
+        if re.search(r"[^A-Za-zÀ-ÖØ-öø-ÿ' -]", text):
+            return False
+
+        parts = [part for part in re.split(r"\s+", text) if part]
+        if len(parts) < 2:
+            return False
+        if any(len(part.strip("' -")) < 2 for part in parts):
+            return False
+
+        tokens = {cls._normalize_name_token(part.strip("' -")) for part in parts}
+        if tokens & cls._CUSTOMER_NAME_BLOCKED_TERMS:
+            return False
+        return True
+
+    @classmethod
+    def _customer_name_missing_fields(cls, draft: dict[str, Any]) -> list[str]:
+        name = draft.get("customer_name")
+        if not name:
+            return []
+        if not cls._looks_like_full_person_name(name):
+            return ["customer_full_name"]
+
+        source = str(draft.get("customer_name_source") or "").strip().lower()
+        if source == "whatsapp_nickname" and draft.get("customer_name_confirmed") is not True:
+            return ["customer_name_confirmation"]
+        return []
 
     @staticmethod
     def _category_slug(value: Any) -> str:
@@ -336,6 +395,13 @@ class BotConversationStateService:
             draft.get("senior_count"),
         )
 
+    @staticmethod
+    def _customer_name_confirmation_signature(draft: dict[str, Any]) -> tuple[Any, ...]:
+        return (
+            draft.get("customer_name"),
+            draft.get("customer_name_source"),
+        )
+
     @classmethod
     def _source_name_for_inbox(cls, inbox_id: int | None) -> str | None:
         if not inbox_id:
@@ -362,6 +428,14 @@ class BotConversationStateService:
             if field in draft:
                 value = draft[field]
                 normalized[field] = None if value in (None, "") else str(value).strip()
+        if "customer_name_source" in draft:
+            value = draft["customer_name_source"]
+            normalized["customer_name_source"] = None if value in (None, "") else str(value).strip().lower()
+        if "customer_name_confirmed" in draft:
+            normalized["customer_name_confirmed"] = cls._coerce_bool(
+                draft["customer_name_confirmed"],
+                "customer_name_confirmed",
+            )
 
         if "customer_phone" in draft:
             normalized["customer_phone"] = cls._normalize_digits(draft["customer_phone"], "customer_phone")
@@ -658,6 +732,14 @@ class BotConversationStateService:
                 "blocking_reason": "customer_name_missing",
                 "next_question": "Pergunte o nome do cliente para concluir a reserva.",
             },
+            "customer_full_name": {
+                "blocking_reason": "customer_full_name_required",
+                "next_question": "Peça o nome completo do cliente, com nome e sobrenome, antes de criar a reserva.",
+            },
+            "customer_name_confirmation": {
+                "blocking_reason": "customer_name_confirmation_required",
+                "next_question": "Confirme com o cliente se a reserva será feita no nome sugerido pelo WhatsApp ou no nome de outra pessoa.",
+            },
             "children_check": {
                 "blocking_reason": "children_check_required",
                 "next_question": "Antes de cotar, pergunte se alguma das pessoas é criança.",
@@ -723,6 +805,10 @@ class BotConversationStateService:
         if cls._requires_checkout(effective) and not effective.get("check_out_date"):
             missing_for_quote = sorted(set(missing_for_quote + ["check_out_date"]))
             missing_for_create = sorted(set(missing_for_create + ["check_out_date"]))
+
+        customer_name_missing = cls._customer_name_missing_fields(effective)
+        if customer_name_missing:
+            missing_for_create = sorted(set(missing_for_create + customer_name_missing))
 
         entry_missing = cls._entry_policy_missing_fields(effective)
         if entry_missing:
@@ -959,6 +1045,13 @@ class BotConversationStateService:
             and cls._entry_confirmation_signature(current_draft) != cls._entry_confirmation_signature(next_draft)
         ):
             next_draft.pop("entry_counts_confirmed", None)
+        if (
+            current_draft.get("customer_name_confirmed") is True
+            and "customer_name_confirmed" not in draft_patch
+            and cls._customer_name_confirmation_signature(current_draft)
+            != cls._customer_name_confirmation_signature(next_draft)
+        ):
+            next_draft.pop("customer_name_confirmed", None)
 
         if next_draft != current_draft:
             state.last_quote_json = None

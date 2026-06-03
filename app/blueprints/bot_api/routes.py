@@ -335,8 +335,9 @@ def upsert_conversation_draft():
         draft_patch     (object, obrigatório): campos parciais do rascunho.
 
     Campos aceitos em draft_patch:
-        source_name, category_name, customer_name, customer_document,
-        customer_phone, check_in_date, check_out_date, people_count,
+        source_name, category_name, customer_name, customer_name_source,
+        customer_name_confirmed, customer_document, customer_phone,
+        check_in_date, check_out_date, people_count,
         entry_counts, entry_age_details, entry_counts_confirmed,
         children_checked, children_count, children_ages, senior_count,
         guest_ages, items, notes.

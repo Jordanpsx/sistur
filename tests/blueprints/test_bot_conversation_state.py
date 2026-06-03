@@ -275,6 +275,142 @@ def test_upsert_draft_reports_missing_fields(client):
     assert response.get_json()["data"]["workflow"]["next_required_field"] == "category_name"
 
 
+def test_upsert_draft_requires_full_customer_name_for_create(client, source_com_item):
+    check_in = date.today() + timedelta(days=30)
+    response = client.post(
+        DRAFT_UPSERT_ENDPOINT,
+        headers=_headers(),
+        json={
+            "conversation_id": "62",
+            "draft_patch": {
+                "source_name": source_com_item["source"].name,
+                "category_name": source_com_item["category"].name,
+                "customer_name": "Jordan",
+                "check_in_date": check_in.isoformat(),
+                "items": [{"item_id": source_com_item["item"].id, "quantity": 1}],
+            },
+        },
+    )
+
+    assert response.status_code == 200
+    summary = response.get_json()["data"]["draft_summary"]
+    assert summary["ready_to_quote"] is True
+    assert summary["ready_to_create"] is False
+    assert "customer_full_name" in summary["missing_for_create"]
+
+
+def test_upsert_draft_requires_confirmation_for_whatsapp_nickname(client, source_com_item):
+    check_in = date.today() + timedelta(days=30)
+    response = client.post(
+        DRAFT_UPSERT_ENDPOINT,
+        headers=_headers(),
+        json={
+            "conversation_id": "62",
+            "draft_patch": {
+                "source_name": source_com_item["source"].name,
+                "category_name": source_com_item["category"].name,
+                "customer_name": "Jordan Machado",
+                "customer_name_source": "whatsapp_nickname",
+                "check_in_date": check_in.isoformat(),
+                "items": [{"item_id": source_com_item["item"].id, "quantity": 1}],
+            },
+        },
+    )
+
+    assert response.status_code == 200
+    summary = response.get_json()["data"]["draft_summary"]
+    assert summary["ready_to_quote"] is True
+    assert summary["ready_to_create"] is False
+    assert "customer_name_confirmation" in summary["missing_for_create"]
+
+
+def test_upsert_draft_confirmed_whatsapp_full_name_allows_create(client, source_com_item):
+    check_in = date.today() + timedelta(days=30)
+    response = client.post(
+        DRAFT_UPSERT_ENDPOINT,
+        headers=_headers(),
+        json={
+            "conversation_id": "62",
+            "draft_patch": {
+                "source_name": source_com_item["source"].name,
+                "category_name": source_com_item["category"].name,
+                "customer_name": "Jordan Machado",
+                "customer_name_source": "whatsapp_nickname",
+                "customer_name_confirmed": True,
+                "check_in_date": check_in.isoformat(),
+                "items": [{"item_id": source_com_item["item"].id, "quantity": 1}],
+            },
+        },
+    )
+
+    assert response.status_code == 200
+    summary = response.get_json()["data"]["draft_summary"]
+    assert summary["ready_to_create"] is True
+    assert "customer_name_confirmation" not in summary["missing_for_create"]
+
+
+def test_upsert_draft_rejects_non_person_whatsapp_nickname(client, source_com_item):
+    check_in = date.today() + timedelta(days=30)
+    response = client.post(
+        DRAFT_UPSERT_ENDPOINT,
+        headers=_headers(),
+        json={
+            "conversation_id": "62",
+            "draft_patch": {
+                "source_name": source_com_item["source"].name,
+                "category_name": source_com_item["category"].name,
+                "customer_name": "Loja Cachoeira",
+                "customer_name_source": "whatsapp_nickname",
+                "customer_name_confirmed": True,
+                "check_in_date": check_in.isoformat(),
+                "items": [{"item_id": source_com_item["item"].id, "quantity": 1}],
+            },
+        },
+    )
+
+    assert response.status_code == 200
+    summary = response.get_json()["data"]["draft_summary"]
+    assert summary["ready_to_create"] is False
+    assert "customer_full_name" in summary["missing_for_create"]
+
+
+def test_upsert_draft_customer_name_change_clears_previous_confirmation(client, source_com_item):
+    check_in = date.today() + timedelta(days=30)
+    response = client.post(
+        DRAFT_UPSERT_ENDPOINT,
+        headers=_headers(),
+        json={
+            "conversation_id": "62",
+            "draft_patch": {
+                "source_name": source_com_item["source"].name,
+                "category_name": source_com_item["category"].name,
+                "customer_name": "Jordan Machado",
+                "customer_name_source": "whatsapp_nickname",
+                "customer_name_confirmed": True,
+                "check_in_date": check_in.isoformat(),
+                "items": [{"item_id": source_com_item["item"].id, "quantity": 1}],
+            },
+        },
+    )
+    assert response.status_code == 200
+    assert response.get_json()["data"]["draft_summary"]["ready_to_create"] is True
+
+    response = client.post(
+        DRAFT_UPSERT_ENDPOINT,
+        headers=_headers(),
+        json={
+            "conversation_id": "62",
+            "draft_patch": {"customer_name": "Maria Souza"},
+        },
+    )
+
+    assert response.status_code == 200
+    data = response.get_json()["data"]
+    assert "customer_name_confirmed" not in data["draft_json"]
+    assert data["draft_summary"]["ready_to_create"] is False
+    assert "customer_name_confirmation" in data["draft_summary"]["missing_for_create"]
+
+
 def test_upsert_draft_infers_source_name_from_inbox(client, db):
     src = ReservaSource(
         name="Cachoeira",
@@ -872,6 +1008,35 @@ def test_create_from_draft_requires_prior_quote_and_confirmation(client, source_
 
     assert no_confirm.status_code == 400
     assert no_quote.status_code == 409
+
+
+def test_create_from_draft_blocks_incomplete_customer_name_after_quote(client, source_com_item):
+    check_in = date.today() + timedelta(days=30)
+    client.post(
+        DRAFT_UPSERT_ENDPOINT,
+        headers=_headers(),
+        json={
+            "conversation_id": "62",
+            "draft_patch": {
+                "source_name": source_com_item["source"].name,
+                "category_name": source_com_item["category"].name,
+                "customer_name": "Jordan",
+                "check_in_date": check_in.isoformat(),
+                "items": [{"item_id": source_com_item["item"].id, "quantity": 1}],
+            },
+        },
+    )
+    quote = client.post(DRAFT_QUOTE_ENDPOINT, headers=_headers(), json={"conversation_id": "62"})
+    assert quote.status_code == 200
+
+    response = client.post(
+        DRAFT_CREATE_ENDPOINT,
+        headers=_headers(),
+        json={"conversation_id": "62", "confirmed": True},
+    )
+
+    assert response.status_code == 400
+    assert "customer_full_name" in response.get_json()["message"]
 
 
 def test_create_from_draft_after_quote(client, source_com_item):
