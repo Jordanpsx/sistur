@@ -748,11 +748,12 @@ class BotConversationStateService:
             missing.append("entry_exempt_ages")
         if cls._entry_age_details_invalid(counts, details):
             missing.append("entry_age_details_invalid")
-        if people_count and cls._sum_entry_counts(counts) != people_count:
-            missing.append("entry_counts_mismatch")
-        # Guarda de segurança: rascunho com APENAS isentos confirmados é inválido.
+        # Guardam de segurança verificadas antes do mismatch para ter prioridade
+        # de bloqueio: são erros mais específicos e acionáveis que o genérico mismatch.
+        #
+        # Guarda 1: rascunho com APENAS isentos confirmados é inválido.
         # Se full==0 e half==0 e exempt>0, o bot esqueceu de incluir as entradas pagas.
-        # Não depende de people_count estar preenchido.
+        _entry_guard_fired = False
         if (
             draft.get("entry_counts_confirmed") is True
             and full_count == 0
@@ -760,6 +761,21 @@ class BotConversationStateService:
             and exempt_count > 0
         ):
             missing.append("only_exempt_entries")
+            _entry_guard_fired = True
+        # Guarda 2: meia-entradas sem nenhuma inteira — requer escalada humana.
+        # Nenhum grupo legítimo tem apenas meia-entrada; o bot deve perguntar e,
+        # se o cliente confirmar, escalar para atendimento humano.
+        elif (
+            draft.get("entry_counts_confirmed") is True
+            and full_count == 0
+            and half_count > 0
+        ):
+            missing.append("only_half_entries")
+            _entry_guard_fired = True
+        # entry_counts_mismatch é consequência das guardam acima; só dispara de forma
+        # independente quando nenhuma guarda específica já identificou o problema.
+        if not _entry_guard_fired and people_count and cls._sum_entry_counts(counts) != people_count:
+            missing.append("entry_counts_mismatch")
         if counts and not missing and draft.get("entry_counts_confirmed") is not True:
             missing.append("entry_counts_confirmation")
         return missing
@@ -850,6 +866,10 @@ class BotConversationStateService:
             "only_exempt_entries": {
                 "blocking_reason": "only_exempt_entries",
                 "next_question": "O rascunho contém apenas entradas isentas. Pergunte quantas entradas pagas (inteiras ou meia-entrada) devem ser adicionadas.",
+            },
+            "only_half_entries": {
+                "blocking_reason": "only_half_entries",
+                "next_question": "O rascunho contém apenas meia-entradas sem nenhuma entrada inteira. Pergunte ao cliente se deseja adicionar entradas inteiras. Se o cliente confirmar que o grupo é composto realmente só de meia-entradas e/ou isentos, use EscalarParaHumano imediatamente — essa distribuição exige validação humana.",
             },
         }
         return prompts.get(field, {

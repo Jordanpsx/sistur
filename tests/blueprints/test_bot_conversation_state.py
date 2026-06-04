@@ -1320,7 +1320,7 @@ def test_draft_only_exempt_entries_blocks_quote(client, source_camping_com_entra
                 "entry_counts": {"exempt": 2},
                 "entry_age_details": {"exempt": [4, 2]},
                 "entry_counts_confirmed": True,
-                "items": [{"item_id": src["isento"].id, "quantity": 2}],
+                "items": [{"item_id": src["camping_exempt"].id, "quantity": 2}],
                 "booking_name": "Lucas Haab Ribeiro",
                 "booking_name_confirmed": True,
             },
@@ -1360,8 +1360,8 @@ def test_draft_exempt_plus_full_entries_allows_quote(client, source_camping_com_
                 "entry_age_details": {"exempt": [4, 2]},
                 "entry_counts_confirmed": True,
                 "items": [
-                    {"item_id": src["isento"].id, "quantity": 2},
-                    {"item_id": src["entrada"].id, "quantity": 2},
+                    {"item_id": src["camping_exempt"].id, "quantity": 2},
+                    {"item_id": src["camping_entry"].id, "quantity": 2},
                 ],
                 "booking_name": "Lucas Haab Ribeiro",
                 "booking_name_confirmed": True,
@@ -1371,3 +1371,115 @@ def test_draft_exempt_plus_full_entries_allows_quote(client, source_camping_com_
 
     data = resp.get_json()
     assert "only_exempt_entries" not in data.get("draft_summary", {}).get("missing_for_quote", [])
+
+
+def test_draft_only_half_entries_blocks_quote(client, source_camping_com_entrada):
+    """Rascunho com apenas meia-entradas confirmadas (sem inteiras) deve bloquear."""
+    src = source_camping_com_entrada
+    check_in = date.today() + timedelta(days=5)
+    check_out = check_in + timedelta(days=1)
+
+    client.post(
+        DRAFT_UPSERT_ENDPOINT,
+        headers={"X-Bot-Api-Key": VALID_KEY, "Content-Type": "application/json"},
+        json={
+            "conversation_id": "half-only-test",
+            "draft_patch": {
+                "source_name": src["source"].name,
+                "category_name": src["camping"].name,
+                "check_in_date": check_in.isoformat(),
+                "check_out_date": check_out.isoformat(),
+                "entry_counts": {"half": 2},
+                "entry_age_details": {"half": [8, 10]},
+                "entry_counts_confirmed": True,
+                "items": [{"item_id": src["camping_half"].id, "quantity": 2}],
+                "booking_name": "Teste Halfonly",
+                "booking_name_confirmed": True,
+            },
+        },
+    )
+
+    resp = client.post(
+        DRAFT_QUOTE_ENDPOINT,
+        headers={"X-Bot-Api-Key": VALID_KEY, "Content-Type": "application/json"},
+        json={"conversation_id": "half-only-test"},
+    )
+
+    assert resp.status_code == 400
+    data = resp.get_json()
+    assert data["blocking_reason"] == "only_half_entries"
+    assert "only_half_entries" in data["missing_for_quote"]
+    assert "EscalarParaHumano" in data["next_question"]
+
+
+def test_draft_half_and_exempt_no_full_blocks_quote(client, source_camping_com_entrada):
+    """Rascunho com meia-entradas + isentos mas sem inteiras também deve bloquear."""
+    src = source_camping_com_entrada
+    check_in = date.today() + timedelta(days=5)
+    check_out = check_in + timedelta(days=1)
+
+    client.post(
+        DRAFT_UPSERT_ENDPOINT,
+        headers={"X-Bot-Api-Key": VALID_KEY, "Content-Type": "application/json"},
+        json={
+            "conversation_id": "half-exempt-test",
+            "draft_patch": {
+                "source_name": src["source"].name,
+                "category_name": src["camping"].name,
+                "check_in_date": check_in.isoformat(),
+                "check_out_date": check_out.isoformat(),
+                "entry_counts": {"half": 1, "exempt": 1},
+                "entry_age_details": {"half": [10], "exempt": [3]},
+                "entry_counts_confirmed": True,
+                "items": [
+                    {"item_id": src["camping_half"].id, "quantity": 1},
+                    {"item_id": src["camping_exempt"].id, "quantity": 1},
+                ],
+                "booking_name": "Teste HalfExempt",
+                "booking_name_confirmed": True,
+            },
+        },
+    )
+
+    resp = client.post(
+        DRAFT_QUOTE_ENDPOINT,
+        headers={"X-Bot-Api-Key": VALID_KEY, "Content-Type": "application/json"},
+        json={"conversation_id": "half-exempt-test"},
+    )
+
+    assert resp.status_code == 400
+    data = resp.get_json()
+    assert data["blocking_reason"] == "only_half_entries"
+
+
+def test_draft_full_plus_half_entries_allows_quote(client, source_camping_com_entrada):
+    """Inteiras + meia-entradas não deve ser bloqueado pela guarda only_half_entries."""
+    src = source_camping_com_entrada
+    check_in = date.today() + timedelta(days=5)
+    check_out = check_in + timedelta(days=1)
+
+    resp = client.post(
+        DRAFT_UPSERT_ENDPOINT,
+        headers={"X-Bot-Api-Key": VALID_KEY, "Content-Type": "application/json"},
+        json={
+            "conversation_id": "full-half-ok",
+            "draft_patch": {
+                "source_name": src["source"].name,
+                "category_name": src["camping"].name,
+                "check_in_date": check_in.isoformat(),
+                "check_out_date": check_out.isoformat(),
+                "entry_counts": {"full": 2, "half": 1},
+                "entry_age_details": {"half": [10]},
+                "entry_counts_confirmed": True,
+                "items": [
+                    {"item_id": src["camping_entry"].id, "quantity": 2},
+                    {"item_id": src["camping_half"].id, "quantity": 1},
+                ],
+                "booking_name": "Teste FullHalf",
+                "booking_name_confirmed": True,
+            },
+        },
+    )
+
+    data = resp.get_json()
+    assert "only_half_entries" not in data.get("draft_summary", {}).get("missing_for_quote", [])
