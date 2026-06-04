@@ -197,7 +197,12 @@ def obter_contexto():
                     inbox_id = int(inbox_id_raw)
                 except ValueError:
                     return jsonify({"status": "error", "message": "'inbox_id' deve ser um inteiro."}), 400
-                contexto = BotContextService.obter_contexto_v2_por_inbox(inbox_id, intent=intent)
+                # Se o n8n já realizou o roteamento e enviou category explícito,
+                # usa o category recebido diretamente — não reprocessa via inbox.
+                if category:
+                    contexto = BotContextService.obter_contexto_v2(category, intent=intent)
+                else:
+                    contexto = BotContextService.obter_contexto_v2_por_inbox(inbox_id, intent=intent)
             else:
                 contexto = BotContextService.obter_contexto_v2(category, intent=intent)
         else:
