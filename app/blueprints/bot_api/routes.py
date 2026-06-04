@@ -1766,7 +1766,7 @@ def criar_reserva():
           stock_quantity definido já estiver consumido por reservas em status bloqueante.
         - Overbooking: status 409 com error_code "OVERBOOKING", resource_name e lista
           de conflicting_reservations com {reserva_id, customer_name, check_in, check_out, status}.
-        - origin sempre "WEB" para reservas criadas pelo bot.
+        - origin é "BOT" para reservas criadas por este endpoint.
         - customer_phone é gravado em metadata_info.telefone; metadata_info.origem_canal é
           sempre "bot" para reservas criadas por este endpoint.
         - customer_document aceita CPF formatado (ex: 123.456.789-09); apenas os dígitos
@@ -2006,6 +2006,7 @@ def criar_reserva():
     if customer_phone:
         final_metadata["telefone"] = customer_phone
     final_metadata.setdefault("origem_canal", "bot")
+    final_metadata.setdefault("canal_detalhe", "whatsapp_bot")
     if not final_metadata:
         final_metadata = None
 
@@ -2016,7 +2017,7 @@ def criar_reserva():
             category_name=category_name,
             customer_name=customer_name,
             customer_document=customer_document,
-            origin="WEB",
+            origin="BOT",
             check_in_date=check_in,
             check_out_date=check_out,
             items_payload=items_payload,
