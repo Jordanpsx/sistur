@@ -41,6 +41,11 @@ from app.models.role import Role
 from app.services.configuracao_service import (
     CHAVE_BRANDING_EMPRESA_LOGO,
     CHAVE_BRANDING_EMPRESA_NOME,
+    CHAVE_BOT_DRAFT_CLEANUP_ENABLED,
+    CHAVE_BOT_DRAFT_KEEP_PAYMENT_PENDING,
+    CHAVE_BOT_DRAFT_LAST_CLEANUP_AT,
+    CHAVE_BOT_DRAFT_RESERVATION_TTL_HOURS,
+    CHAVE_BOT_DRAFT_TTL_HOURS,
     CHAVE_EMPRESA_RAZAO_SOCIAL,
     CHAVE_EMPRESA_CNPJ,
     CHAVE_EMPRESA_ENDERECO,
@@ -913,13 +918,20 @@ def bot_index():
     from app.extensions import db
     from app.models.reservas import ReservaSource
     from app.services.bot_context_service import BotContextService
+    from app.services.bot_conversation_state_service import BotConversationStateService
     from app.services.configuracao_service import (
         CHAVE_BOT_AGENT_ROUTING,
+        CHAVE_BOT_DRAFT_CLEANUP_ENABLED,
+        CHAVE_BOT_DRAFT_KEEP_PAYMENT_PENDING,
+        CHAVE_BOT_DRAFT_LAST_CLEANUP_AT,
+        CHAVE_BOT_DRAFT_RESERVATION_TTL_HOURS,
+        CHAVE_BOT_DRAFT_TTL_HOURS,
         CHAVE_BOT_GLOBAL_RULES,
         ConfiguracaoService,
     )
 
     import json as _json
+    from datetime import datetime, timedelta, timezone
 
     registros = BotContextService.listar_todos()
     sources = (
@@ -955,6 +967,58 @@ def bot_index():
         agent_routing = []
 
     bot_ativo = ConfiguracaoService.is_bot_ativo()
+    draft_cleanup_settings = {
+        "enabled": bool(ConfiguracaoService.get(CHAVE_BOT_DRAFT_CLEANUP_ENABLED, False)),
+        "ttl_hours": int(ConfiguracaoService.get(CHAVE_BOT_DRAFT_TTL_HOURS, 24) or 24),
+        "reservation_ttl_hours": int(
+            ConfiguracaoService.get(CHAVE_BOT_DRAFT_RESERVATION_TTL_HOURS, 48) or 48
+        ),
+        "keep_payment_pending": bool(
+            ConfiguracaoService.get(CHAVE_BOT_DRAFT_KEEP_PAYMENT_PENDING, True)
+        ),
+        "last_cleanup_at": ConfiguracaoService.get(CHAVE_BOT_DRAFT_LAST_CLEANUP_AT),
+    }
+    if draft_cleanup_settings["enabled"]:
+        last_cleanup_raw = draft_cleanup_settings["last_cleanup_at"]
+        should_cleanup = True
+        if last_cleanup_raw:
+            try:
+                last_cleanup_at = datetime.fromisoformat(str(last_cleanup_raw))
+                if last_cleanup_at.tzinfo is None:
+                    last_cleanup_at = last_cleanup_at.replace(tzinfo=timezone.utc)
+                should_cleanup = last_cleanup_at >= datetime.now(timezone.utc) - timedelta(hours=1)
+                should_cleanup = not should_cleanup
+            except (TypeError, ValueError):
+                should_cleanup = True
+        if should_cleanup:
+            BotConversationStateService.cleanup_stale_drafts(
+                ttl_hours=draft_cleanup_settings["ttl_hours"],
+                reservation_ttl_hours=draft_cleanup_settings["reservation_ttl_hours"],
+                keep_payment_pending=draft_cleanup_settings["keep_payment_pending"],
+                dry_run=False,
+                ator_id=None,
+            )
+            cleanup_at = datetime.now(timezone.utc).isoformat()
+            ConfiguracaoService.set(CHAVE_BOT_DRAFT_LAST_CLEANUP_AT, cleanup_at, ator_id=None)
+            draft_cleanup_settings["last_cleanup_at"] = cleanup_at
+
+    draft_filters = {
+        "search": (request.args.get("draft_search") or "").strip(),
+        "status": (request.args.get("draft_status") or "").strip(),
+        "stale_hours": request.args.get("draft_stale_hours") or draft_cleanup_settings["ttl_hours"],
+    }
+    try:
+        stale_hours = int(draft_filters["stale_hours"])
+    except (TypeError, ValueError):
+        stale_hours = draft_cleanup_settings["ttl_hours"]
+    draft_filters["stale_hours"] = stale_hours
+    bot_drafts = BotConversationStateService.list_drafts(
+        search=draft_filters["search"],
+        status=draft_filters["status"],
+        stale_hours=stale_hours,
+        limit=200,
+    )
+    draft_stats = BotConversationStateService.draft_stats(bot_drafts)
 
     return render_template(
         "admin/configuracoes/bot_index.html",
@@ -964,6 +1028,10 @@ def bot_index():
         global_sections=global_sections,
         agent_routing=agent_routing,
         bot_ativo=bot_ativo,
+        bot_drafts=bot_drafts,
+        draft_stats=draft_stats,
+        draft_filters=draft_filters,
+        draft_cleanup_settings=draft_cleanup_settings,
     )
 
 
@@ -1079,6 +1147,116 @@ def bot_atribuicoes_salvar():
         flash("Erro ao salvar atribuições.", "erro")
 
     return redirect(url_for("configuracoes.bot_index"))
+
+
+@bp.route("/bot/rascunhos/configuracoes", methods=["POST"])
+@_login_required
+@_super_admin_required
+def bot_rascunhos_configuracoes_salvar():
+    """Salva a política de retenção dos rascunhos de reservas do bot.
+
+    Returns:
+        Redirect para o painel de Bot Intelligence com flash de resultado.
+    """
+    enabled = request.form.get("cleanup_enabled") == "on"
+    keep_payment_pending = request.form.get("keep_payment_pending") == "on"
+    try:
+        ttl_hours = max(1, min(int(request.form.get("ttl_hours") or 24), 720))
+        reservation_ttl_hours = max(1, min(int(request.form.get("reservation_ttl_hours") or 48), 720))
+    except (TypeError, ValueError):
+        flash("Informe prazos de limpeza válidos.", "erro")
+        return redirect(url_for("configuracoes.bot_index") + "#rascunhos")
+
+    ator_id = _get_ator_id()
+    ConfiguracaoService.set(CHAVE_BOT_DRAFT_CLEANUP_ENABLED, enabled, ator_id=ator_id)
+    ConfiguracaoService.set(CHAVE_BOT_DRAFT_TTL_HOURS, ttl_hours, ator_id=ator_id)
+    ConfiguracaoService.set(
+        CHAVE_BOT_DRAFT_RESERVATION_TTL_HOURS,
+        reservation_ttl_hours,
+        ator_id=ator_id,
+    )
+    ConfiguracaoService.set(
+        CHAVE_BOT_DRAFT_KEEP_PAYMENT_PENDING,
+        keep_payment_pending,
+        ator_id=ator_id,
+    )
+    flash("Configurações de rascunhos salvas.", "sucesso")
+    return redirect(url_for("configuracoes.bot_index") + "#rascunhos")
+
+
+@bp.route("/bot/rascunhos/limpeza", methods=["POST"])
+@_login_required
+@_super_admin_required
+def bot_rascunhos_limpeza():
+    """Simula ou executa a limpeza de rascunhos antigos do bot.
+
+    Returns:
+        JSON com o relatório da limpeza.
+    """
+    from app.services.bot_conversation_state_service import BotConversationStateService
+
+    dry_run = request.form.get("dry_run", "true") != "false"
+    ttl_hours = int(ConfiguracaoService.get(CHAVE_BOT_DRAFT_TTL_HOURS, 24) or 24)
+    reservation_ttl_hours = int(
+        ConfiguracaoService.get(CHAVE_BOT_DRAFT_RESERVATION_TTL_HOURS, 48) or 48
+    )
+    keep_payment_pending = bool(
+        ConfiguracaoService.get(CHAVE_BOT_DRAFT_KEEP_PAYMENT_PENDING, True)
+    )
+    report = BotConversationStateService.cleanup_stale_drafts(
+        ttl_hours=ttl_hours,
+        reservation_ttl_hours=reservation_ttl_hours,
+        keep_payment_pending=keep_payment_pending,
+        dry_run=dry_run,
+        ator_id=_get_ator_id(),
+    )
+    if not dry_run:
+        from datetime import datetime, timezone
+
+        ConfiguracaoService.set(
+            CHAVE_BOT_DRAFT_LAST_CLEANUP_AT,
+            datetime.now(timezone.utc).isoformat(),
+            ator_id=_get_ator_id(),
+        )
+    return jsonify({"success": True, "report": report})
+
+
+@bp.route("/bot/rascunhos/limpar", methods=["POST"])
+@_login_required
+@_super_admin_required
+def bot_rascunhos_limpar():
+    """Limpa um ou mais rascunhos selecionados pelo painel administrativo.
+
+    Returns:
+        Redirect para o painel de Bot Intelligence com flash de resultado.
+    """
+    from app.services.bot_conversation_state_service import BotConversationStateService
+
+    provider = request.form.get("provider") or "chatwoot"
+    conversation_ids = request.form.getlist("conversation_ids")
+    single = (request.form.get("conversation_id") or "").strip()
+    if single:
+        conversation_ids.append(single)
+    conversation_ids = [cid.strip() for cid in conversation_ids if cid and cid.strip()]
+    if not conversation_ids:
+        flash("Selecione ao menos um rascunho para limpar.", "aviso")
+        return redirect(url_for("configuracoes.bot_index") + "#rascunhos")
+
+    cleared = 0
+    for conversation_id in dict.fromkeys(conversation_ids):
+        try:
+            BotConversationStateService.clear_draft_admin(
+                conversation_id,
+                provider,
+                ator_id=_get_ator_id(),
+                reason="admin_clear",
+            )
+            cleared += 1
+        except ValueError:
+            continue
+
+    flash(f"{cleared} rascunho(s) limpo(s).", "sucesso" if cleared else "aviso")
+    return redirect(url_for("configuracoes.bot_index") + "#rascunhos")
 
 
 @bp.route("/bot/toggle-ativo", methods=["POST"])

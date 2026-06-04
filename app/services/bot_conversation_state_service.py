@@ -6,9 +6,10 @@ from __future__ import annotations
 
 import json
 import re
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
+from app.core.audit import AuditService
 from app.extensions import db
 from app.models.bot_conversation_state import BotConversationState
 from app.models.reservas import ReservaCategory, ReservaItem, ReservaSource
@@ -16,6 +17,8 @@ from app.models.reservas import ReservaCategory, ReservaItem, ReservaSource
 
 class BotConversationStateService:
     """Operações de upsert e consulta do estado de conversa."""
+
+    _AUDIT_MODULE = "bot_conversation_states"
 
     _CHILD_EXEMPT_MAX_AGE = 5
     _CHILD_HALF_MAX_AGE = 12
@@ -76,6 +79,34 @@ class BotConversationStateService:
         "suporte",
         "vendas",
     }
+
+    @staticmethod
+    def _utcnow() -> datetime:
+        """Retorna o horário atual em UTC para cálculos de idade."""
+        return datetime.now(timezone.utc)
+
+    @classmethod
+    def _state_snapshot(cls, state: BotConversationState) -> dict[str, Any]:
+        """Monta snapshot serializável do estado para auditoria e UI."""
+        return cls.serialize(state)
+
+    @staticmethod
+    def _coerce_datetime_utc(value: datetime | None) -> datetime | None:
+        """Normaliza datetimes do banco para UTC quando vierem sem timezone."""
+        if value is None:
+            return None
+        if value.tzinfo is None:
+            return value.replace(tzinfo=timezone.utc)
+        return value.astimezone(timezone.utc)
+
+    @classmethod
+    def _age_hours(cls, value: datetime | None) -> float | None:
+        """Calcula idade aproximada em horas a partir de um timestamp."""
+        normalized = cls._coerce_datetime_utc(value)
+        if normalized is None:
+            return None
+        delta = cls._utcnow() - normalized
+        return max(0.0, round(delta.total_seconds() / 3600, 1))
 
     @staticmethod
     def _normalize_provider(value: Any) -> str:
@@ -887,6 +918,232 @@ class BotConversationStateService:
             "blocking_reason": draft_summary["blocking_reason"],
             "next_question": draft_summary["next_question"],
             "instruction": instruction,
+        }
+
+    @classmethod
+    def list_drafts(
+        cls,
+        *,
+        provider: str = "chatwoot",
+        search: str | None = None,
+        status: str | None = None,
+        stale_hours: int | None = None,
+        limit: int = 100,
+    ) -> list[dict[str, Any]]:
+        """Lista rascunhos de reservas do bot com filtros operacionais.
+
+        Args:
+            provider: Provedor externo da conversa.
+            search: Texto para buscar por conversa, telefone, nome ou reserva.
+            status: Filtro lógico calculado a partir do resumo do workflow.
+            stale_hours: Idade mínima, em horas, para considerar rascunho antigo.
+            limit: Quantidade máxima de registros retornados.
+
+        Returns:
+            Lista de dicionários serializados com resumo do rascunho.
+        """
+        provider = cls._normalize_provider(provider)
+        try:
+            limit = max(1, min(int(limit or 100), 500))
+        except (TypeError, ValueError):
+            limit = 100
+        query = (
+            db.session.query(BotConversationState)
+            .filter(
+                BotConversationState.provider == provider,
+                BotConversationState.draft_json.isnot(None),
+            )
+            .order_by(BotConversationState.updated_at.desc())
+            .limit(limit)
+        )
+        rows = query.all()
+        needle = str(search or "").strip().lower()
+        normalized_status = str(status or "").strip().lower()
+        try:
+            min_age = int(stale_hours) if stale_hours not in (None, "") else None
+        except (TypeError, ValueError):
+            min_age = None
+
+        result: list[dict[str, Any]] = []
+        for state in rows:
+            data = cls.serialize_with_draft_summary(state)
+            workflow_state = data["workflow"]["workflow_state"]
+            data["age_hours"] = cls._age_hours(state.updated_at)
+            data["is_stale"] = bool(min_age is not None and (data["age_hours"] or 0) >= min_age)
+
+            if needle:
+                haystack = " ".join(
+                    str(v or "").lower()
+                    for v in (
+                        state.conversation_id,
+                        state.customer_phone,
+                        state.customer_name,
+                        state.contact_id,
+                        state.last_reservation_id,
+                    )
+                )
+                if needle not in haystack:
+                    continue
+
+            if normalized_status:
+                if normalized_status == "stale":
+                    if min_age is None:
+                        data["is_stale"] = bool((data["age_hours"] or 0) >= 24)
+                    if not data["is_stale"]:
+                        continue
+                elif normalized_status == "with_reservation":
+                    if not state.last_reservation_id:
+                        continue
+                elif normalized_status == "payment_pending":
+                    if not state.awaiting_payment_method:
+                        continue
+                elif normalized_status == "ready_to_quote":
+                    if not data["draft_summary"]["ready_to_quote"]:
+                        continue
+                elif normalized_status == "ready_to_create":
+                    if not data["draft_summary"]["ready_to_create"]:
+                        continue
+                elif workflow_state != normalized_status:
+                    continue
+
+            result.append(data)
+
+        return result
+
+    @classmethod
+    def draft_stats(cls, drafts: list[dict[str, Any]]) -> dict[str, int]:
+        """Calcula contadores rápidos para o painel de rascunhos."""
+        return {
+            "total": len(drafts),
+            "ready_to_quote": sum(1 for d in drafts if d["draft_summary"]["ready_to_quote"]),
+            "ready_to_create": sum(1 for d in drafts if d["draft_summary"]["ready_to_create"]),
+            "with_reservation": sum(1 for d in drafts if d.get("last_reservation_id")),
+            "payment_pending": sum(1 for d in drafts if d.get("awaiting_payment_method")),
+            "stale": sum(1 for d in drafts if d.get("is_stale")),
+        }
+
+    @classmethod
+    def clear_draft_admin(
+        cls,
+        conversation_id: str,
+        provider: str = "chatwoot",
+        *,
+        ator_id: int | None = None,
+        reason: str = "admin_clear",
+    ) -> BotConversationState:
+        """Limpa um rascunho pelo painel administrativo e registra auditoria.
+
+        Args:
+            conversation_id: ID da conversa externa.
+            provider: Provedor da conversa.
+            ator_id: ID do operador responsável pela ação.
+            reason: Motivo operacional da limpeza.
+
+        Returns:
+            Estado atualizado da conversa.
+
+        Raises:
+            ValueError: Se o estado não existir.
+        """
+        state = cls.get_state(conversation_id, provider)
+        if state is None:
+            raise ValueError("Estado da conversa não encontrado.")
+
+        previous = cls._state_snapshot(state)
+        state.draft_json = None
+        state.last_quote_json = None
+        state.awaiting_confirmation = False
+        state.awaiting_payment_method = False
+        state.current_step = "draft_cleared"
+        metadata = cls._decode_json(state.metadata_json) or {}
+        if not isinstance(metadata, dict):
+            metadata = {}
+        metadata["draft_clear_reason"] = reason
+        metadata["draft_cleared_at"] = cls._utcnow().isoformat()
+        state.metadata_json = json.dumps(metadata, ensure_ascii=False, sort_keys=True)
+        db.session.flush()
+
+        AuditService.log_update(
+            cls._AUDIT_MODULE,
+            entity_id=state.id,
+            previous_state=previous,
+            new_state=cls._state_snapshot(state),
+            actor_id=ator_id,
+        )
+        db.session.commit()
+        return state
+
+    @classmethod
+    def cleanup_stale_drafts(
+        cls,
+        *,
+        ttl_hours: int = 24,
+        reservation_ttl_hours: int = 48,
+        keep_payment_pending: bool = True,
+        dry_run: bool = True,
+        ator_id: int | None = None,
+        provider: str = "chatwoot",
+    ) -> dict[str, Any]:
+        """Seleciona ou limpa rascunhos antigos conforme política de retenção.
+
+        Args:
+            ttl_hours: Idade mínima para rascunhos sem reserva vinculada.
+            reservation_ttl_hours: Idade mínima para rascunhos com reserva criada.
+            keep_payment_pending: Mantém rascunhos aguardando forma de pagamento.
+            dry_run: Quando True, apenas simula a limpeza.
+            ator_id: ID do operador ou None para rotina automática.
+            provider: Provedor da conversa.
+
+        Returns:
+            Relatório com total elegível e conversas afetadas.
+        """
+        ttl_hours = max(1, int(ttl_hours or 24))
+        reservation_ttl_hours = max(1, int(reservation_ttl_hours or 48))
+        provider = cls._normalize_provider(provider)
+        now = cls._utcnow()
+
+        states = (
+            db.session.query(BotConversationState)
+            .filter(
+                BotConversationState.provider == provider,
+                BotConversationState.draft_json.isnot(None),
+            )
+            .order_by(BotConversationState.updated_at.asc())
+            .all()
+        )
+        eligible: list[BotConversationState] = []
+        for state in states:
+            if keep_payment_pending and state.awaiting_payment_method:
+                continue
+            updated = cls._coerce_datetime_utc(state.updated_at)
+            if updated is None:
+                continue
+            threshold_hours = reservation_ttl_hours if state.last_reservation_id else ttl_hours
+            if updated <= now - timedelta(hours=threshold_hours):
+                eligible.append(state)
+
+        conversations = [s.conversation_id for s in eligible]
+        if dry_run:
+            return {
+                "dry_run": True,
+                "total": len(eligible),
+                "conversation_ids": conversations,
+            }
+
+        cleaned: list[str] = []
+        for state in eligible:
+            cls.clear_draft_admin(
+                state.conversation_id,
+                state.provider,
+                ator_id=ator_id,
+                reason="auto_cleanup",
+            )
+            cleaned.append(state.conversation_id)
+
+        return {
+            "dry_run": False,
+            "total": len(cleaned),
+            "conversation_ids": cleaned,
         }
 
     @classmethod

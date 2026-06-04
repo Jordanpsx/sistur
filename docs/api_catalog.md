@@ -1804,6 +1804,70 @@ Painel de gerenciamento de contexto do AI Bot.
 
 ---
 
+### `POST /admin/configuracoes/bot/rascunhos/configuracoes`
+
+Salva as configurações de retenção e limpeza dos rascunhos de reservas do bot.
+
+**Auth required:** Sessão ativa + `Role.is_super_admin = True`
+
+**Form fields:**
+
+| Campo | Tipo | Descrição |
+|---|---|---|
+| `cleanup_enabled` | checkbox | Ativa a limpeza automática oportunista |
+| `ttl_hours` | int | Horas para manter rascunhos sem reserva vinculada |
+| `reservation_ttl_hours` | int | Horas para manter rascunhos que já geraram reserva |
+| `keep_payment_pending` | checkbox | Preserva rascunhos aguardando forma de pagamento |
+
+**Resposta:** Redirect para `/admin/configuracoes/bot#rascunhos` com flash de resultado.
+
+---
+
+### `POST /admin/configuracoes/bot/rascunhos/limpeza`
+
+Simula ou executa a limpeza de rascunhos antigos conforme a política configurada.
+
+**Auth required:** Sessão ativa + `Role.is_super_admin = True`
+
+**Form fields:**
+
+| Campo | Tipo | Descrição |
+|---|---|---|
+| `dry_run` | bool-like | `true` para simular, `false` para executar |
+
+**Resposta:** `200 application/json`
+
+```json
+{
+  "success": true,
+  "report": {
+    "dry_run": true,
+    "total": 2,
+    "conversation_ids": ["725", "730"]
+  }
+}
+```
+
+---
+
+### `POST /admin/configuracoes/bot/rascunhos/limpar`
+
+Limpa manualmente um ou mais rascunhos selecionados no painel administrativo.
+
+**Auth required:** Sessão ativa + `Role.is_super_admin = True`
+
+**Form fields:**
+
+| Campo | Tipo | Descrição |
+|---|---|---|
+| `provider` | string | Provedor da conversa; padrão `chatwoot` |
+| `conversation_id` | string | ID de conversa para limpeza individual |
+| `conversation_ids` | list[string] | IDs selecionados para limpeza em lote |
+
+**Resposta:** Redirect para `/admin/configuracoes/bot#rascunhos` com flash de resultado.
+
+---
+
 ### `POST /admin/configuracoes/bot/<categoria>/editar`
 
 Cria ou atualiza (upsert) o contexto do bot para uma categoria.

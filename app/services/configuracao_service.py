@@ -35,6 +35,11 @@ CHAVE_BRANDING_EMPRESA_LOGO = "branding.empresa_logo"
 CHAVE_BOT_GLOBAL_RULES      = "bot.global_rules"
 CHAVE_BOT_ATIVO             = "bot.ativo"
 CHAVE_BOT_AGENT_ROUTING     = "bot.agent_routing"
+CHAVE_BOT_DRAFT_CLEANUP_ENABLED = "bot.drafts.cleanup_enabled"
+CHAVE_BOT_DRAFT_TTL_HOURS = "bot.drafts.ttl_hours"
+CHAVE_BOT_DRAFT_RESERVATION_TTL_HOURS = "bot.drafts.reservation_ttl_hours"
+CHAVE_BOT_DRAFT_KEEP_PAYMENT_PENDING = "bot.drafts.keep_payment_pending"
+CHAVE_BOT_DRAFT_LAST_CLEANUP_AT = "bot.drafts.last_cleanup_at"
 CHAVE_EMPRESA_RAZAO_SOCIAL  = "empresa.razao_social"
 CHAVE_EMPRESA_CNPJ          = "empresa.cnpj"
 CHAVE_EMPRESA_ENDERECO      = "empresa.endereco"
@@ -112,6 +117,31 @@ _METADADOS: dict[str, dict] = {
     CHAVE_BOT_AGENT_ROUTING: {
         "tipo": SettingType.string,
         "descricao": "Tabela JSON de roteamento automático: mapeia intenções/tipos de conversa a agentes ou times do Chatwoot.",
+        "padrao": None,
+    },
+    CHAVE_BOT_DRAFT_CLEANUP_ENABLED: {
+        "tipo": SettingType.bool,
+        "descricao": "Habilita a limpeza automática de rascunhos de reservas do bot.",
+        "padrao": False,
+    },
+    CHAVE_BOT_DRAFT_TTL_HOURS: {
+        "tipo": SettingType.int,
+        "descricao": "Idade máxima, em horas, para manter rascunhos de reservas sem reserva vinculada.",
+        "padrao": 24,
+    },
+    CHAVE_BOT_DRAFT_RESERVATION_TTL_HOURS: {
+        "tipo": SettingType.int,
+        "descricao": "Idade máxima, em horas, para manter rascunhos que já geraram uma reserva.",
+        "padrao": 48,
+    },
+    CHAVE_BOT_DRAFT_KEEP_PAYMENT_PENDING: {
+        "tipo": SettingType.bool,
+        "descricao": "Impede limpeza automática de rascunhos aguardando forma de pagamento.",
+        "padrao": True,
+    },
+    CHAVE_BOT_DRAFT_LAST_CLEANUP_AT: {
+        "tipo": SettingType.string,
+        "descricao": "Timestamp ISO da última limpeza automática de rascunhos do bot.",
         "padrao": None,
     },
 }
