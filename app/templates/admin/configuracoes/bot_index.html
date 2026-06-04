@@ -65,6 +65,24 @@
     /* ─── Page ─── */
     .page { max-width: 1100px; margin: 0 auto; padding: .75rem 1rem 5rem; }
 
+    /* ─── Main page tabs ─── */
+    .main-tabs { display: flex; gap: 8px; margin: .75rem 0 .75rem; border-bottom: 1px solid var(--border); overflow-x: auto; }
+    .main-tab-btn {
+      display: inline-flex; align-items: center; gap: 7px; padding: 11px 14px;
+      border: none; border-bottom: 3px solid transparent; background: transparent;
+      color: var(--text-muted); font-size: .875rem; font-weight: 800; cursor: pointer;
+      white-space: nowrap; min-height: 44px;
+    }
+    .main-tab-btn:hover { color: var(--text); }
+    .main-tab-btn.active { color: var(--bot-dark); border-bottom-color: var(--bot); }
+    .main-tab-count {
+      display: inline-flex; align-items: center; justify-content: center; min-width: 22px; height: 22px;
+      padding: 0 7px; border-radius: 999px; background: var(--bot-bg); color: var(--bot-dark);
+      font-size: .75rem; font-weight: 800;
+    }
+    .main-tab-panel { display: none; }
+    .main-tab-panel.active { display: block; }
+
     /* ─── Buttons ─── */
     .btn-sync {
       display: inline-flex; align-items: center; gap: 6px;
@@ -396,6 +414,21 @@
 <!-- ─── Page ─── -->
 <main class="page">
 
+  <div class="main-tabs" role="tablist" aria-label="Seções do Bot Intelligence">
+    <button type="button" class="main-tab-btn active" id="mainTabPrompts"
+            onclick="switchMainTab('prompts')" role="tab" aria-controls="panel-prompts" aria-selected="true">
+      Prompts e comportamento
+      <span class="main-tab-count">{{ registros|length }}</span>
+    </button>
+    <button type="button" class="main-tab-btn" id="mainTabDrafts"
+            onclick="switchMainTab('drafts')" role="tab" aria-controls="panel-drafts" aria-selected="false">
+      Rascunhos de reservas
+      <span class="main-tab-count">{{ draft_stats.total }}</span>
+    </button>
+  </div>
+
+  <section class="main-tab-panel active" id="panel-prompts" role="tabpanel" aria-labelledby="mainTabPrompts">
+
   <!-- ─── Bloco Global ─── -->
   <div class="global-card" id="globalCard">
     <div class="global-card-header" onclick="toggleGlobalCard()">
@@ -529,6 +562,10 @@
       </form>
     </div>
   </div>
+
+  </section>
+
+  <section class="main-tab-panel" id="panel-drafts" role="tabpanel" aria-labelledby="mainTabDrafts">
 
   <!-- ─── Rascunhos de Reservas ─── -->
   <div class="drafts-card" id="rascunhos">
@@ -684,6 +721,10 @@
       {% endif %}
     </div>
   </div>
+
+  </section>
+
+  <section class="main-tab-panel active" id="panel-prompts-continuation" role="tabpanel" aria-labelledby="mainTabPrompts">
 
   {% if registros %}
   <div class="cards-list">
@@ -907,6 +948,8 @@
   </div>
   {% endif %}
 
+  </section>
+
 </main>
 
 <!-- ─── Modal: Nova Categoria ─── -->
@@ -994,6 +1037,31 @@
 <div id="syncToast"></div>
 
 <script>
+// ── Main page tabs ──────────────────────────────────────────────────────────
+function switchMainTab(tab) {
+  const promptsActive = tab === 'prompts';
+  const promptsBtn = document.getElementById('mainTabPrompts');
+  const draftsBtn = document.getElementById('mainTabDrafts');
+  const promptsPanel = document.getElementById('panel-prompts');
+  const promptsContinuation = document.getElementById('panel-prompts-continuation');
+  const draftsPanel = document.getElementById('panel-drafts');
+
+  promptsBtn.classList.toggle('active', promptsActive);
+  draftsBtn.classList.toggle('active', !promptsActive);
+  promptsBtn.setAttribute('aria-selected', promptsActive ? 'true' : 'false');
+  draftsBtn.setAttribute('aria-selected', promptsActive ? 'false' : 'true');
+  promptsPanel.classList.toggle('active', promptsActive);
+  promptsContinuation.classList.toggle('active', promptsActive);
+  draftsPanel.classList.toggle('active', !promptsActive);
+
+  if (!promptsActive && window.location.hash !== '#rascunhos') {
+    history.replaceState(null, '', '#rascunhos');
+  }
+  if (promptsActive && window.location.hash === '#rascunhos') {
+    history.replaceState(null, '', window.location.pathname + window.location.search);
+  }
+}
+
 // ── Global block card ───────────────────────────────────────────────────────
 function toggleGlobalCard() {
   document.getElementById('globalCard').classList.toggle('open');
@@ -1208,6 +1276,11 @@ async function triggerSync() {
 // ── Auto-open card if flash suggests an error ────────────────────────────────
 // (keeps the last edited card open after a save redirect with flash)
 window.addEventListener('DOMContentLoaded', () => {
+  const params = new URLSearchParams(window.location.search);
+  const hasDraftFilters = ['draft_search', 'draft_status', 'draft_stale_hours'].some(k => params.has(k));
+  if (window.location.hash === '#rascunhos' || hasDraftFilters) {
+    switchMainTab('drafts');
+  }
   checkStatus();
   // Open first card by default if only one exists
   const cards = document.querySelectorAll('.cat-card');
