@@ -36,6 +36,9 @@ class BotConversationStateService:
     _DRAFT_ALLOWED_FIELDS = {
         "source_name",
         "category_name",
+        "booking_name",
+        "booking_name_confirmed",
+        "reservation_name",
         "customer_name",
         "customer_name_source",
         "customer_name_confirmed",
@@ -59,7 +62,7 @@ class BotConversationStateService:
         "notes",
     }
     _QUOTE_REQUIRED_FIELDS = {"source_name", "category_name", "check_in_date", "items"}
-    _CREATE_REQUIRED_FIELDS = {"source_name", "category_name", "customer_name", "check_in_date", "items"}
+    _CREATE_REQUIRED_FIELDS = {"source_name", "category_name", "booking_name", "check_in_date", "items"}
     _CUSTOMER_NAME_BLOCKED_TERMS = {
         "adm",
         "admin",
@@ -211,6 +214,17 @@ class BotConversationStateService:
         source = str(draft.get("customer_name_source") or "").strip().lower()
         if source == "whatsapp_nickname" and draft.get("customer_name_confirmed") is not True:
             return ["customer_name_confirmation"]
+        return []
+
+    @classmethod
+    def _booking_name_missing_fields(cls, draft: dict[str, Any]) -> list[str]:
+        name = draft.get("booking_name")
+        if not name:
+            return []
+        if not cls._looks_like_full_person_name(name):
+            return ["booking_full_name"]
+        if draft.get("booking_name_confirmed") is not True:
+            return ["booking_name_confirmation"]
         return []
 
     @staticmethod
@@ -433,6 +447,10 @@ class BotConversationStateService:
             draft.get("customer_name_source"),
         )
 
+    @staticmethod
+    def _booking_name_confirmation_signature(draft: dict[str, Any]) -> tuple[Any, ...]:
+        return (draft.get("booking_name"),)
+
     @classmethod
     def _source_name_for_inbox(cls, inbox_id: int | None) -> str | None:
         if not inbox_id:
@@ -455,10 +473,18 @@ class BotConversationStateService:
         if unknown:
             raise ValueError(f"Campos de draft não suportados: {', '.join(sorted(unknown))}.")
 
-        for field in ("source_name", "category_name", "customer_name", "notes"):
+        if "reservation_name" in draft and "booking_name" not in draft:
+            draft = {**draft, "booking_name": draft["reservation_name"]}
+
+        for field in ("source_name", "category_name", "booking_name", "customer_name", "notes"):
             if field in draft:
                 value = draft[field]
                 normalized[field] = None if value in (None, "") else str(value).strip()
+        if "booking_name_confirmed" in draft:
+            normalized["booking_name_confirmed"] = cls._coerce_bool(
+                draft["booking_name_confirmed"],
+                "booking_name_confirmed",
+            )
         if "customer_name_source" in draft:
             value = draft["customer_name_source"]
             normalized["customer_name_source"] = None if value in (None, "") else str(value).strip().lower()
@@ -763,6 +789,18 @@ class BotConversationStateService:
                 "blocking_reason": "customer_name_missing",
                 "next_question": "Pergunte o nome do cliente para concluir a reserva.",
             },
+            "booking_name": {
+                "blocking_reason": "booking_name_missing",
+                "next_question": "Poderia me fornecer o nome completo de quem será o responsável pela reserva?",
+            },
+            "booking_full_name": {
+                "blocking_reason": "booking_full_name_required",
+                "next_question": "Peça o nome completo do responsável pela reserva, com nome e sobrenome.",
+            },
+            "booking_name_confirmation": {
+                "blocking_reason": "booking_name_confirmation_required",
+                "next_question": "Confirme explicitamente o nome completo do responsável pela reserva antes de criar.",
+            },
             "customer_full_name": {
                 "blocking_reason": "customer_full_name_required",
                 "next_question": "Peça o nome completo do cliente, com nome e sobrenome, antes de criar a reserva.",
@@ -837,16 +875,18 @@ class BotConversationStateService:
             missing_for_quote = sorted(set(missing_for_quote + ["check_out_date"]))
             missing_for_create = sorted(set(missing_for_create + ["check_out_date"]))
 
-        customer_name_missing = cls._customer_name_missing_fields(effective)
-        if customer_name_missing:
-            missing_for_create = sorted(set(missing_for_create + customer_name_missing))
+        booking_name_missing = cls._booking_name_missing_fields(effective)
+        if booking_name_missing:
+            missing_for_create = sorted(set(missing_for_create + booking_name_missing))
 
         entry_missing = cls._entry_policy_missing_fields(effective)
         if entry_missing:
             missing_for_quote = sorted(set(missing_for_quote + entry_missing))
             missing_for_create = sorted(set(missing_for_create + entry_missing))
 
-        next_missing_field = missing_for_quote[0] if missing_for_quote else None
+        next_missing_field = missing_for_quote[0] if missing_for_quote else (
+            missing_for_create[0] if missing_for_create else None
+        )
         prompt = cls._field_prompt(next_missing_field) if next_missing_field else {
             "blocking_reason": None,
             "next_question": None,
@@ -890,9 +930,18 @@ class BotConversationStateService:
             allowed_actions = ["ask_payment_method"]
             instruction = "Reserva criada. O próximo passo é definir forma de pagamento."
         elif state.awaiting_confirmation and has_quote:
-            workflow_state = "quoted_waiting_confirmation"
-            allowed_actions = ["ask_confirmation", "create_reservation_from_draft", "update_draft"]
-            instruction = "Cotação já feita. Aguarde confirmação explícita antes de criar a reserva."
+            missing_fields = draft_summary["missing_for_create"]
+            next_required_field = missing_fields[0] if missing_fields else None
+            if missing_fields:
+                workflow_state = "quoted_waiting_create_data"
+                allowed_actions = ["ask_missing_field", "update_draft"]
+                instruction = draft_summary["next_question"] or (
+                    "Cotação já feita, mas ainda faltam dados obrigatórios para criar a reserva."
+                )
+            else:
+                workflow_state = "quoted_waiting_confirmation"
+                allowed_actions = ["ask_confirmation", "create_reservation_from_draft", "update_draft"]
+                instruction = "Cotação já feita. Aguarde confirmação explícita antes de criar a reserva."
         elif draft_summary["ready_to_quote"]:
             workflow_state = "ready_to_quote"
             allowed_actions = ["quote_draft", "update_draft"]
@@ -1165,10 +1214,14 @@ class BotConversationStateService:
             raise ValueError("Rascunho incompleto. Campos faltantes: " + ", ".join(missing) + ".")
 
         effective = summary["effective_draft"]
+        action_customer_name = (
+            effective.get("customer_name") if action == "quote" else effective.get("booking_name")
+        )
         return state, {
             "source_name": effective.get("source_name"),
             "category_name": effective.get("category_name"),
-            "customer_name": effective.get("customer_name"),
+            "booking_name": effective.get("booking_name"),
+            "customer_name": action_customer_name,
             "customer_document": effective.get("customer_document"),
             "customer_phone": effective.get("customer_phone"),
             "people_count": effective.get("people_count"),
@@ -1309,6 +1362,13 @@ class BotConversationStateService:
             != cls._customer_name_confirmation_signature(next_draft)
         ):
             next_draft.pop("customer_name_confirmed", None)
+        if (
+            current_draft.get("booking_name_confirmed") is True
+            and "booking_name_confirmed" not in draft_patch
+            and cls._booking_name_confirmation_signature(current_draft)
+            != cls._booking_name_confirmation_signature(next_draft)
+        ):
+            next_draft.pop("booking_name_confirmed", None)
 
         if next_draft != current_draft:
             state.last_quote_json = None

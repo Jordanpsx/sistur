@@ -349,7 +349,8 @@ def upsert_conversation_draft():
         draft_patch     (object, obrigatório): campos parciais do rascunho.
 
     Campos aceitos em draft_patch:
-        source_name, category_name, customer_name, customer_name_source,
+        source_name, category_name, booking_name, booking_name_confirmed,
+        reservation_name, customer_name, customer_name_source,
         customer_name_confirmed, customer_document, customer_phone,
         check_in_date, check_out_date, people_count,
         entry_counts, entry_age_details, entry_counts_confirmed,
@@ -639,6 +640,7 @@ def create_reservation_from_conversation_draft():
             "conversation_id": conversation_id,
             "provider": provider,
             "origem_canal": "bot",
+            "booking_name": draft.get("booking_name"),
         },
     }
 
@@ -2499,8 +2501,10 @@ def tools_definition():
                 "Cria uma nova reserva no sistema em nome do cliente. "
                 "O preço é calculado automaticamente pelo servidor — não é necessário "
                 "informar valores monetários. "
-                "SEMPRE confirme com o cliente o nome completo, a data e os itens "
-                "antes de chamar esta função. "
+                "SEMPRE confirme com o cliente o nome completo do responsável pela reserva, "
+                "a data e os itens antes de chamar esta função. "
+                "Não use nickname do WhatsApp, nome de empresa ou apelido em customer_name; "
+                "customer_name deve ser uma pessoa real com nome e sobrenome. "
                 "Se o recurso físico estiver indisponível, a API retornará erro 409 "
                 "com os detalhes do conflito — informe o cliente e sugira outra data. "
                 "Use get_items_catalog para obter os item_id válidos antes de criar."
@@ -2524,7 +2528,10 @@ def tools_definition():
                     },
                     "customer_name": {
                         "type": "string",
-                        "description": "Nome completo do cliente.",
+                        "description": (
+                            "Nome completo do responsável pela reserva. "
+                            "Não use nickname do WhatsApp, nome de empresa ou apelido."
+                        ),
                     },
                     "customer_document": {
                         "type": "string",
