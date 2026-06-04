@@ -1500,16 +1500,21 @@ serviço autoaloca um recurso disponível do mesmo agrupamento.
 
 Atualiza o rascunho de reserva da conversa do bot.
 
-Campos relevantes para nome do cliente:
+Campos relevantes para nome do contato e responsável pela reserva:
 
 | Campo | Descrição |
 |---|---|
-| `customer_name` | Nome do cliente para criação; deve conter nome e sobrenome |
+| `customer_name` | Nome do contato/WhatsApp. Não é mais a fonte de verdade para criar reserva |
+| `booking_name` | Nome completo do responsável pela reserva; obrigatório para criação |
+| `reservation_name` | Alias aceito para `booking_name` |
+| `booking_name_confirmed` | `true` somente após o cliente informar/confirmar explicitamente o responsável |
 | `customer_name_source` | Use `"whatsapp_nickname"` quando o nome vier do perfil do WhatsApp |
-| `customer_name_confirmed` | `true` somente após confirmação explícita do cliente |
 
-O Sistur permite cotação sem nome, mas bloqueia criação quando o nome está ausente,
-incompleto, parece nickname/empresa/grupo, ou veio do WhatsApp sem confirmação.
+O Sistur permite cotação sem `booking_name`, mas bloqueia a criação até o bot
+perguntar: "Poderia me fornecer o nome completo de quem será o responsável pela
+reserva?" e enviar `booking_name` com nome e sobrenome e `booking_name_confirmed:
+true`. O valor final salvo em `Reserva.customer_name` vem de `booking_name`, não
+do nickname do WhatsApp.
 
 Campos relevantes para entradas:
 
