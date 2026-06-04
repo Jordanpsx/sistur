@@ -1298,3 +1298,76 @@ def test_create_from_draft_after_quote(client, source_com_item):
     assert "Itens de reserva:" in data["customer_message"]
     assert "- Inteira: 1x" in data["customer_message"]
     assert "Valor total: R$ 100,00" in data["customer_message"]
+
+
+def test_draft_only_exempt_entries_blocks_quote(client, source_camping_com_entrada):
+    """Rascunho com apenas isentos confirmados deve bloquear cotação."""
+    src = source_camping_com_entrada
+    check_in = date.today() + timedelta(days=5)
+    check_out = check_in + timedelta(days=1)
+
+    client.post(
+        DRAFT_UPSERT_ENDPOINT,
+        headers={"X-Bot-Api-Key": VALID_KEY, "Content-Type": "application/json"},
+        json={
+            "conversation_id": "771-test",
+            "draft_patch": {
+                "source_name": src["source"].name,
+                "category_name": src["camping"].name,
+                "check_in_date": check_in.isoformat(),
+                "check_out_date": check_out.isoformat(),
+                "people_count": 4,
+                "entry_counts": {"exempt": 2},
+                "entry_age_details": {"exempt": [4, 2]},
+                "entry_counts_confirmed": True,
+                "items": [{"item_id": src["isento"].id, "quantity": 2}],
+                "booking_name": "Lucas Haab Ribeiro",
+                "booking_name_confirmed": True,
+            },
+        },
+    )
+
+    resp = client.post(
+        DRAFT_QUOTE_ENDPOINT,
+        headers={"X-Bot-Api-Key": VALID_KEY, "Content-Type": "application/json"},
+        json={"conversation_id": "771-test"},
+    )
+
+    assert resp.status_code == 400
+    data = resp.get_json()
+    assert data["blocking_reason"] == "only_exempt_entries"
+    assert "only_exempt_entries" in data["missing_for_quote"]
+
+
+def test_draft_exempt_plus_full_entries_allows_quote(client, source_camping_com_entrada):
+    """Rascunho com isentos E inteiras confirmados não deve ser bloqueado."""
+    src = source_camping_com_entrada
+    check_in = date.today() + timedelta(days=5)
+    check_out = check_in + timedelta(days=1)
+
+    resp = client.post(
+        DRAFT_UPSERT_ENDPOINT,
+        headers={"X-Bot-Api-Key": VALID_KEY, "Content-Type": "application/json"},
+        json={
+            "conversation_id": "771-test-ok",
+            "draft_patch": {
+                "source_name": src["source"].name,
+                "category_name": src["camping"].name,
+                "check_in_date": check_in.isoformat(),
+                "check_out_date": check_out.isoformat(),
+                "people_count": 4,
+                "entry_counts": {"full": 2, "exempt": 2},
+                "entry_age_details": {"exempt": [4, 2]},
+                "entry_counts_confirmed": True,
+                "items": [
+                    {"item_id": src["isento"].id, "quantity": 2},
+                    {"item_id": src["entrada"].id, "quantity": 2},
+                ],
+                "booking_name": "Lucas Haab Ribeiro",
+                "booking_name_confirmed": True,
+            },
+        },
+    )
+
+    data = resp.get_json()
+    assert "only_exempt_entries" not in data.get("draft_summary", {}).get("missing_for_quote", [])

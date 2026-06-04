@@ -750,6 +750,16 @@ class BotConversationStateService:
             missing.append("entry_age_details_invalid")
         if people_count and cls._sum_entry_counts(counts) != people_count:
             missing.append("entry_counts_mismatch")
+        # Guarda de segurança: rascunho com APENAS isentos confirmados é inválido.
+        # Se full==0 e half==0 e exempt>0, o bot esqueceu de incluir as entradas pagas.
+        # Não depende de people_count estar preenchido.
+        if (
+            draft.get("entry_counts_confirmed") is True
+            and full_count == 0
+            and half_count == 0
+            and exempt_count > 0
+        ):
+            missing.append("only_exempt_entries")
         if counts and not missing and draft.get("entry_counts_confirmed") is not True:
             missing.append("entry_counts_confirmation")
         return missing
@@ -836,6 +846,10 @@ class BotConversationStateService:
             "entry_counts_confirmation": {
                 "blocking_reason": "entry_counts_confirmation_required",
                 "next_question": "Mostre a confirmação das entradas com quantidades e idades de meia-entrada/isentos, e pergunte se está correto antes de cotar.",
+            },
+            "only_exempt_entries": {
+                "blocking_reason": "only_exempt_entries",
+                "next_question": "O rascunho contém apenas entradas isentas. Pergunte quantas entradas pagas (inteiras ou meia-entrada) devem ser adicionadas.",
             },
         }
         return prompts.get(field, {
