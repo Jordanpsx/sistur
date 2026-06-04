@@ -259,6 +259,48 @@
     .global-hint { font-size: .8125rem; color: var(--text-muted); background: #fffbeb; border: 1px solid #fde68a; border-radius: 8px; padding: 10px 12px; margin-bottom: 14px; line-height: 1.5; }
     .global-hint strong { color: #92400e; }
 
+    /* ─── Drafts card ─── */
+    .drafts-card { background: #fff; border: 1px solid var(--border); border-radius: 12px; overflow: hidden; margin-top: .75rem; }
+    .drafts-card-header { display: flex; align-items: center; gap: 10px; padding: 12px 14px; border-bottom: 1px solid var(--border); background: #fafafa; }
+    .drafts-card-icon { width: 32px; height: 32px; border-radius: 8px; background: var(--bot-bg); display: flex; align-items: center; justify-content: center; font-size: 1rem; flex-shrink: 0; }
+    .drafts-card-info { flex: 1; min-width: 0; }
+    .drafts-card-title { font-size: .9375rem; font-weight: 700; color: var(--text); margin: 0; }
+    .drafts-card-subtitle { font-size: .75rem; color: var(--text-muted); margin-top: 2px; }
+    .drafts-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .drafts-body { padding: 14px; }
+    .drafts-stats { display: grid; grid-template-columns: repeat(6, 1fr); gap: 8px; margin-bottom: 12px; }
+    .draft-stat { border: 1px solid var(--border); border-radius: 8px; padding: 9px 10px; background: #f8fafc; min-width: 0; }
+    .draft-stat-value { font-size: 1.05rem; font-weight: 800; color: var(--text); line-height: 1.1; }
+    .draft-stat-label { font-size: .6875rem; color: var(--text-muted); margin-top: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .draft-filters { display: grid; grid-template-columns: 1.2fr .9fr .6fr auto; gap: 8px; margin-bottom: 12px; align-items: end; }
+    .draft-table-wrap { overflow-x: auto; border: 1px solid var(--border); border-radius: 10px; }
+    .draft-table { width: 100%; border-collapse: collapse; min-width: 980px; font-size: .8125rem; }
+    .draft-table th { text-align: left; padding: 9px 10px; background: #f8fafc; color: var(--text-muted); font-size: .6875rem; text-transform: uppercase; letter-spacing: .04em; border-bottom: 1px solid var(--border); }
+    .draft-table td { padding: 10px; border-bottom: 1px solid #edf2f7; vertical-align: top; }
+    .draft-table tr:last-child td { border-bottom: none; }
+    .draft-main { font-weight: 700; color: var(--text); }
+    .draft-muted { font-size: .75rem; color: var(--text-muted); margin-top: 2px; }
+    .draft-badge { display: inline-flex; align-items: center; padding: 3px 7px; border-radius: 999px; font-size: .6875rem; font-weight: 700; background: #e0f2fe; color: #0369a1; white-space: nowrap; }
+    .draft-badge.warn { background: var(--amber-bg); color: #92400e; }
+    .draft-badge.ok { background: var(--green-bg); color: var(--green); }
+    .draft-badge.danger { background: var(--red-bg); color: var(--red); }
+    .draft-items { max-width: 230px; line-height: 1.35; }
+    .draft-row-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+    .btn-small { display: inline-flex; align-items: center; justify-content: center; gap: 5px; min-height: 34px; padding: 7px 10px; border: 1px solid var(--border); border-radius: 7px; background: #fff; color: var(--text-muted); font-size: .75rem; font-weight: 700; cursor: pointer; text-decoration: none; }
+    .btn-small:hover { background: #f8fafc; color: var(--text); }
+    .btn-small.danger:hover { background: var(--red-bg); color: var(--red); border-color: #fca5a5; }
+    .draft-details { margin-top: 7px; }
+    .draft-details summary { cursor: pointer; color: var(--bot-dark); font-weight: 700; font-size: .75rem; min-height: 30px; display: inline-flex; align-items: center; }
+    .draft-json { white-space: pre-wrap; word-break: break-word; background: #0f172a; color: #e2e8f0; padding: 10px; border-radius: 8px; font-family: 'DM Mono', monospace; font-size: .72rem; max-height: 280px; overflow: auto; }
+    .draft-empty { border: 1px dashed #cbd5e1; border-radius: 10px; padding: 22px 14px; text-align: center; color: var(--text-muted); font-size: .875rem; background: #f8fafc; }
+    @media (max-width: 760px) {
+      .drafts-card-header { align-items: flex-start; flex-direction: column; }
+      .drafts-stats { grid-template-columns: repeat(2, 1fr); }
+      .draft-filters { grid-template-columns: 1fr; }
+      .drafts-actions { width: 100%; }
+      .drafts-actions .btn-small { flex: 1; }
+    }
+
     /* ─── Section cards (inside global block) ─── */
     .sections-list { display: flex; flex-direction: column; gap: 10px; margin-bottom: 12px; }
     .section-item { border: 1px solid var(--border); border-radius: 10px; background: #fafafa; overflow: hidden; }
@@ -485,6 +527,161 @@
         </div>
 
       </form>
+    </div>
+  </div>
+
+  <!-- ─── Rascunhos de Reservas ─── -->
+  <div class="drafts-card" id="rascunhos">
+    <div class="drafts-card-header">
+      <div class="drafts-card-icon">🧾</div>
+      <div class="drafts-card-info">
+        <div class="drafts-card-title">Rascunhos de Reservas</div>
+        <div class="drafts-card-subtitle">Consulta, diagnóstico e limpeza dos rascunhos persistidos pelo bot.</div>
+      </div>
+      <div class="drafts-actions">
+        <button type="button" class="btn-small" onclick="openDraftSettingsModal()">Configurar limpeza</button>
+        <button type="button" class="btn-small" onclick="simulateDraftCleanup()">Simular limpeza</button>
+      </div>
+    </div>
+    <div class="drafts-body">
+      <div class="drafts-stats">
+        <div class="draft-stat"><div class="draft-stat-value">{{ draft_stats.total }}</div><div class="draft-stat-label">Ativos</div></div>
+        <div class="draft-stat"><div class="draft-stat-value">{{ draft_stats.ready_to_quote }}</div><div class="draft-stat-label">Prontos p/ cotar</div></div>
+        <div class="draft-stat"><div class="draft-stat-value">{{ draft_stats.ready_to_create }}</div><div class="draft-stat-label">Prontos p/ criar</div></div>
+        <div class="draft-stat"><div class="draft-stat-value">{{ draft_stats.with_reservation }}</div><div class="draft-stat-label">Com reserva</div></div>
+        <div class="draft-stat"><div class="draft-stat-value">{{ draft_stats.payment_pending }}</div><div class="draft-stat-label">Aguardando pgto</div></div>
+        <div class="draft-stat"><div class="draft-stat-value">{{ draft_stats.stale }}</div><div class="draft-stat-label">Antigos</div></div>
+      </div>
+
+      <form method="GET" action="{{ url_for('configuracoes.bot_index') }}" class="draft-filters">
+        <div>
+          <label class="field-label" for="draft_search">Buscar</label>
+          <input type="text" id="draft_search" name="draft_search" value="{{ draft_filters.search }}" placeholder="Conversa, telefone, cliente ou reserva" />
+        </div>
+        <div>
+          <label class="field-label" for="draft_status">Status</label>
+          <select id="draft_status" name="draft_status">
+            <option value="" {% if not draft_filters.status %}selected{% endif %}>Todos</option>
+            <option value="stale" {% if draft_filters.status == 'stale' %}selected{% endif %}>Antigos</option>
+            <option value="ready_to_quote" {% if draft_filters.status == 'ready_to_quote' %}selected{% endif %}>Prontos para cotar</option>
+            <option value="ready_to_create" {% if draft_filters.status == 'ready_to_create' %}selected{% endif %}>Prontos para criar</option>
+            <option value="quoted_waiting_confirmation" {% if draft_filters.status == 'quoted_waiting_confirmation' %}selected{% endif %}>Aguardando confirmação</option>
+            <option value="payment_pending" {% if draft_filters.status == 'payment_pending' %}selected{% endif %}>Aguardando pagamento</option>
+            <option value="with_reservation" {% if draft_filters.status == 'with_reservation' %}selected{% endif %}>Com reserva criada</option>
+          </select>
+        </div>
+        <div>
+          <label class="field-label" for="draft_stale_hours">Antigo após</label>
+          <input type="number" id="draft_stale_hours" name="draft_stale_hours" min="1" max="720" value="{{ draft_filters.stale_hours }}" />
+        </div>
+        <button type="submit" class="btn-save">Filtrar</button>
+      </form>
+
+      {% if bot_drafts %}
+      <form method="POST" action="{{ url_for('configuracoes.bot_rascunhos_limpar') }}" id="draftBulkForm">
+        <div style="display:flex;justify-content:flex-end;margin-bottom:8px;">
+          <button type="submit" class="btn-small danger" onclick="return confirm('Limpar os rascunhos selecionados?')">Limpar selecionados</button>
+        </div>
+        <div class="draft-table-wrap">
+          <table class="draft-table">
+            <thead>
+              <tr>
+                <th><input type="checkbox" onclick="toggleDraftSelection(this)" /></th>
+                <th>Conversa</th>
+                <th>Cliente</th>
+                <th>Reserva</th>
+                <th>Itens</th>
+                <th>Status</th>
+                <th>Atualizado</th>
+                <th>Ações</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for draft in bot_drafts %}
+              {% set effective = draft.draft_summary.effective_draft %}
+              {% set workflow = draft.workflow %}
+              <tr>
+                <td>
+                  <input type="checkbox" name="conversation_ids" value="{{ draft.conversation_id }}" />
+                  <input type="hidden" name="provider" value="{{ draft.provider }}" />
+                </td>
+                <td>
+                  <div class="draft-main">#{{ draft.conversation_id }}</div>
+                  <div class="draft-muted">{{ draft.provider }}{% if draft.inbox_id %} · inbox {{ draft.inbox_id }}{% endif %}</div>
+                </td>
+                <td>
+                  <div class="draft-main">{{ effective.customer_name or draft.customer_name or "Sem nome" }}</div>
+                  <div class="draft-muted">{{ effective.customer_phone or draft.customer_phone or "Sem telefone" }}</div>
+                </td>
+                <td>
+                  <div class="draft-main">{{ effective.category_name or "Sem categoria" }}</div>
+                  <div class="draft-muted">
+                    {{ effective.check_in_date or "sem entrada" }}
+                    {% if effective.check_out_date %} → {{ effective.check_out_date }}{% endif %}
+                  </div>
+                  {% if draft.last_reservation_id %}
+                    <div class="draft-muted">Reserva #{{ draft.last_reservation_id }}</div>
+                  {% endif %}
+                </td>
+                <td class="draft-items">
+                  {% if effective.people_count %}
+                    <div>{{ effective.people_count }} pessoa(s)</div>
+                  {% endif %}
+                  {% if effective.get('items') %}
+                    {% for item in effective.get('items')[:3] %}
+                      <div class="draft-muted">{{ item.quantity or 1 }}x {{ item.name or ("item " ~ item.item_id) }}</div>
+                    {% endfor %}
+                    {% if effective.get('items')|length > 3 %}
+                      <div class="draft-muted">+{{ effective.get('items')|length - 3 }} item(ns)</div>
+                    {% endif %}
+                  {% else %}
+                    <span class="draft-muted">Sem itens</span>
+                  {% endif %}
+                </td>
+                <td>
+                  {% if draft.awaiting_payment_method %}
+                    <span class="draft-badge warn">pagamento</span>
+                  {% elif draft.awaiting_confirmation %}
+                    <span class="draft-badge warn">confirmação</span>
+                  {% elif draft.draft_summary.ready_to_create %}
+                    <span class="draft-badge ok">pronto</span>
+                  {% elif draft.draft_summary.ready_to_quote %}
+                    <span class="draft-badge ok">cotar</span>
+                  {% else %}
+                    <span class="draft-badge">coletando</span>
+                  {% endif %}
+                  {% if draft.is_stale %}<span class="draft-badge danger" style="margin-top:5px;">antigo</span>{% endif %}
+                  <div class="draft-muted">{{ workflow.workflow_state }}</div>
+                </td>
+                <td>
+                  <div class="draft-main">{{ draft.age_hours }}h</div>
+                  <div class="draft-muted">{{ draft.updated_at | to_brasilia_datetime if draft.updated_at else "" }}</div>
+                </td>
+                <td>
+                  <div class="draft-row-actions">
+                    <button type="submit" class="btn-small danger"
+                            formaction="{{ url_for('configuracoes.bot_rascunhos_limpar') }}"
+                            name="conversation_id" value="{{ draft.conversation_id }}"
+                            onclick="return confirm('Limpar o rascunho da conversa #{{ draft.conversation_id }}?')">Limpar</button>
+                  </div>
+                  <details class="draft-details">
+                    <summary>Detalhes</summary>
+                    <div class="draft-muted">
+                      Faltantes para cotar: {{ draft.draft_summary.missing_for_quote | join(', ') if draft.draft_summary.missing_for_quote else 'nenhum' }}<br>
+                      Faltantes para criar: {{ draft.draft_summary.missing_for_create | join(', ') if draft.draft_summary.missing_for_create else 'nenhum' }}
+                    </div>
+                    <pre class="draft-json">{{ draft | tojson(indent=2) }}</pre>
+                  </details>
+                </td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </form>
+      {% else %}
+      <div class="draft-empty">Nenhum rascunho encontrado com os filtros atuais.</div>
+      {% endif %}
     </div>
   </div>
 
@@ -745,6 +942,54 @@
   </div>
 </div>
 
+<!-- ─── Modal: Configuração de Rascunhos ─── -->
+<div class="modal-overlay" id="draftSettingsModal">
+  <div class="modal">
+    <h2>Limpeza de Rascunhos</h2>
+    <p>Configure por quanto tempo o Sistur mantém rascunhos de reservas criados pelo bot.</p>
+    <form method="POST" action="{{ url_for('configuracoes.bot_rascunhos_configuracoes_salvar') }}">
+      <div class="toggle-row" style="margin-bottom:12px;">
+        <div>
+          <label for="cleanup_enabled">Limpeza automática</label>
+          <small>Executa no máximo uma vez por hora quando o painel for aberto</small>
+        </div>
+        <input type="checkbox" class="toggle" id="cleanup_enabled" name="cleanup_enabled"
+               {% if draft_cleanup_settings.enabled %}checked{% endif %} />
+      </div>
+      <label for="ttl_hours">Rascunhos sem reserva</label>
+      <input type="number" id="ttl_hours" name="ttl_hours" min="1" max="720"
+             value="{{ draft_cleanup_settings.ttl_hours }}" />
+      <p class="modal-hint">Horas até um rascunho sem reserva vinculada poder ser limpo.</p>
+
+      <label for="reservation_ttl_hours" style="margin-top:12px;">Rascunhos com reserva criada</label>
+      <input type="number" id="reservation_ttl_hours" name="reservation_ttl_hours" min="1" max="720"
+             value="{{ draft_cleanup_settings.reservation_ttl_hours }}" />
+      <p class="modal-hint">Use prazo maior para preservar fluxos que chegaram ao pagamento.</p>
+
+      <div class="toggle-row" style="margin-top:12px;">
+        <div>
+          <label for="keep_payment_pending">Preservar aguardando pagamento</label>
+          <small>Evita limpar automaticamente conversas em etapa de forma de pagamento</small>
+        </div>
+        <input type="checkbox" class="toggle" id="keep_payment_pending" name="keep_payment_pending"
+               {% if draft_cleanup_settings.keep_payment_pending %}checked{% endif %} />
+      </div>
+
+      <p class="modal-hint">
+        Última limpeza: {{ draft_cleanup_settings.last_cleanup_at or "nunca" }}
+      </p>
+      <div class="modal-actions">
+        <button type="button" class="btn-cancel" onclick="closeDraftSettingsModal()">Cancelar</button>
+        <button type="submit" class="btn-confirm">Salvar</button>
+      </div>
+    </form>
+    <div class="modal-actions" style="margin-top:8px;">
+      <button type="button" class="btn-cancel" onclick="simulateDraftCleanup()">Simular</button>
+      <button type="button" class="btn-confirm danger" onclick="runDraftCleanup()">Limpar agora</button>
+    </div>
+  </div>
+</div>
+
 <!-- ─── Toast ─── -->
 <div id="syncToast"></div>
 
@@ -827,13 +1072,56 @@ function closeDeleteModal() {
   document.getElementById('deleteModal').classList.remove('open');
 }
 
+// ── Draft settings / cleanup ────────────────────────────────────────────────
+function openDraftSettingsModal() {
+  document.getElementById('draftSettingsModal').classList.add('open');
+}
+function closeDraftSettingsModal() {
+  document.getElementById('draftSettingsModal').classList.remove('open');
+}
+function toggleDraftSelection(master) {
+  document.querySelectorAll('#draftBulkForm input[name="conversation_ids"]').forEach(function(cb) {
+    cb.checked = master.checked;
+  });
+}
+async function _draftCleanup(dryRun) {
+  const form = new FormData();
+  form.append('dry_run', dryRun ? 'true' : 'false');
+  const resp = await fetch('{{ url_for("configuracoes.bot_rascunhos_limpeza") }}', {
+    method: 'POST',
+    body: form,
+    headers: { 'X-Requested-With': 'XMLHttpRequest' },
+  });
+  const body = await resp.json();
+  if (!resp.ok || !body.success) throw new Error(body.message || 'Falha na limpeza.');
+  return body.report;
+}
+async function simulateDraftCleanup() {
+  try {
+    const report = await _draftCleanup(true);
+    showSyncToast('Simulação: ' + report.total + ' rascunho(s) elegível(is).', true);
+  } catch (e) {
+    showSyncToast('Erro ao simular limpeza: ' + e.message, false);
+  }
+}
+async function runDraftCleanup() {
+  if (!confirm('Executar a limpeza dos rascunhos elegíveis agora?')) return;
+  try {
+    const report = await _draftCleanup(false);
+    showSyncToast('Limpeza executada: ' + report.total + ' rascunho(s) limpo(s).', true);
+    setTimeout(() => window.location.href = '{{ url_for("configuracoes.bot_index") }}#rascunhos', 900);
+  } catch (e) {
+    showSyncToast('Erro ao executar limpeza: ' + e.message, false);
+  }
+}
+
 // Close modals on overlay click / Escape
-['createModal','deleteModal'].forEach(id => {
+['createModal','deleteModal','draftSettingsModal'].forEach(id => {
   const el = document.getElementById(id);
   el.addEventListener('click', e => { if (e.target === el) el.classList.remove('open'); });
 });
 document.addEventListener('keydown', e => {
-  if (e.key === 'Escape') { closeCreateModal(); closeDeleteModal(); }
+  if (e.key === 'Escape') { closeCreateModal(); closeDeleteModal(); closeDraftSettingsModal(); }
 });
 
 // ── Status bar ───────────────────────────────────────────────────────────────

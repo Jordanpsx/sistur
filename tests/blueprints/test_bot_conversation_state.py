@@ -4,12 +4,16 @@
 
 from __future__ import annotations
 
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 
 import pytest
 
+from app.core.models import AuditAction, AuditLog
+from app.models.funcionario import Funcionario
+from app.models.role import Role
 from app.models.reservas import ReservaCategory, ReservaItem, ReservaSource, ReservaStatusConfig
+from app.services.bot_conversation_state_service import BotConversationStateService
 
 
 ENDPOINT = "/api/v1/bot/conversations/upsert-state"
@@ -932,6 +936,160 @@ def test_clear_draft(client):
     assert data["draft_summary"]["ready_to_quote"] is False
     assert data["current_step"] == "draft_cleared"
     assert data["workflow"]["workflow_state"] == "message_received"
+
+
+def test_admin_clear_draft_preserva_reserva_e_registra_auditoria(client, db):
+    """Limpeza administrativa deve remover rascunho sem apagar vínculo de reserva."""
+    client.post(
+        DRAFT_UPSERT_ENDPOINT,
+        headers=_headers(),
+        json={
+            "conversation_id": "admin-1",
+            "draft_patch": {
+                "source_name": "Cachoeira",
+                "category_name": "Day Use",
+                "check_in_date": "2026-06-10",
+                "items": [{"item_id": 10, "quantity": 1}],
+            },
+        },
+    )
+    state = BotConversationStateService.get_state("admin-1")
+    state.last_reservation_id = 2181
+    db.session.commit()
+
+    cleared = BotConversationStateService.clear_draft_admin("admin-1", ator_id=7)
+
+    assert cleared.draft_json is None
+    assert cleared.last_quote_json is None
+    assert cleared.last_reservation_id == 2181
+    assert cleared.current_step == "draft_cleared"
+    audit = (
+        db.session.query(AuditLog)
+        .filter_by(action=AuditAction.update, module="bot_conversation_states", entity_id=cleared.id)
+        .one()
+    )
+    assert audit.user_id == 7
+    assert audit.previous_state["draft_json"] is not None
+    assert audit.new_state["draft_json"] is None
+
+
+def test_list_drafts_filtra_prontos_para_cotar(client):
+    """Listagem administrativa deve expor resumo e filtros do rascunho."""
+    client.post(
+        DRAFT_UPSERT_ENDPOINT,
+        headers=_headers(),
+        json={
+            "conversation_id": "ready-1",
+            "draft_patch": {
+                "source_name": "Cachoeira",
+                "category_name": "Day Use",
+                "check_in_date": "2026-06-10",
+                "items": [{"item_id": 10, "quantity": 1}],
+            },
+        },
+    )
+    client.post(
+        DRAFT_UPSERT_ENDPOINT,
+        headers=_headers(),
+        json={"conversation_id": "partial-1", "draft_patch": {"source_name": "Cachoeira"}},
+    )
+
+    drafts = BotConversationStateService.list_drafts(status="ready_to_quote")
+
+    assert [d["conversation_id"] for d in drafts] == ["ready-1"]
+    assert drafts[0]["draft_summary"]["ready_to_quote"] is True
+    assert drafts[0]["workflow"]["workflow_state"] == "ready_to_quote"
+
+
+def test_cleanup_stale_drafts_dry_run_nao_muta(client, db):
+    """Simulação de limpeza deve retornar elegíveis sem alterar o estado."""
+    client.post(
+        DRAFT_UPSERT_ENDPOINT,
+        headers=_headers(),
+        json={
+            "conversation_id": "old-1",
+            "draft_patch": {
+                "source_name": "Cachoeira",
+                "category_name": "Day Use",
+                "check_in_date": "2026-06-10",
+                "items": [{"item_id": 10, "quantity": 1}],
+            },
+        },
+    )
+    state = BotConversationStateService.get_state("old-1")
+    state.updated_at = datetime.now(timezone.utc) - timedelta(hours=30)
+    db.session.commit()
+
+    report = BotConversationStateService.cleanup_stale_drafts(ttl_hours=24, dry_run=True)
+    state = BotConversationStateService.get_state("old-1")
+
+    assert report["total"] == 1
+    assert report["conversation_ids"] == ["old-1"]
+    assert state.draft_json is not None
+
+
+def test_cleanup_stale_drafts_preserva_pagamento_pendente(client, db):
+    """Limpeza automática deve preservar rascunhos aguardando pagamento quando configurado."""
+    client.post(
+        DRAFT_UPSERT_ENDPOINT,
+        headers=_headers(),
+        json={
+            "conversation_id": "payment-1",
+            "draft_patch": {
+                "source_name": "Cachoeira",
+                "category_name": "Day Use",
+                "check_in_date": "2026-06-10",
+                "items": [{"item_id": 10, "quantity": 1}],
+            },
+        },
+    )
+    state = BotConversationStateService.get_state("payment-1")
+    state.awaiting_payment_method = True
+    state.updated_at = datetime.now(timezone.utc) - timedelta(hours=72)
+    db.session.commit()
+
+    report = BotConversationStateService.cleanup_stale_drafts(
+        ttl_hours=24,
+        keep_payment_pending=True,
+        dry_run=False,
+        ator_id=7,
+    )
+    state = BotConversationStateService.get_state("payment-1")
+
+    assert report["total"] == 0
+    assert state.draft_json is not None
+    assert db.session.query(AuditLog).filter_by(module="bot_conversation_states").count() == 0
+
+
+def test_admin_bot_index_renderiza_rascunhos(client, db):
+    """Painel Bot Intelligence deve renderizar a seção de rascunhos ativos."""
+    role = Role(nome="super_admin", is_super_admin=True, ativo=True)
+    db.session.add(role)
+    db.session.flush()
+    funcionario = Funcionario(nome="Admin", cpf="52998224725", ativo=True, role_id=role.id)
+    db.session.add(funcionario)
+    db.session.commit()
+    with client.session_transaction() as sess:
+        sess["funcionario_id"] = funcionario.id
+    client.post(
+        DRAFT_UPSERT_ENDPOINT,
+        headers=_headers(),
+        json={
+            "conversation_id": "route-1",
+            "draft_patch": {
+                "source_name": "Cachoeira",
+                "category_name": "Day Use",
+                "check_in_date": "2026-06-10",
+                "items": [{"item_id": 10, "quantity": 1}],
+            },
+        },
+    )
+
+    response = client.get("/admin/configuracoes/bot")
+
+    assert response.status_code == 200
+    assert "Rascunhos de Reservas".encode() in response.data
+    assert b"#route-1" in response.data
 
 
 def test_quote_draft_uses_persisted_reservation_data(client, source_com_item):
