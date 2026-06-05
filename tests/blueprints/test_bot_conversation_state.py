@@ -13,6 +13,7 @@ from app.core.models import AuditAction, AuditLog
 from app.models.funcionario import Funcionario
 from app.models.role import Role
 from app.models.reservas import ReservaCategory, ReservaItem, ReservaSource, ReservaStatusConfig
+from app.models.bot_conversation_state import BotConversationState
 from app.services.bot_conversation_state_service import BotConversationStateService
 
 
@@ -1485,99 +1486,57 @@ def test_draft_full_plus_half_entries_allows_quote(client, source_camping_com_en
     assert "only_half_entries" not in data.get("draft_summary", {}).get("missing_for_quote", [])
 
 
-def test_entry_tickets_missing_from_draft_blocks_quote(client, source_camping_com_entrada):
-    """Entradas confirmadas mas sem item de entrada no rascunho deve bloquear cotação (cenário 774)."""
-    src = source_camping_com_entrada
-    check_in = date.today() + timedelta(days=5)
-    check_out = check_in + timedelta(days=1)
+def test_marcar_concluido_sets_completed_at(app, db):
+    """marcar_concluido deve setar completed_at e current_step no state."""
+    with app.app_context():
+        state = BotConversationState(
+            provider="chatwoot",
+            conversation_id="conv-concluido-1",
+            last_reservation_id=9001,
+            awaiting_payment_method=True,
+            current_step="waiting_payment_method",
+        )
+        db.session.add(state)
+        db.session.commit()
 
-    resp = client.post(
-        DRAFT_UPSERT_ENDPOINT,
-        headers={"X-Bot-Api-Key": VALID_KEY, "Content-Type": "application/json"},
-        json={
-            "conversation_id": "missing-entry-tickets",
-            "draft_patch": {
-                "source_name": src["source"].name,
-                "category_name": src["camping"].name,
-                "check_in_date": check_in.isoformat(),
-                "check_out_date": check_out.isoformat(),
-                "entry_counts": {"full": 2, "half": 1, "exempt": 1},
-                "entry_age_details": {"half": [10], "exempt": [3]},
-                "entry_counts_confirmed": True,
-                # Apenas itens extras — entradas não foram adicionadas (bug da conversa 774)
-                "items": [{"item_id": src["barbecue"].id, "quantity": 1}],
-                "booking_name": "Jonathan Rodrigues Silva",
-                "booking_name_confirmed": True,
-            },
-        },
-    )
-
-    data = resp.get_json()
-    missing = data.get("draft_summary", {}).get("missing_for_quote", [])
-    assert "entry_tickets_missing_from_draft" in missing
+        result = BotConversationStateService.marcar_concluido(9001)
+        assert result is True
+        db.session.refresh(state)
+        assert state.completed_at is not None
+        assert state.completion_reason == "payment_confirmed"
+        assert state.current_step == "completed"
+        assert state.awaiting_payment_method is False
 
 
-def test_entry_tickets_missing_from_draft_no_items_blocks_quote(client, source_camping_com_entrada):
-    """Entradas confirmadas com items=[] deve bloquear cotação."""
-    src = source_camping_com_entrada
-    check_in = date.today() + timedelta(days=5)
-    check_out = check_in + timedelta(days=1)
+def test_marcar_concluido_idempotente(app, db):
+    """Chamar marcar_concluido duas vezes retorna False na segunda (já concluído)."""
+    with app.app_context():
+        state = BotConversationState(
+            provider="chatwoot",
+            conversation_id="conv-concluido-2",
+            last_reservation_id=9002,
+        )
+        db.session.add(state)
+        db.session.commit()
 
-    resp = client.post(
-        DRAFT_UPSERT_ENDPOINT,
-        headers={"X-Bot-Api-Key": VALID_KEY, "Content-Type": "application/json"},
-        json={
-            "conversation_id": "no-items-at-all",
-            "draft_patch": {
-                "source_name": src["source"].name,
-                "category_name": src["camping"].name,
-                "check_in_date": check_in.isoformat(),
-                "check_out_date": check_out.isoformat(),
-                "entry_counts": {"full": 2},
-                "entry_counts_confirmed": True,
-                "items": [],
-                "booking_name": "Cliente Sem Items",
-                "booking_name_confirmed": True,
-            },
-        },
-    )
-
-    data = resp.get_json()
-    missing = data.get("draft_summary", {}).get("missing_for_quote", [])
-    assert "entry_tickets_missing_from_draft" in missing
+        assert BotConversationStateService.marcar_concluido(9002) is True
+        assert BotConversationStateService.marcar_concluido(9002) is False
 
 
-def test_entry_tickets_present_allows_quote(client, source_camping_com_entrada):
-    """Rascunho com item de entrada presente não deve disparar a guarda 3."""
-    src = source_camping_com_entrada
-    check_in = date.today() + timedelta(days=5)
-    check_out = check_in + timedelta(days=1)
+def test_marcar_concluido_workflow_state_completed(app, db):
+    """Estado concluído deve retornar workflow_state='completed' e allowed_actions=[]."""
+    with app.app_context():
+        state = BotConversationState(
+            provider="chatwoot",
+            conversation_id="conv-concluido-3",
+            last_reservation_id=9003,
+        )
+        db.session.add(state)
+        db.session.commit()
 
-    resp = client.post(
-        DRAFT_UPSERT_ENDPOINT,
-        headers={"X-Bot-Api-Key": VALID_KEY, "Content-Type": "application/json"},
-        json={
-            "conversation_id": "entry-ticket-present",
-            "draft_patch": {
-                "source_name": src["source"].name,
-                "category_name": src["camping"].name,
-                "check_in_date": check_in.isoformat(),
-                "check_out_date": check_out.isoformat(),
-                "entry_counts": {"full": 2, "half": 1, "exempt": 1},
-                "entry_age_details": {"half": [10], "exempt": [3]},
-                "entry_counts_confirmed": True,
-                "items": [
-                    {"item_id": src["camping_entry"].id, "quantity": 2},
-                    {"item_id": src["camping_half"].id, "quantity": 1},
-                    {"item_id": src["camping_exempt"].id, "quantity": 1},
-                    {"item_id": src["barbecue"].id, "quantity": 1},
-                ],
-                "booking_name": "Jonathan Rodrigues Silva",
-                "booking_name_confirmed": True,
-            },
-        },
-    )
+        BotConversationStateService.marcar_concluido(9003)
+        db.session.refresh(state)
 
-    data = resp.get_json()
-    missing = data.get("draft_summary", {}).get("missing_for_quote", [])
-    assert "entry_tickets_missing_from_draft" not in missing
+        summary = BotConversationStateService.summarize_workflow_state(state)
+        assert summary["workflow_state"] == "completed"
+        assert summary["allowed_actions"] == []

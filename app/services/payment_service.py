@@ -735,6 +735,20 @@ class MercadoPagoService:
                         _exc,
                     )
 
+                try:
+                    from app.services.bot_conversation_state_service import (
+                        BotConversationStateService,
+                    )
+
+                    BotConversationStateService.marcar_concluido(reserva.id)
+                except Exception as _exc:
+                    logger.error(
+                        "_recalcular_saldo: falha ao marcar draft como concluído "
+                        "(reserva %d): %s",
+                        reserva.id,
+                        _exc,
+                    )
+
     @classmethod
     def _emitir_reembolso_automatico(
         cls,

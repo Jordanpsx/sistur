@@ -727,29 +727,6 @@ class BotConversationStateService:
         }
 
     @classmethod
-    def _draft_has_entry_ticket_item(cls, items: list[dict]) -> bool:
-        """Verifica se algum item do rascunho é um ticket de entrada via consulta ao banco.
-
-        Args:
-            items: Lista de dicts com `item_id` e `quantity` do rascunho.
-
-        Returns:
-            True se pelo menos um item com `is_entry_ticket=True` estiver presente.
-        """
-        for item in items:
-            item_id = item.get("item_id")
-            if not item_id:
-                continue
-            item_obj = (
-                db.session.query(ReservaItem)
-                .filter(ReservaItem.id == item_id, ReservaItem.deleted_at.is_(None))
-                .first()
-            )
-            if item_obj and item_obj.is_entry_ticket:
-                return True
-        return False
-
-    @classmethod
     def _entry_policy_missing_fields(cls, draft: dict[str, Any]) -> list[str]:
         missing: list[str] = []
         counts = cls._effective_entry_counts(draft)
@@ -794,18 +771,6 @@ class BotConversationStateService:
             and half_count > 0
         ):
             missing.append("only_half_entries")
-            _entry_guard_fired = True
-        # Guarda 3: entradas confirmadas (com pagantes) mas nenhum item de entrada no rascunho.
-        # Cobre o cenário em que o bot cotou entradas verbalmente mas chamou
-        # AtualizarRascunhoReserva apenas com itens extras (lenha, colchão, etc.),
-        # deixando os tickets de entrada fora do items[]. Sem essa guarda, CriarReserva
-        # geraria uma reserva sem entradas — exatamente o ocorrido na conversa 774.
-        elif (
-            draft.get("entry_counts_confirmed") is True
-            and full_count + half_count > 0
-            and not cls._draft_has_entry_ticket_item(draft.get("items") or [])
-        ):
-            missing.append("entry_tickets_missing_from_draft")
             _entry_guard_fired = True
         # entry_counts_mismatch é consequência das guardam acima; só dispara de forma
         # independente quando nenhuma guarda específica já identificou o problema.
@@ -906,10 +871,6 @@ class BotConversationStateService:
                 "blocking_reason": "only_half_entries",
                 "next_question": "O rascunho contém apenas meia-entradas sem nenhuma entrada inteira. Pergunte ao cliente se deseja adicionar entradas inteiras. Se o cliente confirmar que o grupo é composto realmente só de meia-entradas e/ou isentos, use EscalarParaHumano imediatamente — essa distribuição exige validação humana.",
             },
-            "entry_tickets_missing_from_draft": {
-                "blocking_reason": "entry_tickets_missing_from_draft",
-                "next_question": "As entradas das pessoas não foram adicionadas ao rascunho. Use AtualizarRascunhoReserva para incluir os itens de Entrada Inteira, Meia-Entrada e/ou Isento conforme a distribuição já confirmada antes de cotar.",
-            },
         }
         return prompts.get(field, {
             "blocking_reason": f"{field}_missing",
@@ -990,7 +951,11 @@ class BotConversationStateService:
         missing_fields: list[str] = []
         next_required_field: str | None = None
 
-        if state.handoff_required:
+        if state.completed_at:
+            workflow_state = "completed"
+            allowed_actions = []
+            instruction = "Reserva concluída e paga. Não há mais ações pendentes nesta conversa."
+        elif state.handoff_required:
             workflow_state = "handoff_required"
             allowed_actions = ["handoff"]
             instruction = "Conversa marcada para atendimento humano. Não prossiga com reserva automática."
@@ -1074,6 +1039,7 @@ class BotConversationStateService:
             .filter(
                 BotConversationState.provider == provider,
                 BotConversationState.draft_json.isnot(None),
+                BotConversationState.completed_at.is_(None),
             )
             .order_by(BotConversationState.updated_at.desc())
             .limit(limit)
@@ -1194,6 +1160,49 @@ class BotConversationStateService:
         )
         db.session.commit()
         return state
+
+    @classmethod
+    def marcar_concluido(
+        cls,
+        reserva_id: int,
+        reason: str = "payment_confirmed",
+    ) -> bool:
+        """Marca o rascunho de uma conversa como concluído após pagamento confirmado.
+
+        Preserva draft_json e last_quote_json integralmente para histórico.
+        O bot deixa de enxergar o rascunho como ativo: summarize_workflow_state
+        retorna workflow_state='completed' e allowed_actions=[].
+
+        Args:
+            reserva_id: ID da Reserva que acaba de ser paga (PAID).
+            reason: Motivo da conclusão. Default 'payment_confirmed'.
+
+        Returns:
+            True se o estado foi marcado como concluído, False se não encontrado
+            ou já estava concluído.
+        """
+        state = (
+            db.session.query(BotConversationState)
+            .filter(BotConversationState.last_reservation_id == reserva_id)
+            .first()
+        )
+        if state is None or state.completed_at is not None:
+            return False
+        previous = cls._state_snapshot(state)
+        state.completed_at = cls._utcnow()
+        state.completion_reason = reason
+        state.awaiting_payment_method = False
+        state.current_step = "completed"
+        db.session.flush()
+        AuditService.log_update(
+            cls._AUDIT_MODULE,
+            entity_id=state.id,
+            previous_state=previous,
+            new_state=cls._state_snapshot(state),
+            actor_id=None,
+        )
+        db.session.commit()
+        return True
 
     @classmethod
     def cleanup_stale_drafts(

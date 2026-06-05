@@ -52,6 +52,9 @@ class BotConversationState(db.Model):
     awaiting_payment_method: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     handoff_required: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
 
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True, index=True)
+    completion_reason: Mapped[str | None] = mapped_column(String(80), nullable=True)
+
     created_at: Mapped[datetime] = mapped_column(
         DateTime,
         nullable=False,
