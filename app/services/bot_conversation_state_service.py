@@ -727,6 +727,29 @@ class BotConversationStateService:
         }
 
     @classmethod
+    def _draft_has_entry_ticket_item(cls, items: list[dict]) -> bool:
+        """Verifica se algum item do rascunho é um ticket de entrada via consulta ao banco.
+
+        Args:
+            items: Lista de dicts com `item_id` e `quantity` do rascunho.
+
+        Returns:
+            True se pelo menos um item com `is_entry_ticket=True` estiver presente.
+        """
+        for item in items:
+            item_id = item.get("item_id")
+            if not item_id:
+                continue
+            item_obj = (
+                db.session.query(ReservaItem)
+                .filter(ReservaItem.id == item_id, ReservaItem.deleted_at.is_(None))
+                .first()
+            )
+            if item_obj and item_obj.is_entry_ticket:
+                return True
+        return False
+
+    @classmethod
     def _entry_policy_missing_fields(cls, draft: dict[str, Any]) -> list[str]:
         missing: list[str] = []
         counts = cls._effective_entry_counts(draft)
@@ -771,6 +794,18 @@ class BotConversationStateService:
             and half_count > 0
         ):
             missing.append("only_half_entries")
+            _entry_guard_fired = True
+        # Guarda 3: entradas confirmadas (com pagantes) mas nenhum item de entrada no rascunho.
+        # Cobre o cenário em que o bot cotou entradas verbalmente mas chamou
+        # AtualizarRascunhoReserva apenas com itens extras (lenha, colchão, etc.),
+        # deixando os tickets de entrada fora do items[]. Sem essa guarda, CriarReserva
+        # geraria uma reserva sem entradas — exatamente o ocorrido na conversa 774.
+        elif (
+            draft.get("entry_counts_confirmed") is True
+            and full_count + half_count > 0
+            and not cls._draft_has_entry_ticket_item(draft.get("items") or [])
+        ):
+            missing.append("entry_tickets_missing_from_draft")
             _entry_guard_fired = True
         # entry_counts_mismatch é consequência das guardam acima; só dispara de forma
         # independente quando nenhuma guarda específica já identificou o problema.
@@ -870,6 +905,10 @@ class BotConversationStateService:
             "only_half_entries": {
                 "blocking_reason": "only_half_entries",
                 "next_question": "O rascunho contém apenas meia-entradas sem nenhuma entrada inteira. Pergunte ao cliente se deseja adicionar entradas inteiras. Se o cliente confirmar que o grupo é composto realmente só de meia-entradas e/ou isentos, use EscalarParaHumano imediatamente — essa distribuição exige validação humana.",
+            },
+            "entry_tickets_missing_from_draft": {
+                "blocking_reason": "entry_tickets_missing_from_draft",
+                "next_question": "As entradas das pessoas não foram adicionadas ao rascunho. Use AtualizarRascunhoReserva para incluir os itens de Entrada Inteira, Meia-Entrada e/ou Isento conforme a distribuição já confirmada antes de cotar.",
             },
         }
         return prompts.get(field, {
