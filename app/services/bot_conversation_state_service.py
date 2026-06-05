@@ -12,7 +12,7 @@ from typing import Any
 from app.core.audit import AuditService
 from app.extensions import db
 from app.models.bot_conversation_state import BotConversationState
-from app.models.reservas import ReservaCategory, ReservaItem, ReservaSource
+from app.models.reservas import Reserva, ReservaCategory, ReservaItem, ReservaSource, ReservaStatus
 
 
 class BotConversationStateService:
@@ -1173,8 +1173,13 @@ class BotConversationStateService:
         O bot deixa de enxergar o rascunho como ativo: summarize_workflow_state
         retorna workflow_state='completed' e allowed_actions=[].
 
+        Quando o operador edita a reserva original do bot, o sistema cria uma
+        nova versão (ARCHIVED_VERSION na v1, nova versão com novo ID). O campo
+        last_reservation_id continua apontando para a v1. Para cobrir esse caso,
+        o método busca por versões irmãs via group_id como fallback.
+
         Args:
-            reserva_id: ID da Reserva que acaba de ser paga (PAID).
+            reserva_id: ID da Reserva paga ou de qualquer versão do mesmo grupo.
             reason: Motivo da conclusão. Default 'payment_confirmed'.
 
         Returns:
@@ -1186,13 +1191,35 @@ class BotConversationStateService:
             .filter(BotConversationState.last_reservation_id == reserva_id)
             .first()
         )
+
+        # Fallback: last_reservation_id pode apontar para uma versão anterior
+        # (ARCHIVED_VERSION) da mesma reserva. Busca via group_id cobre esse caso.
+        if state is None:
+            reserva = db.session.get(Reserva, reserva_id)
+            if reserva is not None and reserva.group_id:
+                sibling_ids = [
+                    row[0]
+                    for row in db.session.query(Reserva.id).filter(
+                        Reserva.group_id == reserva.group_id
+                    )
+                ]
+                state = (
+                    db.session.query(BotConversationState)
+                    .filter(BotConversationState.last_reservation_id.in_(sibling_ids))
+                    .first()
+                )
+
         if state is None or state.completed_at is not None:
             return False
+
         previous = cls._state_snapshot(state)
         state.completed_at = cls._utcnow()
         state.completion_reason = reason
         state.awaiting_payment_method = False
         state.current_step = "completed"
+        # Atualiza o ponteiro para a versão que disparou o pagamento
+        if state.last_reservation_id != reserva_id:
+            state.last_reservation_id = reserva_id
         db.session.flush()
         AuditService.log_update(
             cls._AUDIT_MODULE,

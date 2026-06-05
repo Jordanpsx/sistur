@@ -1265,9 +1265,20 @@ def bot_rascunhos_limpar():
 def bot_rascunhos_verificar_pagamentos():
     """Verifica quais rascunhos em 'aguardando pagamento' já foram pagos e os marca como concluídos.
 
-    Para cada BotConversationState com awaiting_payment_method=True e completed_at IS NULL:
-    - Se a Reserva já está PAID no banco → chama marcar_concluido() diretamente.
-    - Se ainda está pendente e tem payment_id → consulta o Mercado Pago via processar_webhook().
+    Estratégia por caso:
+
+    1. Versão apontada já está PAID/COMPLETED ou tem status customizado (EM_USO, etc.)
+       → marcar_concluido() direto (funciona via group_id como fallback).
+
+    2. Versão apontada é ARCHIVED_VERSION (admin editou depois do bot criar):
+       - Busca a versão mais recente do grupo via group_id.
+       - Se versão mais recente indica pagamento (não-PENDING/CANCELED/ARCHIVED/PARTIALLY_PAID)
+         → marcar_concluido() com ID da versão mais recente.
+       - Se alguma versão do grupo tem payment_id → tenta processar_webhook() do MP.
+
+    3. Versão ainda PENDING/PARTIALLY_PAID com payment_id → processar_webhook() do MP.
+
+    4. Sem payment_id em nenhuma versão → registra para acompanhamento manual.
 
     Returns:
         JSON com contadores: verificadas, concluidas, erros e lista de detalhes.
@@ -1277,6 +1288,45 @@ def bot_rascunhos_verificar_pagamentos():
     from app.models.reservas import Reserva, ReservaStatus
     from app.services.bot_conversation_state_service import BotConversationStateService
     from app.services.payment_service import MercadoPagoService
+
+    # Status que indicam que o pagamento NÃO foi recebido — tudo fora desse conjunto
+    # (incluindo status customizados como EM_USO) é tratado como pós-pagamento.
+    _STATUS_NAO_PAGO = {
+        ReservaStatus.PENDING.value,
+        ReservaStatus.CANCELED.value,
+        ReservaStatus.ARCHIVED_VERSION.value,
+        ReservaStatus.PARTIALLY_PAID.value,
+    }
+
+    def _status_indica_pago(status) -> bool:
+        return str(status) not in _STATUS_NAO_PAGO
+
+    def _latest_reserva_no_grupo(reserva: Reserva) -> Reserva:
+        """Retorna a versão mais recente da reserva no mesmo group_id."""
+        if not reserva.group_id:
+            return reserva
+        latest = (
+            db.session.query(Reserva)
+            .filter(Reserva.group_id == reserva.group_id)
+            .order_by(Reserva.version.desc())
+            .first()
+        )
+        return latest or reserva
+
+    def _payment_ids_no_grupo(reserva: Reserva) -> list[str]:
+        """Retorna todos os payment_ids distintos encontrados no grupo."""
+        if not reserva.group_id:
+            return [reserva.payment_id] if reserva.payment_id else []
+        rows = (
+            db.session.query(Reserva.payment_id)
+            .filter(
+                Reserva.group_id == reserva.group_id,
+                Reserva.payment_id.isnot(None),
+            )
+            .distinct()
+            .all()
+        )
+        return [r[0] for r in rows]
 
     estados = (
         db.session.query(BotConversationState)
@@ -1307,51 +1357,71 @@ def bot_rascunhos_verificar_pagamentos():
                 continue
 
             verificadas += 1
+            latest = _latest_reserva_no_grupo(reserva)
+            payment_ids = _payment_ids_no_grupo(reserva)
+            customer_name = latest.customer_name or reserva.customer_name
 
-            if reserva.status == ReservaStatus.PAID:
-                # Já pago no banco — marcar concluído sem consultar o MP
-                BotConversationStateService.marcar_concluido(reserva_id)
-                concluidas += 1
+            if _status_indica_pago(latest.status):
+                # Versão mais recente indica pagamento — marcar concluído via group_id
+                marcou = BotConversationStateService.marcar_concluido(latest.id)
+                if not marcou:
+                    # marcar_concluido retorna False se já concluído; mas a guard
+                    # acima garante completed_at IS NULL → situação inesperada
+                    db.session.refresh(estado)
+                    marcou = estado.completed_at is not None
+                if marcou:
+                    concluidas += 1
                 detalhes.append({
                     "conversation_id": estado.conversation_id,
                     "reserva_id": reserva_id,
-                    "customer_name": reserva.customer_name,
-                    "status": "PAID",
-                    "concluido": True,
+                    "latest_reserva_id": latest.id,
+                    "customer_name": customer_name,
+                    "status": str(latest.status),
+                    "concluido": marcou,
                     "fonte": "banco",
                 })
-            elif reserva.payment_id:
-                # Ainda pendente — consultar o MP
-                status_anterior = str(reserva.status)
-                MercadoPagoService.processar_webhook({
-                    "type": "payment",
-                    "data": {"id": reserva.payment_id},
-                })
-                db.session.refresh(reserva)
+
+            elif payment_ids:
+                # Pagamento ainda não confirmado no banco, mas existe payment_id
+                # — tentar processar via MP (pode haver divergência MP × banco)
+                status_anterior = str(latest.status)
+                for pid in payment_ids:
+                    try:
+                        MercadoPagoService.processar_webhook({
+                            "type": "payment",
+                            "data": {"id": pid},
+                        })
+                    except Exception:
+                        pass
+                db.session.refresh(latest)
                 db.session.refresh(estado)
-                status_novo = str(reserva.status)
+                status_novo = str(latest.status)
                 foi_concluido = estado.completed_at is not None
                 if foi_concluido:
                     concluidas += 1
                 detalhes.append({
                     "conversation_id": estado.conversation_id,
                     "reserva_id": reserva_id,
-                    "customer_name": reserva.customer_name,
+                    "latest_reserva_id": latest.id,
+                    "customer_name": customer_name,
                     "status_anterior": status_anterior,
                     "status_novo": status_novo,
                     "concluido": foi_concluido,
                     "fonte": "mercadopago",
                 })
+
             else:
-                # Sem payment_id — não é possível verificar no MP
+                # Sem payment_id em nenhuma versão — acompanhamento manual
                 detalhes.append({
                     "conversation_id": estado.conversation_id,
                     "reserva_id": reserva_id,
-                    "customer_name": reserva.customer_name,
-                    "status": str(reserva.status),
+                    "latest_reserva_id": latest.id,
+                    "customer_name": customer_name,
+                    "status": str(latest.status),
                     "concluido": False,
                     "fonte": "sem_payment_id",
                 })
+
         except Exception as exc:
             erros += 1
             detalhes.append({
