@@ -6,6 +6,7 @@
 > **Consumidor principal:** Workflow n8n + Gemini Function Calling
 > **Catálogo resumido:** [`docs/api_catalog.md`](../api_catalog.md) — seção *Bot Intelligence*
 > **Registro de mudanças recentes:** [`ALTERACOES_SISTUR_BOT_RESERVAS_2026-05-25.md`](ALTERACOES_SISTUR_BOT_RESERVAS_2026-05-25.md)
+> **Máquina de estados do rascunho:** [`state_machine.md`](state_machine.md) — ciclo de vida completo, flags, transições, limitações conhecidas
 
 ---
 
@@ -23,6 +24,10 @@
 10. [GET /tools-definition](#10-get-tools-definition)
 11. [Regras de negócio transversais](#11-regras-de-negócio-transversais)
 12. [Guia de integração n8n](#12-guia-de-integração-n8n)
+
+> **Ciclo de vida do rascunho de reserva:** este documento cobre os endpoints de consulta e criação.
+> O ciclo de vida completo — estados `workflow_state`, flags, transições, limitações e recuperação
+> operacional — está em **[`state_machine.md`](state_machine.md)**.
 
 ---
 
