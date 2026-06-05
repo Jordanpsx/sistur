@@ -12,7 +12,7 @@ import pytest
 from app.core.models import AuditAction, AuditLog
 from app.models.funcionario import Funcionario
 from app.models.role import Role
-from app.models.reservas import ReservaCategory, ReservaItem, ReservaSource, ReservaStatusConfig
+from app.models.reservas import Reserva, ReservaCategory, ReservaItem, ReservaSource, ReservaStatus, ReservaStatusConfig
 from app.models.bot_conversation_state import BotConversationState
 from app.services.bot_conversation_state_service import BotConversationStateService
 
@@ -1540,3 +1540,60 @@ def test_marcar_concluido_workflow_state_completed(app, db):
         summary = BotConversationStateService.summarize_workflow_state(state)
         assert summary["workflow_state"] == "completed"
         assert summary["allowed_actions"] == []
+
+
+def test_marcar_concluido_via_group_id_fallback(app, db):
+    """marcar_concluido deve encontrar o state via group_id quando last_reservation_id
+    aponta para a versão original (v1) e o pagamento foi confirmado em uma versão
+    posterior (v2) — caso gerado quando o operador edita a reserva após o bot criar."""
+    import uuid
+    with app.app_context():
+        _seed_status_config(db)
+        group = str(uuid.uuid4())
+
+        # v1: reserva original criada pelo bot (agora ARCHIVED_VERSION)
+        rv1 = Reserva(
+            group_id=group,
+            version=1,
+            customer_name="Cliente Teste",
+            status=ReservaStatus.ARCHIVED_VERSION,
+            origin="BOT",
+            check_in_date=datetime(2026, 7, 1),
+            check_out_date=datetime(2026, 7, 1),
+        )
+        db.session.add(rv1)
+        db.session.flush()
+
+        # State aponta para v1
+        state = BotConversationState(
+            provider="chatwoot",
+            conversation_id="conv-group-fallback",
+            last_reservation_id=rv1.id,
+            awaiting_payment_method=True,
+            current_step="waiting_payment_method",
+        )
+        db.session.add(state)
+
+        # v2: versão editada pelo operador, marcada como PAID
+        rv2 = Reserva(
+            group_id=group,
+            version=2,
+            customer_name="Cliente Teste",
+            status=ReservaStatus.PAID,
+            origin="BOT",
+            check_in_date=datetime(2026, 7, 1),
+            check_out_date=datetime(2026, 7, 1),
+        )
+        db.session.add(rv2)
+        db.session.commit()
+
+        # Chama marcar_concluido com o ID da v2 — state aponta para v1
+        result = BotConversationStateService.marcar_concluido(rv2.id)
+        assert result is True
+
+        db.session.refresh(state)
+        assert state.completed_at is not None
+        assert state.completion_reason == "payment_confirmed"
+        assert state.awaiting_payment_method is False
+        # Ponteiro atualizado para a versão paga
+        assert state.last_reservation_id == rv2.id
