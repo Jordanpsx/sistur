@@ -1259,6 +1259,116 @@ def bot_rascunhos_limpar():
     return redirect(url_for("configuracoes.bot_index") + "#rascunhos")
 
 
+@bp.route("/bot/rascunhos/verificar-pagamentos", methods=["POST"])
+@_login_required
+@_super_admin_required
+def bot_rascunhos_verificar_pagamentos():
+    """Verifica quais rascunhos em 'aguardando pagamento' já foram pagos e os marca como concluídos.
+
+    Para cada BotConversationState com awaiting_payment_method=True e completed_at IS NULL:
+    - Se a Reserva já está PAID no banco → chama marcar_concluido() diretamente.
+    - Se ainda está pendente e tem payment_id → consulta o Mercado Pago via processar_webhook().
+
+    Returns:
+        JSON com contadores: verificadas, concluidas, erros e lista de detalhes.
+    """
+    from app.extensions import db
+    from app.models.bot_conversation_state import BotConversationState
+    from app.models.reservas import Reserva, ReservaStatus
+    from app.services.bot_conversation_state_service import BotConversationStateService
+    from app.services.payment_service import MercadoPagoService
+
+    estados = (
+        db.session.query(BotConversationState)
+        .filter(
+            BotConversationState.awaiting_payment_method.is_(True),
+            BotConversationState.completed_at.is_(None),
+            BotConversationState.last_reservation_id.isnot(None),
+        )
+        .all()
+    )
+
+    verificadas = 0
+    concluidas = 0
+    erros = 0
+    detalhes: list[dict] = []
+
+    for estado in estados:
+        reserva_id = estado.last_reservation_id
+        try:
+            reserva = db.session.get(Reserva, reserva_id)
+            if reserva is None:
+                erros += 1
+                detalhes.append({
+                    "conversation_id": estado.conversation_id,
+                    "reserva_id": reserva_id,
+                    "erro": "Reserva não encontrada no banco.",
+                })
+                continue
+
+            verificadas += 1
+
+            if reserva.status == ReservaStatus.PAID:
+                # Já pago no banco — marcar concluído sem consultar o MP
+                BotConversationStateService.marcar_concluido(reserva_id)
+                concluidas += 1
+                detalhes.append({
+                    "conversation_id": estado.conversation_id,
+                    "reserva_id": reserva_id,
+                    "customer_name": reserva.customer_name,
+                    "status": "PAID",
+                    "concluido": True,
+                    "fonte": "banco",
+                })
+            elif reserva.payment_id:
+                # Ainda pendente — consultar o MP
+                status_anterior = str(reserva.status)
+                MercadoPagoService.processar_webhook({
+                    "type": "payment",
+                    "data": {"id": reserva.payment_id},
+                })
+                db.session.refresh(reserva)
+                db.session.refresh(estado)
+                status_novo = str(reserva.status)
+                foi_concluido = estado.completed_at is not None
+                if foi_concluido:
+                    concluidas += 1
+                detalhes.append({
+                    "conversation_id": estado.conversation_id,
+                    "reserva_id": reserva_id,
+                    "customer_name": reserva.customer_name,
+                    "status_anterior": status_anterior,
+                    "status_novo": status_novo,
+                    "concluido": foi_concluido,
+                    "fonte": "mercadopago",
+                })
+            else:
+                # Sem payment_id — não é possível verificar no MP
+                detalhes.append({
+                    "conversation_id": estado.conversation_id,
+                    "reserva_id": reserva_id,
+                    "customer_name": reserva.customer_name,
+                    "status": str(reserva.status),
+                    "concluido": False,
+                    "fonte": "sem_payment_id",
+                })
+        except Exception as exc:
+            erros += 1
+            detalhes.append({
+                "conversation_id": estado.conversation_id,
+                "reserva_id": reserva_id,
+                "erro": str(exc),
+            })
+
+    return jsonify({
+        "success": True,
+        "verificadas": verificadas,
+        "concluidas": concluidas,
+        "erros": erros,
+        "detalhes": detalhes,
+    })
+
+
 @bp.route("/bot/toggle-ativo", methods=["POST"])
 @_login_required
 @_super_admin_required
