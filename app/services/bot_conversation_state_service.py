@@ -748,7 +748,33 @@ class BotConversationStateService:
             missing.append("entry_exempt_ages")
         if cls._entry_age_details_invalid(counts, details):
             missing.append("entry_age_details_invalid")
-        if people_count and cls._sum_entry_counts(counts) != people_count:
+        # Guardam de segurança verificadas antes do mismatch para ter prioridade
+        # de bloqueio: são erros mais específicos e acionáveis que o genérico mismatch.
+        #
+        # Guarda 1: rascunho com APENAS isentos confirmados é inválido.
+        # Se full==0 e half==0 e exempt>0, o bot esqueceu de incluir as entradas pagas.
+        _entry_guard_fired = False
+        if (
+            draft.get("entry_counts_confirmed") is True
+            and full_count == 0
+            and half_count == 0
+            and exempt_count > 0
+        ):
+            missing.append("only_exempt_entries")
+            _entry_guard_fired = True
+        # Guarda 2: meia-entradas sem nenhuma inteira — requer escalada humana.
+        # Nenhum grupo legítimo tem apenas meia-entrada; o bot deve perguntar e,
+        # se o cliente confirmar, escalar para atendimento humano.
+        elif (
+            draft.get("entry_counts_confirmed") is True
+            and full_count == 0
+            and half_count > 0
+        ):
+            missing.append("only_half_entries")
+            _entry_guard_fired = True
+        # entry_counts_mismatch é consequência das guardam acima; só dispara de forma
+        # independente quando nenhuma guarda específica já identificou o problema.
+        if not _entry_guard_fired and people_count and cls._sum_entry_counts(counts) != people_count:
             missing.append("entry_counts_mismatch")
         if counts and not missing and draft.get("entry_counts_confirmed") is not True:
             missing.append("entry_counts_confirmation")
@@ -837,6 +863,14 @@ class BotConversationStateService:
                 "blocking_reason": "entry_counts_confirmation_required",
                 "next_question": "Mostre a confirmação das entradas com quantidades e idades de meia-entrada/isentos, e pergunte se está correto antes de cotar.",
             },
+            "only_exempt_entries": {
+                "blocking_reason": "only_exempt_entries",
+                "next_question": "O rascunho contém apenas entradas isentas. Pergunte quantas entradas pagas (inteiras ou meia-entrada) devem ser adicionadas.",
+            },
+            "only_half_entries": {
+                "blocking_reason": "only_half_entries",
+                "next_question": "O rascunho contém apenas meia-entradas sem nenhuma entrada inteira. Pergunte ao cliente se deseja adicionar entradas inteiras. Se o cliente confirmar que o grupo é composto realmente só de meia-entradas e/ou isentos, use EscalarParaHumano imediatamente — essa distribuição exige validação humana.",
+            },
         }
         return prompts.get(field, {
             "blocking_reason": f"{field}_missing",
@@ -917,7 +951,11 @@ class BotConversationStateService:
         missing_fields: list[str] = []
         next_required_field: str | None = None
 
-        if state.handoff_required:
+        if state.completed_at:
+            workflow_state = "completed"
+            allowed_actions = []
+            instruction = "Reserva concluída e paga. Não há mais ações pendentes nesta conversa."
+        elif state.handoff_required:
             workflow_state = "handoff_required"
             allowed_actions = ["handoff"]
             instruction = "Conversa marcada para atendimento humano. Não prossiga com reserva automática."
@@ -1001,6 +1039,7 @@ class BotConversationStateService:
             .filter(
                 BotConversationState.provider == provider,
                 BotConversationState.draft_json.isnot(None),
+                BotConversationState.completed_at.is_(None),
             )
             .order_by(BotConversationState.updated_at.desc())
             .limit(limit)
@@ -1121,6 +1160,49 @@ class BotConversationStateService:
         )
         db.session.commit()
         return state
+
+    @classmethod
+    def marcar_concluido(
+        cls,
+        reserva_id: int,
+        reason: str = "payment_confirmed",
+    ) -> bool:
+        """Marca o rascunho de uma conversa como concluído após pagamento confirmado.
+
+        Preserva draft_json e last_quote_json integralmente para histórico.
+        O bot deixa de enxergar o rascunho como ativo: summarize_workflow_state
+        retorna workflow_state='completed' e allowed_actions=[].
+
+        Args:
+            reserva_id: ID da Reserva que acaba de ser paga (PAID).
+            reason: Motivo da conclusão. Default 'payment_confirmed'.
+
+        Returns:
+            True se o estado foi marcado como concluído, False se não encontrado
+            ou já estava concluído.
+        """
+        state = (
+            db.session.query(BotConversationState)
+            .filter(BotConversationState.last_reservation_id == reserva_id)
+            .first()
+        )
+        if state is None or state.completed_at is not None:
+            return False
+        previous = cls._state_snapshot(state)
+        state.completed_at = cls._utcnow()
+        state.completion_reason = reason
+        state.awaiting_payment_method = False
+        state.current_step = "completed"
+        db.session.flush()
+        AuditService.log_update(
+            cls._AUDIT_MODULE,
+            entity_id=state.id,
+            previous_state=previous,
+            new_state=cls._state_snapshot(state),
+            actor_id=None,
+        )
+        db.session.commit()
+        return True
 
     @classmethod
     def cleanup_stale_drafts(

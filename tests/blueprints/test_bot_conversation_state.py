@@ -13,6 +13,7 @@ from app.core.models import AuditAction, AuditLog
 from app.models.funcionario import Funcionario
 from app.models.role import Role
 from app.models.reservas import ReservaCategory, ReservaItem, ReservaSource, ReservaStatusConfig
+from app.models.bot_conversation_state import BotConversationState
 from app.services.bot_conversation_state_service import BotConversationStateService
 
 
@@ -1298,3 +1299,244 @@ def test_create_from_draft_after_quote(client, source_com_item):
     assert "Itens de reserva:" in data["customer_message"]
     assert "- Inteira: 1x" in data["customer_message"]
     assert "Valor total: R$ 100,00" in data["customer_message"]
+
+
+def test_draft_only_exempt_entries_blocks_quote(client, source_camping_com_entrada):
+    """Rascunho com apenas isentos confirmados deve bloquear cotação."""
+    src = source_camping_com_entrada
+    check_in = date.today() + timedelta(days=5)
+    check_out = check_in + timedelta(days=1)
+
+    client.post(
+        DRAFT_UPSERT_ENDPOINT,
+        headers={"X-Bot-Api-Key": VALID_KEY, "Content-Type": "application/json"},
+        json={
+            "conversation_id": "771-test",
+            "draft_patch": {
+                "source_name": src["source"].name,
+                "category_name": src["camping"].name,
+                "check_in_date": check_in.isoformat(),
+                "check_out_date": check_out.isoformat(),
+                "people_count": 4,
+                "entry_counts": {"exempt": 2},
+                "entry_age_details": {"exempt": [4, 2]},
+                "entry_counts_confirmed": True,
+                "items": [{"item_id": src["camping_exempt"].id, "quantity": 2}],
+                "booking_name": "Lucas Haab Ribeiro",
+                "booking_name_confirmed": True,
+            },
+        },
+    )
+
+    resp = client.post(
+        DRAFT_QUOTE_ENDPOINT,
+        headers={"X-Bot-Api-Key": VALID_KEY, "Content-Type": "application/json"},
+        json={"conversation_id": "771-test"},
+    )
+
+    assert resp.status_code == 400
+    data = resp.get_json()
+    assert data["blocking_reason"] == "only_exempt_entries"
+    assert "only_exempt_entries" in data["missing_for_quote"]
+
+
+def test_draft_exempt_plus_full_entries_allows_quote(client, source_camping_com_entrada):
+    """Rascunho com isentos E inteiras confirmados não deve ser bloqueado."""
+    src = source_camping_com_entrada
+    check_in = date.today() + timedelta(days=5)
+    check_out = check_in + timedelta(days=1)
+
+    resp = client.post(
+        DRAFT_UPSERT_ENDPOINT,
+        headers={"X-Bot-Api-Key": VALID_KEY, "Content-Type": "application/json"},
+        json={
+            "conversation_id": "771-test-ok",
+            "draft_patch": {
+                "source_name": src["source"].name,
+                "category_name": src["camping"].name,
+                "check_in_date": check_in.isoformat(),
+                "check_out_date": check_out.isoformat(),
+                "people_count": 4,
+                "entry_counts": {"full": 2, "exempt": 2},
+                "entry_age_details": {"exempt": [4, 2]},
+                "entry_counts_confirmed": True,
+                "items": [
+                    {"item_id": src["camping_exempt"].id, "quantity": 2},
+                    {"item_id": src["camping_entry"].id, "quantity": 2},
+                ],
+                "booking_name": "Lucas Haab Ribeiro",
+                "booking_name_confirmed": True,
+            },
+        },
+    )
+
+    data = resp.get_json()
+    assert "only_exempt_entries" not in data.get("draft_summary", {}).get("missing_for_quote", [])
+
+
+def test_draft_only_half_entries_blocks_quote(client, source_camping_com_entrada):
+    """Rascunho com apenas meia-entradas confirmadas (sem inteiras) deve bloquear."""
+    src = source_camping_com_entrada
+    check_in = date.today() + timedelta(days=5)
+    check_out = check_in + timedelta(days=1)
+
+    client.post(
+        DRAFT_UPSERT_ENDPOINT,
+        headers={"X-Bot-Api-Key": VALID_KEY, "Content-Type": "application/json"},
+        json={
+            "conversation_id": "half-only-test",
+            "draft_patch": {
+                "source_name": src["source"].name,
+                "category_name": src["camping"].name,
+                "check_in_date": check_in.isoformat(),
+                "check_out_date": check_out.isoformat(),
+                "entry_counts": {"half": 2},
+                "entry_age_details": {"half": [8, 10]},
+                "entry_counts_confirmed": True,
+                "items": [{"item_id": src["camping_half"].id, "quantity": 2}],
+                "booking_name": "Teste Halfonly",
+                "booking_name_confirmed": True,
+            },
+        },
+    )
+
+    resp = client.post(
+        DRAFT_QUOTE_ENDPOINT,
+        headers={"X-Bot-Api-Key": VALID_KEY, "Content-Type": "application/json"},
+        json={"conversation_id": "half-only-test"},
+    )
+
+    assert resp.status_code == 400
+    data = resp.get_json()
+    assert data["blocking_reason"] == "only_half_entries"
+    assert "only_half_entries" in data["missing_for_quote"]
+    assert "EscalarParaHumano" in data["next_question"]
+
+
+def test_draft_half_and_exempt_no_full_blocks_quote(client, source_camping_com_entrada):
+    """Rascunho com meia-entradas + isentos mas sem inteiras também deve bloquear."""
+    src = source_camping_com_entrada
+    check_in = date.today() + timedelta(days=5)
+    check_out = check_in + timedelta(days=1)
+
+    client.post(
+        DRAFT_UPSERT_ENDPOINT,
+        headers={"X-Bot-Api-Key": VALID_KEY, "Content-Type": "application/json"},
+        json={
+            "conversation_id": "half-exempt-test",
+            "draft_patch": {
+                "source_name": src["source"].name,
+                "category_name": src["camping"].name,
+                "check_in_date": check_in.isoformat(),
+                "check_out_date": check_out.isoformat(),
+                "entry_counts": {"half": 1, "exempt": 1},
+                "entry_age_details": {"half": [10], "exempt": [3]},
+                "entry_counts_confirmed": True,
+                "items": [
+                    {"item_id": src["camping_half"].id, "quantity": 1},
+                    {"item_id": src["camping_exempt"].id, "quantity": 1},
+                ],
+                "booking_name": "Teste HalfExempt",
+                "booking_name_confirmed": True,
+            },
+        },
+    )
+
+    resp = client.post(
+        DRAFT_QUOTE_ENDPOINT,
+        headers={"X-Bot-Api-Key": VALID_KEY, "Content-Type": "application/json"},
+        json={"conversation_id": "half-exempt-test"},
+    )
+
+    assert resp.status_code == 400
+    data = resp.get_json()
+    assert data["blocking_reason"] == "only_half_entries"
+
+
+def test_draft_full_plus_half_entries_allows_quote(client, source_camping_com_entrada):
+    """Inteiras + meia-entradas não deve ser bloqueado pela guarda only_half_entries."""
+    src = source_camping_com_entrada
+    check_in = date.today() + timedelta(days=5)
+    check_out = check_in + timedelta(days=1)
+
+    resp = client.post(
+        DRAFT_UPSERT_ENDPOINT,
+        headers={"X-Bot-Api-Key": VALID_KEY, "Content-Type": "application/json"},
+        json={
+            "conversation_id": "full-half-ok",
+            "draft_patch": {
+                "source_name": src["source"].name,
+                "category_name": src["camping"].name,
+                "check_in_date": check_in.isoformat(),
+                "check_out_date": check_out.isoformat(),
+                "entry_counts": {"full": 2, "half": 1},
+                "entry_age_details": {"half": [10]},
+                "entry_counts_confirmed": True,
+                "items": [
+                    {"item_id": src["camping_entry"].id, "quantity": 2},
+                    {"item_id": src["camping_half"].id, "quantity": 1},
+                ],
+                "booking_name": "Teste FullHalf",
+                "booking_name_confirmed": True,
+            },
+        },
+    )
+
+    data = resp.get_json()
+    assert "only_half_entries" not in data.get("draft_summary", {}).get("missing_for_quote", [])
+
+
+def test_marcar_concluido_sets_completed_at(app, db):
+    """marcar_concluido deve setar completed_at e current_step no state."""
+    with app.app_context():
+        state = BotConversationState(
+            provider="chatwoot",
+            conversation_id="conv-concluido-1",
+            last_reservation_id=9001,
+            awaiting_payment_method=True,
+            current_step="waiting_payment_method",
+        )
+        db.session.add(state)
+        db.session.commit()
+
+        result = BotConversationStateService.marcar_concluido(9001)
+        assert result is True
+        db.session.refresh(state)
+        assert state.completed_at is not None
+        assert state.completion_reason == "payment_confirmed"
+        assert state.current_step == "completed"
+        assert state.awaiting_payment_method is False
+
+
+def test_marcar_concluido_idempotente(app, db):
+    """Chamar marcar_concluido duas vezes retorna False na segunda (já concluído)."""
+    with app.app_context():
+        state = BotConversationState(
+            provider="chatwoot",
+            conversation_id="conv-concluido-2",
+            last_reservation_id=9002,
+        )
+        db.session.add(state)
+        db.session.commit()
+
+        assert BotConversationStateService.marcar_concluido(9002) is True
+        assert BotConversationStateService.marcar_concluido(9002) is False
+
+
+def test_marcar_concluido_workflow_state_completed(app, db):
+    """Estado concluído deve retornar workflow_state='completed' e allowed_actions=[]."""
+    with app.app_context():
+        state = BotConversationState(
+            provider="chatwoot",
+            conversation_id="conv-concluido-3",
+            last_reservation_id=9003,
+        )
+        db.session.add(state)
+        db.session.commit()
+
+        BotConversationStateService.marcar_concluido(9003)
+        db.session.refresh(state)
+
+        summary = BotConversationStateService.summarize_workflow_state(state)
+        assert summary["workflow_state"] == "completed"
+        assert summary["allowed_actions"] == []

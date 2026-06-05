@@ -559,6 +559,18 @@ def quote_conversation_draft():
             action="quote",
         )
     except ValueError as exc:
+        # Enriquecer a resposta de erro com o draft_summary para que o bot
+        # receba blocking_reason e next_question e saiba o que perguntar.
+        state = BotConversationStateService.get_state(conversation_id, provider)
+        if state is not None:
+            summary = BotConversationStateService.summarize_draft(state)
+            return jsonify({
+                "status": "error",
+                "message": str(exc),
+                "blocking_reason": summary.get("blocking_reason"),
+                "next_question": summary.get("next_question"),
+                "missing_for_quote": summary.get("missing_for_quote", []),
+            }), 400
         return jsonify({"status": "error", "message": str(exc)}), 400
 
     quote_payload = {

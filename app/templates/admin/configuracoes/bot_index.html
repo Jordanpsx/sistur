@@ -578,6 +578,7 @@
       <div class="drafts-actions">
         <button type="button" class="btn-small" onclick="openDraftSettingsModal()">Configurar limpeza</button>
         <button type="button" class="btn-small" onclick="simulateDraftCleanup()">Simular limpeza</button>
+        <button type="button" class="btn-small success" onclick="verificarPagamentosRascunhos()">Verificar pagamentos</button>
       </div>
     </div>
     <div class="drafts-body">
@@ -1180,6 +1181,24 @@ async function runDraftCleanup() {
     setTimeout(() => window.location.href = '{{ url_for("configuracoes.bot_index") }}#rascunhos', 900);
   } catch (e) {
     showSyncToast('Erro ao executar limpeza: ' + e.message, false);
+  }
+}
+
+async function verificarPagamentosRascunhos() {
+  if (!confirm('Verificar pagamentos de todos os rascunhos aguardando pagamento?')) return;
+  try {
+    const resp = await fetch('{{ url_for("configuracoes.bot_rascunhos_verificar_pagamentos") }}', {
+      method: 'POST',
+      headers: { 'X-Requested-With': 'XMLHttpRequest' },
+    });
+    const body = await resp.json();
+    if (!resp.ok || !body.success) throw new Error(body.message || 'Falha na verificação.');
+    const msg = body.concluidas + ' rascunho(s) concluído(s) de ' + body.verificadas + ' verificado(s)' +
+      (body.erros > 0 ? ' (' + body.erros + ' erro(s))' : '') + '.';
+    showSyncToast(msg, true);
+    if (body.concluidas > 0) setTimeout(() => window.location.href = '{{ url_for("configuracoes.bot_index") }}#rascunhos', 900);
+  } catch (e) {
+    showSyncToast('Erro ao verificar pagamentos: ' + e.message, false);
   }
 }
 
