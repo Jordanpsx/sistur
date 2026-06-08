@@ -101,7 +101,7 @@ Rascunho completo, cotação calculada. Bot aguarda confirmação explícita do 
 **Ações:** `[quote_draft, update_draft]`
 
 Todos os campos necessários para cotação estão presentes e válidos.
-Bot deve chamar `CotarReserva` antes de responder preço.
+Bot deve chamar `CotarRascunhoReserva` antes de responder preço.
 
 ---
 
@@ -138,13 +138,13 @@ Sem rascunho ativo. Bot responde livremente ou inicia coleta de dados.
           ▼
   [ready_to_quote]
           │
-          │  store_quote() — bot executa CotarReserva
+          │  store_quote() — bot executa CotarRascunhoReserva
           ├──── faltam campos de criação ──────► [quoted_waiting_create_data]
           │                                               │
           ▼                                               │ upsert_draft()
   [quoted_waiting_confirmation] ◄─────────────────────────┘
           │
-          │  store_reservation_created() — bot chama CriarReserva
+          │  store_reservation_created() — bot chama CriarReservaDoRascunho
           ▼
   [waiting_payment_method]
           │
@@ -222,13 +222,15 @@ apontando para a v1 arquivada.
 
 ## 7. Análise crítica — limitações conhecidas
 
-### 7.1 `reservation_created` é estado morto
+### 7.1 `reservation_created` é saída defensiva
 
 `store_reservation_created()` sempre seta `awaiting_payment_method=True`, então a
 condição `has_reservation AND NOT awaiting_payment_method` que gera `reservation_created`
-nunca é satisfeita no fluxo normal. O estado existe no código mas é inatingível.
+nunca é satisfeita no fluxo normal. O estado existe no código como fallback defensivo
+para dados inconsistentes, mas não deve aparecer em conversas criadas pelo bot.
 
-**Risco:** nenhum funcional, mas gera confusão ao ler o código.
+**Risco:** nenhum funcional. O diagnóstico agora usa `current_step="waiting_payment_method"`
+após criar a reserva, alinhado ao `workflow_state` normal.
 
 ---
 
@@ -241,11 +243,14 @@ Há dois campos que tentam representar o estado:
 | `current_step` | ✅ salvo no DB | ❌ não | ❌ não |
 | `workflow_state` | ❌ calculado na hora | ✅ sim | ✅ sim |
 
-`current_step` pode divergir de `workflow_state`. Por exemplo, após `store_reservation_created()`,
-`current_step = "reservation_created"`, mas `workflow_state = "waiting_payment_method"`.
-Isso cria confusão nos logs e na interface admin.
+`current_step` pode divergir de `workflow_state` se for usado como etiqueta livre por
+ferramentas externas. O webhook inicial do n8n não deve rebaixar uma conversa ativa
+para `message_received`; o serviço preserva o `current_step` existente nesses casos.
+Após `store_reservation_created()`, `current_step` passa a ser `"waiting_payment_method"`,
+alinhado ao `workflow_state` calculado no fluxo normal.
 
-**Risco:** baixo funcionalmente (bot usa `workflow_state`), alto para diagnóstico.
+**Risco:** baixo funcionalmente (bot usa `workflow_state`), médio para diagnóstico se
+integrações externas gravarem etiquetas manuais.
 
 ---
 

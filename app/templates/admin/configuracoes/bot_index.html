@@ -689,7 +689,10 @@
                     <span class="draft-badge">coletando</span>
                   {% endif %}
                   {% if draft.is_stale %}<span class="draft-badge danger" style="margin-top:5px;">antigo</span>{% endif %}
-                  <div class="draft-muted">{{ workflow.workflow_state }}</div>
+                  <div class="draft-muted">estado: {{ workflow.workflow_state }}</div>
+                  {% if draft.current_step and draft.current_step != workflow.workflow_state %}
+                    <div class="draft-muted">diag: {{ draft.current_step }}</div>
+                  {% endif %}
                 </td>
                 <td>
                   <div class="draft-main">{{ draft.age_hours }}h</div>
@@ -872,12 +875,12 @@
                 <label class="tool-check">
                   <input type="checkbox" name="ai_tools" value="cotar_reserva"
                          {% if 'cotar_reserva' in active_tools %}checked{% endif %} />
-                  <span class="tool-icon">🧮</span> Cotar Reserva
+                  <span class="tool-icon">🧮</span> Cotar Rascunho
                 </label>
                 <label class="tool-check">
                   <input type="checkbox" name="ai_tools" value="criar_reserva"
                          {% if 'criar_reserva' in active_tools %}checked{% endif %} />
-                  <span class="tool-icon">📋</span> Criar Reserva
+                  <span class="tool-icon">📋</span> Criar Reserva do Rascunho
                 </label>
               </div>
             </div>

@@ -762,7 +762,7 @@ buscada via `/reservations/search`) e estar em status `PENDING` ou `PARTIALLY_PA
 | Status | Situação |
 |---|---|
 | `400` | `reserva_id` ausente, inválido, reserva já paga ou cancelada |
-| `404` | Reserva não encontrada — mensagem inclui instrução para chamar CriarReserva primeiro |
+| `404` | Reserva não encontrada — mensagem inclui instrução para chamar CriarReservaDoRascunho primeiro |
 | `502` | PIX gerado pelo MP mas QR Code ausente na resposta |
 | `503` | `MP_ACCESS_TOKEN` não configurado no servidor |
 | `500` | Erro interno |
@@ -809,7 +809,7 @@ reserva (a Preference expira em 24h; a margem de 4h evita links quase vencidos).
 | Status | Situação |
 |---|---|
 | `400` | `reserva_id` ausente, inválido, reserva já paga ou cancelada |
-| `404` | Reserva não encontrada — mensagem inclui instrução para chamar CriarReserva primeiro |
+| `404` | Reserva não encontrada — mensagem inclui instrução para chamar CriarReservaDoRascunho primeiro |
 | `503` | `MP_ACCESS_TOKEN` não configurado no servidor |
 | `500` | Erro interno |
 

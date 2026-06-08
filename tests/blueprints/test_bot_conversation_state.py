@@ -225,6 +225,32 @@ def test_upsert_state_reservation_clears_awaiting_confirmation(client):
     assert data["workflow"]["workflow_state"] == "reservation_created"
 
 
+def test_upsert_state_message_received_does_not_overwrite_active_step(client, db):
+    state = BotConversationState(
+        provider="chatwoot",
+        conversation_id="active-step",
+        draft_json='{"source_name": "Cachoeira"}',
+        current_step="collecting_reservation_data",
+    )
+    db.session.add(state)
+    db.session.commit()
+
+    response = client.post(
+        ENDPOINT,
+        headers=_headers(),
+        json={
+            "conversation_id": "active-step",
+            "current_step": "message_received",
+            "customer_name": "Cliente",
+        },
+    )
+
+    assert response.status_code == 200
+    data = response.get_json()["data"]
+    assert data["current_step"] == "collecting_reservation_data"
+    assert data["workflow"]["workflow_state"] == "collecting_reservation_data"
+
+
 def test_get_state_returns_existing_state(client):
     client.post(
         ENDPOINT,
@@ -1358,7 +1384,7 @@ def test_create_from_draft_after_quote(client, source_com_item):
     assert data["reservation"]["customer_name"] == "Jordan Machado"
     assert data["state"]["last_reservation_id"] == data["reservation"]["id"]
     assert data["state"]["awaiting_payment_method"] is True
-    assert data["state"]["current_step"] == "reservation_created"
+    assert data["state"]["current_step"] == "waiting_payment_method"
     assert data["state"]["workflow"]["workflow_state"] == "waiting_payment_method"
     assert "generate_pix" in data["state"]["workflow"]["allowed_actions"]
     assert data["customer_summary"]["reservation_id"] == data["reservation"]["id"]

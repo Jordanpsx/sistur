@@ -2028,7 +2028,7 @@ def criar_reserva():
                         "message": (
                             f"Item '{item_obj.name}' (id={item_obj.id}) pertence à categoria "
                             f"'{item_cat_name}', não a '{category_name}'. "
-                            f"Use CotarReserva para obter os item_ids corretos da categoria '{category_name}'."
+                            f"Use ConsultarItensReserva para obter os item_ids corretos da categoria '{category_name}'."
                         ),
                     }), 400
 
@@ -2982,7 +2982,7 @@ def generate_pix():
             "status": "error",
             "message": (
                 f"Reserva {reserva_id} não encontrada. "
-                "Você deve chamar CriarReserva primeiro e usar o 'id' retornado antes de gerar pagamento."
+                "Você deve chamar CriarReservaDoRascunho primeiro e usar o 'id' retornado antes de gerar pagamento."
             ),
         }), 404
 
@@ -3156,7 +3156,7 @@ def generate_card_link():
             "status": "error",
             "message": (
                 f"Reserva {reserva_id} não encontrada. "
-                "Você deve chamar CriarReserva primeiro e usar o 'id' retornado antes de gerar pagamento."
+                "Você deve chamar CriarReservaDoRascunho primeiro e usar o 'id' retornado antes de gerar pagamento."
             ),
         }), 404
 

@@ -1517,7 +1517,7 @@ class BotConversationStateService:
         state.awaiting_confirmation = False
         state.awaiting_payment_method = True
         state.current_intent = "reservation"
-        state.current_step = "reservation_created"
+        state.current_step = "waiting_payment_method"
         db.session.commit()
         return state
 
@@ -1528,6 +1528,18 @@ class BotConversationStateService:
             state.awaiting_payment_method = False
         else:
             state.awaiting_confirmation = False
+
+    @staticmethod
+    def _has_active_workflow_marker(state: BotConversationState) -> bool:
+        return bool(
+            state.completed_at
+            or state.handoff_required
+            or state.last_reservation_id
+            or state.awaiting_confirmation
+            or state.awaiting_payment_method
+            or state.draft_json
+            or state.last_quote_json
+        )
 
     @classmethod
     def upsert_state(cls, payload: dict[str, Any]) -> BotConversationState:
@@ -1547,7 +1559,7 @@ class BotConversationStateService:
             state = BotConversationState(provider=provider, conversation_id=conversation_id)
             db.session.add(state)
 
-        for field in cls._STRING_FIELDS:
+        for field in cls._STRING_FIELDS - {"current_step"}:
             if field in payload:
                 value = payload[field]
                 setattr(state, field, None if value in (None, "") else str(value).strip())
@@ -1570,6 +1582,17 @@ class BotConversationStateService:
                 setattr(state, field, cls._coerce_json(payload[field], field))
 
         cls._apply_state_invariants(state)
+
+        if "current_step" in payload:
+            value = payload["current_step"]
+            next_step = None if value in (None, "") else str(value).strip()
+            if not (
+                next_step == "message_received"
+                and state.current_step
+                and cls._has_active_workflow_marker(state)
+            ):
+                state.current_step = next_step
+
         db.session.commit()
         return state
 
