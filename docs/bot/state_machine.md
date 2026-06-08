@@ -261,8 +261,10 @@ automático de rascunhos ignora essas conversas por padrão (`keep_payment_pendi
 **Mitigação atual:** botão "Verificar Pagamentos" em `/admin/configuracoes/bot#rascunhos`
 percorre os estados pendentes, consulta o MP e chama `marcar_concluido()` manualmente.
 
-**O que falta:** job automático periódico (ex: diário) que chama `verificar_pagamentos`
-para estados com `awaiting_payment_method=True` e `updated_at > 2h`.
+**Mitigação implementada em 2026-06-08:** o APScheduler executa
+`bot_verificar_pagamentos_pendentes` a cada 1h. O job chama
+`BotConversationStateService.verify_pending_payments(min_age_hours=2)` para reconciliar
+conversas antigas em `waiting_payment_method` sem depender do operador.
 
 ---
 
@@ -276,9 +278,13 @@ e `last_quote_json`. A reserva continua existindo no banco de reservas, mas a co
 **Gatilho provável:** Gemini extrai novos dados da mensagem e chama `AtualizarRascunho`
 sem perceber que a reserva já foi criada.
 
-**Proteção ausente:** o service não verifica se `last_reservation_id` está preenchido
-antes de zerá-lo. Seria possível guardar `_pre_clear_reservation_id` em `metadata_json`
-como safeguard, ou bloquear `upsert_draft` quando `awaiting_payment_method=True`.
+**Mitigação implementada em 2026-06-08:** `upsert_draft()` agora bloqueia alterações
+quando `last_reservation_id` ou `awaiting_payment_method` estão preenchidos, a menos
+que a chamada envie `force_after_reservation=true`. Sem esse override, o vínculo da
+reserva e o estado de pagamento são preservados.
+
+**Risco residual:** o override deve ser reservado para operação/admin auditada; se usado
+por automação comum, volta a existir risco de esquecer a reserva.
 
 ---
 
@@ -292,9 +298,55 @@ Não há validação das combinações. As situações inconsistentes possíveis
 | `handoff_required=True` + `completed_at IS NOT NULL` | `completed` | `handoff_required` ignorado |
 | `awaiting_payment_method=True` + `last_reservation_id=NULL` | `message_received` ou `collecting_*` | flag sem efeito |
 
+**Mitigação parcial implementada em 2026-06-08:** `upsert_state()` aplica invariants
+antes do commit:
+- se `last_reservation_id` está vazio, `awaiting_payment_method` é normalizado para False;
+- se `last_reservation_id` está preenchido, `awaiting_confirmation` é normalizado para False.
+
+Ainda é possível haver combinações semanticamente confusas que não quebram o fluxo
+funcional, como `handoff_required=True` junto de `completed_at`, porque `completed`
+continua tendo precedência.
+
+### 7.6 Ferramentas legadas do n8n contornavam a máquina
+
+O workflow PROD `qstYJlpRJuh5X6ID` tinha ferramentas antigas `Cotar Reserva` e
+`Criar Reserva` conectadas ao AI Agent. Elas chamavam os endpoints diretos de reserva,
+sem passar por `store_quote()` / `store_reservation_created()`.
+
+**Risco:** reserva criada sem `last_reservation_id` no estado da conversa; pagamento e
+conclusão automática poderiam ficar sem vínculo.
+
+**Mitigação implementada em 2026-06-08:** as conexões `ai_tool` das ferramentas legadas
+foram removidas do workflow PROD. O prompt operacional agora instrui o fluxo estruturado:
+`AtualizarRascunhoReserva → CotarRascunhoReserva → CriarReservaDoRascunho → pagamento`.
+
+### 7.7 Pagamento sem vínculo de conversa
+
+`GerarPix` e `GerarLinkCartao` aceitavam apenas `reserva_id`. Se o agente usasse ID
+errado, a API geraria pagamento para uma reserva que não era a reserva aguardada pela
+conversa.
+
+**Mitigação implementada em 2026-06-08:** os endpoints de pagamento aceitam
+`conversation_id` e `provider`. Quando esses campos são enviados, a API exige que a
+conversa esteja em `waiting_payment_method` e que a reserva pertença ao
+`last_reservation_id` da conversa (incluindo versões irmãs por `group_id`). O workflow
+PROD agora envia `conversation_id` nas ferramentas de PIX/cartão.
+
+### 7.8 Handoff dependia só do Chatwoot
+
+A ferramenta `EscalarParaHumano` atribuía time/agente no Chatwoot, mas não persistia
+`handoff_required=true` no Sistur.
+
+**Risco:** se a atribuição falhasse ou a conversa fosse reinjetada sem assignee/team, a
+máquina de estados não teria uma trava própria.
+
+**Mitigação implementada em 2026-06-08:** `EscalarParaHumano` agora chama
+`/api/v1/bot/conversations/upsert-state` com `handoff_required=true` e
+`current_step="handoff_required"`.
+
 ---
 
-### 7.6 `summarize_draft` faz queries a cada chamada
+### 7.9 `summarize_draft` faz queries a cada chamada
 
 `summarize_workflow_state()` → `summarize_draft()` → `_merge_entry_counts_as_tickets()`
 → queries em `ReservaCategory`, `ReservaItem` para resolver os tickets de entrada.

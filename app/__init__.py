@@ -259,6 +259,20 @@ def create_app(config_name: str = "default") -> Flask:
                 with scheduler.app.app_context():
                     AvisoService.finalizar_ausencias()
 
+            @scheduler.task("interval", id="bot_verificar_pagamentos_pendentes", hours=1, misfire_grace_time=300)
+            def job_bot_verificar_pagamentos_pendentes():
+                """Job periódico: reconcilia pagamentos pendentes do bot quando webhook falha."""
+                from app.services.bot_conversation_state_service import BotConversationStateService
+                with scheduler.app.app_context():
+                    report = BotConversationStateService.verify_pending_payments(min_age_hours=2)
+                    if report["verificadas"] or report["erros"]:
+                        scheduler.app.logger.info(
+                            "bot_verificar_pagamentos_pendentes: verificadas=%s concluidas=%s erros=%s",
+                            report["verificadas"],
+                            report["concluidas"],
+                            report["erros"],
+                        )
+
             scheduler.start()
 
     return app

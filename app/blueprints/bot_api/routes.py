@@ -463,7 +463,7 @@ def _bot_customer_reservation_summary(
     summary = {
         "reservation_id": reservation.get("id") if reservation else None,
         "customer": {
-            "name": draft.get("customer_name") or "Não informado",
+            "name": (reservation.get("customer_name") if reservation else draft.get("customer_name")) or "Não informado",
             "document": draft.get("customer_document") or "Não informado",
             "phone": draft.get("customer_phone") or "Não informado",
         },
@@ -533,6 +533,59 @@ def _bot_customer_reservation_summary(
 
     summary["customer_message"] = message
     return summary
+
+
+def _bot_validate_payment_conversation_state(
+    *,
+    conversation_id: str | None,
+    provider: str,
+    reserva,
+):
+    """Valida, quando informado, se a conversa pode gerar pagamento para a reserva."""
+    conversation_id = str(conversation_id or "").strip()
+    if not conversation_id:
+        return None
+
+    from app.extensions import db
+    from app.models.reservas import Reserva
+    from app.services.bot_conversation_state_service import BotConversationStateService
+
+    state = BotConversationStateService.get_state(conversation_id, provider)
+    if state is None:
+        return jsonify({
+            "status": "error",
+            "message": "Estado da conversa não encontrado para gerar pagamento.",
+        }), 409
+
+    workflow = BotConversationStateService.summarize_workflow_state(state)
+    if workflow["workflow_state"] != "waiting_payment_method":
+        return jsonify({
+            "status": "error",
+            "message": (
+                "A conversa não está aguardando forma de pagamento. "
+                f"Estado atual: {workflow['workflow_state']}."
+            ),
+            "workflow": workflow,
+        }), 409
+
+    linked_ids = {state.last_reservation_id} if state.last_reservation_id else set()
+    linked_reserva = db.session.get(Reserva, state.last_reservation_id) if state.last_reservation_id else None
+    if linked_reserva and linked_reserva.group_id:
+        linked_ids.update(
+            row[0]
+            for row in db.session.query(Reserva.id).filter(Reserva.group_id == linked_reserva.group_id)
+        )
+    if reserva.id not in linked_ids:
+        return jsonify({
+            "status": "error",
+            "message": (
+                f"Reserva #{reserva.id} não pertence à reserva aguardando pagamento "
+                f"nesta conversa."
+            ),
+            "workflow": workflow,
+        }), 409
+
+    return None
 
 
 @bp.route("/conversations/draft/quote", methods=["POST"])
@@ -642,6 +695,17 @@ def create_reservation_from_conversation_draft():
         return jsonify({
             "status": "error",
             "message": "Cote o rascunho antes de criar a reserva.",
+        }), 409
+
+    workflow = BotConversationStateService.summarize_workflow_state(state)
+    if workflow["workflow_state"] != "quoted_waiting_confirmation":
+        return jsonify({
+            "status": "error",
+            "message": (
+                "A conversa não está pronta para criar reserva. "
+                f"Estado atual: {workflow['workflow_state']}."
+            ),
+            "workflow": workflow,
         }), 409
 
     create_payload = {
@@ -2901,6 +2965,8 @@ def generate_pix():
     from app.services.payment_service import MercadoPagoService
 
     payload = request.get_json(silent=True) or {}
+    conversation_id = str(payload.get("conversation_id") or "").strip()
+    provider = str(payload.get("provider") or "chatwoot").strip() or "chatwoot"
 
     reserva_id_raw = payload.get("reserva_id")
     if not reserva_id_raw:
@@ -2939,6 +3005,14 @@ def generate_pix():
                 "e não aceita pagamento no momento."
             ),
         }), 400
+
+    state_error = _bot_validate_payment_conversation_state(
+        conversation_id=conversation_id,
+        provider=provider,
+        reserva=reserva,
+    )
+    if state_error is not None:
+        return state_error
 
     # Reutiliza PIX válido se existir (evita gerar duplicatas desnecessárias).
     # PIX expira em 12 min; usa margem de 10 min para garantir tempo útil ao cliente.
@@ -3065,6 +3139,8 @@ def generate_card_link():
     from app.services.payment_service import MercadoPagoService
 
     payload = request.get_json(silent=True) or {}
+    conversation_id = str(payload.get("conversation_id") or "").strip()
+    provider = str(payload.get("provider") or "chatwoot").strip() or "chatwoot"
 
     reserva_id_raw = payload.get("reserva_id")
     if not reserva_id_raw:
@@ -3103,6 +3179,14 @@ def generate_card_link():
                 "e não aceita pagamento no momento."
             ),
         }), 400
+
+    state_error = _bot_validate_payment_conversation_state(
+        conversation_id=conversation_id,
+        provider=provider,
+        reserva=reserva,
+    )
+    if state_error is not None:
+        return state_error
 
     # Reutiliza link de cartão válido se existir (Preference expira em 24h; margem de 4h).
     card_valido_cutoff = datetime.now(timezone.utc) - timedelta(hours=20)

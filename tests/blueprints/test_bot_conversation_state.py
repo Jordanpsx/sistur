@@ -190,6 +190,41 @@ def test_upsert_state_updates_existing_conversation(client):
     assert second.get_json()["data"]["current_intent"] == "reservation"
 
 
+def test_upsert_state_normalizes_invalid_payment_without_reservation(client):
+    response = client.post(
+        ENDPOINT,
+        headers=_headers(),
+        json={
+            "conversation_id": "invalid-payment",
+            "awaiting_payment_method": True,
+        },
+    )
+
+    assert response.status_code == 200
+    data = response.get_json()["data"]
+    assert data["last_reservation_id"] is None
+    assert data["awaiting_payment_method"] is False
+    assert data["workflow"]["workflow_state"] == "message_received"
+
+
+def test_upsert_state_reservation_clears_awaiting_confirmation(client):
+    response = client.post(
+        ENDPOINT,
+        headers=_headers(),
+        json={
+            "conversation_id": "invalid-confirmation",
+            "last_reservation_id": 321,
+            "awaiting_confirmation": True,
+        },
+    )
+
+    assert response.status_code == 200
+    data = response.get_json()["data"]
+    assert data["last_reservation_id"] == 321
+    assert data["awaiting_confirmation"] is False
+    assert data["workflow"]["workflow_state"] == "reservation_created"
+
+
 def test_get_state_returns_existing_state(client):
     client.post(
         ENDPOINT,
@@ -954,6 +989,41 @@ def test_upsert_draft_change_invalidates_previous_quote(client, source_com_item)
     assert data["workflow"]["workflow_state"] == "ready_to_quote"
 
 
+def test_upsert_draft_blocks_change_after_reservation_created(client, db, source_com_item):
+    client.post(
+        DRAFT_UPSERT_ENDPOINT,
+        headers=_headers(),
+        json={
+            "conversation_id": "payment-locked",
+            "draft_patch": {
+                "source_name": source_com_item["source"].name,
+                "category_name": source_com_item["category"].name,
+                "check_in_date": "2026-06-10",
+                "items": [{"item_id": source_com_item["item"].id, "quantity": 1}],
+            },
+        },
+    )
+    state = BotConversationStateService.get_state("payment-locked")
+    state.last_reservation_id = 2181
+    state.awaiting_payment_method = True
+    db.session.commit()
+
+    response = client.post(
+        DRAFT_UPSERT_ENDPOINT,
+        headers=_headers(),
+        json={
+            "conversation_id": "payment-locked",
+            "draft_patch": {"items": [{"item_id": source_com_item["item"].id, "quantity": 2}]},
+        },
+    )
+
+    assert response.status_code == 400
+    assert "Rascunho bloqueado" in response.get_json()["message"]
+    db.session.refresh(state)
+    assert state.last_reservation_id == 2181
+    assert state.awaiting_payment_method is True
+
+
 def test_upsert_draft_rejects_invalid_date(client):
     response = client.post(
         DRAFT_UPSERT_ENDPOINT,
@@ -1299,6 +1369,110 @@ def test_create_from_draft_after_quote(client, source_com_item):
     assert "Itens de reserva:" in data["customer_message"]
     assert "- Inteira: 1x" in data["customer_message"]
     assert "Valor total: R$ 100,00" in data["customer_message"]
+
+
+def test_generate_pix_blocks_reservation_from_other_conversation(client, db, source_com_item):
+    reserva = Reserva(
+        group_id="payment-mismatch-group",
+        version=1,
+        source_id=source_com_item["source"].id,
+        category_id=source_com_item["category"].id,
+        customer_name="Cliente Teste",
+        origin="BOT",
+        status=ReservaStatus.PENDING,
+        check_in_date=datetime(2026, 6, 10, tzinfo=timezone.utc),
+        total_amount=Decimal("100.00"),
+    )
+    db.session.add(reserva)
+    state = BotConversationState(
+        provider="chatwoot",
+        conversation_id="conv-payment-mismatch",
+        draft_json="{}",
+        last_reservation_id=99999,
+        awaiting_payment_method=True,
+    )
+    db.session.add(state)
+    db.session.commit()
+
+    response = client.post(
+        "/api/v1/bot/payments/generate-pix",
+        headers=_headers(),
+        json={
+            "conversation_id": "conv-payment-mismatch",
+            "reserva_id": reserva.id,
+        },
+    )
+
+    assert response.status_code == 409
+    assert "não pertence" in response.get_json()["message"]
+
+
+def test_verify_pending_payments_marks_paid_reservation_completed(app, db, source_com_item):
+    reserva = Reserva(
+        group_id="paid-bot-group",
+        version=1,
+        source_id=source_com_item["source"].id,
+        category_id=source_com_item["category"].id,
+        customer_name="Cliente Pago",
+        origin="BOT",
+        status=ReservaStatus.PAID,
+        check_in_date=datetime(2026, 6, 10, tzinfo=timezone.utc),
+        total_amount=Decimal("100.00"),
+    )
+    db.session.add(reserva)
+    db.session.flush()
+    state = BotConversationState(
+        provider="chatwoot",
+        conversation_id="paid-conv",
+        draft_json="{}",
+        last_reservation_id=reserva.id,
+        awaiting_payment_method=True,
+        updated_at=datetime.now(timezone.utc) - timedelta(hours=3),
+    )
+    db.session.add(state)
+    db.session.commit()
+
+    report = BotConversationStateService.verify_pending_payments(min_age_hours=2)
+
+    db.session.refresh(state)
+    assert report["verificadas"] == 1
+    assert report["concluidas"] == 1
+    assert state.completed_at is not None
+    assert state.awaiting_payment_method is False
+
+
+def test_verify_pending_payments_skips_recent_state(app, db, source_com_item):
+    reserva = Reserva(
+        group_id="recent-bot-group",
+        version=1,
+        source_id=source_com_item["source"].id,
+        category_id=source_com_item["category"].id,
+        customer_name="Cliente Recente",
+        origin="BOT",
+        status=ReservaStatus.PAID,
+        check_in_date=datetime(2026, 6, 10, tzinfo=timezone.utc),
+        total_amount=Decimal("100.00"),
+    )
+    db.session.add(reserva)
+    db.session.flush()
+    state = BotConversationState(
+        provider="chatwoot",
+        conversation_id="recent-conv",
+        draft_json="{}",
+        last_reservation_id=reserva.id,
+        awaiting_payment_method=True,
+        updated_at=datetime.now(timezone.utc),
+    )
+    db.session.add(state)
+    db.session.commit()
+
+    report = BotConversationStateService.verify_pending_payments(min_age_hours=2)
+
+    db.session.refresh(state)
+    assert report["verificadas"] == 0
+    assert report["concluidas"] == 0
+    assert state.completed_at is None
+    assert state.awaiting_payment_method is True
 
 
 def test_draft_only_exempt_entries_blocks_quote(client, source_camping_com_entrada):
