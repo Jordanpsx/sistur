@@ -1388,6 +1388,101 @@ Os blocos são ordenados do mais estável ao mais volátil para habilitar cache 
 
 ---
 
+### `GET /api/v1/bot/context-catalog`
+
+Retorna metadados compactos dos contextos ativos e vigentes. O campo com o texto
+completo não é exposto, reduzindo o prompt do seletor.
+
+**Query parameters:**
+
+| Param | Tipo | Obrig. | Descrição |
+|---|---|---|---|
+| `applies_to` | string | ❌ | Filtra pela modalidade; contextos transversais continuam incluídos. |
+| `priority` | string | ❌ | Prioridades separadas por vírgula, como `critical,operational`. |
+
+**Resposta (200):**
+
+```json
+{
+  "status": "success",
+  "data": {
+    "contexts": [{
+      "id": 12,
+      "slug": "churrasqueira",
+      "title": "Churrasqueira",
+      "selector_summary": "Uso, aluguel e restrições de churrasqueiras.",
+      "topics": ["churrasqueira portátil", "carvão"],
+      "negative_topics": [],
+      "sample_questions": ["Posso levar minha churrasqueira?"],
+      "applies_to": ["day_use", "camping"],
+      "dependencies": ["comida"],
+      "conflicts": [],
+      "priority": "critical",
+      "version": 3,
+      "source": "context_catalog"
+    }],
+    "count": 1,
+    "source": "context_catalog"
+  }
+}
+```
+
+Quando a tabela nova estiver vazia, `source` será
+`legacy_bot_intelligence`. **Erros:** `401`, `500`, `503`.
+
+---
+
+### `POST /api/v1/bot/contexts/resolve`
+
+Resolve uma seleção multilabel em blocos completos e versionados. Não persiste
+estado na conversa.
+
+**JSON body:**
+
+```json
+{
+  "context_ids": [12],
+  "context_slugs": ["comida"],
+  "applies_to": "day_use",
+  "include_base": true
+}
+```
+
+Ao menos uma das listas de IDs ou slugs deve conter valores. `include_base`
+inclui o contexto `geral` por padrão.
+
+**Resposta (200):**
+
+```json
+{
+  "status": "success",
+  "data": {
+    "contexts": [{
+      "id": 12,
+      "slug": "churrasqueira",
+      "version": 3,
+      "content": "Não é permitido levar churrasqueira portátil no Day Use."
+    }],
+    "count": 1,
+    "context_refs": [{
+      "id": 12,
+      "slug": "churrasqueira",
+      "version": 3,
+      "source": "context_catalog"
+    }],
+    "merged_content": "## CONTEXTO: Churrasqueira [churrasqueira@v3]\n..."
+  }
+}
+```
+
+**Erros:** `400` seleção vazia, desconhecida, conflitante, acima do limite ou
+incompatível com a modalidade · `401` chave inválida · `500` erro interno ·
+`503` BOT_API_KEY ausente.
+
+Detalhes do modelo e da integração: [`docs/bot/context_catalog.md`](bot/context_catalog.md).
+
+---
+
 ### `GET /api/v1/bot/items`
 
 Catálogo de itens de reserva consultado sob demanda pelo bot (tool `ConsultarItensReserva`).

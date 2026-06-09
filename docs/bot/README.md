@@ -14,6 +14,7 @@
 
 1. [Autenticação](#1-autenticação)
 2. [GET /context](#2-get-context)
+   - [Catálogo multilabel de contextos](context_catalog.md)
 3. [GET /items](#3-get-items)
 4. [GET /availability](#4-get-availability)
 5. [GET /locations](#5-get-locations)

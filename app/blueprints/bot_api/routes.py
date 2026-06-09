@@ -38,6 +38,12 @@ GET /api/v1/bot/categories
     Lista de slugs de categorias ativas (ex: ["geral","reserva"]). Consumido pelo
     n8n para popular o Redis e eliminar o array hardcoded de categorias válidas.
 
+GET /api/v1/bot/context-catalog
+    Catálogo compacto e versionado para seleção multilabel de contextos.
+
+POST /api/v1/bot/contexts/resolve
+    Resolve IDs/slugs selecionados em blocos completos para composição do prompt.
+
 GET /api/v1/bot/now
     Retorna data e hora atual de Brasília (GMT-3) com campo system_prompt_line
     pronto para injeção no system prompt do agente n8n. Chamar ANTES do agente IA.
@@ -836,6 +842,116 @@ def listar_categories():
         return jsonify({"status": "success", "data": {"categories": slugs, "count": len(slugs)}}), 200
     except Exception:
         logger.exception("Erro ao listar categorias de bot.")
+        return jsonify({"status": "error", "message": "Erro interno no servidor."}), 500
+
+
+# ---------------------------------------------------------------------------
+# GET /api/v1/bot/context-catalog
+# ---------------------------------------------------------------------------
+
+@bp.route("/context-catalog", methods=["GET"])
+@_require_bot_api_key
+def listar_context_catalog():
+    """Retorna metadados compactos para o seletor multilabel do n8n.
+
+    Query Params:
+        applies_to (str, optional): Modalidade, como ``day_use`` ou ``camping``.
+        priority (str, optional): Lista separada por vírgulas de prioridades.
+
+    Returns:
+        200 — ``{status, data: {contexts, count, source}}``.
+        500 — Erro interno.
+
+    O campo ``content`` não é retornado neste endpoint. O texto completo deve
+    ser obtido apenas após a seleção, via ``POST /contexts/resolve``.
+    """
+    from app.services.bot_context_catalog_service import BotContextCatalogService
+
+    priorities = [
+        value.strip()
+        for value in request.args.get("priority", "").split(",")
+        if value.strip()
+    ]
+    try:
+        data = BotContextCatalogService.listar_catalogo(
+            applies_to=request.args.get("applies_to"),
+            priorities=priorities,
+        )
+        return jsonify({"status": "success", "data": data}), 200
+    except Exception:
+        logger.exception("Erro ao listar catálogo de contextos do bot.")
+        return jsonify({"status": "error", "message": "Erro interno no servidor."}), 500
+
+
+# ---------------------------------------------------------------------------
+# POST /api/v1/bot/contexts/resolve
+# ---------------------------------------------------------------------------
+
+@bp.route("/contexts/resolve", methods=["POST"])
+@_require_bot_api_key
+def resolver_contextos():
+    """Resolve múltiplos contextos em conteúdo versionado para o prompt.
+
+    JSON Body:
+        context_ids (list[int], optional): IDs selecionados no catálogo.
+        context_slugs (list[str], optional): Slugs selecionados no catálogo.
+        applies_to (str, optional): Modalidade para validação de aplicabilidade.
+        include_base (bool, optional): Inclui ``geral``. Padrão: ``true``.
+
+    Returns:
+        200 — Contextos completos, referências e ``merged_content``.
+        400 — Corpo ou seleção inválida, desconhecida ou conflitante.
+        500 — Erro interno.
+
+    Ao menos uma das listas ``context_ids`` ou ``context_slugs`` é obrigatória.
+    Esta rota não persiste contexto na conversa.
+    """
+    from app.services.bot_context_catalog_service import BotContextCatalogService
+
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict):
+        return jsonify({
+            "status": "error",
+            "message": "Corpo JSON deve ser um objeto.",
+        }), 400
+
+    context_ids = payload.get("context_ids", [])
+    context_slugs = payload.get("context_slugs", [])
+    include_base = payload.get("include_base", True)
+    applies_to = payload.get("applies_to")
+    if not isinstance(context_ids, list):
+        return jsonify({
+            "status": "error",
+            "message": "'context_ids' deve ser uma lista.",
+        }), 400
+    if not isinstance(context_slugs, list):
+        return jsonify({
+            "status": "error",
+            "message": "'context_slugs' deve ser uma lista.",
+        }), 400
+    if not isinstance(include_base, bool):
+        return jsonify({
+            "status": "error",
+            "message": "'include_base' deve ser booleano.",
+        }), 400
+    if applies_to is not None and not isinstance(applies_to, str):
+        return jsonify({
+            "status": "error",
+            "message": "'applies_to' deve ser uma string.",
+        }), 400
+
+    try:
+        data = BotContextCatalogService.resolver_contextos(
+            context_ids=context_ids,
+            context_slugs=context_slugs,
+            applies_to=applies_to,
+            include_base=include_base,
+        )
+        return jsonify({"status": "success", "data": data}), 200
+    except ValueError as exc:
+        return jsonify({"status": "error", "message": str(exc)}), 400
+    except Exception:
+        logger.exception("Erro ao resolver contextos do bot.")
         return jsonify({"status": "error", "message": "Erro interno no servidor."}), 500
 
 
