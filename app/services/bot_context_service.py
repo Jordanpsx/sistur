@@ -527,6 +527,97 @@ class BotContextService(BaseService):
         }
 
     @staticmethod
+    def obter_contexto_v2_multilabel(
+        source_id: int,
+        context_slugs: list[str],
+        intent: str = "information",
+    ) -> dict[str, Any]:
+        """Retorna o contexto v2 usando o catálogo multilabel ao invés de BotIntelligence.
+
+        Busca ``global_block`` e ``identity_block`` da venue config e constrói o
+        ``context_block`` a partir dos slugs selecionados pelo seletor multilabel,
+        usando ``BotContextCatalogService.resolver_contextos``.
+
+        Args:
+            source_id: ID do ReservaSource.
+            context_slugs: Slugs selecionados pelo seletor multilabel.
+            intent: Intenção da mensagem (``"social"`` omite o context_block).
+
+        Returns:
+            Mesmo dicionário que ``obter_contexto_v2``: ``global_block``,
+            ``identity_block``, ``context_block``, ``live_info``, etc.
+        """
+        from datetime import timedelta
+
+        from app.services.bot_context_catalog_service import BotContextCatalogService
+        from app.services.bot_venue_config_service import BotVenueConfigService as _VCS
+
+        _venue_cfg = _VCS.obter_ou_criar(source_id)
+        identity: dict[str, Any] = _VCS.parse_identity(_venue_cfg.identity_json)
+        _tools_data = _VCS.parse_tools(_venue_cfg.tools_json)
+        global_rules = _venue_cfg.global_rules_json or ""
+
+        source = _venue_cfg.source if hasattr(_venue_cfg, "source") else None
+        source_name = ""
+        if source is None:
+            from app.models.reservas import ReservaSource
+            s = db.session.get(ReservaSource, source_id)
+            source_name = (s.display_name or s.name) if s else ""
+        else:
+            source_name = source.display_name or source.name
+
+        _dias = ["segunda-feira", "terça-feira", "quarta-feira",
+                 "quinta-feira", "sexta-feira", "sábado", "domingo"]
+        _meses = ["janeiro", "fevereiro", "março", "abril", "maio", "junho",
+                  "julho", "agosto", "setembro", "outubro", "novembro", "dezembro"]
+        agora = datetime.now(timezone(timedelta(hours=-3)))
+
+        current_datetime = {
+            "iso": agora.strftime("%Y-%m-%dT%H:%M:%S"),
+            "date": agora.strftime("%Y-%m-%d"),
+            "time": agora.strftime("%H:%M"),
+            "weekday": _dias[agora.weekday()],
+            "timezone": "America/Sao_Paulo (GMT-3)",
+        }
+
+        if intent == "social":
+            context_block = ""
+            live_info: dict[str, Any] = {}
+            references: list = []
+        else:
+            catalog_data = BotContextCatalogService.resolver_contextos(
+                source_id=source_id,
+                context_slugs=context_slugs,
+                include_base=True,
+            )
+            context_block = catalog_data.get("merged_content", "")
+            references = catalog_data.get("references", [])
+            live_info = {}
+
+        raw_ai_cfg = _tools_data.get("ai_config", {}) if isinstance(_tools_data, dict) else {}
+        ai_config = {
+            "temperature": float(raw_ai_cfg.get("temperature", 1.0)),
+            "memory_ttl_hours": int(raw_ai_cfg.get("memory_ttl_hours", 24)),
+            "active_tools": raw_ai_cfg.get("active_tools", []),
+            "audio_brief": bool(raw_ai_cfg.get("audio_brief", False)),
+        }
+
+        return {
+            "category": ",".join(context_slugs),
+            "source_id": source_id,
+            "source_name": source_name,
+            "intent": intent,
+            "context_slugs": context_slugs,
+            "context_references": references,
+            "global_block": BotContextService._build_global_block(agora, _dias, _meses, global_rules),
+            "identity_block": BotContextService._build_identity_block(identity),
+            "context_block": context_block,
+            "live_info": live_info,
+            "current_datetime": current_datetime,
+            "ai_config": ai_config,
+        }
+
+    @staticmethod
     def obter_contexto_v2_por_inbox(inbox_id: int, intent: str = "information") -> dict[str, Any]:
         """Retorna o contexto v2 resolvendo a categoria a partir do inbox_id Chatwoot.
 

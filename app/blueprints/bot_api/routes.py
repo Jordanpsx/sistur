@@ -168,6 +168,8 @@ def obter_contexto():
     versao = request.args.get("v", "1").strip()
     intent = request.args.get("intent", "information").strip().lower()
     sections = request.args.get("sections", "").strip().lower()
+    context_slugs_raw = request.args.get("context_slugs", "").strip()
+    context_slugs = [s.strip() for s in context_slugs_raw.split(",") if s.strip()] if context_slugs_raw else []
 
     source_id = None
     if source_id_raw:
@@ -179,10 +181,10 @@ def obter_contexto():
                 "message": "'source_id' deve ser um inteiro.",
             }), 400
 
-    if not inbox_id_raw and not category:
+    if not inbox_id_raw and not category and not context_slugs:
         return jsonify({
             "status": "error",
-            "message": "Informe 'inbox_id' ou 'category'.",
+            "message": "Informe 'inbox_id', 'category' ou 'context_slugs'.",
         }), 400
 
     # --- sections=terms_only: resposta leve só com informativos -----------------
@@ -212,7 +214,20 @@ def obter_contexto():
         if versao == "2":
             # Arquitetura 3 blocos: global_block / identity_block / context_block.
             # current_datetime já é embutido dentro de obter_contexto_v2.
-            if inbox_id_raw:
+            if context_slugs and inbox_id_raw:
+                # Seletor multilabel: context_block via catálogo versionado.
+                try:
+                    inbox_id = int(inbox_id_raw)
+                except ValueError:
+                    return jsonify({"status": "error", "message": "'inbox_id' deve ser um inteiro."}), 400
+                from app.services.bot_venue_config_service import BotVenueConfigService
+                source = BotVenueConfigService.obter_source(inbox_id=inbox_id)
+                contexto = BotContextService.obter_contexto_v2_multilabel(
+                    source_id=source.id,
+                    context_slugs=context_slugs,
+                    intent=intent,
+                )
+            elif inbox_id_raw:
                 try:
                     inbox_id = int(inbox_id_raw)
                 except ValueError:
