@@ -1426,7 +1426,7 @@ def bot_editar(categoria: str):
 @_login_required
 @_super_admin_required
 def bot_identidade_salvar():
-    """Salva identidade e ferramentas do bot no nível do local (BotVenueConfig).
+    """Salva a identidade do bot no nível do local (BotVenueConfig).
 
     Esses campos são globais por venue — afetam todas as categorias do local.
 
@@ -1438,10 +1438,6 @@ def bot_identidade_salvar():
         bot_persona (str): Descrição da persona.
         bot_style_guide (str): Guia de estilo.
         bot_system_instructions (str): Instruções de sistema.
-        ai_temperature (float): Temperatura do modelo (0.0–1.0).
-        ai_memory_ttl (int): TTL da memória em horas (1–168).
-        ai_tools (list[str]): Ferramentas habilitadas.
-        ai_audio_brief (str): Presente se áudio rápido ativo.
 
     Returns:
         Redirect para configuracoes.bot_index com mensagem de resultado.
@@ -1467,32 +1463,12 @@ def bot_identidade_salvar():
     identity_json = _json.dumps(identity, ensure_ascii=False) if identity else None
 
     try:
-        temperature = max(0.0, min(1.0, float(request.form.get("ai_temperature", 0.7))))
-    except (ValueError, TypeError):
-        temperature = 0.7
-    try:
-        memory_ttl = max(1, min(168, int(request.form.get("ai_memory_ttl", 24))))
-    except (ValueError, TypeError):
-        memory_ttl = 24
-    tools = request.form.getlist("ai_tools") or ["buscar_reservas", "criar_reserva", "cotar_reserva"]
-    tools_data = {
-        "ai_config": {
-            "temperature": temperature,
-            "memory_ttl_hours": memory_ttl,
-            "active_tools": tools,
-            "audio_brief": "ai_audio_brief" in request.form,
-        }
-    }
-    tools_json = _json.dumps(tools_data, ensure_ascii=False)
-
-    try:
         BotVenueConfigService.atualizar(
             source_id,
             identity_json=identity_json,
-            tools_json=tools_json,
             ator_id=_get_ator_id(),
         )
-        flash("Identidade e ferramentas salvas com sucesso.", "sucesso")
+        flash("Identidade salva com sucesso.", "sucesso")
     except ValueError as exc:
         flash(str(exc), "erro")
 
