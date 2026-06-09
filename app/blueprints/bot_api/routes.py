@@ -1060,6 +1060,181 @@ def resolver_contextos():
 
 
 # ---------------------------------------------------------------------------
+# POST /api/v1/bot/contexts/select  — persistência multilabel de contextos
+# GET  /api/v1/bot/contexts          — consulta contextos ativos da conversa
+# ---------------------------------------------------------------------------
+
+@bp.route("/contexts/select", methods=["POST"])
+@_require_bot_api_key
+def selecionar_contextos():
+    """Persiste uma seleção multilabel de contextos para uma conversa.
+
+    JSON Body:
+        conversation_id (str): ID da conversa no provider.
+        provider (str, optional): Provider da conversa. Padrão: ``chatwoot``.
+        topic_ids (list[int]): IDs dos BotContextTopic selecionados.
+        origin (str, optional): ``selector`` | ``fallback`` | ``rule`` | ``manual``. Padrão: ``selector``.
+        confidences (dict[str, float], optional): Score por topic_id (chave como string).
+        reserva_id (int, optional): Reserva vinculada ao ciclo de contexto.
+        raw_selection_json (str, optional): JSON bruto do seletor para auditoria.
+        invalidar_anteriores (bool, optional): Arquiva ativos anteriores. Padrão: ``true``.
+
+    Returns:
+        201 — Contextos persistidos.
+        400 — Parâmetros inválidos ou conversa não encontrada.
+        500 — Erro interno.
+    """
+    from app.models.bot_conversation_state import BotConversationState
+    from app.services.bot_conversation_context_service import BotConversationContextService
+
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict):
+        return jsonify({"status": "error", "message": "Corpo JSON deve ser um objeto."}), 400
+
+    conversation_id = payload.get("conversation_id")
+    provider = payload.get("provider", "chatwoot")
+    topic_ids = payload.get("topic_ids", [])
+    origin = payload.get("origin", "selector")
+    confidences_raw = payload.get("confidences") or {}
+    reserva_id = payload.get("reserva_id")
+    raw_selection_json = payload.get("raw_selection_json")
+    invalidar = payload.get("invalidar_anteriores", True)
+
+    if not conversation_id:
+        return jsonify({"status": "error", "message": "'conversation_id' é obrigatório."}), 400
+    if not isinstance(topic_ids, list) or not topic_ids:
+        return jsonify({"status": "error", "message": "'topic_ids' deve ser uma lista não vazia."}), 400
+    if not all(isinstance(t, int) for t in topic_ids):
+        return jsonify({"status": "error", "message": "'topic_ids' deve conter apenas inteiros."}), 400
+
+    state = BotConversationState.query.filter_by(
+        provider=provider, conversation_id=str(conversation_id)
+    ).first()
+    if state is None:
+        return jsonify({
+            "status": "error",
+            "message": f"Conversa não encontrada: provider={provider!r} conversation_id={conversation_id!r}",
+        }), 400
+
+    confidences = {int(k): float(v) for k, v in confidences_raw.items() if k and v is not None}
+
+    try:
+        criados = BotConversationContextService.selecionar(
+            conversation_state_id=state.id,
+            topic_ids=topic_ids,
+            origin=origin,
+            confidences=confidences or None,
+            reserva_id=reserva_id,
+            raw_selection_json=raw_selection_json,
+            invalidar_anteriores=bool(invalidar),
+        )
+        return jsonify({
+            "status": "success",
+            "data": [BotConversationContextService.to_dict(c) for c in criados],
+        }), 201
+    except ValueError as exc:
+        return jsonify({"status": "error", "message": str(exc)}), 400
+    except Exception:
+        logger.exception("Erro ao selecionar contextos do bot.")
+        return jsonify({"status": "error", "message": "Erro interno no servidor."}), 500
+
+
+@bp.route("/contexts", methods=["GET"])
+@_require_bot_api_key
+def listar_contextos_conversa():
+    """Retorna os contextos ativos de uma conversa.
+
+    Query params:
+        conversation_id (str): ID da conversa no provider.
+        provider (str, optional): Padrão: ``chatwoot``.
+        include_history (bool, optional): Inclui histórico e expirados. Padrão: ``false``.
+
+    Returns:
+        200 — Lista de contextos (ativos ou todos se include_history=true).
+        400 — Parâmetros inválidos.
+        404 — Conversa não encontrada.
+    """
+    from app.models.bot_conversation_state import BotConversationState
+    from app.services.bot_conversation_context_service import BotConversationContextService
+
+    conversation_id = request.args.get("conversation_id")
+    provider = request.args.get("provider", "chatwoot")
+    include_history = request.args.get("include_history", "false").lower() == "true"
+
+    if not conversation_id:
+        return jsonify({"status": "error", "message": "'conversation_id' é obrigatório."}), 400
+
+    state = BotConversationState.query.filter_by(
+        provider=provider, conversation_id=str(conversation_id)
+    ).first()
+    if state is None:
+        return jsonify({"status": "error", "message": "Conversa não encontrada."}), 404
+
+    if include_history:
+        items = BotConversationContextService.historico(conversation_state_id=state.id)
+    else:
+        items = BotConversationContextService.ativos(conversation_state_id=state.id)
+
+    return jsonify({
+        "status": "success",
+        "data": [BotConversationContextService.to_dict(c) for c in items],
+    }), 200
+
+
+@bp.route("/contexts/expire", methods=["POST"])
+@_require_bot_api_key
+def expirar_contextos():
+    """Expira contextos ativos de uma conversa por mudança de estado.
+
+    JSON Body:
+        conversation_id (str): ID da conversa.
+        provider (str, optional): Padrão: ``chatwoot``.
+        reason (str): Motivo da expiração (modality_changed, dates_changed,
+            checkin, cancellation, completion, manual, new_selection).
+        reserva_id (int, optional): Expira somente contextos desta reserva.
+
+    Returns:
+        200 — Número de contextos expirados.
+        400 — Parâmetros inválidos ou conversa não encontrada.
+    """
+    from app.models.bot_conversation_state import BotConversationState
+    from app.services.bot_conversation_context_service import BotConversationContextService
+
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict):
+        return jsonify({"status": "error", "message": "Corpo JSON deve ser um objeto."}), 400
+
+    conversation_id = payload.get("conversation_id")
+    provider = payload.get("provider", "chatwoot")
+    reason = payload.get("reason")
+    reserva_id = payload.get("reserva_id")
+
+    if not conversation_id:
+        return jsonify({"status": "error", "message": "'conversation_id' é obrigatório."}), 400
+    if not reason:
+        return jsonify({"status": "error", "message": "'reason' é obrigatório."}), 400
+
+    state = BotConversationState.query.filter_by(
+        provider=provider, conversation_id=str(conversation_id)
+    ).first()
+    if state is None:
+        return jsonify({"status": "error", "message": "Conversa não encontrada."}), 400
+
+    try:
+        count = BotConversationContextService.expirar(
+            conversation_state_id=state.id,
+            reason=reason,
+            reserva_id=reserva_id,
+        )
+        return jsonify({"status": "success", "expired_count": count}), 200
+    except ValueError as exc:
+        return jsonify({"status": "error", "message": str(exc)}), 400
+    except Exception:
+        logger.exception("Erro ao expirar contextos do bot.")
+        return jsonify({"status": "error", "message": "Erro interno no servidor."}), 500
+
+
+# ---------------------------------------------------------------------------
 # GET /api/v1/bot/items
 # ---------------------------------------------------------------------------
 
