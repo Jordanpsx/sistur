@@ -1038,6 +1038,34 @@ def bot_index():
     )
     draft_stats = BotConversationStateService.draft_stats(bot_drafts)
 
+    from app.services.bot_context_catalog_service import BotContextCatalogService as _BCCS
+
+    context_topics_raw = (
+        _BCCS.listar_admin(source_id=selected_source.id)
+        if selected_source
+        else []
+    )
+    context_catalog = [
+        {
+            "id": t.id,
+            "slug": t.slug,
+            "title": t.title,
+            "selector_summary": t.selector_summary,
+            "content": t.content,
+            "priority": t.priority,
+            "version": t.version,
+            "is_active": t.is_active,
+            "topics": _BCCS._json_list(t.topics_json),
+            "negative_topics": _BCCS._json_list(t.negative_topics_json),
+            "sample_questions": _BCCS._json_list(t.sample_questions_json),
+            "applies_to": _BCCS._json_list(t.applies_to_json),
+            "dependencies": _BCCS._json_list(t.dependencies_json),
+            "conflicts": _BCCS._json_list(t.conflicts_json),
+            "created_at": t.created_at.strftime("%d/%m/%Y %H:%M") if t.created_at else None,
+        }
+        for t in context_topics_raw
+    ]
+
     return render_template(
         "admin/configuracoes/bot_index.html",
         registros=registros,
@@ -1053,6 +1081,7 @@ def bot_index():
         draft_stats=draft_stats,
         draft_filters=draft_filters,
         draft_cleanup_settings=draft_cleanup_settings,
+        context_catalog=context_catalog,
     )
 
 
@@ -1632,6 +1661,163 @@ def bot_deletar(categoria: str):
         flash(str(exc), "erro")
 
     return redirect(url_for("configuracoes.bot_index", source_id=source_id))
+
+
+# ---------------------------------------------------------------------------
+# Bot Catálogo de Contextos — CRUD do catálogo multilabel
+# ---------------------------------------------------------------------------
+
+@bp.route("/bot/catalogo/criar", methods=["POST"])
+@_login_required
+@_super_admin_required
+def bot_catalogo_criar():
+    """Cria um novo tópico no catálogo de contextos (versão 1).
+
+    Form fields:
+        source_id (int): ID do ReservaSource proprietário.
+        slug (str): Identificador legível único.
+        title (str): Nome de exibição.
+        selector_summary (str): Resumo para o seletor multilabel.
+        content (str): Conteúdo completo injetado no prompt.
+        topics (str): Tópicos cobertos, separados por vírgula.
+        negative_topics (str): Tópicos que não pertencem, separados por vírgula.
+        sample_questions (str): Exemplos de perguntas, separados por vírgula.
+        applies_to (str): Modalidades aplicáveis, separadas por vírgula.
+        dependencies (str): Slugs dependentes, separados por vírgula.
+        conflicts (str): Slugs incompatíveis, separados por vírgula.
+        priority (str): critical | operational | informational.
+
+    Returns:
+        Redirect para configuracoes.bot_index com mensagem de resultado.
+    """
+    from app.services.bot_context_catalog_service import BotContextCatalogService
+
+    source_id_raw = request.form.get("source_id", "")
+    if not source_id_raw.isdigit():
+        flash("Local inválido.", "erro")
+        return redirect(url_for("configuracoes.bot_index"))
+    source_id = int(source_id_raw)
+
+    try:
+        topic = BotContextCatalogService.criar(
+            source_id=source_id,
+            slug=request.form.get("slug", ""),
+            title=request.form.get("title", ""),
+            selector_summary=request.form.get("selector_summary", ""),
+            content=request.form.get("content", ""),
+            topics=request.form.get("topics", ""),
+            negative_topics=request.form.get("negative_topics", ""),
+            sample_questions=request.form.get("sample_questions", ""),
+            applies_to=request.form.get("applies_to", ""),
+            dependencies=request.form.get("dependencies", ""),
+            conflicts=request.form.get("conflicts", ""),
+            priority=request.form.get("priority", "informational"),
+            ator_id=_get_ator_id(),
+        )
+        flash(f"Contexto '{topic.slug}' criado com sucesso.", "sucesso")
+    except ValueError as exc:
+        flash(str(exc), "erro")
+
+    return redirect(url_for("configuracoes.bot_index", source_id=source_id) + "#catalogo")
+
+
+@bp.route("/bot/catalogo/<int:topic_id>/nova-versao", methods=["POST"])
+@_login_required
+@_super_admin_required
+def bot_catalogo_nova_versao(topic_id: int):
+    """Salva uma nova versão de um tópico do catálogo, desativando as anteriores.
+
+    Args:
+        topic_id: ID do BotContextTopic base.
+
+    Form fields:
+        source_id (int): ID do ReservaSource (para redirect).
+        title, selector_summary, content, topics, negative_topics,
+        sample_questions, applies_to, dependencies, conflicts, priority.
+
+    Returns:
+        Redirect para configuracoes.bot_index com mensagem de resultado.
+    """
+    from app.services.bot_context_catalog_service import BotContextCatalogService
+
+    source_id_raw = request.form.get("source_id", "")
+    source_id = int(source_id_raw) if source_id_raw.isdigit() else None
+
+    try:
+        nova = BotContextCatalogService.nova_versao(
+            topic_id=topic_id,
+            title=request.form.get("title", ""),
+            selector_summary=request.form.get("selector_summary", ""),
+            content=request.form.get("content", ""),
+            topics=request.form.get("topics", ""),
+            negative_topics=request.form.get("negative_topics", ""),
+            sample_questions=request.form.get("sample_questions", ""),
+            applies_to=request.form.get("applies_to", ""),
+            dependencies=request.form.get("dependencies", ""),
+            conflicts=request.form.get("conflicts", ""),
+            priority=request.form.get("priority", "informational"),
+            ator_id=_get_ator_id(),
+        )
+        flash(f"Nova versão v{nova.version} de '{nova.slug}' salva.", "sucesso")
+    except ValueError as exc:
+        flash(str(exc), "erro")
+
+    base = url_for("configuracoes.bot_index", source_id=source_id) if source_id else url_for("configuracoes.bot_index")
+    return redirect(base + "#catalogo")
+
+
+@bp.route("/bot/catalogo/<int:topic_id>/arquivar", methods=["POST"])
+@_login_required
+@_super_admin_required
+def bot_catalogo_arquivar(topic_id: int):
+    """Desativa (arquiva) um tópico do catálogo.
+
+    Args:
+        topic_id: ID do BotContextTopic a arquivar.
+
+    Returns:
+        Redirect para configuracoes.bot_index com mensagem de resultado.
+    """
+    from app.services.bot_context_catalog_service import BotContextCatalogService
+
+    source_id_raw = request.form.get("source_id", "")
+    source_id = int(source_id_raw) if source_id_raw.isdigit() else None
+
+    try:
+        topic = BotContextCatalogService.arquivar(topic_id=topic_id, ator_id=_get_ator_id())
+        flash(f"Contexto '{topic.slug}' v{topic.version} arquivado.", "aviso")
+    except ValueError as exc:
+        flash(str(exc), "erro")
+
+    base = url_for("configuracoes.bot_index", source_id=source_id) if source_id else url_for("configuracoes.bot_index")
+    return redirect(base + "#catalogo")
+
+
+@bp.route("/bot/catalogo/<int:topic_id>/restaurar", methods=["POST"])
+@_login_required
+@_super_admin_required
+def bot_catalogo_restaurar(topic_id: int):
+    """Reativa um tópico arquivado do catálogo.
+
+    Args:
+        topic_id: ID do BotContextTopic a restaurar.
+
+    Returns:
+        Redirect para configuracoes.bot_index com mensagem de resultado.
+    """
+    from app.services.bot_context_catalog_service import BotContextCatalogService
+
+    source_id_raw = request.form.get("source_id", "")
+    source_id = int(source_id_raw) if source_id_raw.isdigit() else None
+
+    try:
+        topic = BotContextCatalogService.restaurar(topic_id=topic_id, ator_id=_get_ator_id())
+        flash(f"Contexto '{topic.slug}' v{topic.version} restaurado.", "sucesso")
+    except ValueError as exc:
+        flash(str(exc), "erro")
+
+    base = url_for("configuracoes.bot_index", source_id=source_id) if source_id else url_for("configuracoes.bot_index")
+    return redirect(base + "#catalogo")
 
 
 # ---------------------------------------------------------------------------

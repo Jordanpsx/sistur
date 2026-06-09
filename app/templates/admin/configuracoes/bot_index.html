@@ -360,6 +360,63 @@
     .venue-heading { display:flex; align-items:flex-end; justify-content:space-between; gap:12px; margin:4px 0 12px; }
     .venue-heading h1 { margin:0; font-size:1.05rem; color:var(--text); }
     .venue-heading p { margin:3px 0 0; color:var(--text-muted); font-size:.78rem; }
+
+    /* ─── Catalog panel ─── */
+    .catalog-header { display:flex; align-items:center; justify-content:space-between; margin:.75rem 0 .5rem; }
+    .catalog-header-left { display:flex; align-items:center; gap:10px; }
+    .catalog-section-title { font-size:.875rem; font-weight:700; color:var(--text); }
+    .catalog-count { font-size:.75rem; color:var(--text-muted); }
+
+    .catalog-group { border:1px solid var(--border); border-radius:12px; overflow:hidden; background:#fff; margin-bottom:.625rem; }
+    .catalog-group-header { display:flex; align-items:center; gap:10px; padding:11px 14px; cursor:pointer; user-select:none; background:#fafafa; border-bottom:1px solid transparent; transition:border-color .15s; }
+    .catalog-group.open .catalog-group-header { border-bottom-color:var(--border); }
+
+    .priority-badge { display:inline-flex; align-items:center; padding:2px 7px; border-radius:4px; font-size:.6875rem; font-weight:700; letter-spacing:.04em; flex-shrink:0; }
+    .priority-badge.critical     { background:#fee2e2; color:#991b1b; }
+    .priority-badge.operational  { background:#fef3c7; color:#92400e; }
+    .priority-badge.informational{ background:#dbeafe; color:#1e40af; }
+
+    .catalog-slug { font-size:.9375rem; font-weight:700; color:var(--text); font-family:'DM Mono',monospace; }
+    .catalog-title { font-size:.8125rem; color:var(--text-muted); margin-top:2px; }
+    .catalog-meta { display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-top:3px; }
+    .catalog-version { font-size:.6875rem; color:var(--text-light); font-family:'DM Mono',monospace; }
+    .catalog-inactive-badge { display:inline-flex; align-items:center; padding:1px 6px; background:#f1f5f9; color:#64748b; border-radius:4px; font-size:.6875rem; font-weight:600; }
+
+    .catalog-group-body { display:none; }
+    .catalog-group.open .catalog-group-body { display:block; }
+
+    .catalog-version-item { padding:12px 14px; border-bottom:1px solid var(--border); }
+    .catalog-version-item:last-child { border-bottom:none; }
+    .catalog-version-header { display:flex; align-items:center; gap:8px; margin-bottom:6px; }
+    .catalog-version-num { font-size:.6875rem; font-weight:700; color:var(--text-muted); font-family:'DM Mono',monospace; background:#f1f5f9; padding:2px 6px; border-radius:4px; }
+
+    .catalog-field { margin-bottom:8px; }
+    .catalog-field-label { font-size:.6875rem; font-weight:700; text-transform:uppercase; letter-spacing:.05em; color:var(--text-light); margin-bottom:3px; }
+    .catalog-field-value { font-size:.8125rem; color:var(--text); line-height:1.5; }
+    .catalog-field-value.mono { font-family:'DM Mono',monospace; white-space:pre-wrap; font-size:.75rem; }
+    .catalog-tags { display:flex; flex-wrap:wrap; gap:4px; }
+    .catalog-tag { display:inline-flex; padding:2px 7px; background:#f1f5f9; border-radius:4px; font-size:.6875rem; color:#475569; font-weight:500; }
+
+    .catalog-actions { display:flex; align-items:center; gap:6px; flex-wrap:wrap; margin-top:10px; }
+
+    .btn-catalog-new { display:inline-flex; align-items:center; gap:6px; padding:8px 14px; background:var(--bot); color:#fff; border:none; border-radius:8px; font-size:.8125rem; font-weight:700; cursor:pointer; min-height:38px; }
+    .btn-catalog-new:hover { background:var(--bot-dark); }
+
+    /* Catalog modal (larger, scrollable) */
+    .modal-catalog { background:#fff; border-radius:14px; padding:22px 20px; width:100%; max-width:620px; max-height:90vh; overflow-y:auto; box-shadow:0 24px 48px rgba(0,0,0,.2); }
+    .modal-catalog h2 { margin:0 0 4px; font-size:1rem; font-weight:800; }
+    .modal-catalog p.hint { margin:0 0 16px; font-size:.8125rem; color:var(--text-muted); }
+    .modal-catalog .field { margin-bottom:12px; }
+    .modal-catalog .field label { display:block; font-size:.8125rem; font-weight:600; color:#374151; margin-bottom:4px; }
+    .modal-catalog .field .fhint { font-weight:400; font-size:.75rem; color:var(--text-muted); }
+    .modal-catalog .field input[type="text"], .modal-catalog .field select { width:100%; padding:8px 10px; border:1px solid #cbd5e1; border-radius:7px; font-size:.875rem; font-family:'Inter',sans-serif; background:#f8fafc; color:var(--text); min-height:38px; }
+    .modal-catalog .field input:focus, .modal-catalog .field select:focus { outline:none; border-color:var(--bot); box-shadow:0 0 0 3px rgba(8,145,178,.12); background:#fff; }
+    .modal-catalog .field textarea { width:100%; padding:8px 10px; border:1px solid #cbd5e1; border-radius:7px; font-size:.875rem; font-family:'Inter',sans-serif; background:#f8fafc; color:var(--text); resize:vertical; }
+    .modal-catalog .field textarea:focus { outline:none; border-color:var(--bot); box-shadow:0 0 0 3px rgba(8,145,178,.12); background:#fff; }
+    .modal-catalog .field textarea.content-area { min-height:120px; font-family:'DM Mono',monospace; font-size:.8125rem; }
+    .modal-catalog .field-row2 { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+    @media (max-width:560px) { .modal-catalog .field-row2 { grid-template-columns:1fr; } }
+    .modal-catalog .modal-actions { display:flex; gap:8px; margin-top:16px; }
   </style>
 </head>
 <body>
@@ -454,6 +511,11 @@
             onclick="switchMainTab('drafts')" role="tab" aria-controls="panel-drafts" aria-selected="false">
       Rascunhos de reservas
       <span class="main-tab-count">{{ draft_stats.total }}</span>
+    </button>
+    <button type="button" class="main-tab-btn" id="mainTabCatalog"
+            onclick="switchMainTab('catalog')" role="tab" aria-controls="panel-catalog" aria-selected="false">
+      Catálogo de Contextos
+      <span class="main-tab-count">{{ context_catalog | selectattr('is_active') | list | length }}</span>
     </button>
   </div>
 
@@ -831,6 +893,141 @@
 
   </section>
 
+  <!-- ─── Catálogo de Contextos ─── -->
+  <section class="main-tab-panel" id="panel-catalog" role="tabpanel" aria-labelledby="mainTabCatalog">
+
+    <div class="catalog-header">
+      <div class="catalog-header-left">
+        <span class="catalog-section-title">Catálogo de Contextos</span>
+        {% set active_count = context_catalog | selectattr('is_active') | list | length %}
+        <span class="catalog-count">{{ active_count }} ativo{{ 's' if active_count != 1 else '' }} · {{ context_catalog | length }} total</span>
+      </div>
+      <button class="btn-catalog-new" onclick="openCatalogCreateModal()">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none"><path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/></svg>
+        Novo Tópico
+      </button>
+    </div>
+
+    <div style="font-size:.8125rem;color:var(--text-muted);background:#ecfeff;border:1px solid #a5f3fc;border-radius:8px;padding:10px 12px;margin-bottom:.75rem;line-height:1.55;">
+      <strong style="color:var(--bot-dark);">Catálogo multilabel:</strong>
+      cada tópico é um bloco de conhecimento que o seletor pode injetar no prompt do bot.
+      O <strong>selector_summary</strong> é o texto enviado ao LLM para ele decidir quais tópicos são relevantes.
+      O <strong>content</strong> é o bloco real injetado no prompt quando selecionado.
+    </div>
+
+    {% if context_catalog %}
+    {# Group by slug in the template — topics already ordered (slug asc, version desc) #}
+    {% set ns = namespace(last_slug='') %}
+    {% for topic in context_catalog %}
+      {% if topic.slug != ns.last_slug %}
+        {% if ns.last_slug != '' %}
+        </div><!-- close catalog-group-body -->
+        </div><!-- close catalog-group -->
+        {% endif %}
+        {% set ns.last_slug = topic.slug %}
+        <div class="catalog-group" id="cg-{{ topic.slug }}">
+          <div class="catalog-group-header" onclick="toggleCatalogGroup('{{ topic.slug }}')">
+            <span class="priority-badge {{ topic.priority }}">{{ topic.priority | upper }}</span>
+            <div style="flex:1;min-width:0;">
+              <div class="catalog-slug">{{ topic.slug }}</div>
+              <div class="catalog-title">{{ topic.title }}</div>
+            </div>
+            <div style="display:flex;align-items:center;gap:6px;flex-shrink:0;">
+              {% if topic.is_active %}
+                <span style="width:8px;height:8px;border-radius:50%;background:var(--green);box-shadow:0 0 0 2px #bbf7d0;flex-shrink:0;" title="Ativo"></span>
+              {% else %}
+                <span style="width:8px;height:8px;border-radius:50%;background:#94a3b8;flex-shrink:0;" title="Arquivado"></span>
+              {% endif %}
+              <span class="expand-arrow">▾</span>
+            </div>
+          </div>
+          <div class="catalog-group-body">
+      {% endif %}
+
+      <!-- Version item -->
+      <div class="catalog-version-item">
+        <div class="catalog-version-header">
+          <span class="catalog-version-num">v{{ topic.version }}</span>
+          <span class="priority-badge {{ topic.priority }}">{{ topic.priority }}</span>
+          {% if not topic.is_active %}<span class="catalog-inactive-badge">Arquivado</span>{% endif %}
+          {% if topic.created_at %}<span style="font-size:.6875rem;color:var(--text-light);">{{ topic.created_at }}</span>{% endif %}
+        </div>
+
+        <div class="catalog-field">
+          <div class="catalog-field-label">Selector Summary</div>
+          <div class="catalog-field-value">{{ topic.selector_summary }}</div>
+        </div>
+
+        {% if topic.topics %}
+        <div class="catalog-field">
+          <div class="catalog-field-label">Tópicos</div>
+          <div class="catalog-tags">{% for t in topic.topics %}<span class="catalog-tag">{{ t }}</span>{% endfor %}</div>
+        </div>
+        {% endif %}
+
+        {% if topic.negative_topics %}
+        <div class="catalog-field">
+          <div class="catalog-field-label">Não pertence a</div>
+          <div class="catalog-tags">{% for t in topic.negative_topics %}<span class="catalog-tag" style="background:#fee2e2;color:#991b1b;">{{ t }}</span>{% endfor %}</div>
+        </div>
+        {% endif %}
+
+        {% if topic.applies_to %}
+        <div class="catalog-field">
+          <div class="catalog-field-label">Aplica-se a</div>
+          <div class="catalog-tags">{% for t in topic.applies_to %}<span class="catalog-tag" style="background:#f0fdf4;color:#166534;">{{ t }}</span>{% endfor %}</div>
+        </div>
+        {% endif %}
+
+        <details style="margin-top:6px;">
+          <summary style="cursor:pointer;font-size:.75rem;color:var(--bot-dark);font-weight:700;">Ver conteúdo completo</summary>
+          <pre style="white-space:pre-wrap;word-break:break-word;background:#0f172a;color:#e2e8f0;padding:10px;border-radius:8px;font-family:'DM Mono',monospace;font-size:.72rem;max-height:240px;overflow:auto;margin-top:6px;">{{ topic.content }}</pre>
+        </details>
+
+        <div class="catalog-actions">
+          <button class="btn-small"
+                  onclick='openCatalogEditModal({{ topic | tojson }})'>Editar (nova versão)</button>
+          {% if topic.is_active %}
+          <form method="POST"
+                action="{{ url_for('configuracoes.bot_catalogo_arquivar', topic_id=topic.id) }}"
+                style="display:inline;"
+                onsubmit="return confirm('Arquivar o contexto \'{{ topic.slug }}\' v{{ topic.version }}?')">
+            <input type="hidden" name="source_id" value="{{ selected_source.id if selected_source else '' }}" />
+            <button type="submit" class="btn-small danger">Arquivar</button>
+          </form>
+          {% else %}
+          <form method="POST"
+                action="{{ url_for('configuracoes.bot_catalogo_restaurar', topic_id=topic.id) }}"
+                style="display:inline;">
+            <input type="hidden" name="source_id" value="{{ selected_source.id if selected_source else '' }}" />
+            <button type="submit" class="btn-small" style="color:var(--green);border-color:#86efac;">Restaurar</button>
+          </form>
+          {% endif %}
+        </div>
+      </div><!-- catalog-version-item -->
+
+    {% endfor %}
+    {% if ns.last_slug != '' %}
+      </div><!-- close catalog-group-body -->
+      </div><!-- close catalog-group -->
+    {% endif %}
+
+    {% else %}
+    <div class="empty-state" style="margin-top:.5rem;">
+      <svg width="44" height="44" viewBox="0 0 24 24" fill="none">
+        <rect x="3" y="3" width="18" height="18" rx="4" stroke="#94a3b8" stroke-width="1.5"/>
+        <path d="M7 8h10M7 12h6M7 16h8" stroke="#94a3b8" stroke-width="1.5" stroke-linecap="round"/>
+      </svg>
+      <p>Nenhum contexto no catálogo ainda.</p>
+      <button class="btn-catalog-new" onclick="openCatalogCreateModal()">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none"><path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/></svg>
+        Criar primeiro tópico
+      </button>
+    </div>
+    {% endif %}
+
+  </section>
+
   <section class="main-tab-panel active" id="panel-prompts-continuation" role="tabpanel" aria-labelledby="mainTabPrompts">
 
   {% if registros %}
@@ -990,31 +1187,178 @@
   </div>
 </div>
 
+<!-- ─── Modal: Novo Tópico do Catálogo ─── -->
+<div class="modal-overlay" id="catalogCreateModal">
+  <div class="modal-catalog">
+    <h2>Novo Tópico de Contexto</h2>
+    <p class="hint">Cada tópico é um bloco de conhecimento selecionável pelo bot. O slug deve ser único e legível.</p>
+    <form method="POST" action="{{ url_for('configuracoes.bot_catalogo_criar') }}">
+      <input type="hidden" name="source_id" value="{{ selected_source.id if selected_source else '' }}" />
+
+      <div class="field-row2 field">
+        <div class="field">
+          <label for="cc_slug">Slug <span class="fhint">— identificador único</span></label>
+          <input type="text" id="cc_slug" name="slug" placeholder="precos_day_use" pattern="[a-z0-9_-]+" maxlength="100" autocomplete="off" required />
+        </div>
+        <div class="field">
+          <label for="cc_priority">Prioridade</label>
+          <select id="cc_priority" name="priority">
+            <option value="informational" selected>Informacional</option>
+            <option value="operational">Operacional</option>
+            <option value="critical">Crítico</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="field">
+        <label for="cc_title">Título <span class="fhint">— nome de exibição</span></label>
+        <input type="text" id="cc_title" name="title" placeholder="Preços e Tarifas — Day Use" maxlength="160" required />
+      </div>
+
+      <div class="field">
+        <label for="cc_selector_summary">Selector Summary <span class="fhint">— texto enviado ao LLM para decidir seleção</span></label>
+        <textarea id="cc_selector_summary" name="selector_summary" rows="3"
+                  placeholder="Contém: preços de ingressos, tarifas por faixa etária, promoções vigentes e descontos disponíveis para Day Use."></textarea>
+      </div>
+
+      <div class="field">
+        <label for="cc_content">Conteúdo completo <span class="fhint">— injetado no prompt quando selecionado</span></label>
+        <textarea id="cc_content" name="content" class="content-area" rows="8"
+                  placeholder="## Preços — Day Use&#10;- Inteira: R$ 60,00&#10;- Meia (crianças 4-11 anos): R$ 30,00&#10;- Gratuidade: crianças até 3 anos" required></textarea>
+      </div>
+
+      <div class="field">
+        <label for="cc_topics">Tópicos cobertos <span class="fhint">— separados por vírgula</span></label>
+        <input type="text" id="cc_topics" name="topics" placeholder="preços, tarifas, ingressos, descontos" />
+      </div>
+
+      <div class="field">
+        <label for="cc_negative_topics">Não pertence a <span class="fhint">— separados por vírgula</span></label>
+        <input type="text" id="cc_negative_topics" name="negative_topics" placeholder="camping, churrasqueira, estacionamento" />
+      </div>
+
+      <div class="field-row2 field">
+        <div class="field">
+          <label for="cc_applies_to">Aplica-se a <span class="fhint">— modalidades, separadas por vírgula</span></label>
+          <input type="text" id="cc_applies_to" name="applies_to" placeholder="day_use" />
+        </div>
+        <div class="field">
+          <label for="cc_sample_questions">Exemplos de perguntas <span class="fhint">— separados por vírgula</span></label>
+          <input type="text" id="cc_sample_questions" name="sample_questions" placeholder="Qual o preço?, Tem desconto para crianças?" />
+        </div>
+      </div>
+
+      <div class="field-row2 field">
+        <div class="field">
+          <label for="cc_dependencies">Dependências <span class="fhint">— slugs obrigatórios juntos</span></label>
+          <input type="text" id="cc_dependencies" name="dependencies" placeholder="geral" />
+        </div>
+        <div class="field">
+          <label for="cc_conflicts">Conflitos <span class="fhint">— slugs incompatíveis</span></label>
+          <input type="text" id="cc_conflicts" name="conflicts" placeholder="" />
+        </div>
+      </div>
+
+      <div class="modal-actions">
+        <button type="button" class="btn-cancel" onclick="closeCatalogCreateModal()">Cancelar</button>
+        <button type="submit" class="btn-confirm">Criar Tópico</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- ─── Modal: Editar Tópico (Nova Versão) ─── -->
+<div class="modal-overlay" id="catalogEditModal">
+  <div class="modal-catalog">
+    <h2>Editar Tópico <span id="ceModalSlug" style="font-family:'DM Mono',monospace;font-weight:400;font-size:.875rem;color:var(--text-muted);"></span></h2>
+    <p class="hint">Cria uma nova versão — as versões anteriores deste slug são arquivadas automaticamente.</p>
+    <form method="POST" id="catalogEditForm">
+      <input type="hidden" name="source_id" value="{{ selected_source.id if selected_source else '' }}" />
+
+      <div class="field">
+        <label for="ce_priority">Prioridade</label>
+        <select id="ce_priority" name="priority">
+          <option value="informational">Informacional</option>
+          <option value="operational">Operacional</option>
+          <option value="critical">Crítico</option>
+        </select>
+      </div>
+
+      <div class="field">
+        <label for="ce_title">Título</label>
+        <input type="text" id="ce_title" name="title" maxlength="160" required />
+      </div>
+
+      <div class="field">
+        <label for="ce_selector_summary">Selector Summary</label>
+        <textarea id="ce_selector_summary" name="selector_summary" rows="3"></textarea>
+      </div>
+
+      <div class="field">
+        <label for="ce_content">Conteúdo completo</label>
+        <textarea id="ce_content" name="content" class="content-area" rows="8" required></textarea>
+      </div>
+
+      <div class="field">
+        <label for="ce_topics">Tópicos cobertos <span class="fhint">— separados por vírgula</span></label>
+        <input type="text" id="ce_topics" name="topics" />
+      </div>
+
+      <div class="field">
+        <label for="ce_negative_topics">Não pertence a <span class="fhint">— separados por vírgula</span></label>
+        <input type="text" id="ce_negative_topics" name="negative_topics" />
+      </div>
+
+      <div class="field-row2 field">
+        <div class="field">
+          <label for="ce_applies_to">Aplica-se a <span class="fhint">— modalidades</span></label>
+          <input type="text" id="ce_applies_to" name="applies_to" />
+        </div>
+        <div class="field">
+          <label for="ce_sample_questions">Exemplos de perguntas</label>
+          <input type="text" id="ce_sample_questions" name="sample_questions" />
+        </div>
+      </div>
+
+      <div class="field-row2 field">
+        <div class="field">
+          <label for="ce_dependencies">Dependências</label>
+          <input type="text" id="ce_dependencies" name="dependencies" />
+        </div>
+        <div class="field">
+          <label for="ce_conflicts">Conflitos</label>
+          <input type="text" id="ce_conflicts" name="conflicts" />
+        </div>
+      </div>
+
+      <div class="modal-actions">
+        <button type="button" class="btn-cancel" onclick="closeCatalogEditModal()">Cancelar</button>
+        <button type="submit" class="btn-confirm">Salvar Nova Versão</button>
+      </div>
+    </form>
+  </div>
+</div>
+
 <!-- ─── Toast ─── -->
 <div id="syncToast"></div>
 
 <script>
 // ── Main page tabs ──────────────────────────────────────────────────────────
 function switchMainTab(tab) {
-  const promptsActive = tab === 'prompts';
-  const promptsBtn = document.getElementById('mainTabPrompts');
-  const draftsBtn = document.getElementById('mainTabDrafts');
-  const promptsPanel = document.getElementById('panel-prompts');
-  const promptsContinuation = document.getElementById('panel-prompts-continuation');
-  const draftsPanel = document.getElementById('panel-drafts');
+  const tabs = ['prompts', 'drafts', 'catalog'];
+  tabs.forEach(function(t) {
+    const btn   = document.getElementById('mainTab' + t.charAt(0).toUpperCase() + t.slice(1));
+    const panel = document.getElementById('panel-' + t);
+    const cont  = t === 'prompts' ? document.getElementById('panel-prompts-continuation') : null;
+    const active = t === tab;
+    if (btn)   { btn.classList.toggle('active', active); btn.setAttribute('aria-selected', active ? 'true' : 'false'); }
+    if (panel) { panel.classList.toggle('active', active); }
+    if (cont)  { cont.classList.toggle('active', active); }
+  });
 
-  promptsBtn.classList.toggle('active', promptsActive);
-  draftsBtn.classList.toggle('active', !promptsActive);
-  promptsBtn.setAttribute('aria-selected', promptsActive ? 'true' : 'false');
-  draftsBtn.setAttribute('aria-selected', promptsActive ? 'false' : 'true');
-  promptsPanel.classList.toggle('active', promptsActive);
-  promptsContinuation.classList.toggle('active', promptsActive);
-  draftsPanel.classList.toggle('active', !promptsActive);
-
-  if (!promptsActive && window.location.hash !== '#rascunhos') {
-    history.replaceState(null, '', '#rascunhos');
-  }
-  if (promptsActive && window.location.hash === '#rascunhos') {
+  if (tab === 'drafts' && window.location.hash !== '#rascunhos') history.replaceState(null, '', '#rascunhos');
+  if (tab === 'catalog' && window.location.hash !== '#catalogo') history.replaceState(null, '', '#catalogo');
+  if (tab === 'prompts' && (window.location.hash === '#rascunhos' || window.location.hash === '#catalogo')) {
     history.replaceState(null, '', window.location.pathname + window.location.search);
   }
 }
@@ -1157,13 +1501,61 @@ async function verificarPagamentosRascunhos() {
   }
 }
 
+// ── Catalog group toggle ────────────────────────────────────────────────────
+function toggleCatalogGroup(slug) {
+  const group = document.getElementById('cg-' + slug);
+  if (group) group.classList.toggle('open');
+}
+
+// ── Catalog create modal ────────────────────────────────────────────────────
+function openCatalogCreateModal() {
+  document.getElementById('catalogCreateModal').classList.add('open');
+  setTimeout(() => { const f = document.getElementById('cc_slug'); if (f) f.focus(); }, 50);
+}
+function closeCatalogCreateModal() {
+  document.getElementById('catalogCreateModal').classList.remove('open');
+}
+document.getElementById('cc_slug') && document.getElementById('cc_slug').addEventListener('input', function() {
+  this.value = this.value.toLowerCase().replace(/[^a-z0-9_-]/g, '');
+});
+
+// ── Catalog edit modal ──────────────────────────────────────────────────────
+function openCatalogEditModal(topic) {
+  const modal = document.getElementById('catalogEditModal');
+  const form  = document.getElementById('catalogEditForm');
+  const base  = '{{ url_for("configuracoes.bot_catalogo_nova_versao", topic_id=0) }}'.replace('/0/', '/' + topic.id + '/');
+  form.action = base;
+
+  document.getElementById('ceModalSlug').textContent    = topic.slug;
+  document.getElementById('ce_title').value             = topic.title || '';
+  document.getElementById('ce_selector_summary').value  = topic.selector_summary || '';
+  document.getElementById('ce_content').value           = topic.content || '';
+  document.getElementById('ce_topics').value            = (topic.topics || []).join(', ');
+  document.getElementById('ce_negative_topics').value   = (topic.negative_topics || []).join(', ');
+  document.getElementById('ce_applies_to').value        = (topic.applies_to || []).join(', ');
+  document.getElementById('ce_sample_questions').value  = (topic.sample_questions || []).join(', ');
+  document.getElementById('ce_dependencies').value      = (topic.dependencies || []).join(', ');
+  document.getElementById('ce_conflicts').value         = (topic.conflicts || []).join(', ');
+
+  const prioritySel = document.getElementById('ce_priority');
+  for (let i = 0; i < prioritySel.options.length; i++) {
+    prioritySel.options[i].selected = (prioritySel.options[i].value === (topic.priority || 'informational'));
+  }
+
+  modal.classList.add('open');
+  setTimeout(() => { const f = document.getElementById('ce_title'); if (f) f.focus(); }, 50);
+}
+function closeCatalogEditModal() {
+  document.getElementById('catalogEditModal').classList.remove('open');
+}
+
 // Close modals on overlay click / Escape
-['createModal','deleteModal','draftSettingsModal'].forEach(id => {
+['createModal','deleteModal','draftSettingsModal','catalogCreateModal','catalogEditModal'].forEach(id => {
   const el = document.getElementById(id);
-  el.addEventListener('click', e => { if (e.target === el) el.classList.remove('open'); });
+  if (el) el.addEventListener('click', e => { if (e.target === el) el.classList.remove('open'); });
 });
 document.addEventListener('keydown', e => {
-  if (e.key === 'Escape') { closeCreateModal(); closeDeleteModal(); closeDraftSettingsModal(); }
+  if (e.key === 'Escape') { closeCreateModal(); closeDeleteModal(); closeDraftSettingsModal(); closeCatalogCreateModal(); closeCatalogEditModal(); }
 });
 
 // ── Status bar ───────────────────────────────────────────────────────────────
@@ -1254,6 +1646,8 @@ window.addEventListener('DOMContentLoaded', () => {
   const hasDraftFilters = ['draft_search', 'draft_status', 'draft_stale_hours'].some(k => params.has(k));
   if (window.location.hash === '#rascunhos' || hasDraftFilters) {
     switchMainTab('drafts');
+  } else if (window.location.hash === '#catalogo') {
+    switchMainTab('catalog');
   }
   checkStatus();
   // Open first card by default if only one exists

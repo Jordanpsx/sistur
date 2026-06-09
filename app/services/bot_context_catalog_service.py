@@ -21,6 +21,271 @@ class BotContextCatalogService:
     MAX_SELECTED_CONTEXTS = 8
     BASE_CONTEXT_SLUG = "geral"
 
+    # -------------------------------------------------------------------------
+    # Admin CRUD
+    # -------------------------------------------------------------------------
+
+    @staticmethod
+    def listar_admin(*, source_id: int) -> list[BotContextTopic]:
+        """Lista todos os tópicos do catálogo para gestão administrativa.
+
+        Inclui versões inativas, ordenadas por slug e versão decrescente.
+
+        Args:
+            source_id: ID do ReservaSource a filtrar.
+
+        Returns:
+            Lista de BotContextTopic ordenada por (slug asc, version desc).
+        """
+        return (
+            db.session.query(BotContextTopic)
+            .filter(BotContextTopic.source_id == source_id)
+            .order_by(BotContextTopic.slug, BotContextTopic.version.desc())
+            .all()
+        )
+
+    @staticmethod
+    def _to_json_array(raw: str) -> str | None:
+        """Converte string separada por vírgulas em JSON de array.
+
+        Args:
+            raw: String com valores separados por vírgula.
+
+        Returns:
+            JSON serializado ou None se a entrada for vazia.
+        """
+        items = [item.strip() for item in raw.split(",") if item.strip()]
+        return json.dumps(items, ensure_ascii=False) if items else None
+
+    @classmethod
+    def criar(
+        cls,
+        *,
+        source_id: int,
+        slug: str,
+        title: str,
+        selector_summary: str,
+        content: str,
+        topics: str = "",
+        negative_topics: str = "",
+        sample_questions: str = "",
+        applies_to: str = "",
+        dependencies: str = "",
+        conflicts: str = "",
+        priority: str = "informational",
+        source_category: str | None = None,
+        ator_id: int | None = None,
+    ) -> BotContextTopic:
+        """Cria um tópico de contexto novo (versão 1) no catálogo.
+
+        O slug deve ser único para o source_id — use nova_versao para atualizar
+        um tópico existente.
+
+        Args:
+            source_id: ID do ReservaSource proprietário.
+            slug: Identificador legível (somente letras minúsculas, dígitos, - _).
+            title: Nome de exibição do contexto.
+            selector_summary: Resumo enviado ao seletor multilabel.
+            content: Conteúdo completo injetado no prompt.
+            topics: Tópicos cobertos, separados por vírgula.
+            negative_topics: Tópicos que não pertencem, separados por vírgula.
+            sample_questions: Exemplos de perguntas, separados por vírgula.
+            applies_to: Modalidades aplicáveis, separadas por vírgula.
+            dependencies: Slugs dependentes, separados por vírgula.
+            conflicts: Slugs incompatíveis, separados por vírgula.
+            priority: critical | operational | informational.
+            source_category: Categoria legada de origem, quando aplicável.
+            ator_id: ID do funcionário que executa a ação.
+
+        Returns:
+            Instância de BotContextTopic persistida.
+
+        Raises:
+            ValueError: Se slug já existir para o source_id ou campos obrigatórios inválidos.
+        """
+        import re as _re
+
+        slug = _re.sub(r"[^a-z0-9_-]+", "_", slug.strip().lower()).strip("_")
+        if not slug:
+            raise ValueError("slug inválido.")
+        if not title.strip():
+            raise ValueError("title é obrigatório.")
+        if not selector_summary.strip():
+            raise ValueError("selector_summary é obrigatório.")
+        if not content.strip():
+            raise ValueError("content é obrigatório.")
+        if priority not in ("critical", "operational", "informational"):
+            raise ValueError("priority deve ser critical, operational ou informational.")
+
+        existing = (
+            db.session.query(BotContextTopic)
+            .filter(
+                BotContextTopic.source_id == source_id,
+                BotContextTopic.slug == slug,
+            )
+            .first()
+        )
+        if existing:
+            raise ValueError(
+                f"Já existe um contexto com slug '{slug}'. "
+                "Use 'Editar (nova versão)' para atualizar."
+            )
+
+        topic = BotContextTopic(
+            source_id=source_id,
+            slug=slug,
+            title=title.strip(),
+            selector_summary=selector_summary.strip(),
+            content=content.strip(),
+            topics_json=cls._to_json_array(topics),
+            negative_topics_json=cls._to_json_array(negative_topics),
+            sample_questions_json=cls._to_json_array(sample_questions),
+            applies_to_json=cls._to_json_array(applies_to),
+            dependencies_json=cls._to_json_array(dependencies),
+            conflicts_json=cls._to_json_array(conflicts),
+            priority=priority,
+            version=1,
+            is_active=True,
+            source_category=source_category or None,
+        )
+        db.session.add(topic)
+        db.session.commit()
+        return topic
+
+    @classmethod
+    def nova_versao(
+        cls,
+        *,
+        topic_id: int,
+        title: str,
+        selector_summary: str,
+        content: str,
+        topics: str = "",
+        negative_topics: str = "",
+        sample_questions: str = "",
+        applies_to: str = "",
+        dependencies: str = "",
+        conflicts: str = "",
+        priority: str = "informational",
+        ator_id: int | None = None,
+    ) -> BotContextTopic:
+        """Cria uma nova versão de um tópico, desativando as versões anteriores.
+
+        O slug é herdado do tópico original. A nova versão recebe version = max + 1
+        e is_active = True; todas as versões anteriores do mesmo slug são desativadas.
+
+        Args:
+            topic_id: ID de qualquer versão existente do tópico.
+            title: Novo título.
+            selector_summary: Novo resumo do seletor.
+            content: Novo conteúdo completo.
+            topics: Tópicos cobertos, separados por vírgula.
+            negative_topics: Tópicos que não pertencem, separados por vírgula.
+            sample_questions: Exemplos de perguntas, separados por vírgula.
+            applies_to: Modalidades aplicáveis, separadas por vírgula.
+            dependencies: Slugs dependentes, separados por vírgula.
+            conflicts: Slugs incompatíveis, separados por vírgula.
+            priority: critical | operational | informational.
+            ator_id: ID do funcionário que executa a ação.
+
+        Returns:
+            Instância da nova versão persistida.
+
+        Raises:
+            ValueError: Se o tópico não existir ou campos obrigatórios forem inválidos.
+        """
+        original = db.session.get(BotContextTopic, topic_id)
+        if not original:
+            raise ValueError(f"Tópico #{topic_id} não encontrado.")
+        if not title.strip():
+            raise ValueError("title é obrigatório.")
+        if not selector_summary.strip():
+            raise ValueError("selector_summary é obrigatório.")
+        if not content.strip():
+            raise ValueError("content é obrigatório.")
+        if priority not in ("critical", "operational", "informational"):
+            raise ValueError("priority deve ser critical, operational ou informational.")
+
+        max_version = (
+            db.session.query(db.func.max(BotContextTopic.version))
+            .filter(
+                BotContextTopic.source_id == original.source_id,
+                BotContextTopic.slug == original.slug,
+            )
+            .scalar()
+        ) or 0
+
+        nova = BotContextTopic(
+            source_id=original.source_id,
+            slug=original.slug,
+            title=title.strip(),
+            selector_summary=selector_summary.strip(),
+            content=content.strip(),
+            topics_json=cls._to_json_array(topics),
+            negative_topics_json=cls._to_json_array(negative_topics),
+            sample_questions_json=cls._to_json_array(sample_questions),
+            applies_to_json=cls._to_json_array(applies_to),
+            dependencies_json=cls._to_json_array(dependencies),
+            conflicts_json=cls._to_json_array(conflicts),
+            priority=priority,
+            version=max_version + 1,
+            is_active=True,
+            source_category=original.source_category,
+        )
+        db.session.add(nova)
+        db.session.flush()
+
+        db.session.query(BotContextTopic).filter(
+            BotContextTopic.source_id == original.source_id,
+            BotContextTopic.slug == original.slug,
+            BotContextTopic.id != nova.id,
+        ).update({"is_active": False}, synchronize_session="fetch")
+
+        db.session.commit()
+        return nova
+
+    @staticmethod
+    def arquivar(topic_id: int, ator_id: int | None = None) -> BotContextTopic:
+        """Desativa um tópico do catálogo (soft archive).
+
+        Args:
+            topic_id: ID do BotContextTopic a desativar.
+            ator_id: ID do funcionário que executa a ação.
+
+        Returns:
+            Instância atualizada.
+
+        Raises:
+            ValueError: Se o tópico não existir.
+        """
+        topic = db.session.get(BotContextTopic, topic_id)
+        if not topic:
+            raise ValueError(f"Tópico #{topic_id} não encontrado.")
+        topic.is_active = False
+        db.session.commit()
+        return topic
+
+    @staticmethod
+    def restaurar(topic_id: int, ator_id: int | None = None) -> BotContextTopic:
+        """Reativa um tópico arquivado do catálogo.
+
+        Args:
+            topic_id: ID do BotContextTopic a reativar.
+            ator_id: ID do funcionário que executa a ação.
+
+        Returns:
+            Instância atualizada.
+
+        Raises:
+            ValueError: Se o tópico não existir.
+        """
+        topic = db.session.get(BotContextTopic, topic_id)
+        if not topic:
+            raise ValueError(f"Tópico #{topic_id} não encontrado.")
+        topic.is_active = True
+        db.session.commit()
+        return topic
+
     @staticmethod
     def _json_list(raw_value: str | None) -> list[str]:
         """Converte um campo JSON textual em lista de strings normalizadas."""
