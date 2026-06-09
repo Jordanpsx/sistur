@@ -18,6 +18,8 @@ class BotVenueConfig(db.Model):
     Attributes:
         id: Chave primária.
         source_id: Local ao qual esta instância pertence.
+        identity_json: JSON com personalidade global do bot (nome, idioma, tom, persona, etc.).
+        tools_json: JSON com configuração de ferramentas (active_tools, temperature, memory_ttl_hours).
         global_rules_json: Seções JSON do bloco global do local.
         agent_routing_json: Regras JSON de encaminhamento humano do local.
         is_active: Liga ou desliga somente esta instância.
@@ -33,6 +35,16 @@ class BotVenueConfig(db.Model):
         nullable=False,
         unique=True,
         index=True,
+    )
+    identity_json: Mapped[str | None] = mapped_column(
+        Text,
+        nullable=True,
+        comment="JSON com personalidade global do bot para este local (nome, tom, persona, etc.)",
+    )
+    tools_json: Mapped[str | None] = mapped_column(
+        Text,
+        nullable=True,
+        comment="JSON com configuração global de ferramentas (active_tools, temperature, memory_ttl_hours)",
     )
     global_rules_json: Mapped[str | None] = mapped_column(Text, nullable=True)
     agent_routing_json: Mapped[str | None] = mapped_column(Text, nullable=True)

@@ -57,12 +57,12 @@ def serialize_context(registro) -> dict[str, Any]:
     Returns:
         Dicionário com id, category, identity (dict), rules, locations (ids), last_updated.
     """
-    identity: dict[str, Any] = {}
-    if registro.identity_json:
-        try:
-            identity = json.loads(registro.identity_json)
-        except (json.JSONDecodeError, TypeError):
-            pass
+    try:
+        from app.services.bot_venue_config_service import BotVenueConfigService
+        _vcfg = BotVenueConfigService.obter_ou_criar(registro.source_id)
+        identity: dict[str, Any] = BotVenueConfigService.parse_identity(_vcfg.identity_json)
+    except Exception:
+        identity = {}
 
     try:
         location_ids = [loc.id for loc in registro.locations]

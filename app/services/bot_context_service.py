@@ -109,12 +109,9 @@ class BotContextService(BaseService):
             source_id=source_id,
         )
 
-        identity: dict[str, Any] = {}
-        if registro.identity_json:
-            try:
-                identity = json.loads(registro.identity_json)
-            except json.JSONDecodeError:
-                logger.warning("identity_json inválido para categoria '%s'.", category)
+        from app.services.bot_venue_config_service import BotVenueConfigService
+        venue_cfg = BotVenueConfigService.obter_ou_criar(registro.source_id)
+        identity: dict[str, Any] = BotVenueConfigService.parse_identity(venue_cfg.identity_json)
 
         live_info = BotContextService._coletar_dados_tempo_real(category)
 
@@ -466,12 +463,10 @@ class BotContextService(BaseService):
             source_id=source_id,
         )
 
-        identity: dict[str, Any] = {}
-        if registro.identity_json:
-            try:
-                identity = json.loads(registro.identity_json)
-            except json.JSONDecodeError:
-                logger.warning("identity_json inválido para categoria '%s'.", category)
+        from app.services.bot_venue_config_service import BotVenueConfigService as _VCS
+        _venue_cfg = _VCS.obter_ou_criar(registro.source_id)
+        identity: dict[str, Any] = _VCS.parse_identity(_venue_cfg.identity_json)
+        _tools_data = _VCS.parse_tools(_venue_cfg.tools_json)
 
         _dias = ["segunda-feira", "terça-feira", "quarta-feira",
                  "quinta-feira", "sexta-feira", "sábado", "domingo"]
@@ -509,8 +504,8 @@ class BotContextService(BaseService):
                 registro.business_rules_text, live_info, informativos
             )
 
-        # Extrai ai_config do identity_json sem afetar o identity_block (que ignora essa chave)
-        raw_ai_cfg = identity.get("ai_config", {}) if isinstance(identity, dict) else {}
+        # Extrai ai_config do tools_json do venue config
+        raw_ai_cfg = _tools_data.get("ai_config", {}) if isinstance(_tools_data, dict) else {}
         ai_config = {
             "temperature": float(raw_ai_cfg.get("temperature", 1.0)),
             "memory_ttl_hours": int(raw_ai_cfg.get("memory_ttl_hours", 24)),
@@ -905,7 +900,6 @@ class BotContextService(BaseService):
         registro = BotIntelligence(
             source_id=source_id,
             category=category,
-            identity_json=None,
             business_rules_text=None,
             last_updated=datetime.now(timezone.utc),
         )
@@ -937,42 +931,29 @@ class BotContextService(BaseService):
     @staticmethod
     def upsert(
         category: str,
-        identity_json: str | None,
         business_rules_text: str | None,
         *,
         source_id: int,
         ator_id: int | None = None,
     ) -> BotIntelligence:
-        """Atualiza o contexto de bot para uma categoria existente.
+        """Atualiza as regras de negócio de uma categoria existente.
 
         Args:
             category: Slug da categoria existente no banco.
-            identity_json: String JSON com a personalidade do bot.
-                None limpa o campo.  String vazia também limpa.
             business_rules_text: Texto livre com as regras de negócio.
                 None limpa o campo.  String vazia também limpa.
-            location_ids: Lista de IDs de ReservaSource a vincular a este contexto.
-                None preserva as associações existentes.  Lista vazia remove todas.
+            source_id: ID do local proprietário da categoria.
             ator_id: ID do funcionário que realizou a alteração (para auditoria).
 
         Returns:
             Instância de BotIntelligence atualizada e persistida.
 
         Raises:
-            ValueError: Se ``identity_json`` não for JSON válido.
             ValueError: Se a categoria não existir no banco.
         """
         category = category.strip().lower()
 
-        # Normaliza strings vazias para None
-        identity_json = identity_json.strip() if identity_json else None
         business_rules_text = business_rules_text.strip() if business_rules_text else None
-
-        if identity_json is not None:
-            try:
-                json.loads(identity_json)
-            except json.JSONDecodeError as exc:
-                raise ValueError(f"identity_json inválido: {exc}") from exc
 
         registro = (
             db.session.query(BotIntelligence)
@@ -987,16 +968,15 @@ class BotContextService(BaseService):
 
         previous_state = BaseService._snapshot(
             registro,
-            ["id", "source_id", "category", "identity_json", "business_rules_text", "last_updated"],
+            ["id", "source_id", "category", "business_rules_text", "last_updated"],
         )
 
-        registro.identity_json = identity_json
         registro.business_rules_text = business_rules_text
         registro.last_updated = datetime.now(timezone.utc)
 
         new_state = BaseService._snapshot(
             registro,
-            ["id", "source_id", "category", "identity_json", "business_rules_text", "last_updated"],
+            ["id", "source_id", "category", "business_rules_text", "last_updated"],
         )
         AuditService.log_update(
             "bot_intelligence",

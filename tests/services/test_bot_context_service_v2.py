@@ -31,8 +31,8 @@ _MESES = ["janeiro", "fevereiro", "março", "abril", "maio", "junho",
           "julho", "agosto", "setembro", "outubro", "novembro", "dezembro"]
 
 
-def _criar_registro(db, category: str, identity_json: str | None = None, rules: str | None = None):
-    """Persiste um BotIntelligence mínimo para uso nos testes."""
+def _obter_ou_criar_source(db) -> ReservaSource:
+    """Retorna o primeiro ReservaSource ativo, criando um se necessário."""
     source = db.session.query(ReservaSource).first()
     if source is None:
         source = ReservaSource(
@@ -42,16 +42,33 @@ def _criar_registro(db, category: str, identity_json: str | None = None, rules: 
         )
         db.session.add(source)
         db.session.flush()
+    return source
+
+
+def _criar_registro(db, category: str, rules: str | None = None):
+    """Persiste um BotIntelligence mínimo para uso nos testes."""
+    source = _obter_ou_criar_source(db)
     reg = BotIntelligence(
         source_id=source.id,
         category=category,
-        identity_json=identity_json,
         business_rules_text=rules,
         last_updated=datetime.now(timezone.utc),
     )
     db.session.add(reg)
     db.session.commit()
     return reg
+
+
+def _set_venue_identity(db, identity_json: str) -> None:
+    """Salva identity_json no BotVenueConfig do primeiro source disponível."""
+    from app.models.bot_venue_config import BotVenueConfig
+    source = _obter_ou_criar_source(db)
+    cfg = db.session.query(BotVenueConfig).filter_by(source_id=source.id).first()
+    if cfg is None:
+        cfg = BotVenueConfig(source_id=source.id, is_active=True)
+        db.session.add(cfg)
+    cfg.identity_json = identity_json
+    db.session.commit()
 
 
 # ---------------------------------------------------------------------------
@@ -277,7 +294,8 @@ class TestSeparacaoDeBlocos:
             "style_guide": "Tom acolhedor.",
         })
         with app.app_context():
-            _criar_registro(db, "geral", identity_json=identity, rules="Horário: 8h às 18h.")
+            _criar_registro(db, "geral", rules="Horário: 8h às 18h.")
+            _set_venue_identity(db, identity)
             resultado = BotContextService.obter_contexto_v2("geral")
 
         assert "[SISTEMA] Data e hora atual" in resultado["global_block"]
@@ -287,7 +305,8 @@ class TestSeparacaoDeBlocos:
         """A persona do bot está no identity_block e não nos outros blocos."""
         identity = json.dumps({"system_instructions": "Você é Sofia, anfitriã."})
         with app.app_context():
-            _criar_registro(db, "geral", identity_json=identity)
+            _criar_registro(db, "geral")
+            _set_venue_identity(db, identity)
             resultado = BotContextService.obter_contexto_v2("geral")
 
         assert "Você é Sofia" in resultado["identity_block"]

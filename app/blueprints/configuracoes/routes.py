@@ -957,12 +957,13 @@ def bot_index():
         if selected_source
         else []
     )
-    identity_data: dict = {}
-    for reg in registros:
-        try:
-            identity_data[reg.category] = _json.loads(reg.identity_json) if reg.identity_json else {}
-        except (ValueError, TypeError):
-            identity_data[reg.category] = {}
+    # Identidade e ferramentas agora estão no BotVenueConfig (nível venue)
+    venue_identity: dict = {}
+    venue_tools: dict = {}
+    if selected_config:
+        from app.services.bot_venue_config_service import BotVenueConfigService as _VCS
+        venue_identity = _VCS.parse_identity(selected_config.identity_json)
+        venue_tools = _VCS.parse_tools(selected_config.tools_json)
 
     raw_rules = selected_config.global_rules_json if selected_config else ""
     try:
@@ -1043,7 +1044,8 @@ def bot_index():
         sources=sources,
         selected_source=selected_source,
         selected_config=selected_config,
-        identity_data=identity_data,
+        venue_identity=venue_identity,
+        venue_tools=venue_tools,
         global_sections=global_sections,
         agent_routing=agent_routing,
         bot_ativo=bot_ativo,
@@ -1385,60 +1387,20 @@ def bot_criar():
 @_login_required
 @_super_admin_required
 def bot_editar(categoria: str):
-    """Salva identidade e regras de negócio de uma categoria existente.
+    """Salva as regras de negócio de uma categoria existente.
 
     Args:
         categoria: Slug da categoria a atualizar.
 
     Form fields:
-        bot_name (str): Nome do bot.
-        bot_tone (str): Tom de comunicação (formal, casual, etc.).
-        bot_language (str): Código de idioma (ex: pt-BR).
-        bot_persona (str): Descrição da persona do bot.
-        bot_style_guide (str): Guia de estilo de comunicação.
-        bot_system_instructions (str): Instruções de sistema adicionais.
-        ai_temperature (float): Temperatura do modelo (0.0–1.0).
-        ai_memory_ttl (int): TTL da memória em horas (1–168).
-        ai_tools (list[str]): Ferramentas habilitadas.
-        ai_audio_brief (str): Presente se áudio rápido ativo.
         business_rules_text (str): Texto livre com regras de negócio.
         source_id (int): Local proprietário da categoria.
 
     Returns:
         Redirect para configuracoes.bot_index com mensagem de resultado.
     """
-    import json as _json
     from app.services.bot_context_service import BotContextService
 
-    # Campos de identidade estruturados
-    raw_identity = {
-        "name": (request.form.get("bot_name") or "").strip(),
-        "tone": (request.form.get("bot_tone") or "").strip(),
-        "language": (request.form.get("bot_language") or "pt-BR").strip(),
-        "persona": (request.form.get("bot_persona") or "").strip(),
-        "style_guide": (request.form.get("bot_style_guide") or "").strip(),
-        "system_instructions": (request.form.get("bot_system_instructions") or "").strip(),
-    }
-    identity = {k: v for k, v in raw_identity.items() if v}
-
-    # Configurações de IA aninhadas em ai_config
-    try:
-        temperature = max(0.0, min(1.0, float(request.form.get("ai_temperature", 0.7))))
-    except (ValueError, TypeError):
-        temperature = 0.7
-    try:
-        memory_ttl = max(1, min(168, int(request.form.get("ai_memory_ttl", 24))))
-    except (ValueError, TypeError):
-        memory_ttl = 24
-    tools = request.form.getlist("ai_tools") or ["buscar_reservas", "criar_reserva", "cotar_reserva"]
-    identity["ai_config"] = {
-        "temperature": temperature,
-        "memory_ttl_hours": memory_ttl,
-        "active_tools": tools,
-        "audio_brief": "ai_audio_brief" in request.form,
-    }
-
-    identity_json = _json.dumps(identity, ensure_ascii=False)
     business_rules_text = request.form.get("business_rules_text") or None
     source_id_raw = request.form.get("source_id", "")
     if not source_id_raw.isdigit():
@@ -1449,12 +1411,88 @@ def bot_editar(categoria: str):
     try:
         BotContextService.upsert(
             category=categoria,
-            identity_json=identity_json,
             business_rules_text=business_rules_text,
             source_id=source_id,
             ator_id=_get_ator_id(),
         )
         flash(f"Categoria '{categoria}' salva com sucesso.", "sucesso")
+    except ValueError as exc:
+        flash(str(exc), "erro")
+
+    return redirect(url_for("configuracoes.bot_index", source_id=source_id))
+
+
+@bp.route("/bot/identidade/salvar", methods=["POST"])
+@_login_required
+@_super_admin_required
+def bot_identidade_salvar():
+    """Salva identidade e ferramentas do bot no nível do local (BotVenueConfig).
+
+    Esses campos são globais por venue — afetam todas as categorias do local.
+
+    Form fields:
+        source_id (int): Local proprietário.
+        bot_name (str): Nome do bot.
+        bot_tone (str): Tom de comunicação.
+        bot_language (str): Código de idioma (ex: pt-BR).
+        bot_persona (str): Descrição da persona.
+        bot_style_guide (str): Guia de estilo.
+        bot_system_instructions (str): Instruções de sistema.
+        ai_temperature (float): Temperatura do modelo (0.0–1.0).
+        ai_memory_ttl (int): TTL da memória em horas (1–168).
+        ai_tools (list[str]): Ferramentas habilitadas.
+        ai_audio_brief (str): Presente se áudio rápido ativo.
+
+    Returns:
+        Redirect para configuracoes.bot_index com mensagem de resultado.
+    """
+    import json as _json
+    from app.services.bot_venue_config_service import BotVenueConfigService
+
+    source_id_raw = request.form.get("source_id", "")
+    if not source_id_raw.isdigit():
+        flash("Local inválido.", "erro")
+        return redirect(url_for("configuracoes.bot_index"))
+    source_id = int(source_id_raw)
+
+    raw_identity = {
+        "name": (request.form.get("bot_name") or "").strip(),
+        "tone": (request.form.get("bot_tone") or "").strip(),
+        "language": (request.form.get("bot_language") or "pt-BR").strip(),
+        "persona": (request.form.get("bot_persona") or "").strip(),
+        "style_guide": (request.form.get("bot_style_guide") or "").strip(),
+        "system_instructions": (request.form.get("bot_system_instructions") or "").strip(),
+    }
+    identity = {k: v for k, v in raw_identity.items() if v}
+    identity_json = _json.dumps(identity, ensure_ascii=False) if identity else None
+
+    try:
+        temperature = max(0.0, min(1.0, float(request.form.get("ai_temperature", 0.7))))
+    except (ValueError, TypeError):
+        temperature = 0.7
+    try:
+        memory_ttl = max(1, min(168, int(request.form.get("ai_memory_ttl", 24))))
+    except (ValueError, TypeError):
+        memory_ttl = 24
+    tools = request.form.getlist("ai_tools") or ["buscar_reservas", "criar_reserva", "cotar_reserva"]
+    tools_data = {
+        "ai_config": {
+            "temperature": temperature,
+            "memory_ttl_hours": memory_ttl,
+            "active_tools": tools,
+            "audio_brief": "ai_audio_brief" in request.form,
+        }
+    }
+    tools_json = _json.dumps(tools_data, ensure_ascii=False)
+
+    try:
+        BotVenueConfigService.atualizar(
+            source_id,
+            identity_json=identity_json,
+            tools_json=tools_json,
+            ator_id=_get_ator_id(),
+        )
+        flash("Identidade e ferramentas salvas com sucesso.", "sucesso")
     except ValueError as exc:
         flash(str(exc), "erro")
 

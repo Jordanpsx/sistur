@@ -514,6 +514,137 @@
     </div>
   </div>
 
+  <!-- ─── Identidade e Ferramentas ─── -->
+  {% set vi = venue_identity %}
+  {% set vt = venue_tools.get('ai_config', {}) %}
+  {% set vtools = vt.get('active_tools', ['buscar_reservas', 'criar_reserva', 'cotar_reserva']) %}
+  <div class="global-card" id="identityCard">
+    <div class="global-card-header" onclick="toggleIdentityCard()">
+      <div class="global-card-icon">🤖</div>
+      <div class="global-card-info">
+        <div class="global-card-title">Identidade e Ferramentas
+          {% if vi.get('name') %}<span style="font-size:.8rem;font-weight:400;color:var(--text-muted);margin-left:6px;">· {{ vi.get('name') }}</span>{% endif %}
+        </div>
+        <div class="global-card-subtitle">Personalidade e ferramentas do bot — aplicadas a todas as categorias deste local.</div>
+      </div>
+      <span class="global-badge" style="background:var(--blue,#3b82f6);">IDENTIDADE</span>
+      <span class="expand-arrow" style="margin-left:6px;">▾</span>
+    </div>
+    <div class="global-card-body" id="identityCardBody" style="display:none;">
+      <form method="POST" action="{{ url_for('configuracoes.bot_identidade_salvar') }}" id="identityForm">
+        <input type="hidden" name="source_id" value="{{ selected_source.id if selected_source else '' }}" />
+
+        <div class="field-row">
+          <div class="field">
+            <label class="field-label" for="bot_name">Nome do bot</label>
+            <input type="text" id="bot_name" name="bot_name"
+                   value="{{ vi.get('name', '') }}" placeholder="Sofia" />
+          </div>
+          <div class="field">
+            <label class="field-label" for="bot_language">Idioma</label>
+            <input type="text" id="bot_language" name="bot_language"
+                   value="{{ vi.get('language', 'pt-BR') }}" placeholder="pt-BR" />
+          </div>
+        </div>
+
+        <div class="field">
+          <label class="field-label" for="bot_tone">Tom de voz</label>
+          <input type="text" id="bot_tone" name="bot_tone"
+                 value="{{ vi.get('tone', '') }}" placeholder="Receptivo, alegre e prestativo" />
+        </div>
+
+        <div class="field">
+          <label class="field-label" for="bot_persona">Persona
+            <span class="field-hint">— função/papel do bot</span>
+          </label>
+          <input type="text" id="bot_persona" name="bot_persona"
+                 value="{{ vi.get('persona', '') }}"
+                 placeholder="concierge virtual da Cachoeira do Girassol" />
+        </div>
+
+        <div class="field">
+          <label class="field-label" for="bot_style_guide">Guia de estilo
+            <span class="field-hint">— como o bot deve se comunicar</span>
+          </label>
+          <input type="text" id="bot_style_guide" name="bot_style_guide"
+                 value="{{ vi.get('style_guide', '') }}"
+                 placeholder="Use emojis com moderação. Evite termos técnicos…" />
+        </div>
+
+        <div class="field">
+          <label class="field-label" for="bot_system_instructions">Instruções de sistema
+            <span class="field-hint">— bloco fixo no topo do system prompt</span>
+          </label>
+          <textarea id="bot_system_instructions" name="bot_system_instructions"
+                    class="instructions" rows="4"
+                    placeholder="Você é Sofia, concierge virtual. Responda sempre em português…">{{ vi.get('system_instructions', '') }}</textarea>
+        </div>
+
+        <hr style="border:none;border-top:1px solid var(--border);margin:18px 0;" />
+
+        <div class="field">
+          <div class="section-label">Ferramentas disponíveis para o agente</div>
+          <div class="tools-grid">
+            <label class="tool-check">
+              <input type="checkbox" name="ai_tools" value="buscar_reservas"
+                     {% if 'buscar_reservas' in vtools %}checked{% endif %} />
+              <span class="tool-icon">🔍</span> Buscar Reservas
+            </label>
+            <label class="tool-check">
+              <input type="checkbox" name="ai_tools" value="cotar_reserva"
+                     {% if 'cotar_reserva' in vtools %}checked{% endif %} />
+              <span class="tool-icon">🧮</span> Cotar Rascunho
+            </label>
+            <label class="tool-check">
+              <input type="checkbox" name="ai_tools" value="criar_reserva"
+                     {% if 'criar_reserva' in vtools %}checked{% endif %} />
+              <span class="tool-icon">📋</span> Criar Reserva do Rascunho
+            </label>
+          </div>
+        </div>
+
+        <div class="field">
+          <div class="section-label">Temperatura da IA</div>
+          <div class="range-row">
+            <input type="range" id="ai_temperature_venue" name="ai_temperature"
+                   min="0" max="1" step="0.05"
+                   value="{{ vt.get('temperature', 0.7) }}"
+                   oninput="document.getElementById('tempValVenue').textContent = parseFloat(this.value).toFixed(2)" />
+            <span class="range-value" id="tempValVenue">{{ "%.2f"|format(vt.get('temperature', 0.7)) }}</span>
+          </div>
+          <div class="range-labels"><span>0 — preciso</span><span>0.5 — balanceado</span><span>1 — criativo</span></div>
+        </div>
+
+        <div class="field">
+          <div class="section-label">Memória da conversa</div>
+          <div style="display:flex;align-items:center;gap:10px;">
+            <input type="number" name="ai_memory_ttl" min="1" max="168" style="max-width:80px;"
+                   value="{{ vt.get('memory_ttl_hours', 24) }}" />
+            <span style="font-size:.875rem;color:var(--text-muted);">horas</span>
+            <span style="font-size:.75rem;color:var(--text-light);">(quanto tempo o bot lembra de conversas anteriores)</span>
+          </div>
+        </div>
+
+        <div class="field">
+          <div class="section-label">Comportamento</div>
+          <div class="toggle-row">
+            <div>
+              <label for="ai_audio_brief_venue">Resposta de áudio breve</label>
+              <small>Respostas mais diretas e curtas quando o cliente enviar áudio</small>
+            </div>
+            <input type="checkbox" class="toggle" id="ai_audio_brief_venue"
+                   name="ai_audio_brief"
+                   {% if vt.get('audio_brief', True) %}checked{% endif %} />
+          </div>
+        </div>
+
+        <div class="card-save-row" style="padding:0;margin-top:14px;border-top:none;background:transparent;">
+          <button type="submit" class="btn-save">💾 Salvar Identidade e Ferramentas</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
   <!-- ─── Atribuições ─── -->
   <div class="routing-card" id="routingCard">
     <div class="routing-card-header" onclick="toggleRoutingCard()">
@@ -766,21 +897,13 @@
   <div class="cards-list">
 
     {% for reg in registros %}
-    {% set idata = identity_data.get(reg.category, {}) %}
-    {% set aicfg = idata.get('ai_config', {}) %}
-    {% set bot_name = idata.get('name', '') %}
-    {% set active_tools = aicfg.get('active_tools', ['buscar_reservas', 'criar_reserva', 'cotar_reserva']) %}
-
     <div class="cat-card" id="card-{{ reg.category }}">
 
       <!-- ── Card header (click to expand) ── -->
       <div class="cat-card-header" onclick="toggleCard('{{ reg.category }}')">
-        <span class="card-dot {% if idata %}configured{% endif %}"></span>
+        <span class="card-dot {% if reg.business_rules_text %}configured{% endif %}"></span>
         <div class="card-header-info">
-          <div class="card-title">
-            {{ reg.category }}
-            {% if bot_name %}<span class="card-bot-name">· {{ bot_name }}</span>{% endif %}
-          </div>
+          <div class="card-title">{{ reg.category }}</div>
           <div class="card-meta">
             {% if reg.last_updated %}
               <span>{{ reg.last_updated | to_brasilia_datetime }}</span>
@@ -799,149 +922,23 @@
         </div>
       </div>
 
-      <!-- ── Card body (expandable) ── -->
+      <!-- ── Card body: somente regras ── -->
       <div class="cat-card-body">
-
-        <!-- Tabs -->
-        <div class="tabs">
-          <button class="tab-btn active" onclick="switchTab('{{ reg.category }}', 'identity')">Identidade</button>
-          <button class="tab-btn" onclick="switchTab('{{ reg.category }}', 'rules')">Regras</button>
-          <button class="tab-btn" onclick="switchTab('{{ reg.category }}', 'tools')">Ferramentas</button>
-        </div>
-
         <form method="POST" action="{{ url_for('configuracoes.bot_editar', categoria=reg.category) }}">
           <input type="hidden" name="source_id" value="{{ selected_source.id }}" />
 
-          <!-- ══ Tab: Identidade ══ -->
-          <div class="tab-panel active" id="tab-{{ reg.category }}-identity">
-
-            <div class="field-row">
-              <div class="field">
-                <label class="field-label" for="bot_name_{{ reg.category }}">Nome do bot</label>
-                <input type="text" id="bot_name_{{ reg.category }}" name="bot_name"
-                       value="{{ idata.get('name', '') }}" placeholder="Sofia" />
-              </div>
-              <div class="field">
-                <label class="field-label" for="bot_language_{{ reg.category }}">Idioma</label>
-                <input type="text" id="bot_language_{{ reg.category }}" name="bot_language"
-                       value="{{ idata.get('language', 'pt-BR') }}" placeholder="pt-BR" />
-              </div>
-            </div>
-
-            <div class="field">
-              <label class="field-label" for="bot_tone_{{ reg.category }}">Tom de voz</label>
-              <input type="text" id="bot_tone_{{ reg.category }}" name="bot_tone"
-                     value="{{ idata.get('tone', '') }}" placeholder="Receptivo, alegre e prestativo" />
-            </div>
-
-            <div class="field">
-              <label class="field-label" for="bot_persona_{{ reg.category }}">Persona
-                <span class="field-hint">— função/papel do bot</span>
-              </label>
-              <input type="text" id="bot_persona_{{ reg.category }}" name="bot_persona"
-                     value="{{ idata.get('persona', '') }}"
-                     placeholder="concierge virtual da Cachoeira do Girassol" />
-            </div>
-
-            <div class="field">
-              <label class="field-label" for="bot_style_{{ reg.category }}">Guia de estilo
-                <span class="field-hint">— como o bot deve se comunicar</span>
-              </label>
-              <input type="text" id="bot_style_{{ reg.category }}" name="bot_style_guide"
-                     value="{{ idata.get('style_guide', '') }}"
-                     placeholder="Use emojis com moderação. Evite termos técnicos…" />
-            </div>
-
-            <div class="field">
-              <label class="field-label" for="bot_sys_{{ reg.category }}">Instruções de sistema
-                <span class="field-hint">— bloco fixo no topo do system prompt</span>
-              </label>
-              <textarea id="bot_sys_{{ reg.category }}" name="bot_system_instructions"
-                        class="instructions" rows="4"
-                        placeholder="Você é Sofia, concierge virtual. Responda sempre em português…">{{ idata.get('system_instructions', '') }}</textarea>
-            </div>
-
+          <div class="field">
+            <label class="field-label" for="rules_{{ reg.category }}">Regras de Negócio
+              <span class="field-hint">— horários, restrições, políticas de cancelamento…</span>
+            </label>
+            <textarea id="rules_{{ reg.category }}" name="business_rules_text"
+                      class="rules" rows="12"
+                      placeholder="Ex: Horário de funcionamento: Seg–Sex 10h às 17h.&#10;Cancelamento com reembolso integral até 48h antes.">{{ reg.business_rules_text or "" }}</textarea>
           </div>
 
-          <!-- ══ Tab: Regras ══ -->
-          <div class="tab-panel" id="tab-{{ reg.category }}-rules">
-            <div class="field">
-              <label class="field-label" for="rules_{{ reg.category }}">Regras de Negócio
-                <span class="field-hint">— horários, restrições, políticas de cancelamento…</span>
-              </label>
-              <textarea id="rules_{{ reg.category }}" name="business_rules_text"
-                        class="rules" rows="10"
-                        placeholder="Ex: Horário de funcionamento: Seg–Sex 10h às 17h.&#10;Cancelamento com reembolso integral até 48h antes.">{{ reg.business_rules_text or "" }}</textarea>
-            </div>
-          </div>
-
-          <!-- ══ Tab: Ferramentas ══ -->
-          <div class="tab-panel" id="tab-{{ reg.category }}-tools">
-
-            <div class="field">
-              <div class="section-label">Ferramentas disponíveis para o agente</div>
-              <div class="tools-grid">
-                <label class="tool-check">
-                  <input type="checkbox" name="ai_tools" value="buscar_reservas"
-                         {% if 'buscar_reservas' in active_tools %}checked{% endif %} />
-                  <span class="tool-icon">🔍</span> Buscar Reservas
-                </label>
-                <label class="tool-check">
-                  <input type="checkbox" name="ai_tools" value="cotar_reserva"
-                         {% if 'cotar_reserva' in active_tools %}checked{% endif %} />
-                  <span class="tool-icon">🧮</span> Cotar Rascunho
-                </label>
-                <label class="tool-check">
-                  <input type="checkbox" name="ai_tools" value="criar_reserva"
-                         {% if 'criar_reserva' in active_tools %}checked{% endif %} />
-                  <span class="tool-icon">📋</span> Criar Reserva do Rascunho
-                </label>
-              </div>
-            </div>
-
-            <div class="field">
-              <div class="section-label">Temperatura da IA</div>
-              <div class="range-row">
-                <input type="range" id="temp_{{ reg.category }}" name="ai_temperature"
-                       min="0" max="1" step="0.05"
-                       value="{{ aicfg.get('temperature', 0.7) }}"
-                       oninput="document.getElementById('tempVal_{{ reg.category }}').textContent = parseFloat(this.value).toFixed(2)" />
-                <span class="range-value" id="tempVal_{{ reg.category }}">{{ "%.2f"|format(aicfg.get('temperature', 0.7)) }}</span>
-              </div>
-              <div class="range-labels"><span>0 — preciso</span><span>0.5 — balanceado</span><span>1 — criativo</span></div>
-            </div>
-
-            <div class="field">
-              <div class="section-label">Memória da conversa</div>
-              <div style="display:flex;align-items:center;gap:10px;">
-                <input type="number" name="ai_memory_ttl" min="1" max="168" style="max-width:80px;"
-                       value="{{ aicfg.get('memory_ttl_hours', 24) }}" />
-                <span style="font-size:.875rem;color:var(--text-muted);">horas</span>
-                <span style="font-size:.75rem;color:var(--text-light);">(quanto tempo o bot lembra de conversas anteriores)</span>
-              </div>
-            </div>
-
-            <div class="field">
-              <div class="section-label">Comportamento</div>
-              <div class="toggle-row">
-                <div>
-                  <label for="audioBrief_{{ reg.category }}">Resposta de áudio breve</label>
-                  <small>Respostas mais diretas e curtas quando o cliente enviar áudio</small>
-                </div>
-                <input type="checkbox" class="toggle" id="audioBrief_{{ reg.category }}"
-                       name="ai_audio_brief"
-                       {% if aicfg.get('audio_brief', True) %}checked{% endif %} />
-              </div>
-            </div>
-
-          </div>
-          <!-- ── end tabs ── -->
-
-          <!-- Save bar (shared by all tabs) -->
           <div class="card-save-row">
             <button type="submit" class="btn-save">💾 Salvar — {{ reg.category }}</button>
           </div>
-
         </form>
       </div><!-- cat-card-body -->
 
@@ -1124,15 +1121,14 @@ function toggleCard(cat) {
   card.classList.toggle('open');
 }
 
-// ── Tab switching ───────────────────────────────────────────────────────────
-function switchTab(cat, tab) {
-  const card = document.getElementById('card-' + cat);
-  card.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
-  card.querySelectorAll('.tab-panel').forEach(p => p.classList.remove('active'));
-  card.querySelector('#tab-' + cat + '-' + tab).classList.add('active');
-  // activate matching tab button by index
-  const tabs = ['identity','rules','tools'];
-  card.querySelectorAll('.tab-btn')[tabs.indexOf(tab)].classList.add('active');
+// ── Identity card toggle ────────────────────────────────────────────────────
+function toggleIdentityCard() {
+  const body = document.getElementById('identityCardBody');
+  const card = document.getElementById('identityCard');
+  const arrow = card.querySelector('.expand-arrow');
+  const open = body.style.display !== 'none';
+  body.style.display = open ? 'none' : 'block';
+  if (arrow) arrow.textContent = open ? '▾' : '▴';
 }
 
 // ── Create modal ────────────────────────────────────────────────────────────

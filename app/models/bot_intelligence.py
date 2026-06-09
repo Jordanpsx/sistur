@@ -52,8 +52,6 @@ class BotIntelligence(db.Model):
         id: Chave primária.
         source_id: Local proprietário da categoria.
         category: Identificador único dentro do local.
-        identity_json: JSON com a personalidade do bot para esta categoria
-            (tom, nome, idioma, instruções de sistema, etc.).
         business_rules_text: Texto livre com regras de negócio (horários,
             restrições de idade, políticas de cancelamento, etc.).
         last_updated: Timestamp UTC da última atualização.
@@ -81,12 +79,6 @@ class BotIntelligence(db.Model):
         nullable=False,
         index=True,
         comment="Slug único da categoria (letras minúsculas, dígitos, hífen, underscore — máx. 100 chars)",
-    )
-
-    identity_json: Mapped[str | None] = mapped_column(
-        Text,
-        nullable=True,
-        comment="JSON com personalidade do bot para esta categoria (nome, tom, instruções de sistema)",
     )
 
     business_rules_text: Mapped[str | None] = mapped_column(

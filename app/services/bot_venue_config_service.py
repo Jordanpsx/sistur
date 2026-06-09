@@ -93,9 +93,33 @@ class BotVenueConfigService(BaseService):
         return parsed if isinstance(parsed, list) else []
 
     @staticmethod
+    def parse_identity(raw_value: str | None) -> dict[str, Any]:
+        """Converte identity_json textual em dicionário."""
+        if not raw_value:
+            return {}
+        try:
+            parsed = json.loads(raw_value)
+        except (TypeError, json.JSONDecodeError):
+            return {}
+        return parsed if isinstance(parsed, dict) else {}
+
+    @staticmethod
+    def parse_tools(raw_value: str | None) -> dict[str, Any]:
+        """Converte tools_json textual em dicionário com ai_config."""
+        if not raw_value:
+            return {}
+        try:
+            parsed = json.loads(raw_value)
+        except (TypeError, json.JSONDecodeError):
+            return {}
+        return parsed if isinstance(parsed, dict) else {}
+
+    @staticmethod
     def atualizar(
         source_id: int,
         *,
+        identity_json: str | None = None,
+        tools_json: str | None = None,
         global_rules_json: str | None = None,
         agent_routing_json: str | None = None,
         is_active: bool | None = None,
@@ -106,6 +130,8 @@ class BotVenueConfigService(BaseService):
         fields = [
             "id",
             "source_id",
+            "identity_json",
+            "tools_json",
             "global_rules_json",
             "agent_routing_json",
             "is_active",
@@ -113,6 +139,10 @@ class BotVenueConfigService(BaseService):
         ]
         previous_state = BaseService._snapshot(config, fields)
 
+        if identity_json is not None:
+            config.identity_json = identity_json or None
+        if tools_json is not None:
+            config.tools_json = tools_json or None
         if global_rules_json is not None:
             BotVenueConfigService.parse_json_list(global_rules_json)
             config.global_rules_json = global_rules_json or None
