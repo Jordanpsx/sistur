@@ -3,18 +3,17 @@
 """
 Modelo BotIntelligence — tabela de contexto dinâmico para o AI Bot (n8n/Gemini).
 
-Cada linha representa uma categoria de conversa ('reserva', 'gastronomia', etc.)
-e armazena a identidade do bot e as regras de negócio específicas para aquela
-categoria.  O endpoint GET /api/v1/bot/context?category=<cat> consome esta tabela
-e enriquece a resposta com dados em tempo real das tabelas de domínio (Reservas,
-Estoque, etc.).
+Cada linha representa uma categoria de conversa pertencente a um ReservaSource
+e armazena a identidade do bot e as regras de negócio específicas daquele local.
+O endpoint de contexto resolve o source por inbox_id/source_id antes de consultar
+esta tabela.
 """
 
 from __future__ import annotations
 
 from datetime import datetime, timezone
 
-from sqlalchemy import DateTime, String, Text, UniqueConstraint
+from sqlalchemy import DateTime, ForeignKey, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.extensions import db
@@ -51,7 +50,8 @@ class BotIntelligence(db.Model):
 
     Attributes:
         id: Chave primária.
-        category: Identificador único da categoria (ex: 'reserva', 'vinhedo').
+        source_id: Local proprietário da categoria.
+        category: Identificador único dentro do local.
         identity_json: JSON com a personalidade do bot para esta categoria
             (tom, nome, idioma, instruções de sistema, etc.).
         business_rules_text: Texto livre com regras de negócio (horários,
@@ -61,10 +61,20 @@ class BotIntelligence(db.Model):
 
     __tablename__ = "sistur_bot_intelligence"
     __table_args__ = (
-        UniqueConstraint("category", name="uq_bot_intelligence_category"),
+        UniqueConstraint(
+            "source_id",
+            "category",
+            name="uq_bot_intelligence_source_category",
+        ),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
+    source_id: Mapped[int] = mapped_column(
+        ForeignKey("sistur_reserva_sources.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+        comment="Local proprietário desta categoria do Bot Intelligence",
+    )
 
     category: Mapped[str] = mapped_column(
         String(100),
@@ -100,8 +110,11 @@ class BotIntelligence(db.Model):
         secondary=bot_intelligence_locations,
         lazy="select",
     )
+    source = db.relationship(
+        "ReservaSource",
+        foreign_keys=[source_id],
+        lazy="joined",
+    )
 
     def __repr__(self) -> str:
         return f"<BotIntelligence category={self.category!r}>"
-
-

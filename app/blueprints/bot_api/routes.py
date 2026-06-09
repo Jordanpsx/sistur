@@ -163,10 +163,21 @@ def obter_contexto():
     from app.services.bot_context_service import BotContextService
 
     inbox_id_raw = request.args.get("inbox_id", "").strip()
+    source_id_raw = request.args.get("source_id", "").strip()
     category = request.args.get("category", "").strip().lower()
     versao = request.args.get("v", "1").strip()
     intent = request.args.get("intent", "information").strip().lower()
     sections = request.args.get("sections", "").strip().lower()
+
+    source_id = None
+    if source_id_raw:
+        try:
+            source_id = int(source_id_raw)
+        except ValueError:
+            return jsonify({
+                "status": "error",
+                "message": "'source_id' deve ser um inteiro.",
+            }), 400
 
     if not inbox_id_raw and not category:
         return jsonify({
@@ -184,7 +195,10 @@ def obter_contexto():
                     return jsonify({"status": "error", "message": "'inbox_id' deve ser um inteiro."}), 400
                 terms = BotContextService.obter_termos_por_inbox(inbox_id)
             else:
-                terms = BotContextService.obter_termos(category)
+                terms = BotContextService.obter_termos(
+                    category,
+                    source_id=source_id,
+                )
         except ValueError as exc:
             msg = str(exc)
             status_code = 404 if "não encontrado" in msg or "não está vinculado" in msg or "Nenhum venue" in msg else 400
@@ -206,11 +220,21 @@ def obter_contexto():
                 # Se o n8n já realizou o roteamento e enviou category explícito,
                 # usa o category recebido diretamente — não reprocessa via inbox.
                 if category:
-                    contexto = BotContextService.obter_contexto_v2(category, intent=intent)
+                    from app.services.bot_venue_config_service import BotVenueConfigService
+                    source = BotVenueConfigService.obter_source(inbox_id=inbox_id)
+                    contexto = BotContextService.obter_contexto_v2(
+                        category,
+                        intent=intent,
+                        source_id=source.id,
+                    )
                 else:
                     contexto = BotContextService.obter_contexto_v2_por_inbox(inbox_id, intent=intent)
             else:
-                contexto = BotContextService.obter_contexto_v2(category, intent=intent)
+                contexto = BotContextService.obter_contexto_v2(
+                    category,
+                    intent=intent,
+                    source_id=source_id,
+                )
         else:
             # v=1 — payload legado; mantém backward compatibility total com n8n existente.
             if inbox_id_raw:
@@ -220,7 +244,10 @@ def obter_contexto():
                     return jsonify({"status": "error", "message": "'inbox_id' deve ser um inteiro."}), 400
                 contexto = BotContextService.obter_contexto_por_inbox(inbox_id)
             else:
-                contexto = BotContextService.obter_contexto(category)
+                contexto = BotContextService.obter_contexto(
+                    category,
+                    source_id=source_id,
+                )
 
             tz_brasilia = timezone(timedelta(hours=-3))
             agora = datetime.now(tz_brasilia)
@@ -244,8 +271,11 @@ def obter_contexto():
         logger.exception("Erro ao obter contexto (inbox_id=%s category=%s v=%s).", inbox_id_raw, category, versao)
         return jsonify({"status": "error", "message": "Erro interno no servidor."}), 500
 
-    from app.services.configuracao_service import ConfiguracaoService
-    contexto["bot_ativo"] = ConfiguracaoService.is_bot_ativo()
+    from app.services.bot_venue_config_service import BotVenueConfigService
+    venue_config = BotVenueConfigService.obter_ou_criar(
+        contexto["source_id"]
+    )
+    contexto["bot_ativo"] = venue_config.is_active
 
     return jsonify({"status": "success", "data": contexto}), 200
 
@@ -265,9 +295,32 @@ def bot_status():
     Returns:
         200 — {"bot_ativo": bool}
     """
-    from app.services.configuracao_service import ConfiguracaoService
+    from app.services.bot_venue_config_service import BotVenueConfigService
 
-    return jsonify({"bot_ativo": ConfiguracaoService.is_bot_ativo()}), 200
+    source_id_raw = request.args.get("source_id", "").strip()
+    inbox_id_raw = request.args.get("inbox_id", "").strip()
+    if not source_id_raw and not inbox_id_raw:
+        return jsonify({
+            "status": "error",
+            "message": "Informe 'source_id' ou 'inbox_id'.",
+        }), 400
+    try:
+        if inbox_id_raw:
+            source = BotVenueConfigService.obter_source(
+                inbox_id=int(inbox_id_raw)
+            )
+        else:
+            source = BotVenueConfigService.obter_source(
+                source_id=int(source_id_raw)
+            )
+        config = BotVenueConfigService.obter_ou_criar(source.id)
+    except (TypeError, ValueError) as exc:
+        return jsonify({"status": "error", "message": str(exc)}), 400
+
+    return jsonify({
+        "bot_ativo": config.is_active,
+        "source_id": source.id,
+    }), 200
 
 
 @bp.route("/conversations/upsert-state", methods=["POST"])
@@ -837,9 +890,27 @@ def listar_categories():
     """
     from app.services.bot_context_service import BotContextService
 
+    source_id_raw = request.args.get("source_id", "").strip()
+    inbox_id_raw = request.args.get("inbox_id", "").strip()
     try:
-        slugs = BotContextService.listar_slugs()
-        return jsonify({"status": "success", "data": {"categories": slugs, "count": len(slugs)}}), 200
+        source_id = None
+        if inbox_id_raw:
+            from app.services.bot_venue_config_service import BotVenueConfigService
+            source = BotVenueConfigService.obter_source(inbox_id=int(inbox_id_raw))
+            source_id = source.id
+        elif source_id_raw:
+            source_id = int(source_id_raw)
+        slugs = BotContextService.listar_slugs(source_id=source_id)
+        return jsonify({
+            "status": "success",
+            "data": {
+                "categories": slugs,
+                "count": len(slugs),
+                "source_id": source_id,
+            },
+        }), 200
+    except ValueError as exc:
+        return jsonify({"status": "error", "message": str(exc)}), 400
     except Exception:
         logger.exception("Erro ao listar categorias de bot.")
         return jsonify({"status": "error", "message": "Erro interno no servidor."}), 500
@@ -866,6 +937,7 @@ def listar_context_catalog():
     ser obtido apenas após a seleção, via ``POST /contexts/resolve``.
     """
     from app.services.bot_context_catalog_service import BotContextCatalogService
+    from app.services.bot_venue_config_service import BotVenueConfigService
 
     priorities = [
         value.strip()
@@ -873,11 +945,26 @@ def listar_context_catalog():
         if value.strip()
     ]
     try:
+        source_id_raw = request.args.get("source_id", "").strip()
+        inbox_id_raw = request.args.get("inbox_id", "").strip()
+        if inbox_id_raw:
+            source = BotVenueConfigService.obter_source(
+                inbox_id=int(inbox_id_raw)
+            )
+        elif source_id_raw:
+            source = BotVenueConfigService.obter_source(
+                source_id=int(source_id_raw)
+            )
+        else:
+            raise ValueError("Informe 'source_id' ou 'inbox_id'.")
         data = BotContextCatalogService.listar_catalogo(
+            source_id=source.id,
             applies_to=request.args.get("applies_to"),
             priorities=priorities,
         )
         return jsonify({"status": "success", "data": data}), 200
+    except ValueError as exc:
+        return jsonify({"status": "error", "message": str(exc)}), 400
     except Exception:
         logger.exception("Erro ao listar catálogo de contextos do bot.")
         return jsonify({"status": "error", "message": "Erro interno no servidor."}), 500
@@ -907,6 +994,7 @@ def resolver_contextos():
     Esta rota não persiste contexto na conversa.
     """
     from app.services.bot_context_catalog_service import BotContextCatalogService
+    from app.services.bot_venue_config_service import BotVenueConfigService
 
     payload = request.get_json(silent=True)
     if not isinstance(payload, dict):
@@ -919,6 +1007,8 @@ def resolver_contextos():
     context_slugs = payload.get("context_slugs", [])
     include_base = payload.get("include_base", True)
     applies_to = payload.get("applies_to")
+    source_id = payload.get("source_id")
+    inbox_id = payload.get("inbox_id")
     if not isinstance(context_ids, list):
         return jsonify({
             "status": "error",
@@ -939,9 +1029,23 @@ def resolver_contextos():
             "status": "error",
             "message": "'applies_to' deve ser uma string.",
         }), 400
+    if source_id is None and inbox_id is None:
+        return jsonify({
+            "status": "error",
+            "message": "Informe 'source_id' ou 'inbox_id'.",
+        }), 400
 
     try:
+        if inbox_id is not None:
+            if isinstance(inbox_id, bool) or not isinstance(inbox_id, int):
+                raise ValueError("'inbox_id' deve ser um inteiro.")
+            source = BotVenueConfigService.obter_source(inbox_id=inbox_id)
+        else:
+            if isinstance(source_id, bool) or not isinstance(source_id, int):
+                raise ValueError("'source_id' deve ser um inteiro.")
+            source = BotVenueConfigService.obter_source(source_id=source_id)
         data = BotContextCatalogService.resolver_contextos(
+            source_id=source.id,
             context_ids=context_ids,
             context_slugs=context_slugs,
             applies_to=applies_to,
@@ -3032,18 +3136,35 @@ def agent_routing():
           ]
         }
     """
-    import json as _json
-    from app.services.configuracao_service import CHAVE_BOT_AGENT_ROUTING, ConfiguracaoService
+    from app.services.bot_venue_config_service import BotVenueConfigService
 
+    source_id_raw = request.args.get("source_id", "").strip()
+    inbox_id_raw = request.args.get("inbox_id", "").strip()
+    if not source_id_raw and not inbox_id_raw:
+        return jsonify({
+            "status": "error",
+            "message": "Informe 'source_id' ou 'inbox_id'.",
+        }), 400
     try:
-        raw = ConfiguracaoService.get(CHAVE_BOT_AGENT_ROUTING, "") or ""
-        regras = _json.loads(raw) if raw else []
-        if not isinstance(regras, list):
-            regras = []
-    except (_json.JSONDecodeError, ValueError):
-        regras = []
-
-    return jsonify({"status": "success", "data": regras}), 200
+        if inbox_id_raw:
+            source = BotVenueConfigService.obter_source(
+                inbox_id=int(inbox_id_raw)
+            )
+        else:
+            source = BotVenueConfigService.obter_source(
+                source_id=int(source_id_raw)
+            )
+        config = BotVenueConfigService.obter_ou_criar(source.id)
+        regras = BotVenueConfigService.parse_json_list(
+            config.agent_routing_json
+        )
+        return jsonify({
+            "status": "success",
+            "data": regras,
+            "source_id": source.id,
+        }), 200
+    except (TypeError, ValueError) as exc:
+        return jsonify({"status": "error", "message": str(exc)}), 400
 
 
 # ---------------------------------------------------------------------------

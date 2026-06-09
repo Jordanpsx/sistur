@@ -7,6 +7,7 @@
 > **Catálogo resumido:** [`docs/api_catalog.md`](../api_catalog.md) — seção *Bot Intelligence*
 > **Registro de mudanças recentes:** [`ALTERACOES_SISTUR_BOT_RESERVAS_2026-05-25.md`](ALTERACOES_SISTUR_BOT_RESERVAS_2026-05-25.md)
 > **Máquina de estados do rascunho:** [`state_machine.md`](state_machine.md) — ciclo de vida completo, flags, transições, limitações conhecidas
+> **Isolamento por local:** [`venue_isolation.md`](venue_isolation.md) — configurações e categorias por `ReservaSource`
 
 ---
 

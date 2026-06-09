@@ -918,27 +918,44 @@ def bot_index():
     from app.extensions import db
     from app.models.reservas import ReservaSource
     from app.services.bot_context_service import BotContextService
+    from app.services.bot_venue_config_service import BotVenueConfigService
     from app.services.bot_conversation_state_service import BotConversationStateService
     from app.services.configuracao_service import (
-        CHAVE_BOT_AGENT_ROUTING,
         CHAVE_BOT_DRAFT_CLEANUP_ENABLED,
         CHAVE_BOT_DRAFT_KEEP_PAYMENT_PENDING,
         CHAVE_BOT_DRAFT_LAST_CLEANUP_AT,
         CHAVE_BOT_DRAFT_RESERVATION_TTL_HOURS,
         CHAVE_BOT_DRAFT_TTL_HOURS,
-        CHAVE_BOT_GLOBAL_RULES,
         ConfiguracaoService,
     )
 
     import json as _json
     from datetime import datetime, timedelta, timezone
 
-    registros = BotContextService.listar_todos()
-    sources = (
-        db.session.query(ReservaSource)
-        .filter(ReservaSource.deleted_at.is_(None), ReservaSource.is_active.is_(True))
-        .order_by(ReservaSource.display_name)
-        .all()
+    venue_entries = BotVenueConfigService.listar_sources_com_config()
+    sources = [entry[0] for entry in venue_entries]
+    selected_source_id_raw = request.args.get("source_id", "").strip()
+    selected_source = None
+    if selected_source_id_raw.isdigit():
+        selected_source = next(
+            (
+                source
+                for source in sources
+                if source.id == int(selected_source_id_raw)
+            ),
+            None,
+        )
+    if selected_source is None and sources:
+        selected_source = sources[0]
+    selected_config = (
+        BotVenueConfigService.obter_ou_criar(selected_source.id)
+        if selected_source
+        else None
+    )
+    registros = (
+        BotContextService.listar_todos(source_id=selected_source.id)
+        if selected_source
+        else []
     )
     identity_data: dict = {}
     for reg in registros:
@@ -947,7 +964,7 @@ def bot_index():
         except (ValueError, TypeError):
             identity_data[reg.category] = {}
 
-    raw_rules = ConfiguracaoService.get(CHAVE_BOT_GLOBAL_RULES, "") or ""
+    raw_rules = selected_config.global_rules_json if selected_config else ""
     try:
         parsed = _json.loads(raw_rules) if raw_rules else []
         if not isinstance(parsed, list):
@@ -958,7 +975,7 @@ def bot_index():
     except (_json.JSONDecodeError, ValueError):
         global_sections = [{"titulo": "", "texto": raw_rules}] if raw_rules else []
 
-    raw_routing = ConfiguracaoService.get(CHAVE_BOT_AGENT_ROUTING, "") or ""
+    raw_routing = selected_config.agent_routing_json if selected_config else ""
     try:
         agent_routing = _json.loads(raw_routing) if raw_routing else []
         if not isinstance(agent_routing, list):
@@ -966,7 +983,7 @@ def bot_index():
     except (_json.JSONDecodeError, ValueError):
         agent_routing = []
 
-    bot_ativo = ConfiguracaoService.is_bot_ativo()
+    bot_ativo = bool(selected_config and selected_config.is_active)
     draft_cleanup_settings = {
         "enabled": bool(ConfiguracaoService.get(CHAVE_BOT_DRAFT_CLEANUP_ENABLED, False)),
         "ttl_hours": int(ConfiguracaoService.get(CHAVE_BOT_DRAFT_TTL_HOURS, 24) or 24),
@@ -1024,6 +1041,8 @@ def bot_index():
         "admin/configuracoes/bot_index.html",
         registros=registros,
         sources=sources,
+        selected_source=selected_source,
+        selected_config=selected_config,
         identity_data=identity_data,
         global_sections=global_sections,
         agent_routing=agent_routing,
@@ -1055,10 +1074,7 @@ def bot_global_rules_salvar():
     """
     import json as _json
 
-    from app.services.configuracao_service import (
-        CHAVE_BOT_GLOBAL_RULES,
-        ConfiguracaoService,
-    )
+    from app.services.bot_venue_config_service import BotVenueConfigService
 
     titulos = request.form.getlist("section_title[]")
     textos  = request.form.getlist("section_text[]")
@@ -1070,13 +1086,22 @@ def bot_global_rules_salvar():
     ]
 
     valor = _json.dumps(secoes, ensure_ascii=False) if secoes else None
+    source_id_raw = request.form.get("source_id", "")
+    if not source_id_raw.isdigit():
+        flash("Local inválido.", "erro")
+        return redirect(url_for("configuracoes.bot_index"))
+    source_id = int(source_id_raw)
     try:
-        ConfiguracaoService.set(CHAVE_BOT_GLOBAL_RULES, valor, ator_id=_get_ator_id())
+        BotVenueConfigService.atualizar(
+            source_id,
+            global_rules_json=valor or "[]",
+            ator_id=_get_ator_id(),
+        )
         flash(f"Bloco Global salvo — {len(secoes)} seção(ões) configurada(s).", "sucesso")
     except Exception:
         flash("Erro ao salvar regras globais.", "erro")
 
-    return redirect(url_for("configuracoes.bot_index"))
+    return redirect(url_for("configuracoes.bot_index", source_id=source_id))
 
 
 @bp.route("/bot/atribuicoes/salvar", methods=["POST"])
@@ -1102,10 +1127,7 @@ def bot_atribuicoes_salvar():
         Redirect para configuracoes.bot_index com mensagem de resultado.
     """
     import json as _json
-    from app.services.configuracao_service import (
-        CHAVE_BOT_AGENT_ROUTING,
-        ConfiguracaoService,
-    )
+    from app.services.bot_venue_config_service import BotVenueConfigService
 
     tipos       = request.form.getlist("routing_tipo[]")
     labels      = request.form.getlist("routing_label[]")
@@ -1140,13 +1162,22 @@ def bot_atribuicoes_salvar():
         })
 
     valor = _json.dumps(regras, ensure_ascii=False) if regras else None
+    source_id_raw = request.form.get("source_id", "")
+    if not source_id_raw.isdigit():
+        flash("Local inválido.", "erro")
+        return redirect(url_for("configuracoes.bot_index"))
+    source_id = int(source_id_raw)
     try:
-        ConfiguracaoService.set(CHAVE_BOT_AGENT_ROUTING, valor, ator_id=_get_ator_id())
+        BotVenueConfigService.atualizar(
+            source_id,
+            agent_routing_json=valor or "[]",
+            ator_id=_get_ator_id(),
+        )
         flash(f"Atribuições salvas — {len(regras)} regra(s) configurada(s).", "sucesso")
     except Exception:
         flash("Erro ao salvar atribuições.", "erro")
 
-    return redirect(url_for("configuracoes.bot_index"))
+    return redirect(url_for("configuracoes.bot_index", source_id=source_id))
 
 
 @bp.route("/bot/rascunhos/configuracoes", methods=["POST"])
@@ -1292,7 +1323,7 @@ def bot_rascunhos_verificar_pagamentos():
 @_login_required
 @_super_admin_required
 def bot_toggle_ativo():
-    """Liga ou desliga o bot de IA globalmente.
+    """Liga ou desliga o bot de IA do local selecionado.
 
     Inverte o estado atual de ``bot.ativo`` e retorna JSON para que o
     frontend atualize o botão sem recarregar a página.
@@ -1300,15 +1331,21 @@ def bot_toggle_ativo():
     Returns:
         JSON com o novo estado: {"ativo": bool}.
     """
-    from app.services.configuracao_service import (
-        CHAVE_BOT_ATIVO,
-        ConfiguracaoService,
-    )
+    from app.services.bot_venue_config_service import BotVenueConfigService
 
-    estado_atual = ConfiguracaoService.is_bot_ativo()
+    payload = request.get_json(silent=True) or {}
+    source_id = payload.get("source_id")
+    if isinstance(source_id, bool) or not isinstance(source_id, int):
+        return jsonify({"erro": "source_id inválido."}), 400
+    config = BotVenueConfigService.obter_ou_criar(source_id)
+    estado_atual = config.is_active
     novo_estado = not estado_atual
-    ConfiguracaoService.set(CHAVE_BOT_ATIVO, novo_estado, ator_id=_get_ator_id())
-    return jsonify({"ativo": novo_estado})
+    BotVenueConfigService.atualizar(
+        source_id,
+        is_active=novo_estado,
+        ator_id=_get_ator_id(),
+    )
+    return jsonify({"ativo": novo_estado, "source_id": source_id})
 
 
 @bp.route("/bot/criar", methods=["POST"])
@@ -1326,13 +1363,22 @@ def bot_criar():
     from app.services.bot_context_service import BotContextService
 
     category = (request.form.get("category") or "").strip().lower()
+    source_id_raw = request.form.get("source_id", "")
+    if not source_id_raw.isdigit():
+        flash("Local inválido.", "erro")
+        return redirect(url_for("configuracoes.bot_index"))
+    source_id = int(source_id_raw)
     try:
-        BotContextService.criar(category=category, ator_id=_get_ator_id())
+        BotContextService.criar(
+            category=category,
+            source_id=source_id,
+            ator_id=_get_ator_id(),
+        )
         flash(f"Categoria '{category}' criada com sucesso.", "sucesso")
     except ValueError as exc:
         flash(str(exc), "erro")
 
-    return redirect(url_for("configuracoes.bot_index"))
+    return redirect(url_for("configuracoes.bot_index", source_id=source_id))
 
 
 @bp.route("/bot/<categoria>/editar", methods=["POST"])
@@ -1356,7 +1402,7 @@ def bot_editar(categoria: str):
         ai_tools (list[str]): Ferramentas habilitadas.
         ai_audio_brief (str): Presente se áudio rápido ativo.
         business_rules_text (str): Texto livre com regras de negócio.
-        location_ids (list[str]): IDs das locations vinculadas.
+        source_id (int): Local proprietário da categoria.
 
     Returns:
         Redirect para configuracoes.bot_index com mensagem de resultado.
@@ -1394,22 +1440,25 @@ def bot_editar(categoria: str):
 
     identity_json = _json.dumps(identity, ensure_ascii=False)
     business_rules_text = request.form.get("business_rules_text") or None
-    location_ids_raw = request.form.getlist("location_ids")
-    location_ids = [int(x) for x in location_ids_raw if x.isdigit()]
+    source_id_raw = request.form.get("source_id", "")
+    if not source_id_raw.isdigit():
+        flash("Local inválido.", "erro")
+        return redirect(url_for("configuracoes.bot_index"))
+    source_id = int(source_id_raw)
 
     try:
         BotContextService.upsert(
             category=categoria,
             identity_json=identity_json,
             business_rules_text=business_rules_text,
-            location_ids=location_ids,
+            source_id=source_id,
             ator_id=_get_ator_id(),
         )
         flash(f"Categoria '{categoria}' salva com sucesso.", "sucesso")
     except ValueError as exc:
         flash(str(exc), "erro")
 
-    return redirect(url_for("configuracoes.bot_index"))
+    return redirect(url_for("configuracoes.bot_index", source_id=source_id))
 
 
 @bp.route("/bot/status", methods=["GET"])
@@ -1442,7 +1491,9 @@ def bot_status():
             n8n_ok = False
 
     try:
-        categories = BotContextService.listar_slugs()
+        source_id_raw = request.args.get("source_id", "")
+        source_id = int(source_id_raw) if source_id_raw.isdigit() else None
+        categories = BotContextService.listar_slugs(source_id=source_id)
     except Exception:
         categories = []
 
@@ -1551,13 +1602,22 @@ def bot_deletar(categoria: str):
     """
     from app.services.bot_context_service import BotContextService
 
+    source_id_raw = request.form.get("source_id", "")
+    if not source_id_raw.isdigit():
+        flash("Local inválido.", "erro")
+        return redirect(url_for("configuracoes.bot_index"))
+    source_id = int(source_id_raw)
     try:
-        BotContextService.deletar(category=categoria, ator_id=_get_ator_id())
+        BotContextService.deletar(
+            category=categoria,
+            source_id=source_id,
+            ator_id=_get_ator_id(),
+        )
         flash(f"Categoria '{categoria}' removida.", "aviso")
     except ValueError as exc:
         flash(str(exc), "erro")
 
-    return redirect(url_for("configuracoes.bot_index"))
+    return redirect(url_for("configuracoes.bot_index", source_id=source_id))
 
 
 # ---------------------------------------------------------------------------

@@ -351,6 +351,15 @@
     .btn-confirm:hover { background: var(--bot-dark); }
     .btn-confirm.danger { background: var(--red); }
     .btn-confirm.danger:hover { background: #b91c1c; }
+    .venue-tabs { display:flex; gap:6px; overflow-x:auto; padding:4px 0 12px; margin-bottom:8px; border-bottom:1px solid var(--border); }
+    .venue-tab { display:inline-flex; align-items:center; gap:7px; padding:9px 13px; border:1px solid var(--border); border-bottom:2px solid transparent; border-radius:7px 7px 0 0; background:#fff; color:var(--text-muted); text-decoration:none; font-size:.8125rem; font-weight:650; white-space:nowrap; }
+    .venue-tab:hover { color:var(--bot); border-color:#bae6fd; }
+    .venue-tab.active { color:var(--bot-dark); border-color:#7dd3fc; border-bottom-color:var(--bot); background:#f0f9ff; }
+    .venue-tab-dot { width:7px; height:7px; border-radius:50%; background:#94a3b8; flex:none; }
+    .venue-tab.active .venue-tab-dot { background:var(--green); }
+    .venue-heading { display:flex; align-items:flex-end; justify-content:space-between; gap:12px; margin:4px 0 12px; }
+    .venue-heading h1 { margin:0; font-size:1.05rem; color:var(--text); }
+    .venue-heading p { margin:3px 0 0; color:var(--text-muted); font-size:.78rem; }
   </style>
 </head>
 <body>
@@ -359,7 +368,7 @@
 <nav class="topbar">
   <div class="topbar-inner">
     <a href="{{ url_for('configuracoes.index') }}" class="back-btn">← Configurações</a>
-    <span class="topbar-title">🤖 Bot Intelligence</span>
+    <span class="topbar-title">🤖 Bot Intelligence{% if selected_source %} · {{ selected_source.display_name or selected_source.name }}{% endif %}</span>
     <div class="topbar-actions">
       <button class="btn-power {{ 'on' if bot_ativo else 'off' }}"
               id="botPowerBtn" onclick="toggleBotAtivo()" title="{{ 'Bot ligado — clique para desligar' if bot_ativo else 'Bot desligado — clique para ligar' }}">
@@ -414,6 +423,27 @@
 <!-- ─── Page ─── -->
 <main class="page">
 
+  {% if sources %}
+  <nav class="venue-tabs" aria-label="Instâncias do Bot Intelligence">
+    {% for source in sources %}
+    <a class="venue-tab {% if selected_source and source.id == selected_source.id %}active{% endif %}"
+       href="{{ url_for('configuracoes.bot_index', source_id=source.id) }}">
+      <span class="venue-tab-dot"></span>
+      {{ source.display_name or source.name }}
+    </a>
+    {% endfor %}
+  </nav>
+  {% endif %}
+
+  {% if selected_source %}
+  <div class="venue-heading">
+    <div>
+      <h1>{{ selected_source.display_name or selected_source.name }}</h1>
+      <p>Configuração independente{% if selected_source.inbox_id %} · Inbox Chatwoot {{ selected_source.inbox_id }}{% endif %}</p>
+    </div>
+  </div>
+  {% endif %}
+
   <div class="main-tabs" role="tablist" aria-label="Seções do Bot Intelligence">
     <button type="button" class="main-tab-btn active" id="mainTabPrompts"
             onclick="switchMainTab('prompts')" role="tab" aria-controls="panel-prompts" aria-selected="true">
@@ -448,6 +478,7 @@
       </div>
 
       <form method="POST" action="{{ url_for('configuracoes.bot_global_rules_salvar') }}" id="globalForm">
+        <input type="hidden" name="source_id" value="{{ selected_source.id if selected_source else '' }}" />
 
         <!-- Seções renderizadas do banco -->
         <div class="sections-list" id="sectionsList">
@@ -502,6 +533,7 @@
       </div>
 
       <form method="POST" action="{{ url_for('configuracoes.bot_atribuicoes_salvar') }}" id="routingForm">
+        <input type="hidden" name="source_id" value="{{ selected_source.id if selected_source else '' }}" />
 
         <div class="routing-rules" id="routingRulesList">
           {% for regra in agent_routing %}
@@ -753,9 +785,7 @@
             {% if reg.last_updated %}
               <span>{{ reg.last_updated | to_brasilia_datetime }}</span>
             {% endif %}
-            {% for loc in reg.locations %}
-              <span class="venue-badge">{{ loc.display_name or loc.name }}</span>
-            {% endfor %}
+            <span class="venue-badge">{{ selected_source.display_name or selected_source.name }}</span>
           </div>
         </div>
         <div class="card-header-right">
@@ -780,6 +810,7 @@
         </div>
 
         <form method="POST" action="{{ url_for('configuracoes.bot_editar', categoria=reg.category) }}">
+          <input type="hidden" name="source_id" value="{{ selected_source.id }}" />
 
           <!-- ══ Tab: Identidade ══ -->
           <div class="tab-panel active" id="tab-{{ reg.category }}-identity">
@@ -828,23 +859,6 @@
               <textarea id="bot_sys_{{ reg.category }}" name="bot_system_instructions"
                         class="instructions" rows="4"
                         placeholder="Você é Sofia, concierge virtual. Responda sempre em português…">{{ idata.get('system_instructions', '') }}</textarea>
-            </div>
-
-            <div class="field">
-              <div class="section-label">Venues Vinculados</div>
-              {% if sources %}
-              <div class="locations-grid">
-                {% for src in sources %}
-                <label class="loc-check">
-                  <input type="checkbox" name="location_ids" value="{{ src.id }}"
-                         {% if src in reg.locations %}checked{% endif %} />
-                  {{ src.display_name or src.name }}
-                </label>
-                {% endfor %}
-              </div>
-              {% else %}
-              <p class="loc-none">Nenhum venue cadastrado.</p>
-              {% endif %}
             </div>
 
           </div>
@@ -962,6 +976,7 @@
     <h2>Nova Categoria</h2>
     <p>O nome vira o slug no endpoint. Use letras minúsculas, dígitos, hífen ou underscore.</p>
     <form method="POST" action="{{ url_for('configuracoes.bot_criar') }}" id="createForm">
+      <input type="hidden" name="source_id" value="{{ selected_source.id if selected_source else '' }}" />
       <label for="newCategoryInput">Nome da categoria</label>
       <input type="text" id="newCategoryInput" name="category"
              placeholder="ex: cancelamento, eventos, spa"
@@ -981,6 +996,7 @@
     <h2>Deletar Categoria</h2>
     <p id="deleteModalMsg">Esta ação é permanente.</p>
     <form method="POST" id="deleteForm">
+      <input type="hidden" name="source_id" value="{{ selected_source.id if selected_source else '' }}" />
       <div class="modal-actions">
         <button type="button" class="btn-cancel" onclick="closeDeleteModal()">Cancelar</button>
         <button type="submit" class="btn-confirm danger">Deletar</button>
@@ -1225,7 +1241,7 @@ async function checkStatus() {
   dotN8n.className = 'status-dot dot-gray';
 
   try {
-    const r = await fetch('{{ url_for("configuracoes.bot_status") }}');
+    const r = await fetch('{{ url_for("configuracoes.bot_status", source_id=selected_source.id if selected_source else none) }}');
     const d = await r.json();
 
     if (d.n8n_reachable) {
@@ -1362,7 +1378,11 @@ async function toggleBotAtivo() {
   const label = document.getElementById('botPowerLabel');
   btn.disabled = true;
   try {
-    const res  = await fetch("{{ url_for('configuracoes.bot_toggle_ativo') }}", { method: 'POST' });
+    const res  = await fetch("{{ url_for('configuracoes.bot_toggle_ativo') }}", {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ source_id: {{ selected_source.id if selected_source else 'null' }} })
+    });
     const data = await res.json();
     if (!res.ok) throw new Error(data.erro || 'Erro desconhecido');
     const on = data.ativo;

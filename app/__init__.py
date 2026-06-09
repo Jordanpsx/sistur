@@ -160,6 +160,7 @@ def create_app(config_name: str = "default") -> Flask:
         from app.models import payment  # noqa: F401  — sistur_payment_transactions
         from app.models import integration_log  # noqa: F401  — sistur_integration_logs
         from app.models import bot_intelligence  # noqa: F401  — sistur_bot_intelligence
+        from app.models import bot_venue_config  # noqa: F401  — sistur_bot_venue_configs
         from app.models import bot_context_topic  # noqa: F401  — sistur_bot_context_topics
         from app.models import bot_conversation_state  # noqa: F401  — sistur_bot_conversation_states
         from app.models import bot_transcription_log  # noqa: F401  — sistur_bot_transcription_logs

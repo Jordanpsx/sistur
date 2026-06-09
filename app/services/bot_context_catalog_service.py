@@ -101,13 +101,19 @@ class BotContextCatalogService:
         return data
 
     @classmethod
-    def _active_catalog(cls, *, include_content: bool) -> list[dict[str, Any]]:
+    def _active_catalog(
+        cls,
+        *,
+        source_id: int,
+        include_content: bool,
+    ) -> list[dict[str, Any]]:
         """Carrega o catálogo vigente ou aplica o fallback legado."""
         now = datetime.now(timezone.utc).replace(tzinfo=None)
         topics = (
             db.session.query(BotContextTopic)
             .filter(
                 BotContextTopic.is_active.is_(True),
+                BotContextTopic.source_id == source_id,
                 or_(
                     BotContextTopic.valid_from.is_(None),
                     BotContextTopic.valid_from <= now,
@@ -143,6 +149,7 @@ class BotContextCatalogService:
 
         legacy = (
             db.session.query(BotIntelligence)
+            .filter(BotIntelligence.source_id == source_id)
             .order_by(BotIntelligence.category)
             .all()
         )
@@ -166,6 +173,7 @@ class BotContextCatalogService:
     def listar_catalogo(
         cls,
         *,
+        source_id: int,
         applies_to: str | None = None,
         priorities: list[str] | None = None,
     ) -> dict[str, Any]:
@@ -178,7 +186,10 @@ class BotContextCatalogService:
         Returns:
             Dicionário com os contextos, a contagem e a origem dos dados.
         """
-        contexts = cls._active_catalog(include_content=False)
+        contexts = cls._active_catalog(
+            source_id=source_id,
+            include_content=False,
+        )
         normalized_priorities = {
             priority.strip().casefold()
             for priority in (priorities or [])
@@ -195,6 +206,7 @@ class BotContextCatalogService:
         ]
         sources = sorted({context["source"] for context in contexts})
         return {
+            "source_id": source_id,
             "contexts": contexts,
             "count": len(contexts),
             "source": sources[0] if len(sources) == 1 else "mixed",
@@ -204,6 +216,7 @@ class BotContextCatalogService:
     def resolver_contextos(
         cls,
         *,
+        source_id: int,
         context_ids: list[int] | None = None,
         context_slugs: list[str] | None = None,
         applies_to: str | None = None,
@@ -236,7 +249,10 @@ class BotContextCatalogService:
 
         requested_slugs = {value.strip().casefold() for value in slugs}
         requested_ids = set(ids)
-        catalog = cls._active_catalog(include_content=True)
+        catalog = cls._active_catalog(
+            source_id=source_id,
+            include_content=True,
+        )
         by_slug = {context["slug"].casefold(): context for context in catalog}
         by_id = {context["id"]: context for context in catalog}
 
@@ -320,6 +336,7 @@ class BotContextCatalogService:
             if context["content"].strip()
         )
         return {
+            "source_id": source_id,
             "contexts": resolved,
             "count": len(resolved),
             "context_refs": [

@@ -9,6 +9,7 @@ import json
 import pytest
 
 from app.models.bot_context_topic import BotContextTopic
+from app.models.reservas import ReservaSource
 
 
 VALID_KEY = "test-bot-key-context-catalog"
@@ -29,8 +30,17 @@ def _headers() -> dict[str, str]:
 
 
 def _seed_contexts(db) -> None:
+    source = ReservaSource(
+        name="Cachoeira",
+        display_name="Cachoeira",
+        inbox_id=2,
+        is_active=True,
+    )
+    db.session.add(source)
+    db.session.flush()
     db.session.add_all([
         BotContextTopic(
+            source_id=source.id,
             slug="geral",
             title="Geral",
             selector_summary="Regras gerais.",
@@ -44,6 +54,7 @@ def _seed_contexts(db) -> None:
             is_active=True,
         ),
         BotContextTopic(
+            source_id=source.id,
             slug="churrasqueira",
             title="Churrasqueira",
             selector_summary="Uso e restrições de churrasqueiras.",
@@ -68,7 +79,7 @@ def test_catalog_requires_auth(client):
 def test_catalog_returns_compact_metadata(client, db):
     _seed_contexts(db)
     response = client.get(
-        f"{CATALOG_ENDPOINT}?applies_to=day_use",
+        f"{CATALOG_ENDPOINT}?inbox_id=2&applies_to=day_use",
         headers=_headers(),
     )
 
@@ -88,6 +99,7 @@ def test_resolve_returns_full_multiple_contexts(client, db):
         RESOLVE_ENDPOINT,
         headers=_headers(),
         json={
+            "inbox_id": 2,
             "context_slugs": ["churrasqueira"],
             "applies_to": "day_use",
             "include_base": True,
@@ -108,12 +120,12 @@ def test_resolve_returns_full_multiple_contexts(client, db):
     "payload, message",
     [
         (None, "Corpo JSON"),
-        ({"context_ids": "1"}, "context_ids"),
-        ({"context_slugs": "geral"}, "context_slugs"),
-        ({"context_slugs": ["geral"], "include_base": "sim"}, "include_base"),
-        ({"context_slugs": ["geral"], "applies_to": 123}, "applies_to"),
-        ({"context_slugs": []}, "ao menos"),
-        ({"context_slugs": ["desconhecido"]}, "desconhecidos"),
+        ({"inbox_id": 2, "context_ids": "1"}, "context_ids"),
+        ({"inbox_id": 2, "context_slugs": "geral"}, "context_slugs"),
+        ({"inbox_id": 2, "context_slugs": ["geral"], "include_base": "sim"}, "include_base"),
+        ({"inbox_id": 2, "context_slugs": ["geral"], "applies_to": 123}, "applies_to"),
+        ({"inbox_id": 2, "context_slugs": []}, "ao menos"),
+        ({"inbox_id": 2, "context_slugs": ["desconhecido"]}, "desconhecidos"),
     ],
 )
 def test_resolve_validates_payload(client, db, payload, message):

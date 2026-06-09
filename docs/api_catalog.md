@@ -1313,10 +1313,12 @@ Suporta dois modos de resolução e duas versões de payload (`v=1` / `v=2`).
 | Param | Tipo | Obrig. | Descrição |
 |---|---|---|---|
 | `inbox_id` | int | ✅¹ | ID do inbox Chatwoot — resolução automática via venue. Tem prioridade sobre `category`. |
+| `source_id` | int | ❌ | ID do local quando `category` for usado sem `inbox_id`. |
 | `category` | string | ✅¹ | Slug da categoria: `reserva`, `gastronomia`, `vinhedo`, `geral`. Obrigatório se `inbox_id` ausente. |
 | `v` | string | ❌ | Versão do payload: `"1"` (padrão, retrocompat.) ou `"2"` (arquitetura 3 blocos). |
 
 > ¹ Fornecer `inbox_id` **ou** `category` — pelo menos um é obrigatório.
+> Slug existente em mais de um local exige `source_id` ou `inbox_id`.
 
 ---
 
@@ -1397,8 +1399,12 @@ completo não é exposto, reduzindo o prompt do seletor.
 
 | Param | Tipo | Obrig. | Descrição |
 |---|---|---|---|
+| `inbox_id` | int | ✅¹ | Resolve o local pelo inbox do Chatwoot. |
+| `source_id` | int | ✅¹ | Resolve o local diretamente. |
 | `applies_to` | string | ❌ | Filtra pela modalidade; contextos transversais continuam incluídos. |
 | `priority` | string | ❌ | Prioridades separadas por vírgula, como `critical,operational`. |
+
+> ¹ Informar `inbox_id` ou `source_id`.
 
 **Resposta (200):**
 
@@ -1441,6 +1447,7 @@ estado na conversa.
 
 ```json
 {
+  "inbox_id": 2,
   "context_ids": [12],
   "context_slugs": ["comida"],
   "applies_to": "day_use",

@@ -71,6 +71,8 @@ def serialize_context(registro) -> dict[str, Any]:
 
     return {
         "id": registro.id,
+        "source_id": registro.source_id,
+        "inbox_id": registro.source.inbox_id if registro.source else None,
         "category": registro.category,
         "identity": identity,
         "rules": registro.business_rules_text or "",

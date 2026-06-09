@@ -10,12 +10,23 @@ import pytest
 
 from app.models.bot_context_topic import BotContextTopic
 from app.models.bot_intelligence import BotIntelligence
+from app.models.reservas import ReservaSource
 from app.services.bot_context_catalog_service import BotContextCatalogService
 
 
 def _topic(db, slug: str, **overrides) -> BotContextTopic:
     """Cria um contexto de teste com valores padrão."""
+    source = db.session.query(ReservaSource).first()
+    if source is None:
+        source = ReservaSource(
+            name="Local Teste",
+            display_name="Local Teste",
+            is_active=True,
+        )
+        db.session.add(source)
+        db.session.flush()
     values = {
+        "source_id": source.id,
         "slug": slug,
         "title": slug.replace("_", " ").title(),
         "selector_summary": f"Resumo de {slug}",
@@ -44,7 +55,7 @@ def test_catalogo_compacto_omite_conteudo(app, db):
             "churrasqueira",
             sample_questions_json=json.dumps(["Posso levar churrasqueira?"]),
         )
-        result = BotContextCatalogService.listar_catalogo()
+        result = BotContextCatalogService.listar_catalogo(source_id=1)
 
     assert result["count"] == 1
     assert result["source"] == "context_catalog"
@@ -69,6 +80,7 @@ def test_catalogo_filtra_modalidade_e_prioridade(app, db):
             priority="informational",
         )
         result = BotContextCatalogService.listar_catalogo(
+            source_id=1,
             applies_to="day_use",
             priorities=["critical"],
         )
@@ -81,6 +93,7 @@ def test_catalogo_retorna_apenas_versao_ativa_mais_recente(app, db):
         _topic(db, "comida", content="Versão anterior.", version=1)
         _topic(db, "comida", content="Versão atual.", version=2)
         result = BotContextCatalogService.resolver_contextos(
+            source_id=1,
             context_slugs=["comida"],
             include_base=False,
         )
@@ -102,6 +115,7 @@ def test_resolve_multiplos_contextos_com_base_e_dependencia(app, db):
             priority="critical",
         )
         result = BotContextCatalogService.resolver_contextos(
+            source_id=1,
             context_ids=[churrasqueira.id],
             context_slugs=["churrasqueira"],
         )
@@ -129,6 +143,7 @@ def test_resolve_rejeita_conflito(app, db):
 
         with pytest.raises(ValueError, match="conflita"):
             BotContextCatalogService.resolver_contextos(
+                source_id=1,
                 context_slugs=["day_use", "camping"],
                 include_base=False,
             )
@@ -140,6 +155,7 @@ def test_resolve_rejeita_contexto_incompativel_com_modalidade(app, db):
 
         with pytest.raises(ValueError, match="não se aplica"):
             BotContextCatalogService.resolver_contextos(
+                source_id=1,
                 context_slugs=["camping"],
                 applies_to="day_use",
                 include_base=False,
@@ -150,13 +166,15 @@ def test_resolve_rejeita_selecao_vazia_e_slug_desconhecido(app, db):
     with app.app_context():
         _topic(db, "geral")
         with pytest.raises(ValueError, match="ao menos"):
-            BotContextCatalogService.resolver_contextos()
+            BotContextCatalogService.resolver_contextos(source_id=1)
         with pytest.raises(ValueError, match="desconhecidos"):
             BotContextCatalogService.resolver_contextos(
+                source_id=1,
                 context_slugs=["inexistente"]
             )
         with pytest.raises(ValueError, match="applies_to"):
             BotContextCatalogService.resolver_contextos(
+                source_id=1,
                 context_slugs=["geral"],
                 applies_to=123,
             )
@@ -165,14 +183,16 @@ def test_resolve_rejeita_selecao_vazia_e_slug_desconhecido(app, db):
 def test_fallback_deriva_catalogo_do_bot_intelligence(app, db):
     with app.app_context():
         legacy = BotIntelligence(
+            source_id=1,
             category="comida",
             business_rules_text="Não é permitido entrar com alimentos.",
         )
         db.session.add(legacy)
         db.session.commit()
 
-        catalog = BotContextCatalogService.listar_catalogo()
+        catalog = BotContextCatalogService.listar_catalogo(source_id=1)
         resolved = BotContextCatalogService.resolver_contextos(
+            source_id=1,
             context_slugs=["comida"],
             include_base=False,
         )

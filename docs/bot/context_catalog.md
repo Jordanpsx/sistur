@@ -15,9 +15,9 @@ completo depois de escolher os IDs ou slugs.
 Fluxo previsto:
 
 ```text
-GET /context-catalog
+GET /context-catalog?inbox_id=<id>
     -> seletor multilabel
-    -> POST /contexts/resolve
+    -> POST /contexts/resolve com inbox_id
     -> prompt do agente
 ```
 
@@ -30,6 +30,7 @@ A tabela `sistur_bot_context_topics` armazena:
 
 | Campo | Finalidade |
 |---|---|
+| `source_id` | Local proprietário do bloco |
 | `slug`, `title` | Referência lógica e nome de exibição |
 | `selector_summary` | Resumo curto enviado ao seletor |
 | `content` | Texto completo injetado no prompt |
@@ -48,7 +49,7 @@ A tabela `sistur_bot_context_topics` armazena:
 Os campos `*_json` são arrays JSON armazenados como texto. Valores inválidos são
 tratados como listas vazias na leitura.
 
-Cada versão ocupa uma linha, com unicidade em `(slug, version)`. Se mais de uma
+Cada versão ocupa uma linha, com unicidade em `(source_id, slug, version)`. Se mais de uma
 versão estiver ativa durante uma transição, a leitura escolhe a versão de maior
 número. A futura rotina administrativa deverá desativar a anterior ao publicar
 a nova versão.

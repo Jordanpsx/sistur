@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
-from sqlalchemy import Boolean, DateTime, Integer, String, Text, UniqueConstraint
+from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.extensions import db
@@ -44,13 +44,19 @@ class BotContextTopic(db.Model):
     __tablename__ = "sistur_bot_context_topics"
     __table_args__ = (
         UniqueConstraint(
+            "source_id",
             "slug",
             "version",
-            name="uq_bot_context_topics_slug_version",
+            name="uq_bot_context_topics_source_slug_version",
         ),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
+    source_id: Mapped[int] = mapped_column(
+        ForeignKey("sistur_reserva_sources.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
     slug: Mapped[str] = mapped_column(String(100), nullable=False, index=True)
     title: Mapped[str] = mapped_column(String(160), nullable=False)
     selector_summary: Mapped[str] = mapped_column(Text, nullable=False)
@@ -92,6 +98,7 @@ class BotContextTopic(db.Model):
         default=lambda: datetime.now(timezone.utc),
         onupdate=lambda: datetime.now(timezone.utc),
     )
+    source = db.relationship("ReservaSource", lazy="joined")
 
     def __repr__(self) -> str:
         return f"<BotContextTopic slug={self.slug!r} version={self.version}>"
