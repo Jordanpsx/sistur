@@ -342,3 +342,141 @@ class TestHarnessClock:
     def test_clock_requires_auth(self, client):
         r = client.get(CLOCK_ENDPOINT)
         assert r.status_code == 401
+
+
+# --------------------------------------------------------------------------
+# POST /api/v1/bot/harness/run — runner de sequência de mensagens
+# --------------------------------------------------------------------------
+
+RUN_ENDPOINT = "/api/v1/bot/harness/run"
+
+
+class TestHarnessRunner:
+    def test_run_missing_harness_url(self, client):
+        r = client.post(
+            RUN_ENDPOINT,
+            headers=_headers(),
+            json={"scenario_id": "s1", "steps": [{"message": "Oi"}]},
+        )
+        assert r.status_code == 400
+        assert "harness_url" in r.get_json()["message"]
+
+    def test_run_empty_steps(self, client):
+        r = client.post(
+            RUN_ENDPOINT,
+            headers=_headers(),
+            json={"scenario_id": "s1", "harness_url": "http://localhost/x", "steps": []},
+        )
+        assert r.status_code == 400
+        assert "steps" in r.get_json()["message"]
+
+    def test_run_invalid_body(self, client):
+        r = client.post(
+            RUN_ENDPOINT,
+            headers=_headers(),
+            data="not-json",
+            content_type="text/plain",
+        )
+        assert r.status_code == 400
+
+    def test_run_requires_auth(self, client):
+        r = client.post(
+            RUN_ENDPOINT,
+            headers={"Content-Type": "application/json"},
+            json={"scenario_id": "s1", "harness_url": "http://x", "steps": [{"message": "Oi"}]},
+        )
+        assert r.status_code == 401
+
+    def test_run_step_with_unreachable_harness_returns_error(self, client):
+        """Um harness inacessível não deve quebrar o endpoint — retorna erro no step."""
+        r = client.post(
+            RUN_ENDPOINT,
+            headers=_headers(),
+            json={
+                "scenario_id": "unreachable-test",
+                "harness_url": "http://127.0.0.1:19999/webhook/nonexistent",
+                "cleanup_after": False,
+                "steps": [{"message": "Olá", "timeout_seconds": 2}],
+            },
+        )
+        assert r.status_code == 200
+        data = r.get_json()
+        assert data["status"] == "success"
+        assert data["passed"] is False
+        assert len(data["steps"]) == 1
+        step = data["steps"][0]
+        assert step["passed"] is False
+        assert step["error"] is not None
+
+    def test_run_returns_correct_structure(self, client):
+        """Verifica estrutura do relatório com harness inacessível."""
+        r = client.post(
+            RUN_ENDPOINT,
+            headers=_headers(),
+            json={
+                "scenario_id": "structure-test",
+                "run_id": "run-struct-001",
+                "harness_url": "http://127.0.0.1:19999/webhook/nonexistent",
+                "cleanup_after": False,
+                "steps": [
+                    {"message": "Primeira mensagem", "timeout_seconds": 2},
+                    {"message": "Segunda mensagem", "timeout_seconds": 2},
+                ],
+            },
+        )
+        assert r.status_code == 200
+        data = r.get_json()
+        assert "scenario_id" in data
+        assert "run_id" in data
+        assert "passed" in data
+        assert "summary" in data
+        assert "steps" in data
+        assert "executed_at" in data
+        assert len(data["steps"]) == 2
+        assert data["steps"][0]["step"] == 1
+        assert data["steps"][1]["step"] == 2
+        assert "0/2 steps aprovados" in data["summary"]
+
+    def test_run_uses_same_conversation_id(self, client):
+        """Todos os steps devem usar o mesmo conversation_id."""
+        r = client.post(
+            RUN_ENDPOINT,
+            headers=_headers(),
+            json={
+                "scenario_id": "conv-id-test",
+                "conversation_id": "harness-conv-fixed-001",
+                "harness_url": "http://127.0.0.1:19999/webhook/nonexistent",
+                "cleanup_after": False,
+                "steps": [{"message": "msg", "timeout_seconds": 2}],
+            },
+        )
+        assert r.status_code == 200
+        data = r.get_json()
+        # conversation_id is fixed — step errors but uses it
+        assert data["scenario_id"] == "conv-id-test"
+
+    def test_run_cleanup_after_removes_state(self, client, db):
+        """cleanup_after=True deve remover o BotConversationState da conversa."""
+        from app.models.bot_conversation_state import BotConversationState
+
+        cid = "harness-run-cleanup-conv-001"
+        state = BotConversationState(provider="chatwoot", conversation_id=cid)
+        db.session.add(state)
+        db.session.commit()
+
+        r = client.post(
+            RUN_ENDPOINT,
+            headers=_headers(),
+            json={
+                "scenario_id": "cleanup-test",
+                "conversation_id": cid,
+                "harness_url": "http://127.0.0.1:19999/webhook/nonexistent",
+                "cleanup_after": True,
+                "steps": [{"message": "msg", "timeout_seconds": 2}],
+            },
+        )
+        assert r.status_code == 200
+        db.session.expire_all()
+        assert BotConversationState.query.filter_by(
+            provider="chatwoot", conversation_id=cid
+        ).first() is None

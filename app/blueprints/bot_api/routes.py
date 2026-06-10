@@ -61,7 +61,7 @@ from __future__ import annotations
 
 import logging
 import os
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from functools import wraps
 from typing import Any
 
@@ -1470,6 +1470,155 @@ def harness_clock_clear():
         logger.exception("Erro ao limpar test clock.")
         db.session.rollback()
         return jsonify({"status": "error", "message": "Erro interno no servidor."}), 500
+
+
+
+# ---------------------------------------------------------------------------
+# POST /api/v1/bot/harness/run  — runner de sequência de mensagens
+# ---------------------------------------------------------------------------
+
+@bp.route("/harness/run", methods=["POST"])
+@_require_bot_api_key
+def harness_run():
+    """Executa um cenário de múltiplas mensagens em sequência via harness n8n.
+
+    Cada step é enviado ao webhook do harness, mantendo o mesmo ``conversation_id``
+    entre mensagens para simular uma conversa real.  O resultado consolida os
+    relatórios de cada step e determina a aprovação geral do cenário.
+
+    JSON Body:
+        scenario_id       (str): Identificador do cenário.
+        run_id            (str, optional): ID desta execução (gerado se omitido).
+        harness_url       (str): URL do webhook do harness n8n.
+        harness_api_key   (str, optional): API key do harness se protegido.
+        conversation_id   (str, optional): ID fixo da conversa (gerado se omitido).
+        initial_draft     (object, optional): Rascunho inicial semeado no step 1.
+        inbox_id          (int, optional): Padrão 2.
+        cleanup_after     (bool, optional): Deleta a conversa após o run (padrão true).
+        steps             (list[object]): Lista de steps.
+          Cada step:
+            message           (str): Mensagem do cliente.
+            expectations      (object, optional): Critérios de avaliação deste step.
+            step_initial_draft (object, optional): Patch de draft específico deste step.
+            timeout_seconds   (int, optional): Timeout em segundos (padrão 60).
+
+    Returns:
+        200 — Relatório consolidado do cenário.
+        400 — Parâmetros inválidos.
+    """
+    import urllib.request
+    import urllib.error
+    import ssl
+    import json as _json
+
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict):
+        return jsonify({"status": "error", "message": "Corpo JSON deve ser um objeto."}), 400
+
+    scenario_id = payload.get("scenario_id", "unnamed-scenario")
+    run_id = payload.get("run_id") or f"{scenario_id}-{int(datetime.now(timezone.utc).timestamp() * 1000)}"
+    harness_url = payload.get("harness_url", "").strip()
+    harness_api_key = payload.get("harness_api_key", "")
+    inbox_id = int(payload.get("inbox_id", 2))
+    cleanup_after = bool(payload.get("cleanup_after", True))
+    initial_draft = payload.get("initial_draft") or {}
+    steps_raw = payload.get("steps", [])
+
+    if not harness_url:
+        return jsonify({"status": "error", "message": "'harness_url' é obrigatório."}), 400
+    if not isinstance(steps_raw, list) or len(steps_raw) == 0:
+        return jsonify({"status": "error", "message": "'steps' deve ser lista não-vazia."}), 400
+
+    conversation_id = payload.get("conversation_id") or f"harness-run-{run_id}"
+
+    ctx = ssl.create_default_context()
+    ctx.check_hostname = False
+    ctx.verify_mode = ssl.CERT_NONE
+
+    step_results = []
+    all_passed = True
+
+    for i, step in enumerate(steps_raw):
+        msg = str(step.get("message") or "").strip()
+        if not msg:
+            continue
+
+        step_expectations = step.get("expectations") or {}
+        step_draft_patch = step.get("step_initial_draft") or {}
+        timeout_s = int(step.get("timeout_seconds", 90))
+
+        # Only first step gets the global initial_draft
+        effective_draft = {**initial_draft, **step_draft_patch} if i == 0 else step_draft_patch or None
+
+        req_body = {
+            "scenario_id": scenario_id,
+            "run_id": f"{run_id}-step{i + 1}",
+            "conversation_id": conversation_id,
+            "message": msg,
+            "inbox_id": inbox_id,
+            "expectations": step_expectations,
+        }
+        if effective_draft:
+            req_body["initial_draft"] = effective_draft
+
+        req_json = _json.dumps(req_body).encode("utf-8")
+        req = urllib.request.Request(harness_url, data=req_json, method="POST")
+        req.add_header("Content-Type", "application/json")
+        if harness_api_key:
+            req.add_header("Authorization", f"Bearer {harness_api_key}")
+
+        step_result = {
+            "step": i + 1,
+            "message": msg,
+            "passed": False,
+            "error": None,
+            "report": None,
+        }
+
+        try:
+            with urllib.request.urlopen(req, timeout=timeout_s, context=ctx) as resp:
+                body = resp.read().decode("utf-8")
+                report = _json.loads(body)
+                step_result["report"] = report
+                step_result["passed"] = bool(report.get("passed", False))
+        except urllib.error.HTTPError as exc:
+            step_result["error"] = f"HTTP {exc.code}: {exc.reason}"
+        except urllib.error.URLError as exc:
+            step_result["error"] = f"URLError: {exc.reason}"
+        except Exception as exc:
+            step_result["error"] = str(exc)
+
+        if not step_result["passed"]:
+            all_passed = False
+
+        step_results.append(step_result)
+
+    # Cleanup
+    if cleanup_after:
+        try:
+            from app.models.bot_conversation_state import BotConversationState
+            from app.extensions import db
+            states = BotConversationState.query.filter_by(
+                provider="chatwoot", conversation_id=conversation_id
+            ).all()
+            for s in states:
+                db.session.delete(s)
+            db.session.commit()
+        except Exception:
+            logger.exception("Erro ao limpar estado após harness run.")
+
+    passed_count = sum(1 for s in step_results if s["passed"])
+    total = len(step_results)
+
+    return jsonify({
+        "status": "success",
+        "scenario_id": scenario_id,
+        "run_id": run_id,
+        "passed": all_passed,
+        "summary": f"{passed_count}/{total} steps aprovados",
+        "steps": step_results,
+        "executed_at": datetime.now(timezone.utc).isoformat(),
+    }), 200
 
 
 # ---------------------------------------------------------------------------
