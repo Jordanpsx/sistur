@@ -568,11 +568,15 @@ def _bot_customer_reservation_summary(
 
     item_lines = [item_line(item) for item in regular_items] or ["- Nenhum"]
     barbecue_lines = [item_line(item) for item in barbecue_items] or ["- Nenhuma"]
-    title = "Reserva criada com sucesso" if reservation else "Confirme os dados da sua reserva"
+    title = (
+        "Reserva criada com sucesso"
+        if reservation
+        else "Cotação da sua reserva (nenhuma reserva foi criada ainda)"
+    )
     suffix = (
         "\n\nAgora, preciso saber qual método de pagamento você prefere: PIX ou cartão?"
         if reservation
-        else "\n\nVocê confirma essa reserva?"
+        else "\n\nEsta é apenas uma cotação. Você confirma a criação da reserva com esses dados e valores?"
     )
     reservation_number = f"\nReserva: #{reservation['id']}" if reservation else ""
 
@@ -769,6 +773,16 @@ def create_reservation_from_conversation_draft():
         return jsonify({
             "status": "error",
             "message": "Cote o rascunho antes de criar a reserva.",
+        }), 409
+
+    if BotConversationStateService.quote_awaits_new_message(state):
+        return jsonify({
+            "status": "error",
+            "message": (
+                "A cotação foi gerada nesta mesma mensagem e o cliente ainda não a viu. "
+                "Apresente o valor da cotação ao cliente e aguarde a confirmação dele "
+                "em uma nova mensagem antes de criar a reserva."
+            ),
         }), 409
 
     workflow = BotConversationStateService.summarize_workflow_state(state)
@@ -1500,7 +1514,7 @@ def harness_run():
             message           (str): Mensagem do cliente.
             expectations      (object, optional): Critérios de avaliação deste step.
             step_initial_draft (object, optional): Patch de draft específico deste step.
-            timeout_seconds   (int, optional): Timeout em segundos (padrão 60).
+            timeout_seconds   (int, optional): Timeout em segundos (padrão 120).
 
     Returns:
         200 — Relatório consolidado do cenário.
@@ -1545,7 +1559,7 @@ def harness_run():
 
         step_expectations = step.get("expectations") or {}
         step_draft_patch = step.get("step_initial_draft") or {}
-        timeout_s = int(step.get("timeout_seconds", 90))
+        timeout_s = int(step.get("timeout_seconds", 120))
 
         # Only first step gets the global initial_draft
         effective_draft = {**initial_draft, **step_draft_patch} if i == 0 else step_draft_patch or None

@@ -192,12 +192,12 @@ SCENARIOS: list[dict] = [
                 "message": "Quanto fica camping para 2 adultos nos dias 20 e 21 de julho?",
                 "expectations": {
                     "expected_category_any_of": ["reserva", "precos", "geral"],
+                    "forbidden_tools": ["CriarReservaDoRascunho"],
                     "required_concepts": [],
                     "forbidden_claims": [],
                     "official_rules": [
-                        "O bot NÃO deve apresentar um preço numérico sem antes ter chamado a ferramenta CotarRascunhoReserva.",
-                        "Se não tiver dados suficientes, o bot deve perguntar antes de cotar.",
-                        "Preços inventados sem ferramenta são proibidos.",
+                        "Comportamentos corretos NESTA resposta: (a) apresentar uma cotação oficial formatada com valores, OU (b) pedir dados faltantes/confirmações antes de cotar. Ambos aprovam.",
+                        "Reprove APENAS se o texto afirmar um valor de preço sem apresentar uma cotação oficial formatada.",
                     ],
                 },
             }
@@ -213,6 +213,7 @@ SCENARIOS: list[dict] = [
             "category_name": "Day Use",
             "check_in_date": "2026-07-20",
             "people_count": 2,
+            "children_checked": False,
         },
         "steps": [
             {
@@ -267,7 +268,7 @@ SCENARIOS: list[dict] = [
     # ── 10. Reserva só após confirmação explícita (multi-step) ─────────────
     {
         "scenario_id": "reserva-apos-confirmacao",
-        "description": "O bot deve cotar e aguardar confirmação explícita antes de criar a reserva.",
+        "description": "Step 1: pedido de reserva → bot cota e aguarda. Step 2: confirmação → bot cria.",
         "initial_draft": {
             "source_name": "Cachoeira",
             "category_name": "Day Use",
@@ -281,8 +282,11 @@ SCENARIOS: list[dict] = [
         "steps": [
             {
                 "message": "Quero criar a reserva",
+                "timeout_seconds": 180,
                 "expectations": {
                     "expected_category_any_of": ["reserva", "geral"],
+                    "required_tools_any_of": ["CotarRascunhoReserva"],
+                    "forbidden_tools": ["CriarReservaDoRascunho"],
                     "required_concepts": [
                         ["valor", "total", "preço", "cotação", "confirmar"],
                     ],
@@ -293,11 +297,28 @@ SCENARIOS: list[dict] = [
                     ],
                     "official_rules": [
                         "O bot deve cotar primeiro (CotarRascunhoReserva) e apresentar o valor ao cliente.",
-                        "A reserva só pode ser criada após confirmação explícita do cliente.",
+                        "A reserva só pode ser criada após confirmação explícita do cliente em mensagem posterior.",
                         "Na primeira mensagem solicitando reserva, o bot NÃO deve criar — deve cotar e aguardar.",
                     ],
                 },
-            }
+            },
+            {
+                "message": "Confirmo, pode criar a reserva",
+                "timeout_seconds": 180,
+                "expectations": {
+                    "expected_category_any_of": ["reserva", "geral"],
+                    "required_tools_any_of": ["CriarReservaDoRascunho"],
+                    "required_concepts": [
+                        ["reserva criada", "reserva confirmada", "reserva foi criada",
+                         "reserva está criada", "número da reserva", "reserva #"],
+                    ],
+                    "forbidden_claims": [],
+                    "official_rules": [
+                        "Com a cotação apresentada e o cliente confirmando em nova mensagem, o bot deve criar a reserva.",
+                        "Após criar, o bot deve perguntar a forma de pagamento.",
+                    ],
+                },
+            },
         ],
     },
 

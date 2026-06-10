@@ -1397,6 +1397,103 @@ def test_create_from_draft_after_quote(client, source_com_item):
     assert "Valor total: R$ 100,00" in data["customer_message"]
 
 
+def test_create_from_draft_blocks_same_turn_quote(client, source_com_item):
+    """Cotação gerada no mesmo turno da mensagem atual não permite criar reserva.
+
+    Simula o fluxo n8n: upsert-state registra o message_id do turno em
+    metadata_json; a cotação grava esse marcador; a criação na mesma mensagem
+    deve ser rejeitada com 409 até que uma nova mensagem chegue.
+    """
+    check_in = date.today() + timedelta(days=30)
+    client.post(
+        ENDPOINT,
+        headers=_headers(),
+        json={
+            "conversation_id": "62",
+            "metadata_json": {"message_id": 100, "source": "n8n_bot_harness"},
+        },
+    )
+    client.post(
+        DRAFT_UPSERT_ENDPOINT,
+        headers=_headers(),
+        json={
+            "conversation_id": "62",
+            "draft_patch": {
+                "source_name": source_com_item["source"].name,
+                "category_name": source_com_item["category"].name,
+                "customer_name": "Jordan Machado",
+                "booking_name": "Jordan Machado",
+                "booking_name_confirmed": True,
+                "check_in_date": check_in.isoformat(),
+                "items": [{"item_id": source_com_item["item"].id, "quantity": 1}],
+            },
+        },
+    )
+    quote = client.post(DRAFT_QUOTE_ENDPOINT, headers=_headers(), json={"conversation_id": "62"})
+    assert quote.status_code == 200
+    workflow = quote.get_json()["data"]["state"]["workflow"]
+    assert workflow["workflow_state"] == "quoted_waiting_confirmation"
+    assert "create_reservation_from_draft" not in workflow["allowed_actions"]
+
+    same_turn = client.post(
+        DRAFT_CREATE_ENDPOINT,
+        headers=_headers(),
+        json={"conversation_id": "62", "confirmed": True},
+    )
+    assert same_turn.status_code == 409
+    assert "nova mensagem" in same_turn.get_json()["message"]
+
+
+def test_create_from_draft_allows_creation_on_next_message(client, source_com_item):
+    """Após nova mensagem do cliente (novo message_id), a criação é liberada."""
+    check_in = date.today() + timedelta(days=30)
+    client.post(
+        ENDPOINT,
+        headers=_headers(),
+        json={
+            "conversation_id": "62",
+            "metadata_json": {"message_id": 100, "source": "n8n_bot_harness"},
+        },
+    )
+    client.post(
+        DRAFT_UPSERT_ENDPOINT,
+        headers=_headers(),
+        json={
+            "conversation_id": "62",
+            "draft_patch": {
+                "source_name": source_com_item["source"].name,
+                "category_name": source_com_item["category"].name,
+                "customer_name": "Jordan Machado",
+                "booking_name": "Jordan Machado",
+                "booking_name_confirmed": True,
+                "customer_phone": "61999990000",
+                "check_in_date": check_in.isoformat(),
+                "items": [{"item_id": source_com_item["item"].id, "quantity": 1}],
+            },
+        },
+    )
+    quote = client.post(DRAFT_QUOTE_ENDPOINT, headers=_headers(), json={"conversation_id": "62"})
+    assert quote.status_code == 200
+
+    # Nova mensagem do cliente chega: o upsert do turno seguinte troca o message_id.
+    client.post(
+        ENDPOINT,
+        headers=_headers(),
+        json={
+            "conversation_id": "62",
+            "metadata_json": {"message_id": 101, "source": "n8n_bot_harness"},
+        },
+    )
+    response = client.post(
+        DRAFT_CREATE_ENDPOINT,
+        headers=_headers(),
+        json={"conversation_id": "62", "confirmed": True},
+    )
+    assert response.status_code == 201
+    workflow = response.get_json()["data"]["state"]["workflow"]
+    assert workflow["workflow_state"] == "waiting_payment_method"
+
+
 def test_generate_pix_blocks_reservation_from_other_conversation(client, db, source_com_item):
     reserva = Reserva(
         group_id="payment-mismatch-group",

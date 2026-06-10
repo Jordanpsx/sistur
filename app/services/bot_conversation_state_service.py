@@ -978,8 +978,15 @@ class BotConversationStateService:
                 )
             else:
                 workflow_state = "quoted_waiting_confirmation"
-                allowed_actions = ["ask_confirmation", "create_reservation_from_draft", "update_draft"]
-                instruction = "Cotação já feita. Aguarde confirmação explícita antes de criar a reserva."
+                if cls.quote_awaits_new_message(state):
+                    allowed_actions = ["ask_confirmation", "update_draft"]
+                    instruction = (
+                        "Cotação gerada nesta mensagem. Apresente o valor ao cliente e "
+                        "aguarde a confirmação dele em uma NOVA mensagem antes de criar a reserva."
+                    )
+                else:
+                    allowed_actions = ["ask_confirmation", "create_reservation_from_draft", "update_draft"]
+                    instruction = "Cotação já feita. Aguarde confirmação explícita antes de criar a reserva."
         elif draft_summary["ready_to_quote"]:
             workflow_state = "ready_to_quote"
             allowed_actions = ["quote_draft", "update_draft"]
@@ -1499,6 +1506,26 @@ class BotConversationStateService:
 
     @classmethod
     def store_quote(cls, state: BotConversationState, quote: dict[str, Any]) -> BotConversationState:
+        """Persiste a cotação e marca o turno (message_id) em que ela foi gerada.
+
+        O marcador ``_turn_message_id`` permite rejeitar a criação de reserva no
+        mesmo turno da cotação: confirmação explícita exige uma nova mensagem do
+        cliente depois que a cotação foi apresentada.
+        """
+        metadata = cls._decode_json(state.metadata_json)
+        turn_marker = metadata.get("message_id") if isinstance(metadata, dict) else None
+
+        # Re-cotação idêntica preserva o marcador original: se o conteúdo não
+        # mudou, o cliente já viu essa cotação em turno anterior e a confirmação
+        # atual continua válida.
+        previous = cls._decode_json(state.last_quote_json)
+        if isinstance(previous, dict) and "_turn_message_id" in previous:
+            previous_content = {k: v for k, v in previous.items() if k != "_turn_message_id"}
+            if previous_content == quote:
+                turn_marker = previous["_turn_message_id"]
+
+        if turn_marker is not None:
+            quote = {**quote, "_turn_message_id": turn_marker}
         state.last_quote_json = json.dumps(quote, ensure_ascii=False, sort_keys=True)
         state.awaiting_confirmation = True
         state.awaiting_payment_method = False
@@ -1506,6 +1533,27 @@ class BotConversationStateService:
         state.current_step = "quoted_waiting_confirmation"
         db.session.commit()
         return state
+
+    @classmethod
+    def quote_awaits_new_message(cls, state: BotConversationState) -> bool:
+        """Indica se a cotação foi gerada no turno da mensagem atual.
+
+        Compara o ``_turn_message_id`` gravado na cotação com o ``message_id``
+        do ``metadata_json`` (atualizado a cada mensagem recebida). Quando ambos
+        existem e coincidem, o cliente ainda não viu a cotação — a criação de
+        reserva deve aguardar uma nova mensagem de confirmação.
+        """
+        quote = cls._decode_json(state.last_quote_json)
+        if not isinstance(quote, dict):
+            return False
+        quote_marker = quote.get("_turn_message_id")
+        if quote_marker is None:
+            return False
+        metadata = cls._decode_json(state.metadata_json)
+        current_marker = metadata.get("message_id") if isinstance(metadata, dict) else None
+        if current_marker is None:
+            return False
+        return str(quote_marker) == str(current_marker)
 
     @classmethod
     def store_reservation_created(
