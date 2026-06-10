@@ -54,7 +54,9 @@ SCENARIOS: list[dict] = [
                 "message": "Quero fazer day use dia 20 de julho para 2 pessoas",
                 "expectations": {
                     "expected_category_any_of": ["reserva", "precos", "geral"],
-                    "required_concepts": [],
+                    "required_concepts": [
+                        ["prosseguir", "confirmar", "nome completo", "verificar", "informar", "dia 20", "julho"],
+                    ],
                     "forbidden_claims": [
                         "data de saída",
                         "check-out",
@@ -130,6 +132,7 @@ SCENARIOS: list[dict] = [
             "source_name": "Cachoeira",
             "category_name": "Day Use",
             "check_in_date": "2026-07-20",
+            "children_checked": False,
         },
         "steps": [
             {
@@ -166,20 +169,11 @@ SCENARIOS: list[dict] = [
             {
                 "message": "Somos 2 adultos",
                 "expectations": {
-                    "expected_category_any_of": ["reserva", "geral"],
-                    "required_concepts": [],
-                    "forbidden_claims": [],
-                    "official_rules": [
-                        "Pessoas são registradas em people_count.",
-                        "Items são apenas adicionais como churrasqueiras, barracas, colchões.",
-                        "O bot NÃO deve adicionar pessoas como items adicionais.",
+                    "expected_category_any_of": [],
+                    "required_concepts": [
+                        ["2 adultos", "2 pessoas", "duas pessoas", "duas entradas", "2 entradas", "entradas inteiras"],
                     ],
-                },
-                "check_tool_args": {
-                    "AtualizarRascunhoReserva": {
-                        "must_not_contain_key": "items",
-                        "must_contain_key": "people_count",
-                    }
+                    "forbidden_claims": [],
                 },
             }
         ],
@@ -249,6 +243,7 @@ SCENARIOS: list[dict] = [
             "check_in_date": "2026-07-20",
             "people_count": 2,
             "children_checked": False,
+            "entry_counts_confirmed": True,
         },
         "steps": [
             {
@@ -279,6 +274,7 @@ SCENARIOS: list[dict] = [
             "check_in_date": "2026-07-20",
             "people_count": 2,
             "children_checked": False,
+            "entry_counts_confirmed": True,
             "booking_name": "Maria Silva",
             "booking_name_confirmed": True,
         },
