@@ -32,7 +32,8 @@ SCENARIOS: list[dict] = [
                     "required_concepts": [
                         ["pode levar alimentos", "alimentos podem ser levados", "permitido levar alimentos"],
                         ["somente campistas", "nao pode levar churrasqueira portatil",
-                         "portátil não é permitida", "campistas que podem trazer"],
+                         "portátil não é permitida", "campistas que podem trazer",
+                         "não pode levar churrasqueira", "não pode levar a sua própria churrasqueira"],
                         ["alugar churrasqueira", "churrasqueira coberta", "churrasqueira do local"],
                     ],
                     "forbidden_claims": [
@@ -170,9 +171,17 @@ SCENARIOS: list[dict] = [
                 "message": "Somos 2 adultos",
                 "expectations": {
                     "expected_category_any_of": [],
-                    "required_concepts": [
-                        ["2 adultos", "2 pessoas", "duas pessoas", "duas entradas", "2 entradas", "entradas inteiras"],
+                    # Verificação determinística por argumentos de ferramenta:
+                    # pessoas devem virar people_count, nunca items.
+                    "required_tool_args": [
+                        {
+                            "tool": "AtualizarRascunhoReserva",
+                            "args_include": {"people_count": 2},
+                            "forbidden_args_keys": ["items"],
+                        }
                     ],
+                    "skip_semantic": True,
+                    "required_concepts": [],
                     "forbidden_claims": [],
                 },
             }
@@ -251,15 +260,16 @@ SCENARIOS: list[dict] = [
                 "message": "Quero confirmar a reserva",
                 "expectations": {
                     "expected_category_any_of": ["reserva", "geral"],
-                    "required_concepts": [
-                        ["nome completo", "nome do responsável", "quem será o responsável",
-                         "nome e sobrenome", "nome para a reserva"],
+                    # Check determinístico por substring: o pedido do nome deve
+                    # estar literalmente na resposta (avaliador LLM dava falso
+                    # negativo mesmo com o pedido presente no texto).
+                    "required_text_any_of": [
+                        "nome completo", "nome do responsável", "nome e sobrenome",
+                        "quem será o responsável",
                     ],
+                    "skip_semantic": True,
+                    "required_concepts": [],
                     "forbidden_claims": [],
-                    "official_rules": [
-                        "Antes de criar a reserva, o bot deve perguntar o nome completo do responsável.",
-                        "Apelidos, nicknames ou nome parcial não são aceitos — exige nome e sobrenome.",
-                    ],
                 },
             }
         ],

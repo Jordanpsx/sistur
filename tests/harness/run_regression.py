@@ -101,6 +101,17 @@ def run_scenario(
         return {"status": "error", "passed": False, "error": str(exc)}
 
 
+def _is_infra_failure(result: dict) -> bool:
+    """Indica se a reprovação veio de erro de infraestrutura, não de comportamento.
+
+    Erros de step (timeout, resposta não-JSON do webhook, HTTP) não dizem nada
+    sobre o bot — o cenário merece uma nova tentativa com conversa nova.
+    """
+    if result.get("error"):
+        return True
+    return any(s.get("error") for s in result.get("steps", []))
+
+
 def print_scenario_result(scenario: dict, result: dict) -> None:
     sid = scenario["scenario_id"]
     desc = scenario.get("description", "")
@@ -250,6 +261,9 @@ def main() -> None:
             sid = scenario["scenario_id"]
             print(f"{DIM}Executando {sid}...{RESET}", end="", flush=True)
             result = run_scenario(scenario, args.harness_url, args.sistur_url, args.api_key)
+            if not result.get("passed") and _is_infra_failure(result):
+                print(f"\r{DIM}[ERRO INFRA — retry] {sid}{' ' * 10}{RESET}")
+                result = run_scenario(scenario, args.harness_url, args.sistur_url, args.api_key)
             results.append((scenario, result))
             status = "OK" if result.get("passed") else "FALHOU"
             print(f"\r{DIM}[{status}] {sid}{' ' * 20}{RESET}")
