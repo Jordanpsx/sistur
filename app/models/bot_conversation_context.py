@@ -70,6 +70,9 @@ class BotConversationContext(db.Model):
     expiry_reason: Mapped[str | None] = mapped_column(String(80), nullable=True)
     raw_selection_json: Mapped[str | None] = mapped_column(Text, nullable=True)
 
+    feedback: Mapped[str | None] = mapped_column(String(30), nullable=True)
+    feedback_note: Mapped[str | None] = mapped_column(Text, nullable=True)
+
     selected_at: Mapped[datetime] = mapped_column(
         DateTime,
         nullable=False,

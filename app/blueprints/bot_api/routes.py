@@ -61,7 +61,7 @@ from __future__ import annotations
 
 import logging
 import os
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from functools import wraps
 from typing import Any
 
@@ -1246,6 +1246,229 @@ def expirar_contextos():
         return jsonify({"status": "error", "message": str(exc)}), 400
     except Exception:
         logger.exception("Erro ao expirar contextos do bot.")
+        return jsonify({"status": "error", "message": "Erro interno no servidor."}), 500
+
+
+
+# ---------------------------------------------------------------------------
+# POST /api/v1/bot/contexts/feedback
+# ---------------------------------------------------------------------------
+
+@bp.route("/contexts/feedback", methods=["POST"])
+@_require_bot_api_key
+def registrar_feedback_contexto():
+    """Registra feedback de qualidade em um BotConversationContext.
+
+    JSON Body:
+        context_id (int): ID do BotConversationContext a avaliar.
+        feedback (str): ``"correct"``, ``"incorrect"``, ``"partial"`` ou ``"irrelevant"``.
+        feedback_note (str, optional): Observação livre do operador ou sistema.
+
+    Returns:
+        200 — Feedback registrado.
+        400 — Parâmetros inválidos ou contexto não encontrado.
+    """
+    from app.extensions import db
+    from app.models.bot_conversation_context import BotConversationContext
+
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict):
+        return jsonify({"status": "error", "message": "Corpo JSON deve ser um objeto."}), 400
+
+    context_id = payload.get("context_id")
+    feedback = payload.get("feedback")
+    feedback_note = payload.get("feedback_note")
+
+    if not context_id:
+        return jsonify({"status": "error", "message": "'context_id' é obrigatório."}), 400
+
+    VALID_FEEDBACKS = {"correct", "incorrect", "partial", "irrelevant"}
+    if not feedback or feedback not in VALID_FEEDBACKS:
+        return jsonify({
+            "status": "error",
+            "message": f"'feedback' inválido. Use: {sorted(VALID_FEEDBACKS)}",
+        }), 400
+
+    ctx = db.session.get(BotConversationContext, int(context_id))
+    if ctx is None:
+        return jsonify({"status": "error", "message": "Contexto não encontrado."}), 400
+
+    try:
+        ctx.feedback = feedback
+        if feedback_note is not None:
+            ctx.feedback_note = str(feedback_note)[:1000]
+        db.session.commit()
+        return jsonify({"status": "success", "context_id": ctx.id, "feedback": ctx.feedback}), 200
+    except Exception:
+        logger.exception("Erro ao registrar feedback de contexto.")
+        db.session.rollback()
+        return jsonify({"status": "error", "message": "Erro interno no servidor."}), 500
+
+
+# ---------------------------------------------------------------------------
+# POST   /api/v1/bot/harness/cleanup
+# GET    /api/v1/bot/harness/clock
+# POST   /api/v1/bot/harness/clock
+# DELETE /api/v1/bot/harness/clock
+# ---------------------------------------------------------------------------
+
+@bp.route("/harness/cleanup", methods=["POST"])
+@_require_bot_api_key
+def harness_cleanup():
+    """Remove dados gerados pelo harness de testes.
+
+    Deleta BotConversationState (em cascade: BotConversationContext) dos
+    conversation_ids informados.  Opcionalmente deleta Reservas por ID.
+
+    JSON Body:
+        conversation_ids (list[str]): IDs de conversas a limpar.
+        provider (str, optional): Padrão: ``chatwoot``.
+        delete_reservas (bool, optional): Se true, deleta reservas em ``reserva_ids``.
+        reserva_ids (list[int], optional): IDs de Reserva a deletar.
+
+    Returns:
+        200 — Resumo do que foi deletado.
+        400 — Parâmetros inválidos.
+    """
+    from app.extensions import db
+    from app.models.bot_conversation_state import BotConversationState
+
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict):
+        return jsonify({"status": "error", "message": "Corpo JSON deve ser um objeto."}), 400
+
+    conversation_ids = payload.get("conversation_ids", [])
+    provider = payload.get("provider", "chatwoot")
+    delete_reservas = bool(payload.get("delete_reservas", False))
+    reserva_ids = payload.get("reserva_ids", [])
+
+    if not isinstance(conversation_ids, list):
+        return jsonify({"status": "error", "message": "'conversation_ids' deve ser uma lista."}), 400
+
+    deleted_states = 0
+    deleted_reservas = 0
+
+    try:
+        for cid in conversation_ids:
+            states = BotConversationState.query.filter_by(
+                provider=provider, conversation_id=str(cid)
+            ).all()
+            for state in states:
+                db.session.delete(state)
+                deleted_states += 1
+
+        if delete_reservas and reserva_ids:
+            from app.models.reservas import Reserva
+            for rid in reserva_ids:
+                r = db.session.get(Reserva, int(rid))
+                if r is not None:
+                    db.session.delete(r)
+                    deleted_reservas += 1
+
+        db.session.commit()
+        return jsonify({
+            "status": "success",
+            "deleted_states": deleted_states,
+            "deleted_reservas": deleted_reservas,
+        }), 200
+    except Exception:
+        logger.exception("Erro ao executar harness cleanup.")
+        db.session.rollback()
+        return jsonify({"status": "error", "message": "Erro interno no servidor."}), 500
+
+
+@bp.route("/harness/clock", methods=["GET"])
+@_require_bot_api_key
+def harness_clock_get():
+    """Retorna o datetime efetivo atual (relógio do harness ou sistema).
+
+    Returns:
+        200 — ``{effective_now, source}`` onde source é ``"test_clock"`` ou ``"system"``.
+    """
+    from app.extensions import db
+    from app.models.configuracoes import SystemSetting
+    from app.services.bot_context_service import BotContextService
+
+    agora = BotContextService._get_effective_now()
+    setting = db.session.query(SystemSetting).filter_by(chave="bot.test_clock").first()
+    source = "test_clock" if (setting and setting.valor) else "system"
+    return jsonify({
+        "status": "success",
+        "effective_now": agora.isoformat(),
+        "source": source,
+    }), 200
+
+
+@bp.route("/harness/clock", methods=["POST"])
+@_require_bot_api_key
+def harness_clock_set():
+    """Define um datetime fixo para testes (relógio controlável).
+
+    JSON Body:
+        datetime (str): ISO 8601 — ex: ``"2026-07-15T10:00:00"``.
+
+    Returns:
+        200 — Relógio definido com o effective_now calculado.
+        400 — Parâmetros inválidos.
+    """
+    from app.extensions import db
+    from app.models.configuracoes import SystemSetting
+
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict):
+        return jsonify({"status": "error", "message": "Corpo JSON deve ser um objeto."}), 400
+
+    dt_str = payload.get("datetime")
+    if not dt_str:
+        return jsonify({"status": "error", "message": "'datetime' é obrigatório."}), 400
+
+    try:
+        datetime.fromisoformat(str(dt_str))
+    except ValueError:
+        return jsonify({"status": "error", "message": "Formato de datetime inválido. Use ISO 8601."}), 400
+
+    try:
+        setting = db.session.query(SystemSetting).filter_by(chave="bot.test_clock").first()
+        if setting is None:
+            setting = SystemSetting(chave="bot.test_clock", valor=str(dt_str))
+            db.session.add(setting)
+        else:
+            setting.valor = str(dt_str)
+        db.session.commit()
+
+        from app.services.bot_context_service import BotContextService
+        effective = BotContextService._get_effective_now()
+        return jsonify({
+            "status": "success",
+            "effective_now": effective.isoformat(),
+            "source": "test_clock",
+        }), 200
+    except Exception:
+        logger.exception("Erro ao definir test clock.")
+        db.session.rollback()
+        return jsonify({"status": "error", "message": "Erro interno no servidor."}), 500
+
+
+@bp.route("/harness/clock", methods=["DELETE"])
+@_require_bot_api_key
+def harness_clock_clear():
+    """Remove o relógio de teste, voltando ao datetime real do sistema.
+
+    Returns:
+        200 — Relógio removido.
+    """
+    from app.extensions import db
+    from app.models.configuracoes import SystemSetting
+
+    try:
+        setting = db.session.query(SystemSetting).filter_by(chave="bot.test_clock").first()
+        if setting is not None:
+            db.session.delete(setting)
+            db.session.commit()
+        return jsonify({"status": "success", "source": "system"}), 200
+    except Exception:
+        logger.exception("Erro ao limpar test clock.")
+        db.session.rollback()
         return jsonify({"status": "error", "message": "Erro interno no servidor."}), 500
 
 

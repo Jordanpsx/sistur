@@ -421,6 +421,34 @@ class BotContextService(BaseService):
     # ------------------------------------------------------------------
 
     @staticmethod
+    def _get_effective_now() -> datetime:
+        """Retorna o datetime atual efetivo (BRT).
+
+        Em ambiente de testes, lê ``SystemSetting["bot.test_clock"]`` (formato
+        ISO 8601) para simular datas específicas.  Em produção retorna
+        ``datetime.now`` no fuso de Brasília (GMT-3).
+        """
+        from datetime import timedelta
+
+        tz_brt = timezone(timedelta(hours=-3))
+        try:
+            from app.models.configuracoes import SystemSetting
+
+            setting = (
+                db.session.query(SystemSetting)
+                .filter_by(chave="bot.test_clock")
+                .first()
+            )
+            if setting and setting.valor:
+                dt = datetime.fromisoformat(setting.valor.strip())
+                if dt.tzinfo is None:
+                    dt = dt.replace(tzinfo=tz_brt)
+                return dt
+        except Exception:
+            pass
+        return datetime.now(tz_brt)
+
+    @staticmethod
     def obter_contexto_v2(
         category: str,
         intent: str = "information",
@@ -472,7 +500,7 @@ class BotContextService(BaseService):
                  "quinta-feira", "sexta-feira", "sábado", "domingo"]
         _meses = ["janeiro", "fevereiro", "março", "abril", "maio", "junho",
                   "julho", "agosto", "setembro", "outubro", "novembro", "dezembro"]
-        agora = datetime.now(timezone(timedelta(hours=-3)))
+        agora = BotContextService._get_effective_now()
 
         current_datetime = {
             "iso": agora.strftime("%Y-%m-%dT%H:%M:%S"),
@@ -570,7 +598,7 @@ class BotContextService(BaseService):
                  "quinta-feira", "sexta-feira", "sábado", "domingo"]
         _meses = ["janeiro", "fevereiro", "março", "abril", "maio", "junho",
                   "julho", "agosto", "setembro", "outubro", "novembro", "dezembro"]
-        agora = datetime.now(timezone(timedelta(hours=-3)))
+        agora = BotContextService._get_effective_now()
 
         current_datetime = {
             "iso": agora.strftime("%Y-%m-%dT%H:%M:%S"),
