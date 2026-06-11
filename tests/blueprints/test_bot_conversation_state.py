@@ -1015,6 +1015,44 @@ def test_upsert_draft_change_invalidates_previous_quote(client, source_com_item)
     assert data["workflow"]["workflow_state"] == "ready_to_quote"
 
 
+def test_upsert_draft_booking_name_after_quote_preserves_quote(client, source_com_item):
+    """Salvar booking_name após cotar não deve invalidar a cotação (não afeta preço)."""
+    check_in = date.today() + timedelta(days=30)
+    client.post(
+        DRAFT_UPSERT_ENDPOINT,
+        headers=_headers(),
+        json={
+            "conversation_id": "conv-preserve-quote",
+            "draft_patch": {
+                "source_name": source_com_item["source"].name,
+                "category_name": source_com_item["category"].name,
+                "check_in_date": check_in.isoformat(),
+                "items": [{"item_id": source_com_item["item"].id, "quantity": 1}],
+            },
+        },
+    )
+    quote = client.post(DRAFT_QUOTE_ENDPOINT, headers=_headers(), json={"conversation_id": "conv-preserve-quote"})
+    assert quote.status_code == 200
+
+    response = client.post(
+        DRAFT_UPSERT_ENDPOINT,
+        headers=_headers(),
+        json={
+            "conversation_id": "conv-preserve-quote",
+            "draft_patch": {
+                "booking_name": "Ana Paula Souza",
+                "booking_name_confirmed": True,
+            },
+        },
+    )
+
+    assert response.status_code == 200
+    data = response.get_json()["data"]
+    assert data["last_quote_json"] is not None, "A cotação não deve ser apagada ao salvar booking_name"
+    assert data["awaiting_confirmation"] is True, "awaiting_confirmation não deve ser resetado"
+    assert data["workflow"]["workflow_state"] == "quoted_waiting_confirmation"
+
+
 def test_upsert_draft_blocks_change_after_reservation_created(client, db, source_com_item):
     client.post(
         DRAFT_UPSERT_ENDPOINT,
