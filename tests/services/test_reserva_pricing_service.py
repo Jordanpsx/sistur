@@ -522,6 +522,62 @@ class TestCalculateDailyProratedHourly:
             assert bd["item_total"] == pytest.approx(450.00)
             assert r["subtotal"] == pytest.approx(450.00)
 
+    def test_cotacao_composta_prorrateia_entrada_e_locacao_mas_nao_consumivel(
+        self, app, db
+    ):
+        """Entrada e barraca acompanham 30h; lenha FIXED permanece unitária."""
+        with app.app_context():
+            source = ReservaSource(name="Camping-itens-mistos")
+            category = ReservaCategory(name="Camping", source=source)
+            entrada = ReservaItem(
+                name="Inteira",
+                billing_type=BillingType.DAILY_PRORATED_HOURLY,
+                price=90.00,
+                requires_deposit=False,
+                is_entry_ticket=True,
+                category=category,
+            )
+            barraca = ReservaItem(
+                name="Barraca Pequena",
+                billing_type=BillingType.DAILY_PRORATED_HOURLY,
+                price=95.00,
+                requires_deposit=False,
+                category=category,
+            )
+            lenha = ReservaItem(
+                name="Lenha",
+                billing_type=BillingType.FIXED,
+                price=38.00,
+                requires_deposit=False,
+                category=category,
+            )
+            db.session.add_all([entrada, barraca, lenha])
+            db.session.commit()
+
+            check_in = datetime(2026, 4, 15, 14, 0)
+            check_out = check_in + timedelta(hours=30)
+            result = ReservaPricingService.calculate(
+                source_id=source.id,
+                check_in_date=check_in,
+                check_out_date=check_out,
+                items=[
+                    {"item_id": entrada.id, "quantity": 1},
+                    {"item_id": barraca.id, "quantity": 1},
+                    {"item_id": lenha.id, "quantity": 1},
+                ],
+            )
+
+            breakdown = {
+                item["item_name"]: item for item in result["items_breakdown"]
+            }
+            assert breakdown["Inteira"]["unit_total"] == pytest.approx(112.50)
+            assert breakdown["Inteira"]["total_hours"] == pytest.approx(30.0)
+            assert breakdown["Barraca Pequena"]["unit_total"] == pytest.approx(118.75)
+            assert breakdown["Barraca Pequena"]["total_hours"] == pytest.approx(30.0)
+            assert breakdown["Lenha"]["item_total"] == pytest.approx(38.00)
+            assert breakdown["Lenha"]["billing_type"] == BillingType.FIXED.value
+            assert result["subtotal"] == pytest.approx(269.25)
+
     # ─────────────────────────────────────────────────────────────────────
     # Tiered pricing — check-in determina a tarifa base
     # ─────────────────────────────────────────────────────────────────────

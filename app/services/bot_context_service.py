@@ -619,7 +619,7 @@ class BotContextService(BaseService):
                 include_base=True,
             )
             context_block = catalog_data.get("merged_content", "")
-            references = catalog_data.get("references", [])
+            references = catalog_data.get("context_refs", [])
             live_info = {}
 
         raw_ai_cfg = _tools_data.get("ai_config", {}) if isinstance(_tools_data, dict) else {}

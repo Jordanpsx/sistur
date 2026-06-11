@@ -136,6 +136,42 @@ def test_resolve_multiplos_contextos_com_base_e_dependencia(app, db):
     assert comida.id in {ref["id"] for ref in result["context_refs"]}
 
 
+def test_resolve_comida_e_restaurante_mantem_assuntos_separados(app, db):
+    with app.app_context():
+        _topic(db, "geral", content="Regra base.")
+        _topic(
+            db,
+            "comida",
+            content=(
+                "É permitido levar alimentos e bebidas. Vidro é proibido. "
+                "Existe restaurante dentro do empreendimento."
+            ),
+        )
+        _topic(
+            db,
+            "restaurante",
+            content="MENU DO RESTAURANTE: prato executivo e bebidas.",
+        )
+
+        somente_comida = BotContextCatalogService.resolver_contextos(
+            source_id=1,
+            context_slugs=["comida"],
+        )
+        comida_e_restaurante = BotContextCatalogService.resolver_contextos(
+            source_id=1,
+            context_slugs=["comida", "restaurante"],
+        )
+
+    assert "Existe restaurante dentro do empreendimento." in somente_comida["merged_content"]
+    assert "MENU DO RESTAURANTE" not in somente_comida["merged_content"]
+    assert [context["slug"] for context in comida_e_restaurante["contexts"]] == [
+        "geral",
+        "comida",
+        "restaurante",
+    ]
+    assert "MENU DO RESTAURANTE" in comida_e_restaurante["merged_content"]
+
+
 def test_resolve_rejeita_conflito(app, db):
     with app.app_context():
         _topic(db, "day_use", conflicts_json=json.dumps(["camping"]))

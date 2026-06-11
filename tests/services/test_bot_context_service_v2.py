@@ -125,6 +125,53 @@ class TestObterContextoV2Estrutura:
                 BotContextService.obter_contexto_v2("inexistente")
 
 
+class TestObterContextoV2Multilabel:
+    """O contrato multilabel preserva as referências versionadas do catálogo."""
+
+    def test_retorna_context_references_do_catalogo(
+        self, app, db, monkeypatch
+    ):
+        from app.services.bot_context_catalog_service import (
+            BotContextCatalogService,
+        )
+
+        expected_refs = [
+            {
+                "id": 41,
+                "slug": "geral",
+                "version": 2,
+                "source": "context_catalog",
+            },
+            {
+                "id": 42,
+                "slug": "comida",
+                "version": 3,
+                "source": "context_catalog",
+            },
+        ]
+
+        with app.app_context():
+            source = _obter_ou_criar_source(db)
+            db.session.commit()
+            monkeypatch.setattr(
+                BotContextCatalogService,
+                "resolver_contextos",
+                lambda **_: {
+                    "merged_content": "Contexto resolvido",
+                    "context_refs": expected_refs,
+                },
+            )
+
+            resultado = BotContextService.obter_contexto_v2_multilabel(
+                source_id=source.id,
+                context_slugs=["comida"],
+                intent="terms_query",
+            )
+
+        assert resultado["context_references"] == expected_refs
+        assert resultado["context_block"] == "Contexto resolvido"
+
+
 # ---------------------------------------------------------------------------
 # _build_global_block — conteúdo do Bloco 1
 # ---------------------------------------------------------------------------
