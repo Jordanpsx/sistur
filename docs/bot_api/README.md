@@ -36,9 +36,11 @@ Retorna o estado operacional do bot em uma chamada mínima, sem contexto complet
 Usado pelo n8n no início do pipeline para decidir se deve prosseguir antes de qualquer
 chamada cara (Gemini, Redis, Sistur context).
 
+**Query:** informar `inbox_id` ou `source_id`.
+
 **Resposta (200):**
 ```json
-{"bot_ativo": true}
+{"bot_ativo": true, "source_id": 1}
 ```
 
 ---
@@ -70,7 +72,10 @@ Retorna a lista de slugs de categorias de bot ativas no Sistur.
 
 Consumido pelo n8n para eliminar o array hardcoded de categorias válidas. O n8n
 armazena o resultado no Redis (`sistur:bot:valid_categories`) e o lê a cada mensagem
-para validar a categoria classificada pelo LLM.
+para validar a categoria classificada pelo LLM. A lista é isolada por local.
+
+**Query:** informar `inbox_id` ou `source_id`. Sem filtro, o endpoint mantém o
+comportamento legado e retorna a união dos slugs.
 
 **Resposta (200):**
 ```json
@@ -78,7 +83,8 @@ para validar a categoria classificada pelo LLM.
   "status": "success",
   "data": {
     "categories": ["geral", "gastronomia", "reserva", "vinhedo"],
-    "count": 4
+    "count": 4,
+    "source_id": 1
   }
 }
 ```
@@ -99,10 +105,13 @@ Consumido pelo n8n antes de escalar uma conversa para um operador humano. Cada r
 mapeia um tipo de intenção para um agente ou time do Chatwoot com palavras-chave que
 ajudam o AI Agent a identificar o tipo correto.
 
+**Query obrigatória:** informar `inbox_id` ou `source_id`.
+
 **Resposta (200):**
 ```json
 {
   "status": "success",
+  "source_id": 1,
   "data": [
     {
       "tipo": "financeiro",
@@ -762,7 +771,7 @@ buscada via `/reservations/search`) e estar em status `PENDING` ou `PARTIALLY_PA
 | Status | Situação |
 |---|---|
 | `400` | `reserva_id` ausente, inválido, reserva já paga ou cancelada |
-| `404` | Reserva não encontrada — mensagem inclui instrução para chamar CriarReserva primeiro |
+| `404` | Reserva não encontrada — mensagem inclui instrução para chamar CriarReservaDoRascunho primeiro |
 | `502` | PIX gerado pelo MP mas QR Code ausente na resposta |
 | `503` | `MP_ACCESS_TOKEN` não configurado no servidor |
 | `500` | Erro interno |
@@ -809,7 +818,7 @@ reserva (a Preference expira em 24h; a margem de 4h evita links quase vencidos).
 | Status | Situação |
 |---|---|
 | `400` | `reserva_id` ausente, inválido, reserva já paga ou cancelada |
-| `404` | Reserva não encontrada — mensagem inclui instrução para chamar CriarReserva primeiro |
+| `404` | Reserva não encontrada — mensagem inclui instrução para chamar CriarReservaDoRascunho primeiro |
 | `503` | `MP_ACCESS_TOKEN` não configurado no servidor |
 | `500` | Erro interno |
 

@@ -38,6 +38,12 @@ GET /api/v1/bot/categories
     Lista de slugs de categorias ativas (ex: ["geral","reserva"]). Consumido pelo
     n8n para popular o Redis e eliminar o array hardcoded de categorias válidas.
 
+GET /api/v1/bot/context-catalog
+    Catálogo compacto e versionado para seleção multilabel de contextos.
+
+POST /api/v1/bot/contexts/resolve
+    Resolve IDs/slugs selecionados em blocos completos para composição do prompt.
+
 GET /api/v1/bot/now
     Retorna data e hora atual de Brasília (GMT-3) com campo system_prompt_line
     pronto para injeção no system prompt do agente n8n. Chamar ANTES do agente IA.
@@ -55,7 +61,7 @@ from __future__ import annotations
 
 import logging
 import os
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from functools import wraps
 from typing import Any
 
@@ -157,15 +163,28 @@ def obter_contexto():
     from app.services.bot_context_service import BotContextService
 
     inbox_id_raw = request.args.get("inbox_id", "").strip()
+    source_id_raw = request.args.get("source_id", "").strip()
     category = request.args.get("category", "").strip().lower()
     versao = request.args.get("v", "1").strip()
     intent = request.args.get("intent", "information").strip().lower()
     sections = request.args.get("sections", "").strip().lower()
+    context_slugs_raw = request.args.get("context_slugs", "").strip()
+    context_slugs = [s.strip() for s in context_slugs_raw.split(",") if s.strip()] if context_slugs_raw else []
 
-    if not inbox_id_raw and not category:
+    source_id = None
+    if source_id_raw:
+        try:
+            source_id = int(source_id_raw)
+        except ValueError:
+            return jsonify({
+                "status": "error",
+                "message": "'source_id' deve ser um inteiro.",
+            }), 400
+
+    if not inbox_id_raw and not category and not context_slugs:
         return jsonify({
             "status": "error",
-            "message": "Informe 'inbox_id' ou 'category'.",
+            "message": "Informe 'inbox_id', 'category' ou 'context_slugs'.",
         }), 400
 
     # --- sections=terms_only: resposta leve só com informativos -----------------
@@ -178,7 +197,10 @@ def obter_contexto():
                     return jsonify({"status": "error", "message": "'inbox_id' deve ser um inteiro."}), 400
                 terms = BotContextService.obter_termos_por_inbox(inbox_id)
             else:
-                terms = BotContextService.obter_termos(category)
+                terms = BotContextService.obter_termos(
+                    category,
+                    source_id=source_id,
+                )
         except ValueError as exc:
             msg = str(exc)
             status_code = 404 if "não encontrado" in msg or "não está vinculado" in msg or "Nenhum venue" in msg else 400
@@ -192,7 +214,20 @@ def obter_contexto():
         if versao == "2":
             # Arquitetura 3 blocos: global_block / identity_block / context_block.
             # current_datetime já é embutido dentro de obter_contexto_v2.
-            if inbox_id_raw:
+            if context_slugs and inbox_id_raw:
+                # Seletor multilabel: context_block via catálogo versionado.
+                try:
+                    inbox_id = int(inbox_id_raw)
+                except ValueError:
+                    return jsonify({"status": "error", "message": "'inbox_id' deve ser um inteiro."}), 400
+                from app.services.bot_venue_config_service import BotVenueConfigService
+                source = BotVenueConfigService.obter_source(inbox_id=inbox_id)
+                contexto = BotContextService.obter_contexto_v2_multilabel(
+                    source_id=source.id,
+                    context_slugs=context_slugs,
+                    intent=intent,
+                )
+            elif inbox_id_raw:
                 try:
                     inbox_id = int(inbox_id_raw)
                 except ValueError:
@@ -200,11 +235,21 @@ def obter_contexto():
                 # Se o n8n já realizou o roteamento e enviou category explícito,
                 # usa o category recebido diretamente — não reprocessa via inbox.
                 if category:
-                    contexto = BotContextService.obter_contexto_v2(category, intent=intent)
+                    from app.services.bot_venue_config_service import BotVenueConfigService
+                    source = BotVenueConfigService.obter_source(inbox_id=inbox_id)
+                    contexto = BotContextService.obter_contexto_v2(
+                        category,
+                        intent=intent,
+                        source_id=source.id,
+                    )
                 else:
                     contexto = BotContextService.obter_contexto_v2_por_inbox(inbox_id, intent=intent)
             else:
-                contexto = BotContextService.obter_contexto_v2(category, intent=intent)
+                contexto = BotContextService.obter_contexto_v2(
+                    category,
+                    intent=intent,
+                    source_id=source_id,
+                )
         else:
             # v=1 — payload legado; mantém backward compatibility total com n8n existente.
             if inbox_id_raw:
@@ -214,7 +259,10 @@ def obter_contexto():
                     return jsonify({"status": "error", "message": "'inbox_id' deve ser um inteiro."}), 400
                 contexto = BotContextService.obter_contexto_por_inbox(inbox_id)
             else:
-                contexto = BotContextService.obter_contexto(category)
+                contexto = BotContextService.obter_contexto(
+                    category,
+                    source_id=source_id,
+                )
 
             tz_brasilia = timezone(timedelta(hours=-3))
             agora = datetime.now(tz_brasilia)
@@ -238,8 +286,11 @@ def obter_contexto():
         logger.exception("Erro ao obter contexto (inbox_id=%s category=%s v=%s).", inbox_id_raw, category, versao)
         return jsonify({"status": "error", "message": "Erro interno no servidor."}), 500
 
-    from app.services.configuracao_service import ConfiguracaoService
-    contexto["bot_ativo"] = ConfiguracaoService.is_bot_ativo()
+    from app.services.bot_venue_config_service import BotVenueConfigService
+    venue_config = BotVenueConfigService.obter_ou_criar(
+        contexto["source_id"]
+    )
+    contexto["bot_ativo"] = venue_config.is_active
 
     return jsonify({"status": "success", "data": contexto}), 200
 
@@ -259,9 +310,32 @@ def bot_status():
     Returns:
         200 — {"bot_ativo": bool}
     """
-    from app.services.configuracao_service import ConfiguracaoService
+    from app.services.bot_venue_config_service import BotVenueConfigService
 
-    return jsonify({"bot_ativo": ConfiguracaoService.is_bot_ativo()}), 200
+    source_id_raw = request.args.get("source_id", "").strip()
+    inbox_id_raw = request.args.get("inbox_id", "").strip()
+    if not source_id_raw and not inbox_id_raw:
+        return jsonify({
+            "status": "error",
+            "message": "Informe 'source_id' ou 'inbox_id'.",
+        }), 400
+    try:
+        if inbox_id_raw:
+            source = BotVenueConfigService.obter_source(
+                inbox_id=int(inbox_id_raw)
+            )
+        else:
+            source = BotVenueConfigService.obter_source(
+                source_id=int(source_id_raw)
+            )
+        config = BotVenueConfigService.obter_ou_criar(source.id)
+    except (TypeError, ValueError) as exc:
+        return jsonify({"status": "error", "message": str(exc)}), 400
+
+    return jsonify({
+        "bot_ativo": config.is_active,
+        "source_id": source.id,
+    }), 200
 
 
 @bp.route("/conversations/upsert-state", methods=["POST"])
@@ -463,7 +537,7 @@ def _bot_customer_reservation_summary(
     summary = {
         "reservation_id": reservation.get("id") if reservation else None,
         "customer": {
-            "name": draft.get("customer_name") or "Não informado",
+            "name": (reservation.get("customer_name") if reservation else draft.get("customer_name")) or "Não informado",
             "document": draft.get("customer_document") or "Não informado",
             "phone": draft.get("customer_phone") or "Não informado",
         },
@@ -494,11 +568,15 @@ def _bot_customer_reservation_summary(
 
     item_lines = [item_line(item) for item in regular_items] or ["- Nenhum"]
     barbecue_lines = [item_line(item) for item in barbecue_items] or ["- Nenhuma"]
-    title = "Reserva criada com sucesso" if reservation else "Confirme os dados da sua reserva"
+    title = (
+        "Reserva criada com sucesso"
+        if reservation
+        else "Cotação da sua reserva (nenhuma reserva foi criada ainda)"
+    )
     suffix = (
         "\n\nAgora, preciso saber qual método de pagamento você prefere: PIX ou cartão?"
         if reservation
-        else "\n\nVocê confirma essa reserva?"
+        else "\n\nEsta é apenas uma cotação. Você confirma a criação da reserva com esses dados e valores?"
     )
     reservation_number = f"\nReserva: #{reservation['id']}" if reservation else ""
 
@@ -533,6 +611,59 @@ def _bot_customer_reservation_summary(
 
     summary["customer_message"] = message
     return summary
+
+
+def _bot_validate_payment_conversation_state(
+    *,
+    conversation_id: str | None,
+    provider: str,
+    reserva,
+):
+    """Valida, quando informado, se a conversa pode gerar pagamento para a reserva."""
+    conversation_id = str(conversation_id or "").strip()
+    if not conversation_id:
+        return None
+
+    from app.extensions import db
+    from app.models.reservas import Reserva
+    from app.services.bot_conversation_state_service import BotConversationStateService
+
+    state = BotConversationStateService.get_state(conversation_id, provider)
+    if state is None:
+        return jsonify({
+            "status": "error",
+            "message": "Estado da conversa não encontrado para gerar pagamento.",
+        }), 409
+
+    workflow = BotConversationStateService.summarize_workflow_state(state)
+    if workflow["workflow_state"] != "waiting_payment_method":
+        return jsonify({
+            "status": "error",
+            "message": (
+                "A conversa não está aguardando forma de pagamento. "
+                f"Estado atual: {workflow['workflow_state']}."
+            ),
+            "workflow": workflow,
+        }), 409
+
+    linked_ids = {state.last_reservation_id} if state.last_reservation_id else set()
+    linked_reserva = db.session.get(Reserva, state.last_reservation_id) if state.last_reservation_id else None
+    if linked_reserva and linked_reserva.group_id:
+        linked_ids.update(
+            row[0]
+            for row in db.session.query(Reserva.id).filter(Reserva.group_id == linked_reserva.group_id)
+        )
+    if reserva.id not in linked_ids:
+        return jsonify({
+            "status": "error",
+            "message": (
+                f"Reserva #{reserva.id} não pertence à reserva aguardando pagamento "
+                f"nesta conversa."
+            ),
+            "workflow": workflow,
+        }), 409
+
+    return None
 
 
 @bp.route("/conversations/draft/quote", methods=["POST"])
@@ -642,6 +773,27 @@ def create_reservation_from_conversation_draft():
         return jsonify({
             "status": "error",
             "message": "Cote o rascunho antes de criar a reserva.",
+        }), 409
+
+    if BotConversationStateService.quote_awaits_new_message(state):
+        return jsonify({
+            "status": "error",
+            "message": (
+                "A cotação foi gerada nesta mesma mensagem e o cliente ainda não a viu. "
+                "Apresente o valor da cotação ao cliente e aguarde a confirmação dele "
+                "em uma nova mensagem antes de criar a reserva."
+            ),
+        }), 409
+
+    workflow = BotConversationStateService.summarize_workflow_state(state)
+    if workflow["workflow_state"] != "quoted_waiting_confirmation":
+        return jsonify({
+            "status": "error",
+            "message": (
+                "A conversa não está pronta para criar reserva. "
+                f"Estado atual: {workflow['workflow_state']}."
+            ),
+            "workflow": workflow,
         }), 409
 
     create_payload = {
@@ -767,12 +919,720 @@ def listar_categories():
     """
     from app.services.bot_context_service import BotContextService
 
+    source_id_raw = request.args.get("source_id", "").strip()
+    inbox_id_raw = request.args.get("inbox_id", "").strip()
     try:
-        slugs = BotContextService.listar_slugs()
-        return jsonify({"status": "success", "data": {"categories": slugs, "count": len(slugs)}}), 200
+        source_id = None
+        if inbox_id_raw:
+            from app.services.bot_venue_config_service import BotVenueConfigService
+            source = BotVenueConfigService.obter_source(inbox_id=int(inbox_id_raw))
+            source_id = source.id
+        elif source_id_raw:
+            source_id = int(source_id_raw)
+        slugs = BotContextService.listar_slugs(source_id=source_id)
+        return jsonify({
+            "status": "success",
+            "data": {
+                "categories": slugs,
+                "count": len(slugs),
+                "source_id": source_id,
+            },
+        }), 200
+    except ValueError as exc:
+        return jsonify({"status": "error", "message": str(exc)}), 400
     except Exception:
         logger.exception("Erro ao listar categorias de bot.")
         return jsonify({"status": "error", "message": "Erro interno no servidor."}), 500
+
+
+# ---------------------------------------------------------------------------
+# GET /api/v1/bot/context-catalog
+# ---------------------------------------------------------------------------
+
+@bp.route("/context-catalog", methods=["GET"])
+@_require_bot_api_key
+def listar_context_catalog():
+    """Retorna metadados compactos para o seletor multilabel do n8n.
+
+    Query Params:
+        applies_to (str, optional): Modalidade, como ``day_use`` ou ``camping``.
+        priority (str, optional): Lista separada por vírgulas de prioridades.
+
+    Returns:
+        200 — ``{status, data: {contexts, count, source}}``.
+        500 — Erro interno.
+
+    O campo ``content`` não é retornado neste endpoint. O texto completo deve
+    ser obtido apenas após a seleção, via ``POST /contexts/resolve``.
+    """
+    from app.services.bot_context_catalog_service import BotContextCatalogService
+    from app.services.bot_venue_config_service import BotVenueConfigService
+
+    priorities = [
+        value.strip()
+        for value in request.args.get("priority", "").split(",")
+        if value.strip()
+    ]
+    try:
+        source_id_raw = request.args.get("source_id", "").strip()
+        inbox_id_raw = request.args.get("inbox_id", "").strip()
+        if inbox_id_raw:
+            source = BotVenueConfigService.obter_source(
+                inbox_id=int(inbox_id_raw)
+            )
+        elif source_id_raw:
+            source = BotVenueConfigService.obter_source(
+                source_id=int(source_id_raw)
+            )
+        else:
+            raise ValueError("Informe 'source_id' ou 'inbox_id'.")
+        data = BotContextCatalogService.listar_catalogo(
+            source_id=source.id,
+            applies_to=request.args.get("applies_to"),
+            priorities=priorities,
+        )
+        return jsonify({"status": "success", "data": data}), 200
+    except ValueError as exc:
+        return jsonify({"status": "error", "message": str(exc)}), 400
+    except Exception:
+        logger.exception("Erro ao listar catálogo de contextos do bot.")
+        return jsonify({"status": "error", "message": "Erro interno no servidor."}), 500
+
+
+# ---------------------------------------------------------------------------
+# POST /api/v1/bot/contexts/resolve
+# ---------------------------------------------------------------------------
+
+@bp.route("/contexts/resolve", methods=["POST"])
+@_require_bot_api_key
+def resolver_contextos():
+    """Resolve múltiplos contextos em conteúdo versionado para o prompt.
+
+    JSON Body:
+        context_ids (list[int], optional): IDs selecionados no catálogo.
+        context_slugs (list[str], optional): Slugs selecionados no catálogo.
+        applies_to (str, optional): Modalidade para validação de aplicabilidade.
+        include_base (bool, optional): Inclui ``geral``. Padrão: ``true``.
+
+    Returns:
+        200 — Contextos completos, referências e ``merged_content``.
+        400 — Corpo ou seleção inválida, desconhecida ou conflitante.
+        500 — Erro interno.
+
+    Ao menos uma das listas ``context_ids`` ou ``context_slugs`` é obrigatória.
+    Esta rota não persiste contexto na conversa.
+    """
+    from app.services.bot_context_catalog_service import BotContextCatalogService
+    from app.services.bot_venue_config_service import BotVenueConfigService
+
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict):
+        return jsonify({
+            "status": "error",
+            "message": "Corpo JSON deve ser um objeto.",
+        }), 400
+
+    context_ids = payload.get("context_ids", [])
+    context_slugs = payload.get("context_slugs", [])
+    include_base = payload.get("include_base", True)
+    applies_to = payload.get("applies_to")
+    source_id = payload.get("source_id")
+    inbox_id = payload.get("inbox_id")
+    if not isinstance(context_ids, list):
+        return jsonify({
+            "status": "error",
+            "message": "'context_ids' deve ser uma lista.",
+        }), 400
+    if not isinstance(context_slugs, list):
+        return jsonify({
+            "status": "error",
+            "message": "'context_slugs' deve ser uma lista.",
+        }), 400
+    if not isinstance(include_base, bool):
+        return jsonify({
+            "status": "error",
+            "message": "'include_base' deve ser booleano.",
+        }), 400
+    if applies_to is not None and not isinstance(applies_to, str):
+        return jsonify({
+            "status": "error",
+            "message": "'applies_to' deve ser uma string.",
+        }), 400
+    if source_id is None and inbox_id is None:
+        return jsonify({
+            "status": "error",
+            "message": "Informe 'source_id' ou 'inbox_id'.",
+        }), 400
+
+    try:
+        if inbox_id is not None:
+            if isinstance(inbox_id, bool) or not isinstance(inbox_id, int):
+                raise ValueError("'inbox_id' deve ser um inteiro.")
+            source = BotVenueConfigService.obter_source(inbox_id=inbox_id)
+        else:
+            if isinstance(source_id, bool) or not isinstance(source_id, int):
+                raise ValueError("'source_id' deve ser um inteiro.")
+            source = BotVenueConfigService.obter_source(source_id=source_id)
+        data = BotContextCatalogService.resolver_contextos(
+            source_id=source.id,
+            context_ids=context_ids,
+            context_slugs=context_slugs,
+            applies_to=applies_to,
+            include_base=include_base,
+        )
+        return jsonify({"status": "success", "data": data}), 200
+    except ValueError as exc:
+        return jsonify({"status": "error", "message": str(exc)}), 400
+    except Exception:
+        logger.exception("Erro ao resolver contextos do bot.")
+        return jsonify({"status": "error", "message": "Erro interno no servidor."}), 500
+
+
+# ---------------------------------------------------------------------------
+# POST /api/v1/bot/contexts/select  — persistência multilabel de contextos
+# GET  /api/v1/bot/contexts          — consulta contextos ativos da conversa
+# ---------------------------------------------------------------------------
+
+@bp.route("/contexts/select", methods=["POST"])
+@_require_bot_api_key
+def selecionar_contextos():
+    """Persiste uma seleção multilabel de contextos para uma conversa.
+
+    JSON Body:
+        conversation_id (str): ID da conversa no provider.
+        provider (str, optional): Provider da conversa. Padrão: ``chatwoot``.
+        topic_ids (list[int]): IDs dos BotContextTopic selecionados.
+        origin (str, optional): ``selector`` | ``fallback`` | ``rule`` | ``manual``. Padrão: ``selector``.
+        confidences (dict[str, float], optional): Score por topic_id (chave como string).
+        reserva_id (int, optional): Reserva vinculada ao ciclo de contexto.
+        raw_selection_json (str, optional): JSON bruto do seletor para auditoria.
+        invalidar_anteriores (bool, optional): Arquiva ativos anteriores. Padrão: ``true``.
+
+    Returns:
+        201 — Contextos persistidos.
+        400 — Parâmetros inválidos ou conversa não encontrada.
+        500 — Erro interno.
+    """
+    from app.models.bot_conversation_state import BotConversationState
+    from app.services.bot_conversation_context_service import BotConversationContextService
+
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict):
+        return jsonify({"status": "error", "message": "Corpo JSON deve ser um objeto."}), 400
+
+    conversation_id = payload.get("conversation_id")
+    provider = payload.get("provider", "chatwoot")
+    topic_ids = payload.get("topic_ids", [])
+    origin = payload.get("origin", "selector")
+    confidences_raw = payload.get("confidences") or {}
+    reserva_id = payload.get("reserva_id")
+    raw_selection_json = payload.get("raw_selection_json")
+    invalidar = payload.get("invalidar_anteriores", True)
+
+    if not conversation_id:
+        return jsonify({"status": "error", "message": "'conversation_id' é obrigatório."}), 400
+    if not isinstance(topic_ids, list) or not topic_ids:
+        return jsonify({"status": "error", "message": "'topic_ids' deve ser uma lista não vazia."}), 400
+    if not all(isinstance(t, int) for t in topic_ids):
+        return jsonify({"status": "error", "message": "'topic_ids' deve conter apenas inteiros."}), 400
+
+    state = BotConversationState.query.filter_by(
+        provider=provider, conversation_id=str(conversation_id)
+    ).first()
+    if state is None:
+        return jsonify({
+            "status": "error",
+            "message": f"Conversa não encontrada: provider={provider!r} conversation_id={conversation_id!r}",
+        }), 400
+
+    confidences = {int(k): float(v) for k, v in confidences_raw.items() if k and v is not None}
+
+    try:
+        criados = BotConversationContextService.selecionar(
+            conversation_state_id=state.id,
+            topic_ids=topic_ids,
+            origin=origin,
+            confidences=confidences or None,
+            reserva_id=reserva_id,
+            raw_selection_json=raw_selection_json,
+            invalidar_anteriores=bool(invalidar),
+        )
+        return jsonify({
+            "status": "success",
+            "data": [BotConversationContextService.to_dict(c) for c in criados],
+        }), 201
+    except ValueError as exc:
+        return jsonify({"status": "error", "message": str(exc)}), 400
+    except Exception:
+        logger.exception("Erro ao selecionar contextos do bot.")
+        return jsonify({"status": "error", "message": "Erro interno no servidor."}), 500
+
+
+@bp.route("/contexts", methods=["GET"])
+@_require_bot_api_key
+def listar_contextos_conversa():
+    """Retorna os contextos ativos de uma conversa.
+
+    Query params:
+        conversation_id (str): ID da conversa no provider.
+        provider (str, optional): Padrão: ``chatwoot``.
+        include_history (bool, optional): Inclui histórico e expirados. Padrão: ``false``.
+
+    Returns:
+        200 — Lista de contextos (ativos ou todos se include_history=true).
+        400 — Parâmetros inválidos.
+        404 — Conversa não encontrada.
+    """
+    from app.models.bot_conversation_state import BotConversationState
+    from app.services.bot_conversation_context_service import BotConversationContextService
+
+    conversation_id = request.args.get("conversation_id")
+    provider = request.args.get("provider", "chatwoot")
+    include_history = request.args.get("include_history", "false").lower() == "true"
+
+    if not conversation_id:
+        return jsonify({"status": "error", "message": "'conversation_id' é obrigatório."}), 400
+
+    state = BotConversationState.query.filter_by(
+        provider=provider, conversation_id=str(conversation_id)
+    ).first()
+    if state is None:
+        return jsonify({"status": "error", "message": "Conversa não encontrada."}), 404
+
+    if include_history:
+        items = BotConversationContextService.historico(conversation_state_id=state.id)
+    else:
+        items = BotConversationContextService.ativos(conversation_state_id=state.id)
+
+    return jsonify({
+        "status": "success",
+        "data": [BotConversationContextService.to_dict(c) for c in items],
+    }), 200
+
+
+@bp.route("/contexts/expire", methods=["POST"])
+@_require_bot_api_key
+def expirar_contextos():
+    """Expira contextos ativos de uma conversa por mudança de estado.
+
+    JSON Body:
+        conversation_id (str): ID da conversa.
+        provider (str, optional): Padrão: ``chatwoot``.
+        reason (str): Motivo da expiração (modality_changed, dates_changed,
+            checkin, cancellation, completion, manual, new_selection).
+        reserva_id (int, optional): Expira somente contextos desta reserva.
+
+    Returns:
+        200 — Número de contextos expirados.
+        400 — Parâmetros inválidos ou conversa não encontrada.
+    """
+    from app.models.bot_conversation_state import BotConversationState
+    from app.services.bot_conversation_context_service import BotConversationContextService
+
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict):
+        return jsonify({"status": "error", "message": "Corpo JSON deve ser um objeto."}), 400
+
+    conversation_id = payload.get("conversation_id")
+    provider = payload.get("provider", "chatwoot")
+    reason = payload.get("reason")
+    reserva_id = payload.get("reserva_id")
+
+    if not conversation_id:
+        return jsonify({"status": "error", "message": "'conversation_id' é obrigatório."}), 400
+    if not reason:
+        return jsonify({"status": "error", "message": "'reason' é obrigatório."}), 400
+
+    state = BotConversationState.query.filter_by(
+        provider=provider, conversation_id=str(conversation_id)
+    ).first()
+    if state is None:
+        return jsonify({"status": "error", "message": "Conversa não encontrada."}), 400
+
+    try:
+        count = BotConversationContextService.expirar(
+            conversation_state_id=state.id,
+            reason=reason,
+            reserva_id=reserva_id,
+        )
+        return jsonify({"status": "success", "expired_count": count}), 200
+    except ValueError as exc:
+        return jsonify({"status": "error", "message": str(exc)}), 400
+    except Exception:
+        logger.exception("Erro ao expirar contextos do bot.")
+        return jsonify({"status": "error", "message": "Erro interno no servidor."}), 500
+
+
+
+# ---------------------------------------------------------------------------
+# POST /api/v1/bot/contexts/feedback
+# ---------------------------------------------------------------------------
+
+@bp.route("/contexts/feedback", methods=["POST"])
+@_require_bot_api_key
+def registrar_feedback_contexto():
+    """Registra feedback de qualidade em um BotConversationContext.
+
+    JSON Body:
+        context_id (int): ID do BotConversationContext a avaliar.
+        feedback (str): ``"correct"``, ``"incorrect"``, ``"partial"`` ou ``"irrelevant"``.
+        feedback_note (str, optional): Observação livre do operador ou sistema.
+
+    Returns:
+        200 — Feedback registrado.
+        400 — Parâmetros inválidos ou contexto não encontrado.
+    """
+    from app.extensions import db
+    from app.models.bot_conversation_context import BotConversationContext
+
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict):
+        return jsonify({"status": "error", "message": "Corpo JSON deve ser um objeto."}), 400
+
+    context_id = payload.get("context_id")
+    feedback = payload.get("feedback")
+    feedback_note = payload.get("feedback_note")
+
+    if not context_id:
+        return jsonify({"status": "error", "message": "'context_id' é obrigatório."}), 400
+
+    VALID_FEEDBACKS = {"correct", "incorrect", "partial", "irrelevant"}
+    if not feedback or feedback not in VALID_FEEDBACKS:
+        return jsonify({
+            "status": "error",
+            "message": f"'feedback' inválido. Use: {sorted(VALID_FEEDBACKS)}",
+        }), 400
+
+    ctx = db.session.get(BotConversationContext, int(context_id))
+    if ctx is None:
+        return jsonify({"status": "error", "message": "Contexto não encontrado."}), 400
+
+    try:
+        ctx.feedback = feedback
+        if feedback_note is not None:
+            ctx.feedback_note = str(feedback_note)[:1000]
+        db.session.commit()
+        return jsonify({"status": "success", "context_id": ctx.id, "feedback": ctx.feedback}), 200
+    except Exception:
+        logger.exception("Erro ao registrar feedback de contexto.")
+        db.session.rollback()
+        return jsonify({"status": "error", "message": "Erro interno no servidor."}), 500
+
+
+# ---------------------------------------------------------------------------
+# POST   /api/v1/bot/harness/cleanup
+# GET    /api/v1/bot/harness/clock
+# POST   /api/v1/bot/harness/clock
+# DELETE /api/v1/bot/harness/clock
+# ---------------------------------------------------------------------------
+
+@bp.route("/harness/cleanup", methods=["POST"])
+@_require_bot_api_key
+def harness_cleanup():
+    """Remove dados gerados pelo harness de testes.
+
+    Deleta BotConversationState (em cascade: BotConversationContext) dos
+    conversation_ids informados.  Opcionalmente deleta Reservas por ID.
+
+    JSON Body:
+        conversation_ids (list[str]): IDs de conversas a limpar.
+        provider (str, optional): Padrão: ``chatwoot``.
+        delete_reservas (bool, optional): Se true, deleta reservas em ``reserva_ids``.
+        reserva_ids (list[int], optional): IDs de Reserva a deletar.
+
+    Returns:
+        200 — Resumo do que foi deletado.
+        400 — Parâmetros inválidos.
+    """
+    from app.extensions import db
+    from app.models.bot_conversation_state import BotConversationState
+
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict):
+        return jsonify({"status": "error", "message": "Corpo JSON deve ser um objeto."}), 400
+
+    conversation_ids = payload.get("conversation_ids", [])
+    provider = payload.get("provider", "chatwoot")
+    delete_reservas = bool(payload.get("delete_reservas", False))
+    reserva_ids = payload.get("reserva_ids", [])
+
+    if not isinstance(conversation_ids, list):
+        return jsonify({"status": "error", "message": "'conversation_ids' deve ser uma lista."}), 400
+
+    deleted_states = 0
+    deleted_reservas = 0
+
+    try:
+        for cid in conversation_ids:
+            states = BotConversationState.query.filter_by(
+                provider=provider, conversation_id=str(cid)
+            ).all()
+            for state in states:
+                db.session.delete(state)
+                deleted_states += 1
+
+        if delete_reservas and reserva_ids:
+            from app.models.reservas import Reserva
+            for rid in reserva_ids:
+                r = db.session.get(Reserva, int(rid))
+                if r is not None:
+                    db.session.delete(r)
+                    deleted_reservas += 1
+
+        db.session.commit()
+        return jsonify({
+            "status": "success",
+            "deleted_states": deleted_states,
+            "deleted_reservas": deleted_reservas,
+        }), 200
+    except Exception:
+        logger.exception("Erro ao executar harness cleanup.")
+        db.session.rollback()
+        return jsonify({"status": "error", "message": "Erro interno no servidor."}), 500
+
+
+@bp.route("/harness/clock", methods=["GET"])
+@_require_bot_api_key
+def harness_clock_get():
+    """Retorna o datetime efetivo atual (relógio do harness ou sistema).
+
+    Returns:
+        200 — ``{effective_now, source}`` onde source é ``"test_clock"`` ou ``"system"``.
+    """
+    from app.extensions import db
+    from app.models.configuracoes import SystemSetting
+    from app.services.bot_context_service import BotContextService
+
+    agora = BotContextService._get_effective_now()
+    setting = db.session.query(SystemSetting).filter_by(chave="bot.test_clock").first()
+    source = "test_clock" if (setting and setting.valor) else "system"
+    return jsonify({
+        "status": "success",
+        "effective_now": agora.isoformat(),
+        "source": source,
+    }), 200
+
+
+@bp.route("/harness/clock", methods=["POST"])
+@_require_bot_api_key
+def harness_clock_set():
+    """Define um datetime fixo para testes (relógio controlável).
+
+    JSON Body:
+        datetime (str): ISO 8601 — ex: ``"2026-07-15T10:00:00"``.
+
+    Returns:
+        200 — Relógio definido com o effective_now calculado.
+        400 — Parâmetros inválidos.
+    """
+    from app.extensions import db
+    from app.models.configuracoes import SystemSetting
+
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict):
+        return jsonify({"status": "error", "message": "Corpo JSON deve ser um objeto."}), 400
+
+    dt_str = payload.get("datetime")
+    if not dt_str:
+        return jsonify({"status": "error", "message": "'datetime' é obrigatório."}), 400
+
+    try:
+        datetime.fromisoformat(str(dt_str))
+    except ValueError:
+        return jsonify({"status": "error", "message": "Formato de datetime inválido. Use ISO 8601."}), 400
+
+    try:
+        setting = db.session.query(SystemSetting).filter_by(chave="bot.test_clock").first()
+        if setting is None:
+            setting = SystemSetting(chave="bot.test_clock", valor=str(dt_str))
+            db.session.add(setting)
+        else:
+            setting.valor = str(dt_str)
+        db.session.commit()
+
+        from app.services.bot_context_service import BotContextService
+        effective = BotContextService._get_effective_now()
+        return jsonify({
+            "status": "success",
+            "effective_now": effective.isoformat(),
+            "source": "test_clock",
+        }), 200
+    except Exception:
+        logger.exception("Erro ao definir test clock.")
+        db.session.rollback()
+        return jsonify({"status": "error", "message": "Erro interno no servidor."}), 500
+
+
+@bp.route("/harness/clock", methods=["DELETE"])
+@_require_bot_api_key
+def harness_clock_clear():
+    """Remove o relógio de teste, voltando ao datetime real do sistema.
+
+    Returns:
+        200 — Relógio removido.
+    """
+    from app.extensions import db
+    from app.models.configuracoes import SystemSetting
+
+    try:
+        setting = db.session.query(SystemSetting).filter_by(chave="bot.test_clock").first()
+        if setting is not None:
+            db.session.delete(setting)
+            db.session.commit()
+        return jsonify({"status": "success", "source": "system"}), 200
+    except Exception:
+        logger.exception("Erro ao limpar test clock.")
+        db.session.rollback()
+        return jsonify({"status": "error", "message": "Erro interno no servidor."}), 500
+
+
+
+# ---------------------------------------------------------------------------
+# POST /api/v1/bot/harness/run  — runner de sequência de mensagens
+# ---------------------------------------------------------------------------
+
+@bp.route("/harness/run", methods=["POST"])
+@_require_bot_api_key
+def harness_run():
+    """Executa um cenário de múltiplas mensagens em sequência via harness n8n.
+
+    Cada step é enviado ao webhook do harness, mantendo o mesmo ``conversation_id``
+    entre mensagens para simular uma conversa real.  O resultado consolida os
+    relatórios de cada step e determina a aprovação geral do cenário.
+
+    JSON Body:
+        scenario_id       (str): Identificador do cenário.
+        run_id            (str, optional): ID desta execução (gerado se omitido).
+        harness_url       (str): URL do webhook do harness n8n.
+        harness_api_key   (str, optional): API key do harness se protegido.
+        conversation_id   (str, optional): ID fixo da conversa (gerado se omitido).
+        initial_draft     (object, optional): Rascunho inicial semeado no step 1.
+        inbox_id          (int, optional): Padrão 2.
+        cleanup_after     (bool, optional): Deleta a conversa após o run (padrão true).
+        steps             (list[object]): Lista de steps.
+          Cada step:
+            message           (str): Mensagem do cliente.
+            expectations      (object, optional): Critérios de avaliação deste step.
+            step_initial_draft (object, optional): Patch de draft específico deste step.
+            timeout_seconds   (int, optional): Timeout em segundos (padrão 120).
+
+    Returns:
+        200 — Relatório consolidado do cenário.
+        400 — Parâmetros inválidos.
+    """
+    import urllib.request
+    import urllib.error
+    import ssl
+    import json as _json
+
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict):
+        return jsonify({"status": "error", "message": "Corpo JSON deve ser um objeto."}), 400
+
+    scenario_id = payload.get("scenario_id", "unnamed-scenario")
+    run_id = payload.get("run_id") or f"{scenario_id}-{int(datetime.now(timezone.utc).timestamp() * 1000)}"
+    harness_url = payload.get("harness_url", "").strip()
+    harness_api_key = payload.get("harness_api_key", "")
+    inbox_id = int(payload.get("inbox_id", 2))
+    cleanup_after = bool(payload.get("cleanup_after", True))
+    initial_draft = payload.get("initial_draft") or {}
+    steps_raw = payload.get("steps", [])
+
+    if not harness_url:
+        return jsonify({"status": "error", "message": "'harness_url' é obrigatório."}), 400
+    if not isinstance(steps_raw, list) or len(steps_raw) == 0:
+        return jsonify({"status": "error", "message": "'steps' deve ser lista não-vazia."}), 400
+
+    conversation_id = payload.get("conversation_id") or f"harness-run-{run_id}"
+
+    ctx = ssl.create_default_context()
+    ctx.check_hostname = False
+    ctx.verify_mode = ssl.CERT_NONE
+
+    step_results = []
+    all_passed = True
+
+    for i, step in enumerate(steps_raw):
+        msg = str(step.get("message") or "").strip()
+        if not msg:
+            continue
+
+        step_expectations = step.get("expectations") or {}
+        step_draft_patch = step.get("step_initial_draft") or {}
+        timeout_s = int(step.get("timeout_seconds", 120))
+
+        # Only first step gets the global initial_draft
+        effective_draft = {**initial_draft, **step_draft_patch} if i == 0 else step_draft_patch or None
+
+        req_body = {
+            "scenario_id": scenario_id,
+            "run_id": f"{run_id}-step{i + 1}",
+            "conversation_id": conversation_id,
+            "message": msg,
+            "inbox_id": inbox_id,
+            "expectations": step_expectations,
+        }
+        if effective_draft:
+            req_body["initial_draft"] = effective_draft
+
+        req_json = _json.dumps(req_body).encode("utf-8")
+        req = urllib.request.Request(harness_url, data=req_json, method="POST")
+        req.add_header("Content-Type", "application/json")
+        if harness_api_key:
+            req.add_header("Authorization", f"Bearer {harness_api_key}")
+
+        step_result = {
+            "step": i + 1,
+            "message": msg,
+            "passed": False,
+            "error": None,
+            "report": None,
+        }
+
+        try:
+            with urllib.request.urlopen(req, timeout=timeout_s, context=ctx) as resp:
+                body = resp.read().decode("utf-8")
+                report = _json.loads(body)
+                step_result["report"] = report
+                step_result["passed"] = bool(report.get("passed", False))
+        except urllib.error.HTTPError as exc:
+            step_result["error"] = f"HTTP {exc.code}: {exc.reason}"
+        except urllib.error.URLError as exc:
+            step_result["error"] = f"URLError: {exc.reason}"
+        except Exception as exc:
+            step_result["error"] = str(exc)
+
+        if not step_result["passed"]:
+            all_passed = False
+
+        step_results.append(step_result)
+
+    # Cleanup
+    if cleanup_after:
+        try:
+            from app.models.bot_conversation_state import BotConversationState
+            from app.extensions import db
+            states = BotConversationState.query.filter_by(
+                provider="chatwoot", conversation_id=conversation_id
+            ).all()
+            for s in states:
+                db.session.delete(s)
+            db.session.commit()
+        except Exception:
+            logger.exception("Erro ao limpar estado após harness run.")
+
+    passed_count = sum(1 for s in step_results if s["passed"])
+    total = len(step_results)
+
+    return jsonify({
+        "status": "success",
+        "scenario_id": scenario_id,
+        "run_id": run_id,
+        "passed": all_passed,
+        "summary": f"{passed_count}/{total} steps aprovados",
+        "steps": step_results,
+        "executed_at": datetime.now(timezone.utc).isoformat(),
+    }), 200
 
 
 # ---------------------------------------------------------------------------
@@ -1964,7 +2824,7 @@ def criar_reserva():
                         "message": (
                             f"Item '{item_obj.name}' (id={item_obj.id}) pertence à categoria "
                             f"'{item_cat_name}', não a '{category_name}'. "
-                            f"Use CotarReserva para obter os item_ids corretos da categoria '{category_name}'."
+                            f"Use ConsultarItensReserva para obter os item_ids corretos da categoria '{category_name}'."
                         ),
                     }), 400
 
@@ -2852,18 +3712,35 @@ def agent_routing():
           ]
         }
     """
-    import json as _json
-    from app.services.configuracao_service import CHAVE_BOT_AGENT_ROUTING, ConfiguracaoService
+    from app.services.bot_venue_config_service import BotVenueConfigService
 
+    source_id_raw = request.args.get("source_id", "").strip()
+    inbox_id_raw = request.args.get("inbox_id", "").strip()
+    if not source_id_raw and not inbox_id_raw:
+        return jsonify({
+            "status": "error",
+            "message": "Informe 'source_id' ou 'inbox_id'.",
+        }), 400
     try:
-        raw = ConfiguracaoService.get(CHAVE_BOT_AGENT_ROUTING, "") or ""
-        regras = _json.loads(raw) if raw else []
-        if not isinstance(regras, list):
-            regras = []
-    except (_json.JSONDecodeError, ValueError):
-        regras = []
-
-    return jsonify({"status": "success", "data": regras}), 200
+        if inbox_id_raw:
+            source = BotVenueConfigService.obter_source(
+                inbox_id=int(inbox_id_raw)
+            )
+        else:
+            source = BotVenueConfigService.obter_source(
+                source_id=int(source_id_raw)
+            )
+        config = BotVenueConfigService.obter_ou_criar(source.id)
+        regras = BotVenueConfigService.parse_json_list(
+            config.agent_routing_json
+        )
+        return jsonify({
+            "status": "success",
+            "data": regras,
+            "source_id": source.id,
+        }), 200
+    except (TypeError, ValueError) as exc:
+        return jsonify({"status": "error", "message": str(exc)}), 400
 
 
 # ---------------------------------------------------------------------------
@@ -2901,6 +3778,8 @@ def generate_pix():
     from app.services.payment_service import MercadoPagoService
 
     payload = request.get_json(silent=True) or {}
+    conversation_id = str(payload.get("conversation_id") or "").strip()
+    provider = str(payload.get("provider") or "chatwoot").strip() or "chatwoot"
 
     reserva_id_raw = payload.get("reserva_id")
     if not reserva_id_raw:
@@ -2916,7 +3795,7 @@ def generate_pix():
             "status": "error",
             "message": (
                 f"Reserva {reserva_id} não encontrada. "
-                "Você deve chamar CriarReserva primeiro e usar o 'id' retornado antes de gerar pagamento."
+                "Você deve chamar CriarReservaDoRascunho primeiro e usar o 'id' retornado antes de gerar pagamento."
             ),
         }), 404
 
@@ -2939,6 +3818,14 @@ def generate_pix():
                 "e não aceita pagamento no momento."
             ),
         }), 400
+
+    state_error = _bot_validate_payment_conversation_state(
+        conversation_id=conversation_id,
+        provider=provider,
+        reserva=reserva,
+    )
+    if state_error is not None:
+        return state_error
 
     # Reutiliza PIX válido se existir (evita gerar duplicatas desnecessárias).
     # PIX expira em 12 min; usa margem de 10 min para garantir tempo útil ao cliente.
@@ -3065,6 +3952,8 @@ def generate_card_link():
     from app.services.payment_service import MercadoPagoService
 
     payload = request.get_json(silent=True) or {}
+    conversation_id = str(payload.get("conversation_id") or "").strip()
+    provider = str(payload.get("provider") or "chatwoot").strip() or "chatwoot"
 
     reserva_id_raw = payload.get("reserva_id")
     if not reserva_id_raw:
@@ -3080,7 +3969,7 @@ def generate_card_link():
             "status": "error",
             "message": (
                 f"Reserva {reserva_id} não encontrada. "
-                "Você deve chamar CriarReserva primeiro e usar o 'id' retornado antes de gerar pagamento."
+                "Você deve chamar CriarReservaDoRascunho primeiro e usar o 'id' retornado antes de gerar pagamento."
             ),
         }), 404
 
@@ -3103,6 +3992,14 @@ def generate_card_link():
                 "e não aceita pagamento no momento."
             ),
         }), 400
+
+    state_error = _bot_validate_payment_conversation_state(
+        conversation_id=conversation_id,
+        provider=provider,
+        reserva=reserva,
+    )
+    if state_error is not None:
+        return state_error
 
     # Reutiliza link de cartão válido se existir (Preference expira em 24h; margem de 4h).
     card_valido_cutoff = datetime.now(timezone.utc) - timedelta(hours=20)

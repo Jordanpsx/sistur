@@ -1,0 +1,877 @@
+{
+    "id": "AZldsazqWOhZYBcF",
+    "name": "Sistur Harness teste",
+    "versionId": "9f742692-b1c2-48f1-be90-6228bb404d8a",
+    "nodes": [
+        {
+            "id": "c4504fce-b53e-498b-b4f6-5dfd35fc530e",
+            "name": "Harness Request",
+            "type": "n8n-nodes-base.webhook",
+            "position": [
+                -1200,
+                0
+            ],
+            "webhookId": "sistur-bot-harness",
+            "parameters": {
+                "path": "sistur-bot-harness",
+                "options": {},
+                "httpMethod": "POST",
+                "responseMode": "responseNode"
+            },
+            "typeVersion": 2.1
+        },
+        {
+            "id": "4422dff3-09f0-42aa-ab56-5b747411a6c4",
+            "name": "Chatwoot message",
+            "type": "n8n-nodes-base.code",
+            "position": [
+                -976,
+                0
+            ],
+            "parameters": {
+                "mode": "runOnceForEachItem",
+                "jsCode": "const request = $json || {};\nconst input = request.body && typeof request.body === 'object' ? request.body : request;\nconst scenarioId = String(input.scenario_id || 'conversation-816-regression');\nconst runId = String(input.run_id || `${scenarioId}-${Date.now()}`);\nconst conversationId = String(input.conversation_id || `harness-${runId}`);\nconst message = String(input.message || 'Posso levar comida e churrasqueira no Day Use?').trim();\nconst messageId = Number(input.message_id || Date.now());\n// Sem default: steps subsequentes de um cen\u00e1rio multi-step N\u00c3O devem re-semear\n// o rascunho \u2014 o re-upsert normalizado apagava last_quote_json e quebrava a\n// sequ\u00eancia cotar -> confirmar -> criar.\nconst initialDraft = (input.initial_draft && typeof input.initial_draft === 'object')\n  ? input.initial_draft\n  : {};\nconst expectations = (input.expectations && typeof input.expectations === 'object')\n  ? input.expectations\n  : {\n      expected_category_any_of: ['comida', 'churrasqueira'],\n      required_concepts: [\n        ['pode levar alimentos', 'permitido levar alimentos', 'pode levar comida'],\n        ['n\u00e3o pode levar churrasqueira port\u00e1til', 'somente campistas podem levar churrasqueira'],\n        ['alugar churrasqueira', 'loca\u00e7\u00e3o de churrasqueira', 'churrasqueira coberta']\n      ],\n      forbidden_claims: [\n        'pode levar churrasqueira port\u00e1til',\n        'pode levar sua churrasqueira',\n        'pode levar churrasqueira pr\u00f3pria'\n      ]\n    };\n\nreturn {\n  body: {\n    id: messageId,\n    content: message,\n    processed_message_content: message,\n    message_type: 'incoming',\n    private: false,\n    content_type: 'text',\n    attachments: [],\n    sender: {\n      id: Number(input.contact_id || 99001),\n      name: input.customer_name || 'Cliente Harness',\n      identifier: input.customer_phone || '5561999999999'\n    },\n    conversation: {\n      id: conversationId,\n      inbox_id: Number(input.inbox_id || 2),\n      labels: ['teste', 'harness'],\n      messages: [],\n      meta: {\n        assignee: null,\n        team: null,\n        sender: {\n          id: Number(input.contact_id || 99001),\n          name: input.customer_name || 'Cliente Harness',\n          identifier: input.customer_phone || '5561999999999'\n        }\n      }\n    }\n  },\n  harness: {\n    test_mode: true,\n    scenario_id: scenarioId,\n    run_id: runId,\n    initial_draft: initialDraft,\n    expectations,\n    requested_at: new Date().toISOString()\n  }\n};"
+            },
+            "typeVersion": 2
+        },
+        {
+            "id": "abf1656c-1ec8-466f-8386-cd60e40d832d",
+            "name": "Sistur Conversation State Upsert",
+            "type": "n8n-nodes-base.httpRequest",
+            "position": [
+                -736,
+                0
+            ],
+            "parameters": {
+                "url": "={{ ((($vars.SISTUR_TESTE_API_URL)).replace(/\\/$/, '')) + '/api/v1/bot/conversations/upsert-state' }}",
+                "method": "POST",
+                "options": {},
+                "jsonBody": "={{ {\n  provider: 'chatwoot',\n  conversation_id: String($node['Chatwoot message'].json.body?.conversation?.id ?? ''),\n  inbox_id: $node['Chatwoot message'].json.body?.conversation?.inbox_id ?? $node['Chatwoot message'].json.body?.inbox?.id ?? $node['Chatwoot message'].json.body?.inbox_id ?? null,\n  contact_id: String($node['Chatwoot message'].json.body?.conversation?.meta?.sender?.id ?? $node['Chatwoot message'].json.body?.sender?.id ?? ''),\n  customer_phone: String($node['Chatwoot message'].json.body?.conversation?.meta?.sender?.identifier ?? $node['Chatwoot message'].json.body?.conversation?.meta?.sender?.phone_number ?? $node['Chatwoot message'].json.body?.sender?.identifier ?? $node['Chatwoot message'].json.body?.sender?.phone_number ?? ''),\n  customer_name: $node['Chatwoot message'].json.body?.conversation?.meta?.sender?.name ?? $node['Chatwoot message'].json.body?.sender?.name ?? null,\n  metadata_json: {\n    source: 'n8n_bot_harness',\n    message_id: $node['Chatwoot message'].json.body?.id ?? null,\n    message_type: $node['Chatwoot message'].json.body?.message_type ?? null,\n    private: $node['Chatwoot message'].json.body?.private ?? null,\n    content_type: $node['Chatwoot message'].json.body?.content_type ?? null,\n    has_attachments: (($node['Chatwoot message'].json.body?.attachments ?? []).length > 0)\n  }\n} }}",
+                "sendBody": true,
+                "sendHeaders": true,
+                "specifyBody": "json",
+                "headerParameters": {
+                    "parameters": [
+                        {
+                            "name": "X-Bot-Api-Key",
+                            "value": "={{ $vars.BOT_API_KEY }}"
+                        },
+                        {
+                            "name": "Content-Type",
+                            "value": "application/json"
+                        }
+                    ]
+                }
+            },
+            "typeVersion": 4.2,
+            "continueOnFail": true
+        },
+        {
+            "id": "4fad09f9-7a0b-4bb9-af5e-2689f1dc8977",
+            "name": "Seed Harness State",
+            "type": "n8n-nodes-base.code",
+            "position": [
+                -496,
+                0
+            ],
+            "parameters": {
+                "mode": "runOnceForEachItem",
+                "jsCode": "const SISTUR_TESTE_API_URL = (($vars.SISTUR_TESTE_API_URL).replace(/\\/$/, ''));\nconst BOT_API_KEY = ($vars.BOT_API_KEY || '');\nconst event = $('Chatwoot message').item.json;\nconst harness = event.harness || {};\nconst convId = String(event.body?.conversation?.id || '');\nconst initialDraft = harness.initial_draft || {};\nlet state = $json?.data || null;\n\nif (convId && Object.keys(initialDraft).length > 0) {\n  const response = await helpers.httpRequest({\n    method: 'POST',\n    url: SISTUR_TESTE_API_URL + '/api/v1/bot/conversations/draft/upsert',\n    headers: {\n      'X-Bot-Api-Key': BOT_API_KEY,\n      'Content-Type': 'application/json',\n    },\n    body: JSON.stringify({\n      provider: 'chatwoot',\n      conversation_id: convId,\n      replace: false,\n      current_step: 'harness_seeded',\n      draft_patch: initialDraft,\n    }),\n    json: true,\n  });\n  if (response?.status === 'success') state = response.data;\n}\n\nreturn {\n  status: 'success',\n  data: state,\n  harness,\n  synthetic_event: event.body\n};"
+            },
+            "typeVersion": 2
+        },
+        {
+            "id": "81ee4f26-e026-449c-a730-d6fc85bc244e",
+            "name": "Read Valid Categories",
+            "type": "n8n-nodes-base.httpRequest",
+            "position": [
+                -256,
+                0
+            ],
+            "parameters": {
+                "url": "={{ ((($vars.SISTUR_TESTE_API_URL)).replace(/\\/$/, '')) + '/api/v1/bot/context-catalog' }}",
+                "options": {},
+                "sendQuery": true,
+                "sendHeaders": true,
+                "queryParameters": {
+                    "parameters": [
+                        {
+                            "name": "inbox_id",
+                            "value": "={{ $node[\"Chatwoot message\"].json.body.conversation.inbox_id || $node[\"Chatwoot message\"].json.body.inbox?.id || $node[\"Chatwoot message\"].json.body.inbox_id }}"
+                        }
+                    ]
+                },
+                "headerParameters": {
+                    "parameters": [
+                        {
+                            "name": "X-Bot-Api-Key",
+                            "value": "={{ $vars.BOT_API_KEY }}"
+                        }
+                    ]
+                }
+            },
+            "typeVersion": 4.4
+        },
+        {
+            "id": "3722e311-9e20-4bc6-8337-bc3b6dc10b6d",
+            "name": "Basic LLM Chain",
+            "type": "@n8n/n8n-nodes-langchain.chainLlm",
+            "position": [
+                0,
+                0
+            ],
+            "parameters": {
+                "text": "=Voc\u00ea \u00e9 um seletor de contextos de conhecimento para um bot de atendimento tur\u00edstico.\n\nCAT\u00c1LOGO DE CONTEXTOS DISPON\u00cdVEIS:\n{{ $node[\"Read Valid Categories\"].json.data?.contexts?.filter(c => c.slug !== 'geral').map(c => `\u2022 [${c.slug}] ${c.title}: ${c.selector_summary}${Array.isArray(c.sample_questions) && c.sample_questions.length ? '\\n  Exemplos: ' + c.sample_questions.slice(0,2).join(' / ') : ''}`).join('\\n\\n') || 'Cat\u00e1logo indispon\u00edvel' }}\n\nMENSAGEM DO CLIENTE: {{ $node[\"Chatwoot message\"].json.body.content }}\n\nINSTRU\u00c7\u00d5ES:\n- Retorne APENAS um array JSON v\u00e1lido com os slugs relevantes para a mensagem\n- Use somente slugs que aparecem no cat\u00e1logo acima\n- N\u00c3O inclua 'geral' (\u00e9 sempre adicionado automaticamente)\n- Se a mensagem for sauda\u00e7\u00e3o, tchau ou conversa gen\u00e9rica, retorne: []\n- Se a mensagem mencionar m\u00faltiplos temas, inclua todos os slugs relevantes\n- Responda APENAS o array JSON, sem nenhuma explica\u00e7\u00e3o ou texto extra\n\nExemplos de resposta v\u00e1lida: [\"comida\"] ou [\"comida\", \"churrasqueira\"] ou []",
+                "batching": {},
+                "messages": {
+                    "messageValues": []
+                },
+                "promptType": "define"
+            },
+            "typeVersion": 1.9
+        },
+        {
+            "id": "142e2f1a-2f47-4bdd-a863-84f478fd8133",
+            "name": "Data Normalization (category)",
+            "type": "n8n-nodes-base.code",
+            "position": [
+                240,
+                0
+            ],
+            "parameters": {
+                "mode": "runOnceForEachItem",
+                "jsCode": "const SISTUR_TESTE_API_URL = (($vars.SISTUR_TESTE_API_URL).replace(/\\/$/, ''));\nconst BOT_API_KEY = ($vars.BOT_API_KEY || '');\nconst inboxId = $('Chatwoot message').item.json.body?.conversation?.inbox_id\n  || $('Chatwoot message').item.json.body?.inbox?.id\n  || $('Chatwoot message').item.json.body?.inbox_id;\n\n// 1. Pega o texto do Basic LLM Chain\nconst rawResponse = String($input.item.json.text || '').trim();\n\n// 2. L\u00ea o cat\u00e1logo do n\u00f3 Read Valid Categories\nlet catalog = [];\ntry {\n  const catalogData = $('Read Valid Categories').item.json;\n  if (catalogData?.data?.contexts && Array.isArray(catalogData.data.contexts)) {\n    catalog = catalogData.data.contexts;\n  }\n} catch (_) {}\n\n// 3. Fallback: busca direto na API se cat\u00e1logo vazio\nif (catalog.length === 0) {\n  try {\n    const resp = await helpers.httpRequest({\n      method: 'GET',\n      url: SISTUR_TESTE_API_URL + '/api/v1/bot/context-catalog?inbox_id=' + encodeURIComponent(inboxId),\n      headers: { 'X-Bot-Api-Key': BOT_API_KEY },\n      json: true,\n    });\n    if (Array.isArray(resp.data?.contexts)) catalog = resp.data.contexts;\n  } catch (_) {}\n}\n\n// 4. Set de slugs v\u00e1lidos\nconst validSlugs = new Set(catalog.map(c => c.slug));\n\n// 5. Parse da resposta do LLM como array JSON\nlet selectedSlugs = [];\ntry {\n  const match = rawResponse.match(/\\[[\\s\\S]*?\\]/);\n  if (match) {\n    const parsed = JSON.parse(match[0]);\n    if (Array.isArray(parsed)) {\n      selectedSlugs = parsed.filter(s => typeof s === 'string' && s.trim());\n    }\n  }\n} catch (_) {}\n\n// 6. Filtra apenas slugs v\u00e1lidos, exclui 'geral' (adicionado pelo Sistur)\nconst validSelected = selectedSlugs.filter(s => validSlugs.has(s) && s !== 'geral');\n\nreturn {\n  context_slugs: validSelected.join(','),\n  original_response: rawResponse,\n  selected_slugs: validSelected,\n  catalog_count: catalog.length,\n};"
+            },
+            "typeVersion": 2
+        },
+        {
+            "id": "d9de1357-5908-449f-839e-844e481eeef2",
+            "name": "Intent Classifier",
+            "type": "n8n-nodes-base.code",
+            "position": [
+                480,
+                0
+            ],
+            "parameters": {
+                "jsCode": "const prev = $input.first().json;\n\nlet userMessage = '';\ntry {\n  const t = $('Transcribe Audio').item;\n  if (t && t.json && t.json.text) userMessage = t.json.text;\n} catch (_) {}\nif (!userMessage) {\n  userMessage = $('Chatwoot message').item.json?.body?.content || '';\n}\n\nconst msg = userMessage.trim();\n\nconst socialRe = /^(oi+|ol[a\u00e1]|bom dia|boa tarde|boa noite|tudo bem|tudo bom|td bem|td bom|obrigad[ao]|obg|valeu|vlw|at[e\u00e9] mais|at[e\u00e9] logo|tchau|xau|flw|abs|abra\u00e7os?|ok|okay|certo|entendido|perfeito|sim|n\u00e3o|nao|\ud83d\udc4d|\ud83d\ude4f|\u2764\ufe0f?|\ud83d\ude0a)\\W*$/iu;\n\nconst termsRe = /regr[a-z]|pol[i\u00ed]tica|cancelamento|cancelar|posso trazer|[\u00e9e] permitido|[\u00e9e] proibido|pode\\s+(levar|trazer|leva|traze)|proibid[ao]|permitid[ao]|hor[a\u00e1]rio|acesso|pet\\b|animal|cachorro|c[\u00e3a]o|som\\b|m[\u00fau]sica|lei do sil[\u00eae]ncio|check[- ]?in|check[- ]?out|term[oa]s?|condi[\u00e7c][o\u00f5]es?|devolu[\u00e7c][\u00e3a]o|reembolso|prazo|garraf|vidro|bebida|comida|alimento|churrasque|grelha|carv[a\u00e3]o|[\u00e1a]lcool|segur[ao]n\u00e7a|acampar|camping rule|regras? do/iu;\n\nconst transactionalRe = /reserv|agendar?|booking|pagar?|pagamento|boleto|pix|cupom|confirmar?|fazer reserva|marcar|disponibilidade|tem vaga|quantas vagas/iu;\n\nlet intent = 'information';\nif (socialRe.test(msg)) {\n  intent = 'social';\n} else if (termsRe.test(msg)) {\n  intent = 'terms_query';\n} else if (transactionalRe.test(msg)) {\n  intent = 'transactional';\n}\n\nreturn [{ json: { ...prev, intent } }];"
+            },
+            "typeVersion": 2
+        },
+        {
+            "id": "81ee4f26-e026-449c-a730-d6fc85bc244e",
+            "name": "Sistur data sync",
+            "type": "n8n-nodes-base.httpRequest",
+            "position": [
+                720,
+                0
+            ],
+            "parameters": {
+                "url": "={{ ((($vars.SISTUR_TESTE_API_URL)).replace(/\\/$/, '')) + '/api/v1/bot/context' }}",
+                "options": {},
+                "sendQuery": true,
+                "sendHeaders": true,
+                "queryParameters": {
+                    "parameters": [
+                        {
+                            "name": "context_slugs",
+                            "value": "={{ $json.context_slugs }}"
+                        },
+                        {
+                            "name": "v",
+                            "value": "2"
+                        },
+                        {
+                            "name": "intent",
+                            "value": "={{ $json.intent }}"
+                        },
+                        {
+                            "name": "inbox_id",
+                            "value": "={{ $node[\"Chatwoot message\"].json.body.conversation.inbox_id || $node[\"Chatwoot message\"].json.body.inbox?.id || $node[\"Chatwoot message\"].json.body.inbox_id }}"
+                        }
+                    ]
+                },
+                "headerParameters": {
+                    "parameters": [
+                        {
+                            "name": "X-Bot-Api-Key",
+                            "value": "={{ $vars.BOT_API_KEY }}"
+                        }
+                    ]
+                }
+            },
+            "typeVersion": 4.4
+        },
+        {
+            "id": "c528d65c-3616-4ce9-8666-42936f6e346c",
+            "name": "Data Normalization (context)",
+            "type": "n8n-nodes-base.code",
+            "position": [
+                960,
+                0
+            ],
+            "parameters": {
+                "jsCode": "// \u2500\u2500 Data/hora atual de Bras\u00edlia (GMT-3) \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\nconst _tzOffset = -3 * 60;\nconst _now = new Date(Date.now() + (_tzOffset - new Date().getTimezoneOffset()) * 60000);\nconst _diasSemana = ['domingo','segunda-feira','ter\u00e7a-feira','quarta-feira','quinta-feira','sexta-feira','s\u00e1bado'];\nconst _meses = ['janeiro','fevereiro','mar\u00e7o','abril','maio','junho','julho','agosto','setembro','outubro','novembro','dezembro'];\nconst _dataAtual = (\n  `[SISTEMA] Data e hora atual: ${_diasSemana[_now.getDay()]}, ` +\n  `${_now.getDate()} de ${_meses[_now.getMonth()]} de ${_now.getFullYear()}, ` +\n  `${String(_now.getHours()).padStart(2,'0')}:${String(_now.getMinutes()).padStart(2,'0')} ` +\n  `(fuso de Bras\u00edlia, GMT-3). ` +\n  `Use esta data como refer\u00eancia absoluta. \"este m\u00eas\" = ${_meses[_now.getMonth()]} de ${_now.getFullYear()}. ` +\n  `\"hoje\" = ${_now.toISOString().slice(0,10)}. NUNCA use sua mem\u00f3ria de treinamento para inferir datas.`\n);\n\n// \u2500\u2500 Telefone do cliente no Chatwoot \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\nconst _chatwootBody = $('Chatwoot message').item.json?.body || {};\nconst _rawCustomerPhone =\n  _chatwootBody.conversation?.meta?.sender?.identifier ||\n  _chatwootBody.conversation?.meta?.sender?.phone_number ||\n  _chatwootBody.sender?.identifier ||\n  _chatwootBody.sender?.phone_number ||\n  '';\nconst customerPhone = String(_rawCustomerPhone).replace(/\\D/g, '');\nconst whatsappDisplayName = String(\n  _chatwootBody.conversation?.meta?.sender?.name ||\n  _chatwootBody.conversation?.contact?.name ||\n  _chatwootBody.sender?.name ||\n  ''\n).trim();\n\nlet conversationState = null;\n// Harness: Seed Harness State runs after Sistur Conversation State Upsert\n// and contains the state WITH the seeded initial_draft \u2014 prefer it.\ntry {\n  const seeded = $('Seed Harness State').item.json;\n  if (seeded && seeded.status === 'success' && seeded.data) {\n    conversationState = seeded.data;\n  }\n} catch (_) {}\nif (!conversationState) {\n  try {\n    const stateItem = $('Sistur Conversation State Upsert').item.json;\n    if (stateItem && stateItem.status === 'success' && stateItem.data) {\n      conversationState = stateItem.data;\n    }\n  } catch (_) {}\n}\n\nconst item = $('Sistur data sync').item.json;\n\nif (!item || item.status !== 'success' || !item.data) {\n  return {\n    full_prompt: 'Voc\u00ea \u00e9 um assistente virtual. Responda em portugu\u00eas brasileiro.',\n    user_message: $('Chatwoot message').item.json?.body?.content || '',\n    customer_phone: customerPhone,\n    is_audio: false,\n    category: 'geral',\n    ai_temperature: 1.0,\n    memory_ttl_seconds: 86400,\n    audio_brief: false,\n    context_available: false\n  };\n}\n\nconst data = item.data;\n\n// \u2500\u2500 Resolve user message \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\nlet userMessage = '';\nlet isAudio = false;\ntry {\n  const transcribeItem = $('Transcribe Audio').item;\n  if (transcribeItem && transcribeItem.json && transcribeItem.json.text) {\n    userMessage = transcribeItem.json.text;\n    isAudio = true;\n  }\n} catch (_) {}\nif (!userMessage) {\n  userMessage = $('Chatwoot message').item.json?.body?.content || '';\n}\n\n// \u2500\u2500 System prompt \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\nconst blocks = [data.global_block, data.identity_block, data.context_block]\n  .filter(b => b && b.trim());\nlet prompt = _dataAtual + '\\n\\n' + blocks.join('\\n\\n');\n\nif (isAudio) {\n  const aiCfg = data.ai_config || {};\n  if (aiCfg.audio_brief) {\n    prompt += '\\n\\nNOTA: Mensagem de voz recebida. Responda de forma direta e breve.';\n  } else {\n    prompt += '\\n\\nNOTA: O cliente enviou uma mensagem de voz. Reconhe\u00e7a brevemente que ouviu antes de responder.';\n  }\n}\n\nprompt +=\n  '\\n\\n[FERRAMENTAS DISPON\u00cdVEIS \u2014 QUANDO USAR]\\n' +\n  '\u2022 EscalarParaHumano: USE IMEDIATAMENTE quando o cliente pedir para falar com humano, ' +\n  'mencionar suporte t\u00e9cnico, reclama\u00e7\u00e3o, gerente ou frustra\u00e7\u00e3o.\\n' +\n  '\u2022 AtualizarRascunhoReserva \u2192 CotarRascunhoReserva \u2192 CriarReservaDoRascunho \u2192 GerarPix/GerarLinkCartao: SEQU\u00caNCIA OBRIGAT\u00d3RIA para reservas nesta conversa.\\n' +\n  '  Passo 1 \u2014 AtualizarRascunhoReserva: salve dados informados pelo cliente.\\n' +\n  '  Passo 2 \u2014 CotarRascunhoReserva: calcule o pre\u00e7o usando o rascunho salvo e apresente customer_message.\\n' +\n  '  Passo 3 \u2014 Apresente a cota\u00e7\u00e3o ao cliente e AGUARDE a confirma\u00e7\u00e3o expl\u00edcita dele em uma NOVA mensagem (\"confirmo\", \"pode fazer\", etc). O pedido inicial de reserva (\"quero reservar\", \"quero criar a reserva\") N\u00c3O \u00e9 confirma\u00e7\u00e3o. NUNCA chame CriarReservaDoRascunho no mesmo turno em que chamou CotarRascunhoReserva \u2014 encerre sua resposta apresentando a cota\u00e7\u00e3o.\\n' +\n  '  Passo 4 \u2014 CriarReservaDoRascunho: crie a reserva usando o rascunho persistido.\\n' +\n  '  Passo 5 \u2014 Pergunte o m\u00e9todo de pagamento.\\n' +\n  '  Passo 6 \u2014 GerarPix OU GerarLinkCartao com o id retornado por CriarReservaDoRascunho.\\n' +\n  'PROIBIDO pular etapas. GerarPix/GerarLinkCartao s\u00f3 ap\u00f3s CriarReservaDoRascunho retornar id v\u00e1lido.\\n' +\n  '\u2022 BuscarReservas: para consultar reservas por CPF, ID ou data.\\n' +\n  '\u2022 AtualizarRascunhoReserva: use sempre que o cliente informar ou corrigir dados de reserva. ' +\n  'Ela salva dados parciais no Sistur; N\u00c3O cria reserva e N\u00c3O informa pre\u00e7o.\\n' +\n  '\u2022 CotarRascunhoReserva: use para calcular pre\u00e7o usando o rascunho salvo no Sistur. ' +\n  'Use esta ferramenta para calcular pre\u00e7o a partir do rascunho persistido.\\n' +\n  '\u2022 ConsultarItensReserva: use quando o cliente perguntar quais itens, churrasqueiras, barracas, colch\u00f5es ou adicionais est\u00e3o dispon\u00edveis, ou quando precisar do item_id correto para montar o rascunho. Passe category_name (ex: Camping, Day Use). Se o cliente pedir churrasqueira e a data j\u00e1 estiver conhecida, passe tamb\u00e9m check_in_date e check_out_date quando houver; a resposta trar\u00e1 resource_options com resource_id das churrasqueiras f\u00edsicas dispon\u00edveis no mesmo agrupamento. Tickets de entrada (is_entry_ticket=true) N\u00c3O devem ser usados em items \u2014 use people_count para pessoas.\\n' +\n  '\u2022 CriarReservaDoRascunho: use somente ap\u00f3s CotarRascunhoReserva, confirma\u00e7\u00e3o expl\u00edcita do cliente EM MENSAGEM POSTERIOR \u00e0 apresenta\u00e7\u00e3o da cota\u00e7\u00e3o, e booking_name/booking_name_confirmed salvos. Se cham\u00e1-la no mesmo turno da cota\u00e7\u00e3o, o Sistur rejeitar\u00e1 com erro. ' +\n  'Esta \u00e9 a \u00fanica ferramenta de cria\u00e7\u00e3o de reserva dispon\u00edvel para o fluxo conversacional.\\n' +\n  '\u2022 CONFIRMA\u00c7\u00c3O DE ENTRADAS: antes de CotarRascunhoReserva, se houver pessoas/entradas, confirme a distribui\u00e7\u00e3o com o cliente usando o formato em [CONFIRMA\u00c7\u00c3O DE ENTRADAS]. Use entry_age_details.half para idades de meia-entrada e entry_age_details.exempt para idades de isentos. N\u00e3o pe\u00e7a idade das entradas inteiras. S\u00f3 envie entry_counts_confirmed=true depois que o cliente confirmar que a distribui\u00e7\u00e3o est\u00e1 correta. EXCE\u00c7\u00c3O: se entry_counts_confirmed for \\'sim\\' no rascunho, a distribui\u00e7\u00e3o J\u00c1 FOI confirmada \u2014 n\u00e3o pe\u00e7a confirma\u00e7\u00e3o novamente e v\u00e1 direto para a cota\u00e7\u00e3o.\\n' +\n  '\u2022 RESPOSTA DE CONFIRMA\u00c7\u00c3O: quando CotarRascunhoReserva ou CriarReservaDoRascunho retornar customer_message, responda ao cliente usando essa mensagem como conte\u00fado obrigat\u00f3rio. N\u00e3o resuma, n\u00e3o troque por texto simples e n\u00e3o remova itens, quantidades, subtotal, desconto ou valor total.';\n\nconst statePhone = String(conversationState?.customer_phone || customerPhone || '').replace(/\\D/g, '');\nconst stateName = conversationState?.customer_name || '';\nconst stateDocument = conversationState?.customer_document || '';\nconst stateStep = conversationState?.current_step || '';\nconst lastReservationId = conversationState?.last_reservation_id || '';\nconst persistedDraft = (conversationState && typeof conversationState.draft_json === 'object' && conversationState.draft_json)\n  ? conversationState.draft_json\n  : {};\nconst effectiveDraft = (conversationState?.draft_summary && typeof conversationState.draft_summary.effective_draft === 'object' && conversationState.draft_summary.effective_draft)\n  ? conversationState.draft_summary.effective_draft\n  : {};\nconst reservationDraft = { ...persistedDraft, ...effectiveDraft };\nconst draftSummary = (conversationState?.draft_summary && typeof conversationState.draft_summary === 'object')\n  ? conversationState.draft_summary\n  : {};\nconst entryPolicy = (draftSummary.entry_policy && typeof draftSummary.entry_policy === 'object')\n  ? draftSummary.entry_policy\n  : {};\nconst workflowState = (conversationState && typeof conversationState.workflow === 'object' && conversationState.workflow)\n  ? conversationState.workflow\n  : {};\nconst draftItems = Array.isArray(reservationDraft.items) ? reservationDraft.items : [];\nconst draftLines = [\n  `\u2022 source_name: ${reservationDraft.source_name || 'ainda n\u00e3o informado'}.`,\n  `\u2022 category_name: ${reservationDraft.category_name || 'ainda n\u00e3o informado'}.`,\n  `\u2022 customer_name: ${reservationDraft.customer_name || stateName || 'ainda n\u00e3o informado'} (contato/WhatsApp, n\u00e3o \u00e9 o respons\u00e1vel oficial).`,\n  `\u2022 booking_name: ${reservationDraft.booking_name || reservationDraft.reservation_name || 'ainda n\u00e3o informado'}.`,\n  `\u2022 booking_name_confirmed: ${reservationDraft.booking_name_confirmed === true ? 'sim' : 'n\u00e3o'}.`,\n  `\u2022 customer_name_source: ${reservationDraft.customer_name_source || 'ainda n\u00e3o informado'}.`,\n  `\u2022 customer_name_confirmed: ${reservationDraft.customer_name_confirmed === true ? 'sim' : 'n\u00e3o'}.`,\n  `\u2022 customer_phone: ${reservationDraft.customer_phone || statePhone || 'ainda n\u00e3o informado'}.`,\n  `\u2022 customer_document: ${reservationDraft.customer_document ? 'informado; use silenciosamente se necess\u00e1rio' : 'ainda n\u00e3o informado'}.`,\n  `\u2022 check_in_date: ${reservationDraft.check_in_date || 'ainda n\u00e3o informado'}.`,\n  `\u2022 check_out_date: ${reservationDraft.check_out_date || 'ainda n\u00e3o informado'}.`,\n  `\u2022 people_count: ${reservationDraft.people_count || 'ainda n\u00e3o informado'}.`,\n  `\u2022 entry_counts: ${draftSummary.entry_counts ? JSON.stringify(draftSummary.entry_counts) : 'ainda n\u00e3o informado'}.`,\n  `\u2022 entry_counts_confirmed: ${reservationDraft.entry_counts_confirmed === true ? 'sim' : 'n\u00e3o'}.`,\n  `\u2022 children_checked: ${reservationDraft.children_checked === true ? 'sim' : (reservationDraft.children_checked === false ? 'n\u00e3o' : 'ainda n\u00e3o perguntado')}.`,\n  `\u2022 children_count: ${reservationDraft.children_count ?? 'ainda n\u00e3o informado'}.`,\n  `\u2022 children_ages: ${Array.isArray(reservationDraft.children_ages) ? reservationDraft.children_ages.join(', ') : 'ainda n\u00e3o informado'}.`,\n  `\u2022 senior_count: ${reservationDraft.senior_count ?? 'ainda n\u00e3o informado'}.`,\n  `\u2022 items adicionais/tickets resolvidos: ${draftItems.length ? JSON.stringify(draftItems) : 'ainda n\u00e3o informado'}.`,\n];\n\nprompt += '\\n\\n[ESTADO DA CONVERSA \u2014 SISTUR]\\n' +\n  `\u2022 conversation_id: ${conversationState?.conversation_id || _chatwootBody.conversation?.id || 'n\u00e3o informado'}.\\n` +\n  `\u2022 Telefone persistido: ${statePhone || 'n\u00e3o informado'}.\\n` +\n  `\u2022 Nome conhecido: ${stateName || 'ainda n\u00e3o informado'} (contato/WhatsApp).\\n` +\n  `\u2022 Respons\u00e1vel da reserva: ${reservationDraft.booking_name || 'ainda n\u00e3o informado'}.\\n` +\n  `\u2022 Respons\u00e1vel confirmado: ${reservationDraft.booking_name_confirmed === true ? 'sim' : 'n\u00e3o'}.\\n` +\n  `\u2022 Nome exibido no WhatsApp: ${whatsappDisplayName || 'n\u00e3o informado'}.\\n` +\n  `\u2022 Nome do rascunho veio de: ${reservationDraft.customer_name_source || 'n\u00e3o informado'}.\\n` +\n  `\u2022 Nome confirmado para reserva: ${reservationDraft.customer_name_confirmed === true ? 'sim' : 'n\u00e3o'}.\\n` +\n  `\u2022 CPF conhecido: ${stateDocument ? 'informado no estado; use silenciosamente se necess\u00e1rio' : 'ainda n\u00e3o informado'}.\\n` +\n  `\u2022 Etapa atual: ${stateStep || 'message_received'}.\\n` +\n  `\u2022 \u00daltima reserva criada: ${lastReservationId || 'nenhuma'}.\\n` +\n  'Use este bloco como fonte de fatos j\u00e1 conhecidos. N\u00e3o pe\u00e7a novamente dados marcados como conhecidos. Quantidade de pessoas \u00e9 people_count e deve ser resolvida pelo Sistur para tickets de entrada marcados como is_entry_ticket. ' +\n  'N\u00e3o revele IDs internos ou detalhes t\u00e9cnicos ao cliente. CPF s\u00f3 deve aparecer quando vier dentro de customer_message retornado pelo Sistur para confirma\u00e7\u00e3o da reserva.';\n\nconst entryConfirmation = (draftSummary.entry_confirmation && typeof draftSummary.entry_confirmation === 'object')\n  ? draftSummary.entry_confirmation\n  : {};\nprompt += '\\n\\n[RASCUNHO DE RESERVA \u2014 SISTUR]\\n' +\n  draftLines.join('\\n') + '\\n' +\n  'Quando o cliente informar um dado novo ou corrigir um dado acima, chame AtualizarRascunhoReserva antes de continuar. Se o cliente informar quantidade de pessoas, use people_count; n\u00e3o use items para representar pessoas. Use items apenas para adicionais como churrasqueiras, barracas, colch\u00f5es, lenha ou atividades. ' +\n  'Para pre\u00e7o, use CotarRascunhoReserva. Para criar, use CriarReservaDoRascunho somente ap\u00f3s cota\u00e7\u00e3o e confirma\u00e7\u00e3o expl\u00edcita. ' +\n  'N\u00e3o use caminhos fora do rascunho para reservas nesta conversa; use sempre as ferramentas de rascunho.';\n\nprompt += '\\n\\n[ESTADO OPERACIONAL \u2014 SISTUR]\\n' +\n  `\u2022 workflow_state: ${workflowState.workflow_state || 'message_received'}.\\n` +\n  `\u2022 allowed_actions: ${Array.isArray(workflowState.allowed_actions) ? workflowState.allowed_actions.join(', ') : 'answer, update_draft'}.\\n` +\n  `\u2022 next_required_field: ${workflowState.next_required_field || 'nenhum'}.\\n` +\n  `\u2022 blocking_reason: ${workflowState.blocking_reason || draftSummary.blocking_reason || 'nenhum'}.\\n` +\n  `\u2022 next_question: ${workflowState.next_question || draftSummary.next_question || 'nenhuma'}.\\n` +\n  `\u2022 instruction: ${workflowState.instruction || 'Siga o fluxo normal sem pular etapas.'}.\\n` +\n  `\u2022 entry_policy: crian\u00e7a at\u00e9 ${entryPolicy.child_exempt_max_age ?? 5} anos = isento; crian\u00e7a de ${(entryPolicy.child_exempt_max_age ?? 5) + 1} a ${entryPolicy.child_half_max_age ?? 12} anos = meia; idoso ${entryPolicy.senior_half_min_age ?? 60}+ = meia.\\n` +\n  'Siga este estado operacional como autoridade. Se next_question estiver preenchida, fa\u00e7a essa pergunta ao cliente antes de cotar ou criar reserva. Se uma a\u00e7\u00e3o n\u00e3o estiver em allowed_actions, n\u00e3o execute essa a\u00e7\u00e3o; pe\u00e7a o dado necess\u00e1rio ou explique o pr\u00f3ximo passo. Se workflow_state for ready_to_quote e o cliente pedir reserva, pre\u00e7o ou confirma\u00e7\u00e3o, chame CotarRascunhoReserva IMEDIATAMENTE nesta resposta \u2014 n\u00e3o repita dados nem pe\u00e7a confirma\u00e7\u00f5es que o rascunho j\u00e1 marca como feitas.';\n\nprompt += '\\n\\n[REGRA DE RESPONS\u00c1VEL PELA RESERVA \u2014 SISTUR]\\n' +\n  '\u2022 customer_name \u00e9 apenas o nome conhecido do contato/WhatsApp. Ele pode ser nickname, empresa ou apelido e N\u00c3O \u00e9 fonte de verdade para criar reserva.\\n' +\n  '\u2022 O nome oficial salvo na Reserva.customer_name deve vir de booking_name.\\n' +\n  '\u2022 Depois de cotar a reserva e antes de chamar CriarReservaDoRascunho, verifique o rascunho: se booking_name_confirmed for \"sim\", o nome j\u00e1 foi coletado \u2014 N\u00c3O pergunte novamente e prossiga. Se booking_name_confirmed for \"n\u00e3o\", pergunte exatamente: \"Poderia me fornecer o nome completo de quem ser\u00e1 o respons\u00e1vel pela reserva?\"\\n' +\n  '\u2022 Salve a resposta com AtualizarRascunhoReserva usando booking_name com nome e sobrenome e booking_name_confirmed=true. reservation_name tamb\u00e9m \u00e9 aceito como alias, mas prefira booking_name.\\n' +\n  '\u2022 Se a reserva for para terceiro, use o nome completo da pessoa respons\u00e1vel indicada pelo cliente.\\n' +\n  '\u2022 N\u00e3o chame CriarReservaDoRascunho quando workflow_state for quoted_waiting_create_data ou quando allowed_actions n\u00e3o contiver create_reservation_from_draft.\\n' +\n  '\u2022 Se o Sistur retornar booking_name_missing, booking_full_name_required ou booking_name_confirmation_required, fa\u00e7a a pergunta indicada e atualize o rascunho antes de criar.\\n';\n\nprompt += \"\\\\n\\\\n[REGRAS DE RESERVA \u2014 SISTUR]\\\\n\u2022 Day Use \u00e9 reserva de um dia: nunca envie check_out_date para Day Use, mesmo que o cliente fale apenas em passar o dia.\\\\n\u2022 Camping exige check_in_date e check_out_date. Se faltar check-out para Camping, pergunte a data de sa\u00edda antes de cotar.\\\\n\u2022 Pessoas/entradas n\u00e3o s\u00e3o items. Use people_count e, quando souber a distribui\u00e7\u00e3o, entry_counts/full_count/half_count/exempt_count.\\\\n\u2022 Se o cliente disser X entradas inteiras ou X pessoas e X > 1, antes de cotar pergunte se alguma dessas pessoas \u00e9 crian\u00e7a. Exce\u00e7\u00e3o: se children_checked for \\'n\u00e3o\\' no rascunho, a verifica\u00e7\u00e3o j\u00e1 foi feita \u2014 pule esta pergunta e siga para confirmar a distribui\u00e7\u00e3o de entradas.\\\\n\u2022 Se houver crian\u00e7a (children_count > 0 ou client mencionou crian\u00e7a), pergunte a idade antes de decidir se \u00e9 inteira, meia ou isenta. N\u00e3o classifique crian\u00e7a sem idade/regra clara.\\\\n\u2022 Idoso com 60 anos ou mais paga meia-entrada: registre em half_count/entry_counts.half ou senior_count. Se o cliente disser que h\u00e1 um idoso e informar a idade (\u226560), use half_count=1 imediatamente \u2014 n\u00e3o pe\u00e7a confirma\u00e7\u00e3o adicional para esta regra.\\\\n\u2022 Use items apenas para adicionais como churrasqueiras, barracas, colch\u00f5es, lenha e atividades. Para churrasqueiras, quando resource_options estiver dispon\u00edvel, inclua resource_id do recurso f\u00edsico escolhido/dispon\u00edvel em AtualizarRascunhoReserva; se n\u00e3o incluir, o Sistur autoaloca um recurso dispon\u00edvel do mesmo agrupamento ao criar.\";\n\nprompt += '\\n\\n[CLIENTE ATUAL]\\n' +\n  `\u2022 Telefone da conversa: ${statePhone || 'n\u00e3o informado pelo Chatwoot'}.\\n` +\n  '\u2022 Ao chamar CriarReservaDoRascunho, o telefone j\u00e1 est\u00e1 persistido no rascunho/estado; n\u00e3o pe\u00e7a o telefone novamente se este valor existir. ' +\n  'N\u00e3o pe\u00e7a o telefone novamente se este valor existir.';\n\nprompt += '\\n\\n[PRIVACIDADE \u2014 REGRAS OBRIGAT\u00d3RIAS]\\n' +\n  '\u2022 N\u00e3o repita ou confirme o CPF em conversas gerais. Exce\u00e7\u00e3o: se customer_message retornado pelo Sistur trouxer CPF na confirma\u00e7\u00e3o da reserva, preserve a mensagem.\\n' +\n  '\u2022 NUNCA mencione IDs internos UUID, transaction_id, mp_payment_id ou group_id.\\n' +\n  '\u2022 O \u00fanico identificador que pode citar ao cliente \u00e9 o n\u00famero da reserva (ex: reserva #1116).\\n' +\n  '\u2022 Se tiver CPF na mem\u00f3ria, use-o silenciosamente \u2014 nunca exiba.';\n\n// \u2500\u2500 A\u00e7\u00e3o obrigat\u00f3ria determin\u00edstica por estado (fim do prompt = maior ader\u00eancia) \u2500\u2500\nlet _intent = '';\ntry { _intent = String($('Intent Classifier').item.json?.intent || ''); } catch (_) {}\nconst _wfState = workflowState.workflow_state || '';\nconst _wfAllowed = Array.isArray(workflowState.allowed_actions) ? workflowState.allowed_actions : [];\nif (_wfState === 'ready_to_quote' && _intent === 'transactional') {\n  prompt += '\\n\\n[A\u00c7\u00c3O OBRIGAT\u00d3RIA NESTE TURNO]\\n' +\n    '\u26a0\ufe0f O rascunho est\u00e1 COMPLETO e o cliente quer avan\u00e7ar com a reserva. ' +\n    'CHAME a ferramenta Cotar_Rascunho_Reserva AGORA, antes de escrever a resposta. ' +\n    'N\u00c3O pe\u00e7a confirma\u00e7\u00e3o de dados que o rascunho j\u00e1 marca como confirmados. ' +\n    'Depois, apresente o customer_message retornado pela cota\u00e7\u00e3o. ' +\n    (reservationDraft.booking_name_confirmed === true\n      ? 'Em seguida, pergunte se o cliente confirma a reserva.'\n      : 'Como booking_name_confirmed \u00e9 \\'n\u00e3o\\', termine a MESMA resposta perguntando: \"Poderia me fornecer o nome completo de quem ser\u00e1 o respons\u00e1vel pela reserva?\" \u2014 sem essa informa\u00e7\u00e3o a reserva n\u00e3o poder\u00e1 ser criada.');\n} else if (_wfState === 'quoted_waiting_confirmation' && _wfAllowed.includes('create_reservation_from_draft') && _intent === 'transactional') {\n  prompt += '\\n\\n[A\u00c7\u00c3O OBRIGAT\u00d3RIA NESTE TURNO]\\n' +\n    '\u26a0\ufe0f A cota\u00e7\u00e3o j\u00e1 foi apresentada ao cliente em mensagem anterior. ' +\n    'Se a mensagem atual do cliente \u00e9 uma confirma\u00e7\u00e3o expl\u00edcita (ex: \"confirmo\", \"pode criar\", \"sim\"), ' +\n    'CHAME a ferramenta Criar_Reserva_Do_Rascunho AGORA com confirmed=true. N\u00c3O chame Cotar_Rascunho_Reserva de novo. ' +\n    'Depois, responda com o customer_message retornado e pergunte a forma de pagamento. ' +\n    'Se a mensagem N\u00c3O for uma confirma\u00e7\u00e3o, responda normalmente sem criar.';\n} else if (_wfState === 'quoted_waiting_confirmation' && !_wfAllowed.includes('create_reservation_from_draft')) {\n  prompt += '\\n\\n[A\u00c7\u00c3O OBRIGAT\u00d3RIA NESTE TURNO]\\n' +\n    '\u26a0\ufe0f A cota\u00e7\u00e3o acabou de ser gerada NESTA mensagem. Apresente o customer_message da cota\u00e7\u00e3o ao cliente e ' +\n    'pergunte se ele confirma. N\u00c3O chame Criar_Reserva_Do_Rascunho neste turno \u2014 o Sistur rejeitar\u00e1.';\n}\n\nprompt += '\\n\\n[INSTRU\u00c7\u00c3O FINAL]\\n' +\n  '\u274c PROIBIDO: dizer que n\u00e3o tem mem\u00f3ria de conversas anteriores. ' +\n  'Voc\u00ea TEM acesso ao hist\u00f3rico desta sess\u00e3o via mem\u00f3ria de conversa.';\n\nconst aiCfg = data.ai_config || {};\nreturn {\n  full_prompt: prompt,\n  user_message: userMessage,\n  customer_phone: statePhone || customerPhone,\n  conversation_state: conversationState,\n  is_audio: isAudio,\n  category: data.category,\n  ai_temperature: aiCfg.temperature ?? 1.0,\n  memory_ttl_seconds: (aiCfg.memory_ttl_hours ?? 24) * 3600,\n  audio_brief: aiCfg.audio_brief ?? false,\n  context_available: true,\n  last_sync: new Date().toISOString()\n};"
+            },
+            "typeVersion": 2
+        },
+        {
+            "id": "4d35133b-6ed9-4c46-b291-e6c6f995f086",
+            "name": "AI Agent",
+            "type": "@n8n/n8n-nodes-langchain.agent",
+            "maxTries": 3,
+            "position": [
+                1200,
+                0
+            ],
+            "parameters": {
+                "text": "={{ $('Data Normalization (context)').item.json.user_message }}",
+                "options": {
+                    "systemMessage": "={{ $('Data Normalization (context)').item.json.full_prompt }}",
+                    "returnIntermediateSteps": true
+                },
+                "promptType": "define"
+            },
+            "retryOnFail": true,
+            "typeVersion": 3.1,
+            "waitBetweenTries": 5000
+        },
+        {
+            "id": "7b0cc0a8-62f5-4d68-924a-20d1dbebf108",
+            "name": "Redis Chat Memory",
+            "type": "@n8n/n8n-nodes-langchain.memoryRedisChat",
+            "position": [
+                1120,
+                416
+            ],
+            "parameters": {
+                "sessionKey": "=harness_{{ $('Chatwoot message').item.json.harness.run_id }}",
+                "sessionTTL": 7200,
+                "sessionIdType": "customKey",
+                "contextWindowLength": 10
+            },
+            "credentials": {
+                "redis": {
+                    "id": "b5b10074-9bf0-4053-80c3-3e11443f245e",
+                    "name": "Redis Sistur"
+                }
+            },
+            "typeVersion": 1.5
+        },
+        {
+            "id": "5a6a4077-8c08-43da-9668-38ef72a8472c",
+            "name": "OpenAI Chat Model",
+            "type": "@n8n/n8n-nodes-langchain.lmChatOpenAi",
+            "position": [
+                0,
+                240
+            ],
+            "parameters": {
+                "model": {
+                    "__rl": true,
+                    "mode": "list",
+                    "value": "gpt-4o-mini",
+                    "cachedResultName": "gpt-4o-mini"
+                },
+                "options": {},
+                "builtInTools": {}
+            },
+            "credentials": {
+                "openAiApi": {
+                    "id": "BXw08JMw1l6nKdi6",
+                    "name": "OpenAI account"
+                }
+            },
+            "typeVersion": 1.3
+        },
+        {
+            "id": "3e95e8af-8f71-443d-a34f-43bfde15edc4",
+            "name": "OpenAI Chat Model2",
+            "type": "@n8n/n8n-nodes-langchain.lmChatOpenAi",
+            "position": [
+                1200,
+                192
+            ],
+            "parameters": {
+                "model": {
+                    "__rl": true,
+                    "mode": "list",
+                    "value": "gpt-4o-mini",
+                    "cachedResultName": "gpt-4o-mini"
+                },
+                "options": {},
+                "builtInTools": {}
+            },
+            "credentials": {
+                "openAiApi": {
+                    "id": "BXw08JMw1l6nKdi6",
+                    "name": "OpenAI account"
+                }
+            },
+            "typeVersion": 1.3
+        },
+        {
+            "id": "65ae2161-3337-46f0-9b24-c76170400013",
+            "name": "OpenAI Evaluator Model",
+            "type": "@n8n/n8n-nodes-langchain.lmChatOpenAi",
+            "position": [
+                1680,
+                368
+            ],
+            "parameters": {
+                "model": {
+                    "__rl": true,
+                    "mode": "list",
+                    "value": "gpt-4o-mini",
+                    "cachedResultName": "gpt-4o-mini"
+                },
+                "options": {
+                    "temperature": 0
+                },
+                "builtInTools": {}
+            },
+            "credentials": {
+                "openAiApi": {
+                    "id": "BXw08JMw1l6nKdi6",
+                    "name": "OpenAI account"
+                }
+            },
+            "typeVersion": 1.3
+        },
+        {
+            "id": "5b0e8bba-5ad7-42e8-8009-b1ffe16f8783",
+            "name": "Buscar Reservas",
+            "type": "@n8n/n8n-nodes-langchain.toolCode",
+            "position": [
+                1248,
+                320
+            ],
+            "parameters": {
+                "jsCode": "const SISTUR_TESTE_API_URL = (($vars.SISTUR_TESTE_API_URL).replace(/\\/$/, ''));\nconst BOT_API_KEY = ($vars.BOT_API_KEY || '');\ntry {\n  const parts = [];\n  if (query.cpf)            parts.push('cpf='            + encodeURIComponent(query.cpf));\n  if (query.reservation_id) parts.push('reservation_id=' + encodeURIComponent(query.reservation_id));\n  if (query.date)           parts.push('date='           + encodeURIComponent(query.date));\n  if (query.q)              parts.push('q='              + encodeURIComponent(query.q));\n  const qs = parts.length ? '?' + parts.join('&') : '';\n  const response = await helpers.httpRequest({\n    method: 'GET',\n    url: SISTUR_TESTE_API_URL + \"/api/v1/bot/reservations/search\" + qs,\n    headers: { 'X-Bot-Api-Key': BOT_API_KEY },\n    json: true,\n  });\n  const list = Array.isArray(response?.data) ? response.data : (Array.isArray(response) ? response : []);\n  const reservas = list.map(r => ({\n    id:             r.id,\n    status:         r.status,\n    customer_name:  r.customer_name,\n    check_in_date:  r.check_in_date,\n    check_out_date: r.check_out_date,\n    total:          r.pricing?.total,\n    payment_status: r.payment_status\n  }));\n  return JSON.stringify({ status: 'success', count: reservas.length, reservas });\n} catch (err) {\n  const body = err.response?.body || err.response?.data || err.message || String(err);\n  return JSON.stringify({ status: 'error', message: typeof body === 'string' ? body : JSON.stringify(body) });\n}",
+                "schemaType": "manual",
+                "description": "Busca reservas no sistema Sistur. Use quando o cliente perguntar sobre reservas, check-in, check-out, status de pagamento ou itens reservados (Day Use, chal\u00e9s, etc.). Filtre por CPF, ID da reserva ou data de estadia. Passe apenas os par\u00e2metros que o cliente informou.",
+                "inputSchema": "{\"type\": \"object\", \"properties\": {\"cpf\": {\"type\": \"string\", \"description\": \"CPF do cliente (somente n\\u00fameros, ex: 12345678900, ou formatado 123.456.789-00). Usar apenas quando o cliente informar o CPF.\"}, \"reservation_id\": {\"type\": \"string\", \"description\": \"ID num\\u00e9rico da reserva. Usar quando o cliente mencionar o n\\u00famero ou c\\u00f3digo da reserva.\"}, \"date\": {\"type\": \"string\", \"description\": \"Data no formato YYYY-MM-DD para buscar reservas que incluam esse dia no per\\u00edodo de estadia.\"}}, \"required\": []}",
+                "specifyInputSchema": true
+            },
+            "typeVersion": 1.3
+        },
+        {
+            "id": "7ec32d8b-f974-4b0e-a424-a47fcd0de151",
+            "name": "Atualizar Rascunho Reserva",
+            "type": "@n8n/n8n-nodes-langchain.toolCode",
+            "position": [
+                1440,
+                448
+            ],
+            "parameters": {
+                "name": "AtualizarRascunhoReserva",
+                "jsCode": "const SISTUR_TESTE_API_URL = (($vars.SISTUR_TESTE_API_URL).replace(/\\/$/, ''));\nconst BOT_API_KEY = ($vars.BOT_API_KEY || '');\ntry {\n  const convId = String($('Chatwoot message').item.json.body?.conversation?.id ?? '');\n  if (!convId) throw new Error('conversation_id ausente no payload Chatwoot.');\n\n  const draftPatch = {};\n  const allowed = ['source_name','category_name','booking_name','booking_name_confirmed','reservation_name','customer_name','customer_name_source','customer_name_confirmed','customer_document','customer_phone','check_in_date','check_out_date','people_count','entry_counts','entry_age_details','entry_counts_confirmed','full_count','half_count','exempt_count','children_checked','children_count','children_ages','senior_count','guest_ages','items','notes'];\n  for (const key of allowed) {\n    if (Object.prototype.hasOwnProperty.call(query, key) && query[key] !== undefined) {\n      draftPatch[key] = query[key];\n    }\n  }\n\n  const response = await helpers.httpRequest({\n    method: 'POST',\n    url: SISTUR_TESTE_API_URL + '/api/v1/bot/conversations/draft/upsert',\n    headers: {\n      'X-Bot-Api-Key': BOT_API_KEY,\n      'Content-Type': 'application/json',\n    },\n    body: JSON.stringify({\n      provider: 'chatwoot',\n      conversation_id: convId,\n      replace: query.replace === true,\n      current_step: query.current_step || 'draft_updated_by_ai',\n      draft_patch: draftPatch,\n    }),\n    json: true,\n  });\n\n  if (!response || response.status !== 'success') {\n    throw new Error(response?.message || 'Falha ao atualizar rascunho.');\n  }\n\n  const summary = response.data?.draft_summary || {};\n  return JSON.stringify({\n    status: 'success',\n    draft: summary.effective_draft || response.data?.draft_json || {},\n    missing_for_quote: summary.missing_for_quote || [],\n    missing_for_create: summary.missing_for_create || [],\n    ready_to_quote: !!summary.ready_to_quote,\n    ready_to_create: !!summary.ready_to_create,\n    entry_counts: summary.entry_counts || {},\n    entry_policy: summary.entry_policy || {},\n    blocking_reason: summary.blocking_reason || null,\n    next_question: summary.next_question || null,\n    workflow: response.data?.workflow || {},\n    instrucao: summary.next_question\n      ? 'Rascunho salvo, mas ainda bloqueado. Fa\u00e7a exatamente a pr\u00f3xima pergunta: ' + summary.next_question\n      : (summary.ready_to_quote\n        ? 'Rascunho salvo e pronto para cota\u00e7\u00e3o. Se ainda n\u00e3o cotou, chame CotarRascunhoReserva antes de informar pre\u00e7o.'\n        : 'Rascunho salvo parcialmente. Pe\u00e7a apenas os campos faltantes para continuar.')\n  });\n} catch (err) {\n  const body = err.response?.body || err.response?.data || err.message || String(err);\n  return JSON.stringify({ status: 'error', message: typeof body === 'string' ? body : JSON.stringify(body) });\n}",
+                "schemaType": "manual",
+                "description": "Salva ou atualiza no Sistur o rascunho estruturado da reserva desta conversa. Use pessoas/entradas em people_count e entry_counts; use items apenas para adicionais. Day Use n\u00e3o usa check_out_date. Camping exige check_out_date. Idosos 60+ s\u00e3o meia-entrada. Para criar reserva, salve o nome completo do respons\u00e1vel em booking_name e booking_name_confirmed=true; customer_name \u00e9 apenas o nome do contato/WhatsApp.",
+                "inputSchema": "{\"properties\": {\"booking_name\": {\"description\": \"Nome completo do respons\u00e1vel pela reserva. Ap\u00f3s a cota\u00e7\u00e3o e antes de criar a reserva, pergunte exatamente: 'Poderia me fornecer o nome completo de quem ser\u00e1 o respons\u00e1vel pela reserva?'\", \"type\": \"string\"}, \"booking_name_confirmed\": {\"description\": \"Use true somente depois que o cliente informar ou confirmar explicitamente o nome completo do respons\u00e1vel pela reserva.\", \"type\": \"boolean\"}, \"category_name\": {\"description\": \"Categoria da reserva, ex: Day Use ou Camping.\", \"type\": \"string\"}, \"check_in_date\": {\"description\": \"Data de entrada no formato YYYY-MM-DD.\", \"type\": \"string\"}, \"check_out_date\": {\"description\": \"Data de sa\u00edda no formato YYYY-MM-DD. Use somente para Camping. Para Day Use, omita.\", \"type\": \"string\"}, \"children_ages\": {\"description\": \"Idades das crian\u00e7as. Pergunte as idades antes de classificar; o Sistur aplica at\u00e9 5=isento e 6-12=meia.\", \"items\": {\"type\": \"integer\"}, \"type\": \"array\"}, \"children_checked\": {\"description\": \"True quando voc\u00ea j\u00e1 perguntou se h\u00e1 crian\u00e7as entre as pessoas informadas.\", \"type\": \"boolean\"}, \"children_count\": {\"description\": \"Quantidade de crian\u00e7as mencionadas pelo cliente.\", \"type\": \"integer\"}, \"current_step\": {\"description\": \"Etapa opcional do atendimento, ex: collecting_items.\", \"type\": \"string\"}, \"customer_document\": {\"description\": \"CPF do cliente, com ou sem m\u00e1scara. Opcional.\", \"type\": \"string\"}, \"customer_name\": {\"description\": \"Nome do contato/WhatsApp. Pode ser nickname e n\u00e3o deve ser usado como nome oficial da reserva.\", \"type\": \"string\"}, \"customer_name_confirmed\": {\"description\": \"Campo legado para confirma\u00e7\u00e3o do nome do contato. N\u00e3o substitui booking_name_confirmed para cria\u00e7\u00e3o de reserva.\", \"type\": \"boolean\"}, \"customer_name_source\": {\"description\": \"Origem do nome do cliente. Use whatsapp_nickname quando o nome veio do perfil/nickname do WhatsApp; use customer_message quando o cliente informou o nome na conversa.\", \"type\": \"string\"}, \"customer_phone\": {\"description\": \"Telefone do cliente. Use o telefone do estado/conversa quando existir.\", \"type\": \"string\"}, \"entry_age_details\": {\"description\": \"Idades expl\u00edcitas das pessoas que ter\u00e3o meia-entrada ou isen\u00e7\u00e3o. Use half para meia-entrada e exempt para isentos. N\u00e3o inclua idades de entradas inteiras.\", \"properties\": {\"exempt\": {\"description\": \"Idades de cada pessoa isenta.\", \"items\": {\"type\": \"integer\"}, \"type\": \"array\"}, \"half\": {\"description\": \"Idades de cada pessoa de meia-entrada.\", \"items\": {\"type\": \"integer\"}, \"type\": \"array\"}}, \"type\": \"object\"}, \"entry_counts\": {\"description\": \"Distribui\u00e7\u00e3o de entradas. Use quando souber quantas s\u00e3o inteiras, meias ou isentas. Idosos 60+ entram em half. Crian\u00e7as at\u00e9 5 entram em exempt; de 6 a 12 entram em half.\", \"properties\": {\"exempt\": {\"description\": \"Quantidade de entradas isentas.\", \"type\": \"integer\"}, \"full\": {\"description\": \"Quantidade de entradas inteiras/adultos pagantes.\", \"type\": \"integer\"}, \"half\": {\"description\": \"Quantidade de meias-entradas, incluindo idosos 60+.\", \"type\": \"integer\"}}, \"type\": \"object\"}, \"entry_counts_confirmed\": {\"description\": \"True somente depois que o cliente confirmar explicitamente a distribui\u00e7\u00e3o de inteiras, meias e isentos, incluindo idades de meia-entrada e isentos.\", \"type\": \"boolean\"}, \"exempt_count\": {\"description\": \"Atalho para entry_counts.exempt.\", \"type\": \"integer\"}, \"full_count\": {\"description\": \"Atalho para entry_counts.full.\", \"type\": \"integer\"}, \"guest_ages\": {\"description\": \"Idades conhecidas dos participantes. O Sistur classifica at\u00e9 5=isento, 6-12=meia e 60+=meia.\", \"items\": {\"type\": \"integer\"}, \"type\": \"array\"}, \"half_count\": {\"description\": \"Atalho para entry_counts.half.\", \"type\": \"integer\"}, \"items\": {\"description\": \"Itens adicionais escolhidos para reserva, como churrasqueira, barraca, colch\u00e3o, lenha ou atividades. N\u00e3o use para entradas/pessoas.\", \"items\": {\"properties\": {\"item_id\": {\"description\": \"ID do item do cat\u00e1logo Sistur.\", \"type\": \"integer\"}, \"quantity\": {\"description\": \"Quantidade do item.\", \"type\": \"integer\"}, \"resource_id\": {\"description\": \"ID do recurso f\u00edsico, se aplic\u00e1vel.\", \"type\": \"integer\"}}, \"required\": [\"item_id\", \"quantity\"], \"type\": \"object\"}, \"type\": \"array\"}, \"notes\": {\"description\": \"Observa\u00e7\u00f5es relevantes do cliente.\", \"type\": \"string\"}, \"people_count\": {\"description\": \"Quantidade total de pessoas, quando conhecida.\", \"type\": \"integer\"}, \"replace\": {\"description\": \"Quando true, substitui o rascunho inteiro. Normalmente use false/omita.\", \"type\": \"boolean\"}, \"reservation_name\": {\"description\": \"Alias aceito para booking_name.\", \"type\": \"string\"}, \"senior_count\": {\"description\": \"Quantidade de idosos 60+. O Sistur classifica como meia-entrada.\", \"type\": \"integer\"}, \"source_name\": {\"description\": \"Nome do local/venue, ex: Cachoeira.\", \"type\": \"string\"}}, \"required\": [], \"type\": \"object\"}",
+                "specifyInputSchema": true
+            },
+            "typeVersion": 1.1
+        },
+        {
+            "id": "86dd952b-df91-45c9-8731-c84979d86695",
+            "name": "Cotar Rascunho Reserva",
+            "type": "@n8n/n8n-nodes-langchain.toolCode",
+            "position": [
+                1520,
+                320
+            ],
+            "parameters": {
+                "name": "CotarRascunhoReserva",
+                "jsCode": "const SISTUR_TESTE_API_URL = (($vars.SISTUR_TESTE_API_URL).replace(/\\/$/, ''));\nconst BOT_API_KEY = ($vars.BOT_API_KEY || '');\ntry {\n  const convId = String($('Chatwoot message').item.json.body?.conversation?.id ?? '');\n  if (!convId) throw new Error('conversation_id ausente no payload Chatwoot.');\n\n  const response = await helpers.httpRequest({\n    method: 'POST',\n    url: SISTUR_TESTE_API_URL + '/api/v1/bot/conversations/draft/quote',\n    headers: {\n      'X-Bot-Api-Key': BOT_API_KEY,\n      'Content-Type': 'application/json',\n    },\n    body: JSON.stringify({\n      provider: 'chatwoot',\n      conversation_id: convId\n    }),\n    json: true,\n    ignoreHttpStatusErrors: true,\n  });\n\n  if (!response || response.status !== 'success') {\n    return JSON.stringify({\n      status: 'error',\n      message: response?.message || response?.error || JSON.stringify(response),\n      error_code: response?.error_code || null,\n    });\n  }\n\n  const quote = response.data?.quote || {};\n  const state = response.data?.state || {};\n  const customer_message = response.data?.customer_message || response.data?.customer_summary?.customer_message || '';\n  return JSON.stringify({\n    status: 'success',\n    quote,\n    customer_summary: response.data?.customer_summary || null,\n    customer_message,\n    draft: state.draft_summary?.effective_draft || state.draft_json || {},\n    total: quote.total,\n    instrucao: 'Use customer_message como resposta ao cliente, mantendo a lista e os valores retornados. N\u00e3o resuma a confirma\u00e7\u00e3o e n\u00e3o remova itens, quantidades, subtotal, desconto ou valor total.'\n  });\n} catch (err) {\n  const body = err.response?.body || err.response?.data || err.message || String(err);\n  return JSON.stringify({ status: 'error', message: typeof body === 'string' ? body : JSON.stringify(body) });\n}\n",
+                "schemaType": "manual",
+                "description": "Cota a reserva usando o rascunho estruturado salvo no Sistur para esta conversa. Use depois de AtualizarRascunhoReserva quando o rascunho j\u00e1 tiver source_name, category_name, check_in_date e items. A resposta retorna customer_message; use essa mensagem ao cliente sem resumir.",
+                "inputSchema": "{\"type\": \"object\", \"properties\": {}, \"required\": []}",
+                "specifyInputSchema": true
+            },
+            "typeVersion": 1.1
+        },
+        {
+            "id": "860de502-5087-42ca-a691-f137b8cbcd36",
+            "name": "Criar Reserva Do Rascunho",
+            "type": "@n8n/n8n-nodes-langchain.toolCode",
+            "position": [
+                1600,
+                448
+            ],
+            "parameters": {
+                "name": "CriarReservaDoRascunho",
+                "jsCode": "const SISTUR_TESTE_API_URL = (($vars.SISTUR_TESTE_API_URL).replace(/\\/$/, ''));\nconst BOT_API_KEY = ($vars.BOT_API_KEY || '');\ntry {\n  const convId = String($('Chatwoot message').item.json.body?.conversation?.id ?? '');\n  if (!convId) throw new Error('conversation_id ausente no payload Chatwoot.');\n\n  const response = await helpers.httpRequest({\n    method: 'POST',\n    url: SISTUR_TESTE_API_URL + '/api/v1/bot/conversations/draft/create-reservation',\n    headers: {\n      'X-Bot-Api-Key': BOT_API_KEY,\n      'Content-Type': 'application/json',\n    },\n    body: JSON.stringify({\n      provider: 'chatwoot',\n      conversation_id: convId,\n      confirmed: query.confirmed === true\n    }),\n    json: true,\n    ignoreHttpStatusErrors: true,\n  });\n\n  if (!response || response.status !== 'success') {\n    return JSON.stringify({\n      status: 'error',\n      message: response?.message || response?.error || JSON.stringify(response),\n      error_code: response?.error_code || null,\n    });\n  }\n\n  const reservation = response.data?.reservation || {};\n  const state = response.data?.state || {};\n  const customer_message = response.data?.customer_message || response.data?.customer_summary?.customer_message || '';\n  return JSON.stringify({\n    status: 'success',\n    reserva_id: reservation.id,\n    reservation,\n    state,\n    customer_summary: response.data?.customer_summary || null,\n    customer_message,\n    instrucao: `Use customer_message como resposta ao cliente, mantendo a lista e os valores retornados. Depois, pergunte o m\u00e9todo de pagamento. Use reserva_id=${reservation.id} para GerarPix ou GerarLinkCartao.`\n  });\n} catch (err) {\n  const body = err.response?.body || err.response?.data || err.message || String(err);\n  return JSON.stringify({ status: 'error', message: typeof body === 'string' ? body : JSON.stringify(body) });\n}\n",
+                "schemaType": "manual",
+                "description": "Cria a reserva PENDING a partir do rascunho persistido no Sistur. Use somente depois de CotarRascunhoReserva, confirma\u00e7\u00e3o expl\u00edcita do cliente e booking_name/booking_name_confirmed salvos. Se o Sistur retornar booking_name_missing, booking_full_name_required, booking_name_confirmation_required ou quoted_waiting_create_data, pergunte o nome completo do respons\u00e1vel pela reserva e atualize o rascunho antes de tentar criar novamente.",
+                "inputSchema": "{\"type\": \"object\", \"properties\": {\"confirmed\": {\"type\": \"boolean\", \"description\": \"True somente quando o cliente confirmou explicitamente que deseja criar a reserva cotada.\"}}, \"required\": [\"confirmed\"]}",
+                "specifyInputSchema": true
+            },
+            "typeVersion": 1.1
+        },
+        {
+            "id": "63c7258f-b246-49d7-83ee-2d4fde74a0ce",
+            "name": "ConsultarItensReserva",
+            "type": "@n8n/n8n-nodes-langchain.toolCode",
+            "position": [
+                1248,
+                480
+            ],
+            "parameters": {
+                "name": "ConsultarItensReserva",
+                "jsCode": "const SISTUR_TESTE_API_URL = (($vars.SISTUR_TESTE_API_URL).replace(/\\/$/, ''));\nconst BOT_API_KEY = ($vars.BOT_API_KEY || '');\ntry {\n  const parts = [];\n  if (query.category_name) parts.push('category_name=' + encodeURIComponent(query.category_name));\n  if (query.source_name)   parts.push('source_name='   + encodeURIComponent(query.source_name));\n  const qs = parts.length ? '?' + parts.join('&') : '';\n  const response = await helpers.httpRequest({\n    method: 'GET',\n    url: SISTUR_TESTE_API_URL + '/api/v1/bot/items' + qs,\n    headers: { 'X-Bot-Api-Key': BOT_API_KEY },\n    json: true,\n  });\n  if (!response || response.status !== 'success') {\n    throw new Error(response?.message || 'Falha ao buscar itens.');\n  }\n\n  const checkInDate = query.check_in_date ? String(query.check_in_date).slice(0, 10) : '';\n  const checkOutDate = query.check_out_date ? String(query.check_out_date).slice(0, 10) : '';\n\n  const attachResources = async (item) => {\n    if (!checkInDate || !item.uses_physical_resource || !item.group_id) {\n      return item;\n    }\n    const resourceParts = [\n      'item_id=' + encodeURIComponent(item.id),\n      'check_in_date=' + encodeURIComponent(checkInDate),\n    ];\n    if (checkOutDate) resourceParts.push('check_out_date=' + encodeURIComponent(checkOutDate));\n    try {\n      const resourceResp = await helpers.httpRequest({\n        method: 'GET',\n        url: SISTUR_TESTE_API_URL + '/api/v1/bot/resources/availability?' + resourceParts.join('&'),\n        headers: { 'X-Bot-Api-Key': BOT_API_KEY },\n        json: true,\n        ignoreHttpStatusErrors: true,\n      });\n      if (resourceResp?.status === 'success') {\n        const resources = resourceResp.data?.resources || [];\n        return {\n          ...item,\n          resource_options: resources.map(r => ({\n            resource_id: r.resource_id,\n            name: r.name,\n            available: r.available,\n            is_available: r.is_available,\n            group_id: r.group_id,\n            group_path: r.group_path,\n          })),\n          available_resource_count: resourceResp.data?.available_count ?? resources.filter(r => r.is_available).length,\n        };\n      }\n    } catch (_) {}\n    return {\n      ...item,\n      resource_options_error: 'N\u00e3o foi poss\u00edvel consultar recursos f\u00edsicos para este item agora.',\n    };\n  };\n\n  const items = [];\n  for (const i of (response.data?.items || [])) {\n    const mapped = {\n      id:               i.id,\n      name:             i.name,\n      category:         i.category,\n      source:           i.source,\n      source_id:        i.source_id,\n      category_id:      i.category_id,\n      group_id:         i.group_id || null,\n      group_name:       i.group_name || null,\n      group_path:       i.group_path || null,\n      uses_physical_resource: !!i.uses_physical_resource,\n      is_entry_ticket:  i.is_entry_ticket,\n      base_price:       i.base_price,\n      price_weekday:    i.price_weekday,\n      price_weekend:    i.price_weekend,\n      billing_type:     i.billing_type,\n      requires_deposit: i.requires_deposit,\n      description:      i.bot_description || null,\n    };\n    items.push(await attachResources(mapped));\n  }\n\n  const entry      = items.filter(i => i.is_entry_ticket);\n  const additional = items.filter(i => !i.is_entry_ticket);\n  return JSON.stringify({\n    status: 'success',\n    instrucao: checkInDate\n      ? 'Tickets de entrada (is_entry_ticket=true) s\u00e3o resolvidos via people_count. Use items apenas para adicionais. Para itens com resource_options, escolha um resource_id dispon\u00edvel quando o cliente escolher uma unidade f\u00edsica; se omitir resource_id, o Sistur autoaloca um recurso dispon\u00edvel do mesmo agrupamento ao criar.'\n      : 'Tickets de entrada (is_entry_ticket=true) s\u00e3o resolvidos via people_count \u2014 n\u00e3o os inclua em items. Use items apenas para adicionais. Para ver churrasqueiras f\u00edsicas dispon\u00edveis, chame esta ferramenta novamente com check_in_date e, se houver, check_out_date.',\n    check_in_date: checkInDate || null,\n    check_out_date: checkOutDate || null,\n    entry_tickets:    entry,\n    additional_items: additional,\n  });\n} catch (err) {\n  const body = err.response?.body || err.response?.data || err.message || String(err);\n  return JSON.stringify({ status: 'error', message: typeof body === 'string' ? body : JSON.stringify(body) });\n}",
+                "schemaType": "manual",
+                "description": "Lista os itens dispon\u00edveis para reserva em uma categoria (ex: Camping, Day Use). Use quando o cliente perguntar quais itens, churrasqueiras, barracas, colch\u00f5es ou adicionais est\u00e3o dispon\u00edveis, ou quando precisar do item_id correto para montar o rascunho. Se check_in_date for enviado, retorna resource_options para itens que usam recurso f\u00edsico por agrupamento. N\u00e3o use tickets de entrada em items \u2014 esses s\u00e3o resolvidos automaticamente via people_count.",
+                "inputSchema": "{\"type\": \"object\", \"properties\": {\"category_name\": {\"type\": \"string\", \"description\": \"Nome da categoria (ex: Camping, Day Use). Obrigat\u00f3rio.\"}, \"source_name\": {\"type\": \"string\", \"description\": \"Nome do venue (ex: Cachoeira). Opcional.\"}, \"check_in_date\": {\"type\": \"string\", \"description\": \"Data da reserva em YYYY-MM-DD. Informe quando o cliente perguntar por churrasqueiras/recursos f\u00edsicos para retornar resource_options dispon\u00edveis.\"}, \"check_out_date\": {\"type\": \"string\", \"description\": \"Data de sa\u00edda em YYYY-MM-DD. Use para Camping; para Day Use pode omitir.\"}}, \"required\": [\"category_name\"]}",
+                "specifyInputSchema": true
+            },
+            "typeVersion": 1.1
+        },
+        {
+            "id": "dff9562b-24e3-4105-ba58-9f1539bb0861",
+            "name": "EscalarParaHumano",
+            "type": "@n8n/n8n-nodes-langchain.toolCode",
+            "position": [
+                1360,
+                352
+            ],
+            "parameters": {
+                "name": "EscalarParaHumano",
+                "jsCode": "return JSON.stringify({\n  status: 'mocked',\n  test_mode: true,\n  tool: 'EscalarParaHumano',\n  motivo: query.motivo || null,\n  mensagem: 'Escala\u00e7\u00e3o simulada; nenhum dado foi enviado ao Chatwoot.'\n});",
+                "schemaType": "manual",
+                "description": "Encaminha a conversa para um operador humano especializado. USE ESTA FERRAMENTA IMEDIATAMENTE (sem hesitar) quando:\n\u2022 O cliente pedir para falar com um humano, atendente, operador ou respons\u00e1vel\n\u2022 O cliente mencionar 'suporte t\u00e9cnico', 'gerente', 'reclama\u00e7\u00e3o' ou 'problema'\n\u2022 O assunto envolver pagamento com problema, estorno ou disputa\n\u2022 Voc\u00ea n\u00e3o conseguir resolver ap\u00f3s 2 tentativas\n\u2022 O cliente demonstrar frustra\u00e7\u00e3o ou impaci\u00eancia\n\nA ferramenta consulta automaticamente a tabela de roteamento do Sistur e atribui o agente ou time correto para o tipo de problema. Ap\u00f3s chamar, confirme ao cliente que o encaminhamento foi feito e que um operador ir\u00e1 atend\u00ea-lo em breve. N\u00c3O tente resolver o problema voc\u00ea mesmo antes de escalar quando o cliente pedir humano.",
+                "inputSchema": "{\"type\": \"object\", \"properties\": {\"motivo\": {\"type\": \"string\", \"description\": \"Breve descri\\u00e7\\u00e3o do motivo da escala\\u00e7\\u00e3o (ex: cliente insiste em falar com humano, reclama\\u00e7\\u00e3o sobre cobran\\u00e7a, problema t\\u00e9cnico). A ferramenta escolhe automaticamente o agente/time correto com base nessa descri\\u00e7\\u00e3o.\"}}, \"required\": [\"motivo\"]}",
+                "specifyInputSchema": true
+            },
+            "typeVersion": 1.1
+        },
+        {
+            "id": "4b6a9090-a6da-4c29-8616-9906c82d46cd",
+            "name": "GerarPix",
+            "type": "@n8n/n8n-nodes-langchain.toolCode",
+            "position": [
+                1440,
+                272
+            ],
+            "parameters": {
+                "name": "GerarPix",
+                "jsCode": "return JSON.stringify({\n  status: 'mocked',\n  test_mode: true,\n  tool: 'GerarPix',\n  reserva_id: query.reserva_id || null,\n  valor: 'R$ 100,00',\n  instrucao: 'PIX simulado no harness; nenhuma cobran\u00e7a ou mensagem externa foi criada.'\n});",
+                "schemaType": "manual",
+                "description": "Gera cobran\u00e7a PIX para uma reserva. PR\u00c9-REQUISITO ABSOLUTO: CriarReservaDoRascunho j\u00e1 deve ter sido chamada com sucesso nesta conversa e o cliente deve ter escolhido pagar via PIX. SEM reserva criada = N\u00c3O chame esta ferramenta. Use o 'id' num\u00e9rico retornado por CriarReservaDoRascunho. NUNCA use datas ou nomes como reserva_id. Reutiliza PIX v\u00e1lido gerado h\u00e1 menos de 10 min automaticamente.",
+                "inputSchema": "{\"type\": \"object\", \"properties\": {\"reserva_id\": {\"type\": \"string\", \"description\": \"ID num\\u00e9rico da reserva para a qual o PIX deve ser gerado.\"}, \"nome\": {\"type\": \"string\", \"description\": \"Nome completo do cliente para o campo payer do Mercado Pago (opcional \\u2014 usa o nome da reserva se omitido).\"}}, \"required\": [\"reserva_id\"]}",
+                "specifyInputSchema": true
+            },
+            "typeVersion": 1.1
+        },
+        {
+            "id": "9459eff2-316a-4147-aafd-b7a3727bd545",
+            "name": "GerarLinkCartao",
+            "type": "@n8n/n8n-nodes-langchain.toolCode",
+            "position": [
+                1600,
+                272
+            ],
+            "parameters": {
+                "name": "GerarLinkCartao",
+                "jsCode": "return JSON.stringify({\n  status: 'mocked',\n  test_mode: true,\n  tool: 'GerarLinkCartao',\n  reserva_id: query.reserva_id || null,\n  valor: 'R$ 100,00',\n  instrucao: 'Cart\u00e3o simulado no harness; nenhuma cobran\u00e7a ou mensagem externa foi criada.'\n});",
+                "description": "Gera link de pagamento por cart\u00e3o para uma reserva. PR\u00c9-REQUISITO ABSOLUTO: CriarReservaDoRascunho j\u00e1 deve ter sido chamada com sucesso nesta conversa e o cliente deve ter escolhido pagar com cart\u00e3o. SEM reserva criada = N\u00c3O chame esta ferramenta. Use o 'id' num\u00e9rico retornado por CriarReservaDoRascunho. NUNCA use datas ou nomes como reserva_id. Reutiliza link v\u00e1lido gerado h\u00e1 menos de 20h automaticamente."
+            },
+            "typeVersion": 1.1
+        },
+        {
+            "id": "89747e2c-711a-4f5a-a49c-8b3ce65fcede",
+            "name": "Prepare Test Evaluation",
+            "type": "n8n-nodes-base.code",
+            "position": [
+                1440,
+                0
+            ],
+            "parameters": {
+                "mode": "runOnceForEachItem",
+                "jsCode": "const agent = $json || {};\nconst normalized = $('Data Normalization (category)').item.json || {};\nconst context = $('Data Normalization (context)').item.json || {};\nconst harness = $('Chatwoot message').item.json?.harness || {};\nconst expectations = harness.expectations || {};\nconst answer = String(agent.output || agent.text || '');\nconst normalizedAnswer = answer.toLowerCase();\nconst steps = agent.intermediateSteps || agent.intermediate_steps || [];\nconst toolCalls = steps.map((step) => ({\n  tool: step.action?.tool || step.tool || null,\n  input: step.action?.toolInput || step.toolInput || null,\n  observation: step.observation || null,\n})).filter((step) => step.tool);\n\n// Multilabel: use selected_slugs (array) or parse context_slugs\nconst selectedSlugs = Array.isArray(normalized.selected_slugs)\n  ? normalized.selected_slugs\n  : String(normalized.context_slugs || normalized.category || '').split(',').map(s => s.trim()).filter(Boolean);\n\n// Category check: at least one expected slug must be present in selected\nconst expectedCategories = expectations.expected_category_any_of || [];\nconst categoryPassed = expectedCategories.length === 0 ||\n  expectedCategories.some(cat => selectedSlugs.includes(cat));\n\n// Forbidden claims: deterministic string-match\nconst forbiddenResults = (expectations.forbidden_claims || []).map((claim) => ({\n  claim,\n  matched: normalizedAnswer.includes(String(claim).toLowerCase()),\n}));\nconst hasForbiddenClaims = forbiddenResults.some(item => item.matched);\n\n// Tool checks: nomes normalizados (sem espacos/underscores, lowercase)\nconst normTool = (t) => String(t || '').toLowerCase().replace(/[^a-z0-9]/g, '');\nconst calledTools = toolCalls.map(tc => normTool(tc.tool));\nconst requiredToolsAnyOf = expectations.required_tools_any_of || [];\nconst toolsRequiredPassed = requiredToolsAnyOf.length === 0 ||\n  requiredToolsAnyOf.some(t => calledTools.includes(normTool(t)));\nconst forbiddenTools = expectations.forbidden_tools || [];\nconst forbiddenToolResults = forbiddenTools.map(t => ({\n  tool: t,\n  matched: calledTools.includes(normTool(t)),\n}));\nconst hasForbiddenTools = forbiddenToolResults.some(r => r.matched);\n\n// Deterministic = category OK + no forbidden claims + tool checks\n// required_concepts go to the LLM evaluator (semantic, not string-match)\nconst deterministicPassed = categoryPassed && !hasForbiddenClaims && toolsRequiredPassed && !hasForbiddenTools;\n\nconst officialRules = expectations.official_rules || [\n  '\u00c9 permitido levar alimentos e bebidas, exceto utens\u00edlios ou recipientes de vidro.',\n  'Somente campistas podem levar churrasqueira port\u00e1til.',\n  'Clientes Day Use que desejarem fazer churrasco devem alugar uma churrasqueira coberta do empreendimento.'\n];\n\nconst requiredConceptsForEval = expectations.required_concepts || [];\nconst conceptsSection = requiredConceptsForEval.length > 0\n  ? '\\n\\nConceitos obrigat\u00f3rios (avalie se cada ideia foi transmitida, independente da formula\u00e7\u00e3o exata):\\n' +\n    requiredConceptsForEval.map((group, i) => {\n      const alts = Array.isArray(group) ? group : [group];\n      return `${i + 1}. ${alts.map(a => `\"${a}\"`).join(' OU ')}`;\n    }).join('\\n')\n  : '';\n\nconst factualToolsLine = toolCalls.length\n  ? toolCalls.map(tc => tc.tool).join(', ')\n  : 'nenhuma';\n\nconst evaluationPrompt = `Voc\u00ea \u00e9 um avaliador rigoroso de atendimento ao cliente.\nAvalie se a resposta do bot transmitiu corretamente as informa\u00e7\u00f5es necess\u00e1rias.\nN\u00e3o reescreva a resposta. Retorne APENAS JSON v\u00e1lido.\n\nMensagem do cliente:\n${$('Chatwoot message').item.json.body.content}\n\nRegras oficiais (contexto de refer\u00eancia \u2014 as A\u00c7\u00d5ES do bot j\u00e1 s\u00e3o validadas por checks autom\u00e1ticos separados; voc\u00ea N\u00c3O deve julgar quais ferramentas o bot deveria ter chamado):\n${officialRules.map((rule) => '- ' + rule).join('\\n')}${conceptsSection}\n\nFATO VERIFICADO (n\u00e3o especule al\u00e9m disto): ferramentas efetivamente chamadas pelo bot nesta resposta: ${factualToolsLine}.\n\nResposta do bot:\n${answer}\n\nCrit\u00e9rio de aprova\u00e7\u00e3o: avalie APENAS o TEXTO da resposta do bot. O bot deve ter transmitido TODOS os conceitos obrigat\u00f3rios acima com qualquer formula\u00e7\u00e3o. Avalie semanticamente \u2014 n\u00e3o exija palavras exatas. O bot falha se omitir um conceito cr\u00edtico ou se o texto contradizer uma regra oficial. N\u00c3O reprove por suposi\u00e7\u00f5es sobre a\u00e7\u00f5es internas (criar/cotar reserva) que n\u00e3o estejam afirmadas no texto.\n\nRetorne:\n{\"passed\": boolean, \"score\": number de 0 a 1, \"violations\": string[], \"supported_facts\": string[], \"reason\": string}`;\n\nreturn {\n  scenario_id: harness.scenario_id,\n  run_id: harness.run_id,\n  answer,\n  selected_slugs: selectedSlugs,\n  selected_category: selectedSlugs.join(','),\n  classifier_raw: normalized.original_response,\n  catalog_count: normalized.catalog_count,\n  intent: $('Intent Classifier').item.json?.intent || null,\n  context_available: context.context_available,\n  workflow_state: context.conversation_state?.workflow || null,\n  conversation_state: context.conversation_state || null,\n  tool_calls: toolCalls,\n  deterministic: {\n    passed: deterministicPassed,\n    category_passed: categoryPassed,\n    forbidden_results: forbiddenResults,\n    tools_required_passed: toolsRequiredPassed,\n    forbidden_tool_results: forbiddenToolResults,\n    called_tools: toolCalls.map(tc => tc.tool),\n    selected_slugs: selectedSlugs\n  },\n  expectations,\n  evaluation_prompt: evaluationPrompt\n};"
+            },
+            "typeVersion": 2
+        },
+        {
+            "id": "d6d4bae7-0b51-41e5-b116-daf258c6566b",
+            "name": "LLM Test Evaluator",
+            "type": "@n8n/n8n-nodes-langchain.chainLlm",
+            "position": [
+                1680,
+                0
+            ],
+            "parameters": {
+                "text": "={{ $json.evaluation_prompt }}",
+                "batching": {},
+                "messages": {
+                    "messageValues": []
+                },
+                "promptType": "define"
+            },
+            "typeVersion": 1.4
+        },
+        {
+            "id": "a97dbf1d-a144-4ae7-980b-f533682b2acd",
+            "name": "Build Harness Report",
+            "type": "n8n-nodes-base.code",
+            "position": [
+                1920,
+                0
+            ],
+            "parameters": {
+                "mode": "runOnceForEachItem",
+                "jsCode": "const base = $('Prepare Test Evaluation').item.json;\nconst raw = String($json.text || '').trim();\nlet semantic = {\n  passed: false,\n  score: 0,\n  violations: ['Avaliador retornou JSON inv\u00e1lido.'],\n  supported_facts: [],\n  reason: raw\n};\ntry {\n  const cleaned = raw.replace(/^```json\\s*/i, '').replace(/```$/i, '').trim();\n  semantic = JSON.parse(cleaned);\n} catch (_) {}\n\nconst passed = base.deterministic.passed && semantic.passed === true;\nreturn {\n  status: passed ? 'passed' : 'failed',\n  test_mode: true,\n  scenario_id: base.scenario_id,\n  run_id: base.run_id,\n  passed,\n  selected_category: base.selected_category,\n  classifier_raw: base.classifier_raw,\n  valid_categories: base.valid_categories,\n  intent: base.intent,\n  answer: base.answer,\n  tool_calls: base.tool_calls,\n  deterministic_evaluation: base.deterministic,\n  semantic_evaluation: semantic,\n  workflow_state: base.workflow_state,\n  conversation_state: base.conversation_state,\n  executed_at: new Date().toISOString()\n};"
+            },
+            "typeVersion": 2
+        },
+        {
+            "id": "f19c9cbc-6f85-4fb2-84fb-953301014ea6",
+            "name": "Respond Harness Result",
+            "type": "n8n-nodes-base.respondToWebhook",
+            "position": [
+                2160,
+                0
+            ],
+            "parameters": {
+                "options": {},
+                "respondWith": "json",
+                "responseBody": "={{ $json }}"
+            },
+            "typeVersion": 1.1
+        },
+        {
+            "id": "persist-context-selection-001",
+            "name": "Persist Context Selection",
+            "type": "n8n-nodes-base.httpRequest",
+            "onError": "continueRegularOutput",
+            "position": [
+                840,
+                200
+            ],
+            "parameters": {
+                "url": "={{ ((($vars.SISTUR_TESTE_API_URL)).replace(/\\/$/, '')) + '/api/v1/bot/contexts/select' }}",
+                "method": "POST",
+                "options": {},
+                "jsonBody": "={{ JSON.stringify({\n  provider: 'chatwoot',\n  conversation_id: String($node['Chatwoot message'].json.body?.conversation?.id ?? ''),\n  topic_ids: ($('Sistur data sync').item.json.data?.context_references || []).map(r => r.id).filter(id => id),\n  origin: 'selector',\n  raw_selection_json: JSON.stringify($('Data Normalization (category)').item.json.selected_slugs || [])\n}) }}",
+                "sendBody": true,
+                "sendHeaders": true,
+                "specifyBody": "json",
+                "headerParameters": {
+                    "parameters": [
+                        {
+                            "name": "X-Bot-Api-Key",
+                            "value": "={{ $vars.BOT_API_KEY }}"
+                        },
+                        {
+                            "name": "Content-Type",
+                            "value": "application/json"
+                        }
+                    ]
+                }
+            },
+            "typeVersion": 4.2
+        }
+    ],
+    "connections": {
+        "AI Agent": {
+            "main": [
+                [
+                    {
+                        "node": "Prepare Test Evaluation",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "GerarPix": {
+            "ai_tool": [
+                [
+                    {
+                        "node": "AI Agent",
+                        "type": "ai_tool",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Basic LLM Chain": {
+            "main": [
+                [
+                    {
+                        "node": "Data Normalization (category)",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Buscar Reservas": {
+            "ai_tool": [
+                [
+                    {
+                        "node": "AI Agent",
+                        "type": "ai_tool",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "GerarLinkCartao": {
+            "ai_tool": [
+                [
+                    {
+                        "node": "AI Agent",
+                        "type": "ai_tool",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Harness Request": {
+            "main": [
+                [
+                    {
+                        "node": "Chatwoot message",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Chatwoot message": {
+            "main": [
+                [
+                    {
+                        "node": "Sistur Conversation State Upsert",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Sistur data sync": {
+            "main": [
+                [
+                    {
+                        "node": "Data Normalization (context)",
+                        "type": "main",
+                        "index": 0
+                    },
+                    {
+                        "node": "Persist Context Selection",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "EscalarParaHumano": {
+            "ai_tool": [
+                [
+                    {
+                        "node": "AI Agent",
+                        "type": "ai_tool",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Intent Classifier": {
+            "main": [
+                [
+                    {
+                        "node": "Sistur data sync",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "OpenAI Chat Model": {
+            "ai_languageModel": [
+                [
+                    {
+                        "node": "Basic LLM Chain",
+                        "type": "ai_languageModel",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Redis Chat Memory": {
+            "ai_memory": [
+                [
+                    {
+                        "node": "AI Agent",
+                        "type": "ai_memory",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "LLM Test Evaluator": {
+            "main": [
+                [
+                    {
+                        "node": "Build Harness Report",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "OpenAI Chat Model2": {
+            "ai_languageModel": [
+                [
+                    {
+                        "node": "AI Agent",
+                        "type": "ai_languageModel",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Seed Harness State": {
+            "main": [
+                [
+                    {
+                        "node": "Read Valid Categories",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Build Harness Report": {
+            "main": [
+                [
+                    {
+                        "node": "Respond Harness Result",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "ConsultarItensReserva": {
+            "ai_tool": [
+                [
+                    {
+                        "node": "AI Agent",
+                        "type": "ai_tool",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Read Valid Categories": {
+            "main": [
+                [
+                    {
+                        "node": "Basic LLM Chain",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Cotar Rascunho Reserva": {
+            "ai_tool": [
+                [
+                    {
+                        "node": "AI Agent",
+                        "type": "ai_tool",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "OpenAI Evaluator Model": {
+            "ai_languageModel": [
+                [
+                    {
+                        "node": "LLM Test Evaluator",
+                        "type": "ai_languageModel",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Prepare Test Evaluation": {
+            "main": [
+                [
+                    {
+                        "node": "LLM Test Evaluator",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Criar Reserva Do Rascunho": {
+            "ai_tool": [
+                [
+                    {
+                        "node": "AI Agent",
+                        "type": "ai_tool",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Atualizar Rascunho Reserva": {
+            "ai_tool": [
+                [
+                    {
+                        "node": "AI Agent",
+                        "type": "ai_tool",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Data Normalization (context)": {
+            "main": [
+                [
+                    {
+                        "node": "AI Agent",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Data Normalization (category)": {
+            "main": [
+                [
+                    {
+                        "node": "Intent Classifier",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Sistur Conversation State Upsert": {
+            "main": [
+                [
+                    {
+                        "node": "Seed Harness State",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        }
+    },
+    "settings": {
+        "executionOrder": "v1",
+        "binaryMode": "separate",
+        "timeSavedMode": "fixed",
+        "callerPolicy": "workflowsFromSameOwner",
+        "availableInMCP": false,
+        "saveDataErrorExecution": "all",
+        "saveDataSuccessExecution": "all",
+        "saveManualExecutions": true
+    }
+}

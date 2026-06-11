@@ -918,36 +918,54 @@ def bot_index():
     from app.extensions import db
     from app.models.reservas import ReservaSource
     from app.services.bot_context_service import BotContextService
+    from app.services.bot_venue_config_service import BotVenueConfigService
     from app.services.bot_conversation_state_service import BotConversationStateService
     from app.services.configuracao_service import (
-        CHAVE_BOT_AGENT_ROUTING,
         CHAVE_BOT_DRAFT_CLEANUP_ENABLED,
         CHAVE_BOT_DRAFT_KEEP_PAYMENT_PENDING,
         CHAVE_BOT_DRAFT_LAST_CLEANUP_AT,
         CHAVE_BOT_DRAFT_RESERVATION_TTL_HOURS,
         CHAVE_BOT_DRAFT_TTL_HOURS,
-        CHAVE_BOT_GLOBAL_RULES,
         ConfiguracaoService,
     )
 
     import json as _json
     from datetime import datetime, timedelta, timezone
 
-    registros = BotContextService.listar_todos()
-    sources = (
-        db.session.query(ReservaSource)
-        .filter(ReservaSource.deleted_at.is_(None), ReservaSource.is_active.is_(True))
-        .order_by(ReservaSource.display_name)
-        .all()
+    venue_entries = BotVenueConfigService.listar_sources_com_config()
+    sources = [entry[0] for entry in venue_entries]
+    selected_source_id_raw = request.args.get("source_id", "").strip()
+    selected_source = None
+    if selected_source_id_raw.isdigit():
+        selected_source = next(
+            (
+                source
+                for source in sources
+                if source.id == int(selected_source_id_raw)
+            ),
+            None,
+        )
+    if selected_source is None and sources:
+        selected_source = sources[0]
+    selected_config = (
+        BotVenueConfigService.obter_ou_criar(selected_source.id)
+        if selected_source
+        else None
     )
-    identity_data: dict = {}
-    for reg in registros:
-        try:
-            identity_data[reg.category] = _json.loads(reg.identity_json) if reg.identity_json else {}
-        except (ValueError, TypeError):
-            identity_data[reg.category] = {}
+    registros = (
+        BotContextService.listar_todos(source_id=selected_source.id)
+        if selected_source
+        else []
+    )
+    # Identidade e ferramentas agora estão no BotVenueConfig (nível venue)
+    venue_identity: dict = {}
+    venue_tools: dict = {}
+    if selected_config:
+        from app.services.bot_venue_config_service import BotVenueConfigService as _VCS
+        venue_identity = _VCS.parse_identity(selected_config.identity_json)
+        venue_tools = _VCS.parse_tools(selected_config.tools_json)
 
-    raw_rules = ConfiguracaoService.get(CHAVE_BOT_GLOBAL_RULES, "") or ""
+    raw_rules = selected_config.global_rules_json if selected_config else ""
     try:
         parsed = _json.loads(raw_rules) if raw_rules else []
         if not isinstance(parsed, list):
@@ -958,7 +976,7 @@ def bot_index():
     except (_json.JSONDecodeError, ValueError):
         global_sections = [{"titulo": "", "texto": raw_rules}] if raw_rules else []
 
-    raw_routing = ConfiguracaoService.get(CHAVE_BOT_AGENT_ROUTING, "") or ""
+    raw_routing = selected_config.agent_routing_json if selected_config else ""
     try:
         agent_routing = _json.loads(raw_routing) if raw_routing else []
         if not isinstance(agent_routing, list):
@@ -966,7 +984,7 @@ def bot_index():
     except (_json.JSONDecodeError, ValueError):
         agent_routing = []
 
-    bot_ativo = ConfiguracaoService.is_bot_ativo()
+    bot_ativo = bool(selected_config and selected_config.is_active)
     draft_cleanup_settings = {
         "enabled": bool(ConfiguracaoService.get(CHAVE_BOT_DRAFT_CLEANUP_ENABLED, False)),
         "ttl_hours": int(ConfiguracaoService.get(CHAVE_BOT_DRAFT_TTL_HOURS, 24) or 24),
@@ -1020,11 +1038,42 @@ def bot_index():
     )
     draft_stats = BotConversationStateService.draft_stats(bot_drafts)
 
+    from app.services.bot_context_catalog_service import BotContextCatalogService as _BCCS
+
+    context_topics_raw = (
+        _BCCS.listar_admin(source_id=selected_source.id)
+        if selected_source
+        else []
+    )
+    context_catalog = [
+        {
+            "id": t.id,
+            "slug": t.slug,
+            "title": t.title,
+            "selector_summary": t.selector_summary,
+            "content": t.content,
+            "priority": t.priority,
+            "version": t.version,
+            "is_active": t.is_active,
+            "topics": _BCCS._json_list(t.topics_json),
+            "negative_topics": _BCCS._json_list(t.negative_topics_json),
+            "sample_questions": _BCCS._json_list(t.sample_questions_json),
+            "applies_to": _BCCS._json_list(t.applies_to_json),
+            "dependencies": _BCCS._json_list(t.dependencies_json),
+            "conflicts": _BCCS._json_list(t.conflicts_json),
+            "created_at": t.created_at.strftime("%d/%m/%Y %H:%M") if t.created_at else None,
+        }
+        for t in context_topics_raw
+    ]
+
     return render_template(
         "admin/configuracoes/bot_index.html",
         registros=registros,
         sources=sources,
-        identity_data=identity_data,
+        selected_source=selected_source,
+        selected_config=selected_config,
+        venue_identity=venue_identity,
+        venue_tools=venue_tools,
         global_sections=global_sections,
         agent_routing=agent_routing,
         bot_ativo=bot_ativo,
@@ -1032,6 +1081,7 @@ def bot_index():
         draft_stats=draft_stats,
         draft_filters=draft_filters,
         draft_cleanup_settings=draft_cleanup_settings,
+        context_catalog=context_catalog,
     )
 
 
@@ -1055,10 +1105,7 @@ def bot_global_rules_salvar():
     """
     import json as _json
 
-    from app.services.configuracao_service import (
-        CHAVE_BOT_GLOBAL_RULES,
-        ConfiguracaoService,
-    )
+    from app.services.bot_venue_config_service import BotVenueConfigService
 
     titulos = request.form.getlist("section_title[]")
     textos  = request.form.getlist("section_text[]")
@@ -1070,13 +1117,22 @@ def bot_global_rules_salvar():
     ]
 
     valor = _json.dumps(secoes, ensure_ascii=False) if secoes else None
+    source_id_raw = request.form.get("source_id", "")
+    if not source_id_raw.isdigit():
+        flash("Local inválido.", "erro")
+        return redirect(url_for("configuracoes.bot_index"))
+    source_id = int(source_id_raw)
     try:
-        ConfiguracaoService.set(CHAVE_BOT_GLOBAL_RULES, valor, ator_id=_get_ator_id())
+        BotVenueConfigService.atualizar(
+            source_id,
+            global_rules_json=valor or "[]",
+            ator_id=_get_ator_id(),
+        )
         flash(f"Bloco Global salvo — {len(secoes)} seção(ões) configurada(s).", "sucesso")
     except Exception:
         flash("Erro ao salvar regras globais.", "erro")
 
-    return redirect(url_for("configuracoes.bot_index"))
+    return redirect(url_for("configuracoes.bot_index", source_id=source_id))
 
 
 @bp.route("/bot/atribuicoes/salvar", methods=["POST"])
@@ -1102,10 +1158,7 @@ def bot_atribuicoes_salvar():
         Redirect para configuracoes.bot_index com mensagem de resultado.
     """
     import json as _json
-    from app.services.configuracao_service import (
-        CHAVE_BOT_AGENT_ROUTING,
-        ConfiguracaoService,
-    )
+    from app.services.bot_venue_config_service import BotVenueConfigService
 
     tipos       = request.form.getlist("routing_tipo[]")
     labels      = request.form.getlist("routing_label[]")
@@ -1140,13 +1193,22 @@ def bot_atribuicoes_salvar():
         })
 
     valor = _json.dumps(regras, ensure_ascii=False) if regras else None
+    source_id_raw = request.form.get("source_id", "")
+    if not source_id_raw.isdigit():
+        flash("Local inválido.", "erro")
+        return redirect(url_for("configuracoes.bot_index"))
+    source_id = int(source_id_raw)
     try:
-        ConfiguracaoService.set(CHAVE_BOT_AGENT_ROUTING, valor, ator_id=_get_ator_id())
+        BotVenueConfigService.atualizar(
+            source_id,
+            agent_routing_json=valor or "[]",
+            ator_id=_get_ator_id(),
+        )
         flash(f"Atribuições salvas — {len(regras)} regra(s) configurada(s).", "sucesso")
     except Exception:
         flash("Erro ao salvar atribuições.", "erro")
 
-    return redirect(url_for("configuracoes.bot_index"))
+    return redirect(url_for("configuracoes.bot_index", source_id=source_id))
 
 
 @bp.route("/bot/rascunhos/configuracoes", methods=["POST"])
@@ -1283,167 +1345,16 @@ def bot_rascunhos_verificar_pagamentos():
     Returns:
         JSON com contadores: verificadas, concluidas, erros e lista de detalhes.
     """
-    from app.extensions import db
-    from app.models.bot_conversation_state import BotConversationState
-    from app.models.reservas import Reserva, ReservaStatus
     from app.services.bot_conversation_state_service import BotConversationStateService
-    from app.services.payment_service import MercadoPagoService
-
-    # Status que indicam que o pagamento NÃO foi recebido — tudo fora desse conjunto
-    # (incluindo status customizados como EM_USO) é tratado como pós-pagamento.
-    _STATUS_NAO_PAGO = {
-        ReservaStatus.PENDING.value,
-        ReservaStatus.CANCELED.value,
-        ReservaStatus.ARCHIVED_VERSION.value,
-        ReservaStatus.PARTIALLY_PAID.value,
-    }
-
-    def _status_indica_pago(status) -> bool:
-        return str(status) not in _STATUS_NAO_PAGO
-
-    def _latest_reserva_no_grupo(reserva: Reserva) -> Reserva:
-        """Retorna a versão mais recente da reserva no mesmo group_id."""
-        if not reserva.group_id:
-            return reserva
-        latest = (
-            db.session.query(Reserva)
-            .filter(Reserva.group_id == reserva.group_id)
-            .order_by(Reserva.version.desc())
-            .first()
-        )
-        return latest or reserva
-
-    def _payment_ids_no_grupo(reserva: Reserva) -> list[str]:
-        """Retorna todos os payment_ids distintos encontrados no grupo."""
-        if not reserva.group_id:
-            return [reserva.payment_id] if reserva.payment_id else []
-        rows = (
-            db.session.query(Reserva.payment_id)
-            .filter(
-                Reserva.group_id == reserva.group_id,
-                Reserva.payment_id.isnot(None),
-            )
-            .distinct()
-            .all()
-        )
-        return [r[0] for r in rows]
-
-    estados = (
-        db.session.query(BotConversationState)
-        .filter(
-            BotConversationState.awaiting_payment_method.is_(True),
-            BotConversationState.completed_at.is_(None),
-            BotConversationState.last_reservation_id.isnot(None),
-        )
-        .all()
-    )
-
-    verificadas = 0
-    concluidas = 0
-    erros = 0
-    detalhes: list[dict] = []
-
-    for estado in estados:
-        reserva_id = estado.last_reservation_id
-        try:
-            reserva = db.session.get(Reserva, reserva_id)
-            if reserva is None:
-                erros += 1
-                detalhes.append({
-                    "conversation_id": estado.conversation_id,
-                    "reserva_id": reserva_id,
-                    "erro": "Reserva não encontrada no banco.",
-                })
-                continue
-
-            verificadas += 1
-            latest = _latest_reserva_no_grupo(reserva)
-            payment_ids = _payment_ids_no_grupo(reserva)
-            customer_name = latest.customer_name or reserva.customer_name
-
-            if _status_indica_pago(latest.status):
-                # Versão mais recente indica pagamento — marcar concluído via group_id
-                marcou = BotConversationStateService.marcar_concluido(latest.id)
-                if not marcou:
-                    # marcar_concluido retorna False se já concluído; mas a guard
-                    # acima garante completed_at IS NULL → situação inesperada
-                    db.session.refresh(estado)
-                    marcou = estado.completed_at is not None
-                if marcou:
-                    concluidas += 1
-                detalhes.append({
-                    "conversation_id": estado.conversation_id,
-                    "reserva_id": reserva_id,
-                    "latest_reserva_id": latest.id,
-                    "customer_name": customer_name,
-                    "status": str(latest.status),
-                    "concluido": marcou,
-                    "fonte": "banco",
-                })
-
-            elif payment_ids:
-                # Pagamento ainda não confirmado no banco, mas existe payment_id
-                # — tentar processar via MP (pode haver divergência MP × banco)
-                status_anterior = str(latest.status)
-                for pid in payment_ids:
-                    try:
-                        MercadoPagoService.processar_webhook({
-                            "type": "payment",
-                            "data": {"id": pid},
-                        })
-                    except Exception:
-                        pass
-                db.session.refresh(latest)
-                db.session.refresh(estado)
-                status_novo = str(latest.status)
-                foi_concluido = estado.completed_at is not None
-                if foi_concluido:
-                    concluidas += 1
-                detalhes.append({
-                    "conversation_id": estado.conversation_id,
-                    "reserva_id": reserva_id,
-                    "latest_reserva_id": latest.id,
-                    "customer_name": customer_name,
-                    "status_anterior": status_anterior,
-                    "status_novo": status_novo,
-                    "concluido": foi_concluido,
-                    "fonte": "mercadopago",
-                })
-
-            else:
-                # Sem payment_id em nenhuma versão — acompanhamento manual
-                detalhes.append({
-                    "conversation_id": estado.conversation_id,
-                    "reserva_id": reserva_id,
-                    "latest_reserva_id": latest.id,
-                    "customer_name": customer_name,
-                    "status": str(latest.status),
-                    "concluido": False,
-                    "fonte": "sem_payment_id",
-                })
-
-        except Exception as exc:
-            erros += 1
-            detalhes.append({
-                "conversation_id": estado.conversation_id,
-                "reserva_id": reserva_id,
-                "erro": str(exc),
-            })
-
-    return jsonify({
-        "success": True,
-        "verificadas": verificadas,
-        "concluidas": concluidas,
-        "erros": erros,
-        "detalhes": detalhes,
-    })
+    report = BotConversationStateService.verify_pending_payments()
+    return jsonify({"success": True, **report})
 
 
 @bp.route("/bot/toggle-ativo", methods=["POST"])
 @_login_required
 @_super_admin_required
 def bot_toggle_ativo():
-    """Liga ou desliga o bot de IA globalmente.
+    """Liga ou desliga o bot de IA do local selecionado.
 
     Inverte o estado atual de ``bot.ativo`` e retorna JSON para que o
     frontend atualize o botão sem recarregar a página.
@@ -1451,15 +1362,21 @@ def bot_toggle_ativo():
     Returns:
         JSON com o novo estado: {"ativo": bool}.
     """
-    from app.services.configuracao_service import (
-        CHAVE_BOT_ATIVO,
-        ConfiguracaoService,
-    )
+    from app.services.bot_venue_config_service import BotVenueConfigService
 
-    estado_atual = ConfiguracaoService.is_bot_ativo()
+    payload = request.get_json(silent=True) or {}
+    source_id = payload.get("source_id")
+    if isinstance(source_id, bool) or not isinstance(source_id, int):
+        return jsonify({"erro": "source_id inválido."}), 400
+    config = BotVenueConfigService.obter_ou_criar(source_id)
+    estado_atual = config.is_active
     novo_estado = not estado_atual
-    ConfiguracaoService.set(CHAVE_BOT_ATIVO, novo_estado, ator_id=_get_ator_id())
-    return jsonify({"ativo": novo_estado})
+    BotVenueConfigService.atualizar(
+        source_id,
+        is_active=novo_estado,
+        ator_id=_get_ator_id(),
+    )
+    return jsonify({"ativo": novo_estado, "source_id": source_id})
 
 
 @bp.route("/bot/criar", methods=["POST"])
@@ -1477,45 +1394,92 @@ def bot_criar():
     from app.services.bot_context_service import BotContextService
 
     category = (request.form.get("category") or "").strip().lower()
+    source_id_raw = request.form.get("source_id", "")
+    if not source_id_raw.isdigit():
+        flash("Local inválido.", "erro")
+        return redirect(url_for("configuracoes.bot_index"))
+    source_id = int(source_id_raw)
     try:
-        BotContextService.criar(category=category, ator_id=_get_ator_id())
+        BotContextService.criar(
+            category=category,
+            source_id=source_id,
+            ator_id=_get_ator_id(),
+        )
         flash(f"Categoria '{category}' criada com sucesso.", "sucesso")
     except ValueError as exc:
         flash(str(exc), "erro")
 
-    return redirect(url_for("configuracoes.bot_index"))
+    return redirect(url_for("configuracoes.bot_index", source_id=source_id))
 
 
 @bp.route("/bot/<categoria>/editar", methods=["POST"])
 @_login_required
 @_super_admin_required
 def bot_editar(categoria: str):
-    """Salva identidade e regras de negócio de uma categoria existente.
+    """Salva as regras de negócio de uma categoria existente.
 
     Args:
         categoria: Slug da categoria a atualizar.
 
     Form fields:
-        bot_name (str): Nome do bot.
-        bot_tone (str): Tom de comunicação (formal, casual, etc.).
-        bot_language (str): Código de idioma (ex: pt-BR).
-        bot_persona (str): Descrição da persona do bot.
-        bot_style_guide (str): Guia de estilo de comunicação.
-        bot_system_instructions (str): Instruções de sistema adicionais.
-        ai_temperature (float): Temperatura do modelo (0.0–1.0).
-        ai_memory_ttl (int): TTL da memória em horas (1–168).
-        ai_tools (list[str]): Ferramentas habilitadas.
-        ai_audio_brief (str): Presente se áudio rápido ativo.
         business_rules_text (str): Texto livre com regras de negócio.
-        location_ids (list[str]): IDs das locations vinculadas.
+        source_id (int): Local proprietário da categoria.
+
+    Returns:
+        Redirect para configuracoes.bot_index com mensagem de resultado.
+    """
+    from app.services.bot_context_service import BotContextService
+
+    business_rules_text = request.form.get("business_rules_text") or None
+    source_id_raw = request.form.get("source_id", "")
+    if not source_id_raw.isdigit():
+        flash("Local inválido.", "erro")
+        return redirect(url_for("configuracoes.bot_index"))
+    source_id = int(source_id_raw)
+
+    try:
+        BotContextService.upsert(
+            category=categoria,
+            business_rules_text=business_rules_text,
+            source_id=source_id,
+            ator_id=_get_ator_id(),
+        )
+        flash(f"Categoria '{categoria}' salva com sucesso.", "sucesso")
+    except ValueError as exc:
+        flash(str(exc), "erro")
+
+    return redirect(url_for("configuracoes.bot_index", source_id=source_id))
+
+
+@bp.route("/bot/identidade/salvar", methods=["POST"])
+@_login_required
+@_super_admin_required
+def bot_identidade_salvar():
+    """Salva a identidade do bot no nível do local (BotVenueConfig).
+
+    Esses campos são globais por venue — afetam todas as categorias do local.
+
+    Form fields:
+        source_id (int): Local proprietário.
+        bot_name (str): Nome do bot.
+        bot_tone (str): Tom de comunicação.
+        bot_language (str): Código de idioma (ex: pt-BR).
+        bot_persona (str): Descrição da persona.
+        bot_style_guide (str): Guia de estilo.
+        bot_system_instructions (str): Instruções de sistema.
 
     Returns:
         Redirect para configuracoes.bot_index com mensagem de resultado.
     """
     import json as _json
-    from app.services.bot_context_service import BotContextService
+    from app.services.bot_venue_config_service import BotVenueConfigService
 
-    # Campos de identidade estruturados
+    source_id_raw = request.form.get("source_id", "")
+    if not source_id_raw.isdigit():
+        flash("Local inválido.", "erro")
+        return redirect(url_for("configuracoes.bot_index"))
+    source_id = int(source_id_raw)
+
     raw_identity = {
         "name": (request.form.get("bot_name") or "").strip(),
         "tone": (request.form.get("bot_tone") or "").strip(),
@@ -1525,42 +1489,19 @@ def bot_editar(categoria: str):
         "system_instructions": (request.form.get("bot_system_instructions") or "").strip(),
     }
     identity = {k: v for k, v in raw_identity.items() if v}
-
-    # Configurações de IA aninhadas em ai_config
-    try:
-        temperature = max(0.0, min(1.0, float(request.form.get("ai_temperature", 0.7))))
-    except (ValueError, TypeError):
-        temperature = 0.7
-    try:
-        memory_ttl = max(1, min(168, int(request.form.get("ai_memory_ttl", 24))))
-    except (ValueError, TypeError):
-        memory_ttl = 24
-    tools = request.form.getlist("ai_tools") or ["buscar_reservas", "criar_reserva", "cotar_reserva"]
-    identity["ai_config"] = {
-        "temperature": temperature,
-        "memory_ttl_hours": memory_ttl,
-        "active_tools": tools,
-        "audio_brief": "ai_audio_brief" in request.form,
-    }
-
-    identity_json = _json.dumps(identity, ensure_ascii=False)
-    business_rules_text = request.form.get("business_rules_text") or None
-    location_ids_raw = request.form.getlist("location_ids")
-    location_ids = [int(x) for x in location_ids_raw if x.isdigit()]
+    identity_json = _json.dumps(identity, ensure_ascii=False) if identity else None
 
     try:
-        BotContextService.upsert(
-            category=categoria,
+        BotVenueConfigService.atualizar(
+            source_id,
             identity_json=identity_json,
-            business_rules_text=business_rules_text,
-            location_ids=location_ids,
             ator_id=_get_ator_id(),
         )
-        flash(f"Categoria '{categoria}' salva com sucesso.", "sucesso")
+        flash("Identidade salva com sucesso.", "sucesso")
     except ValueError as exc:
         flash(str(exc), "erro")
 
-    return redirect(url_for("configuracoes.bot_index"))
+    return redirect(url_for("configuracoes.bot_index", source_id=source_id))
 
 
 @bp.route("/bot/status", methods=["GET"])
@@ -1593,7 +1534,9 @@ def bot_status():
             n8n_ok = False
 
     try:
-        categories = BotContextService.listar_slugs()
+        source_id_raw = request.args.get("source_id", "")
+        source_id = int(source_id_raw) if source_id_raw.isdigit() else None
+        categories = BotContextService.listar_slugs(source_id=source_id)
     except Exception:
         categories = []
 
@@ -1702,13 +1645,179 @@ def bot_deletar(categoria: str):
     """
     from app.services.bot_context_service import BotContextService
 
+    source_id_raw = request.form.get("source_id", "")
+    if not source_id_raw.isdigit():
+        flash("Local inválido.", "erro")
+        return redirect(url_for("configuracoes.bot_index"))
+    source_id = int(source_id_raw)
     try:
-        BotContextService.deletar(category=categoria, ator_id=_get_ator_id())
+        BotContextService.deletar(
+            category=categoria,
+            source_id=source_id,
+            ator_id=_get_ator_id(),
+        )
         flash(f"Categoria '{categoria}' removida.", "aviso")
     except ValueError as exc:
         flash(str(exc), "erro")
 
-    return redirect(url_for("configuracoes.bot_index"))
+    return redirect(url_for("configuracoes.bot_index", source_id=source_id))
+
+
+# ---------------------------------------------------------------------------
+# Bot Catálogo de Contextos — CRUD do catálogo multilabel
+# ---------------------------------------------------------------------------
+
+@bp.route("/bot/catalogo/criar", methods=["POST"])
+@_login_required
+@_super_admin_required
+def bot_catalogo_criar():
+    """Cria um novo tópico no catálogo de contextos (versão 1).
+
+    Form fields:
+        source_id (int): ID do ReservaSource proprietário.
+        slug (str): Identificador legível único.
+        title (str): Nome de exibição.
+        selector_summary (str): Resumo para o seletor multilabel.
+        content (str): Conteúdo completo injetado no prompt.
+        topics (str): Tópicos cobertos, separados por vírgula.
+        negative_topics (str): Tópicos que não pertencem, separados por vírgula.
+        sample_questions (str): Exemplos de perguntas, separados por vírgula.
+        applies_to (str): Modalidades aplicáveis, separadas por vírgula.
+        dependencies (str): Slugs dependentes, separados por vírgula.
+        conflicts (str): Slugs incompatíveis, separados por vírgula.
+        priority (str): critical | operational | informational.
+
+    Returns:
+        Redirect para configuracoes.bot_index com mensagem de resultado.
+    """
+    from app.services.bot_context_catalog_service import BotContextCatalogService
+
+    source_id_raw = request.form.get("source_id", "")
+    if not source_id_raw.isdigit():
+        flash("Local inválido.", "erro")
+        return redirect(url_for("configuracoes.bot_index"))
+    source_id = int(source_id_raw)
+
+    try:
+        topic = BotContextCatalogService.criar(
+            source_id=source_id,
+            slug=request.form.get("slug", ""),
+            title=request.form.get("title", ""),
+            selector_summary=request.form.get("selector_summary", ""),
+            content=request.form.get("content", ""),
+            topics=request.form.get("topics", ""),
+            negative_topics=request.form.get("negative_topics", ""),
+            sample_questions=request.form.get("sample_questions", ""),
+            applies_to=request.form.get("applies_to", ""),
+            dependencies=request.form.get("dependencies", ""),
+            conflicts=request.form.get("conflicts", ""),
+            priority=request.form.get("priority", "informational"),
+            ator_id=_get_ator_id(),
+        )
+        flash(f"Contexto '{topic.slug}' criado com sucesso.", "sucesso")
+    except ValueError as exc:
+        flash(str(exc), "erro")
+
+    return redirect(url_for("configuracoes.bot_index", source_id=source_id) + "#catalogo")
+
+
+@bp.route("/bot/catalogo/<int:topic_id>/nova-versao", methods=["POST"])
+@_login_required
+@_super_admin_required
+def bot_catalogo_nova_versao(topic_id: int):
+    """Salva uma nova versão de um tópico do catálogo, desativando as anteriores.
+
+    Args:
+        topic_id: ID do BotContextTopic base.
+
+    Form fields:
+        source_id (int): ID do ReservaSource (para redirect).
+        title, selector_summary, content, topics, negative_topics,
+        sample_questions, applies_to, dependencies, conflicts, priority.
+
+    Returns:
+        Redirect para configuracoes.bot_index com mensagem de resultado.
+    """
+    from app.services.bot_context_catalog_service import BotContextCatalogService
+
+    source_id_raw = request.form.get("source_id", "")
+    source_id = int(source_id_raw) if source_id_raw.isdigit() else None
+
+    try:
+        nova = BotContextCatalogService.nova_versao(
+            topic_id=topic_id,
+            title=request.form.get("title", ""),
+            selector_summary=request.form.get("selector_summary", ""),
+            content=request.form.get("content", ""),
+            topics=request.form.get("topics", ""),
+            negative_topics=request.form.get("negative_topics", ""),
+            sample_questions=request.form.get("sample_questions", ""),
+            applies_to=request.form.get("applies_to", ""),
+            dependencies=request.form.get("dependencies", ""),
+            conflicts=request.form.get("conflicts", ""),
+            priority=request.form.get("priority", "informational"),
+            ator_id=_get_ator_id(),
+        )
+        flash(f"Nova versão v{nova.version} de '{nova.slug}' salva.", "sucesso")
+    except ValueError as exc:
+        flash(str(exc), "erro")
+
+    base = url_for("configuracoes.bot_index", source_id=source_id) if source_id else url_for("configuracoes.bot_index")
+    return redirect(base + "#catalogo")
+
+
+@bp.route("/bot/catalogo/<int:topic_id>/arquivar", methods=["POST"])
+@_login_required
+@_super_admin_required
+def bot_catalogo_arquivar(topic_id: int):
+    """Desativa (arquiva) um tópico do catálogo.
+
+    Args:
+        topic_id: ID do BotContextTopic a arquivar.
+
+    Returns:
+        Redirect para configuracoes.bot_index com mensagem de resultado.
+    """
+    from app.services.bot_context_catalog_service import BotContextCatalogService
+
+    source_id_raw = request.form.get("source_id", "")
+    source_id = int(source_id_raw) if source_id_raw.isdigit() else None
+
+    try:
+        topic = BotContextCatalogService.arquivar(topic_id=topic_id, ator_id=_get_ator_id())
+        flash(f"Contexto '{topic.slug}' v{topic.version} arquivado.", "aviso")
+    except ValueError as exc:
+        flash(str(exc), "erro")
+
+    base = url_for("configuracoes.bot_index", source_id=source_id) if source_id else url_for("configuracoes.bot_index")
+    return redirect(base + "#catalogo")
+
+
+@bp.route("/bot/catalogo/<int:topic_id>/restaurar", methods=["POST"])
+@_login_required
+@_super_admin_required
+def bot_catalogo_restaurar(topic_id: int):
+    """Reativa um tópico arquivado do catálogo.
+
+    Args:
+        topic_id: ID do BotContextTopic a restaurar.
+
+    Returns:
+        Redirect para configuracoes.bot_index com mensagem de resultado.
+    """
+    from app.services.bot_context_catalog_service import BotContextCatalogService
+
+    source_id_raw = request.form.get("source_id", "")
+    source_id = int(source_id_raw) if source_id_raw.isdigit() else None
+
+    try:
+        topic = BotContextCatalogService.restaurar(topic_id=topic_id, ator_id=_get_ator_id())
+        flash(f"Contexto '{topic.slug}' v{topic.version} restaurado.", "sucesso")
+    except ValueError as exc:
+        flash(str(exc), "erro")
+
+    base = url_for("configuracoes.bot_index", source_id=source_id) if source_id else url_for("configuracoes.bot_index")
+    return redirect(base + "#catalogo")
 
 
 # ---------------------------------------------------------------------------

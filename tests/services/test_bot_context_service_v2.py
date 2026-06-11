@@ -16,6 +16,7 @@ from datetime import datetime, timezone, timedelta
 import pytest
 
 from app.models.bot_intelligence import BotIntelligence
+from app.models.reservas import ReservaSource
 from app.services.bot_context_service import BotContextService
 
 
@@ -30,17 +31,44 @@ _MESES = ["janeiro", "fevereiro", "março", "abril", "maio", "junho",
           "julho", "agosto", "setembro", "outubro", "novembro", "dezembro"]
 
 
-def _criar_registro(db, category: str, identity_json: str | None = None, rules: str | None = None):
+def _obter_ou_criar_source(db) -> ReservaSource:
+    """Retorna o primeiro ReservaSource ativo, criando um se necessário."""
+    source = db.session.query(ReservaSource).first()
+    if source is None:
+        source = ReservaSource(
+            name="Local Teste",
+            display_name="Local Teste",
+            is_active=True,
+        )
+        db.session.add(source)
+        db.session.flush()
+    return source
+
+
+def _criar_registro(db, category: str, rules: str | None = None):
     """Persiste um BotIntelligence mínimo para uso nos testes."""
+    source = _obter_ou_criar_source(db)
     reg = BotIntelligence(
+        source_id=source.id,
         category=category,
-        identity_json=identity_json,
         business_rules_text=rules,
         last_updated=datetime.now(timezone.utc),
     )
     db.session.add(reg)
     db.session.commit()
     return reg
+
+
+def _set_venue_identity(db, identity_json: str) -> None:
+    """Salva identity_json no BotVenueConfig do primeiro source disponível."""
+    from app.models.bot_venue_config import BotVenueConfig
+    source = _obter_ou_criar_source(db)
+    cfg = db.session.query(BotVenueConfig).filter_by(source_id=source.id).first()
+    if cfg is None:
+        cfg = BotVenueConfig(source_id=source.id, is_active=True)
+        db.session.add(cfg)
+    cfg.identity_json = identity_json
+    db.session.commit()
 
 
 # ---------------------------------------------------------------------------
@@ -58,6 +86,8 @@ class TestObterContextoV2Estrutura:
 
         assert set(resultado.keys()) == {
             "category",
+            "source_id",
+            "source_name",
             "global_block",
             "identity_block",
             "context_block",
@@ -264,7 +294,8 @@ class TestSeparacaoDeBlocos:
             "style_guide": "Tom acolhedor.",
         })
         with app.app_context():
-            _criar_registro(db, "geral", identity_json=identity, rules="Horário: 8h às 18h.")
+            _criar_registro(db, "geral", rules="Horário: 8h às 18h.")
+            _set_venue_identity(db, identity)
             resultado = BotContextService.obter_contexto_v2("geral")
 
         assert "[SISTEMA] Data e hora atual" in resultado["global_block"]
@@ -274,7 +305,8 @@ class TestSeparacaoDeBlocos:
         """A persona do bot está no identity_block e não nos outros blocos."""
         identity = json.dumps({"system_instructions": "Você é Sofia, anfitriã."})
         with app.app_context():
-            _criar_registro(db, "geral", identity_json=identity)
+            _criar_registro(db, "geral")
+            _set_venue_identity(db, identity)
             resultado = BotContextService.obter_contexto_v2("geral")
 
         assert "Você é Sofia" in resultado["identity_block"]
@@ -300,13 +332,14 @@ class TestGlobalRulesDoBanco:
 
     def test_global_rules_customizadas_aparecem_no_bloco(self, app, db):
         """Quando bot.global_rules está no banco, aparece no global_block."""
-        from app.services.configuracao_service import (
-            CHAVE_BOT_GLOBAL_RULES,
-            ConfiguracaoService,
-        )
+        from app.services.bot_venue_config_service import BotVenueConfigService
         with app.app_context():
-            ConfiguracaoService.set(CHAVE_BOT_GLOBAL_RULES, "REGRA CUSTOMIZADA: sem emojis.", ator_id=None)
-            _criar_registro(db, "geral")
+            registro = _criar_registro(db, "geral")
+            BotVenueConfigService.atualizar(
+                registro.source_id,
+                global_rules_json="REGRA CUSTOMIZADA: sem emojis.",
+                ator_id=None,
+            )
             resultado = BotContextService.obter_contexto_v2("geral")
 
         assert "REGRA CUSTOMIZADA" in resultado["global_block"]

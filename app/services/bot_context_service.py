@@ -8,8 +8,8 @@ Design constraints (Antigravity Rule #2 + compatibilidade com Cython):
 - Recebe parâmetros explícitos; nunca acessa o contexto HTTP.
 - Chama AuditService em toda mutação (Antigravity Rule #1).
 
-Categorias são completamente dinâmicas: qualquer string slug é aceita.
-O endpoint GET /api/v1/bot/context?category=<cat> busca pelo nome exato.
+Categorias são completamente dinâmicas e escopadas por ReservaSource.
+O endpoint resolve o local por inbox_id/source_id antes de buscar o slug.
 Live-data enrichment aplica-se a categorias com nome reconhecido; demais
 retornam live_info vazio sem erro.
 """
@@ -59,7 +59,38 @@ class BotContextService(BaseService):
     # ------------------------------------------------------------------
 
     @staticmethod
-    def obter_contexto(category: str) -> dict[str, Any]:
+    def _obter_registro(
+        category: str,
+        *,
+        source_id: int | None = None,
+    ) -> BotIntelligence:
+        """Busca uma categoria no local e rejeita slug global ambíguo."""
+        category = category.strip().lower()
+        query = db.session.query(BotIntelligence).filter(
+            BotIntelligence.category == category
+        )
+        if source_id is not None:
+            query = query.filter(BotIntelligence.source_id == source_id)
+        registros = query.order_by(BotIntelligence.id).all()
+        if not registros:
+            location = f" no local {source_id}" if source_id is not None else ""
+            raise ValueError(
+                f"Contexto não encontrado para a categoria '{category}'{location}. "
+                "Configure-o em /admin/configuracoes/bot."
+            )
+        if source_id is None and len(registros) > 1:
+            raise ValueError(
+                f"A categoria '{category}' existe em mais de um local. "
+                "Informe source_id ou inbox_id."
+            )
+        return registros[0]
+
+    @staticmethod
+    def obter_contexto(
+        category: str,
+        *,
+        source_id: int | None = None,
+    ) -> dict[str, Any]:
         """Retorna o contexto completo para uma categoria, incluindo dados em tempo real.
 
         Args:
@@ -73,23 +104,14 @@ class BotContextService(BaseService):
         """
         category = category.strip().lower()
 
-        registro = (
-            db.session.query(BotIntelligence)
-            .filter_by(category=category)
-            .first()
+        registro = BotContextService._obter_registro(
+            category,
+            source_id=source_id,
         )
-        if registro is None:
-            raise ValueError(
-                f"Contexto não encontrado para a categoria '{category}'. "
-                "Configure-o em /admin/configuracoes/bot."
-            )
 
-        identity: dict[str, Any] = {}
-        if registro.identity_json:
-            try:
-                identity = json.loads(registro.identity_json)
-            except json.JSONDecodeError:
-                logger.warning("identity_json inválido para categoria '%s'.", category)
+        from app.services.bot_venue_config_service import BotVenueConfigService
+        venue_cfg = BotVenueConfigService.obter_ou_criar(registro.source_id)
+        identity: dict[str, Any] = BotVenueConfigService.parse_identity(venue_cfg.identity_json)
 
         live_info = BotContextService._coletar_dados_tempo_real(category)
 
@@ -124,6 +146,7 @@ class BotContextService(BaseService):
 
         return {
             "category": category,
+            "source_id": registro.source_id,
             "bot_identity": identity,
             "rules": rules_com_data,
             "live_info": live_info,
@@ -146,39 +169,26 @@ class BotContextService(BaseService):
             ValueError: Se não existir ReservaSource ativo com este inbox_id.
             ValueError: Se o source encontrado não estiver vinculado a nenhum BotIntelligence.
         """
-        from app.models.bot_intelligence import bot_intelligence_locations
-        from app.models.reservas import ReservaSource
+        from app.services.bot_venue_config_service import BotVenueConfigService
 
-        source = (
-            db.session.query(ReservaSource)
-            .filter(
-                ReservaSource.inbox_id == inbox_id,
-                ReservaSource.deleted_at.is_(None),
-            )
-            .first()
-        )
-        if source is None:
-            raise ValueError(
-                f"Nenhum venue configurado para o inbox_id '{inbox_id}'. "
-                "Configure o inbox_id no painel Reservas."
-            )
-
+        source = BotVenueConfigService.obter_source(inbox_id=inbox_id)
         registro = (
             db.session.query(BotIntelligence)
-            .join(
-                bot_intelligence_locations,
-                BotIntelligence.id == bot_intelligence_locations.c.bot_intelligence_id,
+            .filter(BotIntelligence.source_id == source.id)
+            .order_by(
+                (BotIntelligence.category == "geral").desc(),
+                BotIntelligence.category,
             )
-            .filter(bot_intelligence_locations.c.source_id == source.id)
             .first()
         )
         if registro is None:
             raise ValueError(
-                f"O venue '{source.name}' (inbox_id={inbox_id}) não está vinculado a "
-                "nenhuma categoria de Bot Intelligence. Configure a vinculação no painel."
+                f"O local '{source.name}' não possui categorias de Bot Intelligence."
             )
-
-        return BotContextService.obter_contexto(registro.category)
+        return BotContextService.obter_contexto(
+            registro.category,
+            source_id=source.id,
+        )
 
     @staticmethod
     def _coletar_dados_tempo_real(category: str) -> dict[str, Any]:
@@ -411,7 +421,40 @@ class BotContextService(BaseService):
     # ------------------------------------------------------------------
 
     @staticmethod
-    def obter_contexto_v2(category: str, intent: str = "information") -> dict[str, Any]:
+    def _get_effective_now() -> datetime:
+        """Retorna o datetime atual efetivo (BRT).
+
+        Em ambiente de testes, lê ``SystemSetting["bot.test_clock"]`` (formato
+        ISO 8601) para simular datas específicas.  Em produção retorna
+        ``datetime.now`` no fuso de Brasília (GMT-3).
+        """
+        from datetime import timedelta
+
+        tz_brt = timezone(timedelta(hours=-3))
+        try:
+            from app.models.configuracoes import SystemSetting
+
+            setting = (
+                db.session.query(SystemSetting)
+                .filter_by(chave="bot.test_clock")
+                .first()
+            )
+            if setting and setting.valor:
+                dt = datetime.fromisoformat(setting.valor.strip())
+                if dt.tzinfo is None:
+                    dt = dt.replace(tzinfo=tz_brt)
+                return dt
+        except Exception:
+            pass
+        return datetime.now(tz_brt)
+
+    @staticmethod
+    def obter_contexto_v2(
+        category: str,
+        intent: str = "information",
+        *,
+        source_id: int | None = None,
+    ) -> dict[str, Any]:
         """Retorna o contexto estruturado em 3 blocos para o AI Bot (versão 2).
 
         Diferença em relação a ``obter_contexto``: separa o prompt em blocos
@@ -443,29 +486,21 @@ class BotContextService(BaseService):
         category = category.strip().lower()
         intent = intent.strip().lower()
 
-        registro = (
-            db.session.query(BotIntelligence)
-            .filter_by(category=category)
-            .first()
+        registro = BotContextService._obter_registro(
+            category,
+            source_id=source_id,
         )
-        if registro is None:
-            raise ValueError(
-                f"Contexto não encontrado para a categoria '{category}'. "
-                "Configure-o em /admin/configuracoes/bot."
-            )
 
-        identity: dict[str, Any] = {}
-        if registro.identity_json:
-            try:
-                identity = json.loads(registro.identity_json)
-            except json.JSONDecodeError:
-                logger.warning("identity_json inválido para categoria '%s'.", category)
+        from app.services.bot_venue_config_service import BotVenueConfigService as _VCS
+        _venue_cfg = _VCS.obter_ou_criar(registro.source_id)
+        identity: dict[str, Any] = _VCS.parse_identity(_venue_cfg.identity_json)
+        _tools_data = _VCS.parse_tools(_venue_cfg.tools_json)
 
         _dias = ["segunda-feira", "terça-feira", "quarta-feira",
                  "quinta-feira", "sexta-feira", "sábado", "domingo"]
         _meses = ["janeiro", "fevereiro", "março", "abril", "maio", "junho",
                   "julho", "agosto", "setembro", "outubro", "novembro", "dezembro"]
-        agora = datetime.now(timezone(timedelta(hours=-3)))
+        agora = BotContextService._get_effective_now()
 
         current_datetime = {
             "iso": agora.strftime("%Y-%m-%dT%H:%M:%S"),
@@ -475,11 +510,9 @@ class BotContextService(BaseService):
             "timezone": "America/Sao_Paulo (GMT-3)",
         }
 
-        from app.services.configuracao_service import (
-            CHAVE_BOT_GLOBAL_RULES,
-            ConfiguracaoService,
-        )
-        global_rules = ConfiguracaoService.get(CHAVE_BOT_GLOBAL_RULES, "") or ""
+        from app.services.bot_venue_config_service import BotVenueConfigService
+        venue_config = BotVenueConfigService.obter_ou_criar(registro.source_id)
+        global_rules = venue_config.global_rules_json or ""
 
         if intent == "social":
             live_info: dict[str, Any] = {}
@@ -499,8 +532,8 @@ class BotContextService(BaseService):
                 registro.business_rules_text, live_info, informativos
             )
 
-        # Extrai ai_config do identity_json sem afetar o identity_block (que ignora essa chave)
-        raw_ai_cfg = identity.get("ai_config", {}) if isinstance(identity, dict) else {}
+        # Extrai ai_config do tools_json do venue config
+        raw_ai_cfg = _tools_data.get("ai_config", {}) if isinstance(_tools_data, dict) else {}
         ai_config = {
             "temperature": float(raw_ai_cfg.get("temperature", 1.0)),
             "memory_ttl_hours": int(raw_ai_cfg.get("memory_ttl_hours", 24)),
@@ -510,7 +543,100 @@ class BotContextService(BaseService):
 
         return {
             "category": category,
+            "source_id": registro.source_id,
+            "source_name": registro.source.display_name or registro.source.name,
             "intent": intent,
+            "global_block": BotContextService._build_global_block(agora, _dias, _meses, global_rules),
+            "identity_block": BotContextService._build_identity_block(identity),
+            "context_block": context_block,
+            "live_info": live_info,
+            "current_datetime": current_datetime,
+            "ai_config": ai_config,
+        }
+
+    @staticmethod
+    def obter_contexto_v2_multilabel(
+        source_id: int,
+        context_slugs: list[str],
+        intent: str = "information",
+    ) -> dict[str, Any]:
+        """Retorna o contexto v2 usando o catálogo multilabel ao invés de BotIntelligence.
+
+        Busca ``global_block`` e ``identity_block`` da venue config e constrói o
+        ``context_block`` a partir dos slugs selecionados pelo seletor multilabel,
+        usando ``BotContextCatalogService.resolver_contextos``.
+
+        Args:
+            source_id: ID do ReservaSource.
+            context_slugs: Slugs selecionados pelo seletor multilabel.
+            intent: Intenção da mensagem (``"social"`` omite o context_block).
+
+        Returns:
+            Mesmo dicionário que ``obter_contexto_v2``: ``global_block``,
+            ``identity_block``, ``context_block``, ``live_info``, etc.
+        """
+        from datetime import timedelta
+
+        from app.services.bot_context_catalog_service import BotContextCatalogService
+        from app.services.bot_venue_config_service import BotVenueConfigService as _VCS
+
+        _venue_cfg = _VCS.obter_ou_criar(source_id)
+        identity: dict[str, Any] = _VCS.parse_identity(_venue_cfg.identity_json)
+        _tools_data = _VCS.parse_tools(_venue_cfg.tools_json)
+        global_rules = _venue_cfg.global_rules_json or ""
+
+        source = _venue_cfg.source if hasattr(_venue_cfg, "source") else None
+        source_name = ""
+        if source is None:
+            from app.models.reservas import ReservaSource
+            s = db.session.get(ReservaSource, source_id)
+            source_name = (s.display_name or s.name) if s else ""
+        else:
+            source_name = source.display_name or source.name
+
+        _dias = ["segunda-feira", "terça-feira", "quarta-feira",
+                 "quinta-feira", "sexta-feira", "sábado", "domingo"]
+        _meses = ["janeiro", "fevereiro", "março", "abril", "maio", "junho",
+                  "julho", "agosto", "setembro", "outubro", "novembro", "dezembro"]
+        agora = BotContextService._get_effective_now()
+
+        current_datetime = {
+            "iso": agora.strftime("%Y-%m-%dT%H:%M:%S"),
+            "date": agora.strftime("%Y-%m-%d"),
+            "time": agora.strftime("%H:%M"),
+            "weekday": _dias[agora.weekday()],
+            "timezone": "America/Sao_Paulo (GMT-3)",
+        }
+
+        if intent == "social":
+            context_block = ""
+            live_info: dict[str, Any] = {}
+            references: list = []
+        else:
+            catalog_data = BotContextCatalogService.resolver_contextos(
+                source_id=source_id,
+                context_slugs=context_slugs,
+                include_base=True,
+            )
+            context_block = catalog_data.get("merged_content", "")
+            references = catalog_data.get("references", [])
+            live_info = {}
+
+        raw_ai_cfg = _tools_data.get("ai_config", {}) if isinstance(_tools_data, dict) else {}
+        ai_config = {
+            "temperature": float(raw_ai_cfg.get("temperature", 1.0)),
+            "memory_ttl_hours": int(raw_ai_cfg.get("memory_ttl_hours", 24)),
+            "active_tools": raw_ai_cfg.get("active_tools", []),
+            "audio_brief": bool(raw_ai_cfg.get("audio_brief", False)),
+        }
+
+        return {
+            "category": ",".join(context_slugs),
+            "source_id": source_id,
+            "source_name": source_name,
+            "intent": intent,
+            "context_slugs": context_slugs,
+            "context_references": references,
             "global_block": BotContextService._build_global_block(agora, _dias, _meses, global_rules),
             "identity_block": BotContextService._build_identity_block(identity),
             "context_block": context_block,
@@ -539,42 +665,34 @@ class BotContextService(BaseService):
             ValueError: Se não existir ReservaSource ativo com este inbox_id.
             ValueError: Se o source encontrado não estiver vinculado a nenhum BotIntelligence.
         """
-        from app.models.bot_intelligence import bot_intelligence_locations
-        from app.models.reservas import ReservaSource
+        from app.services.bot_venue_config_service import BotVenueConfigService
 
-        source = (
-            db.session.query(ReservaSource)
-            .filter(
-                ReservaSource.inbox_id == inbox_id,
-                ReservaSource.deleted_at.is_(None),
-            )
-            .first()
-        )
-        if source is None:
-            raise ValueError(
-                f"Nenhum venue configurado para o inbox_id '{inbox_id}'. "
-                "Configure o inbox_id no painel Reservas."
-            )
-
+        source = BotVenueConfigService.obter_source(inbox_id=inbox_id)
         registro = (
             db.session.query(BotIntelligence)
-            .join(
-                bot_intelligence_locations,
-                BotIntelligence.id == bot_intelligence_locations.c.bot_intelligence_id,
+            .filter(BotIntelligence.source_id == source.id)
+            .order_by(
+                (BotIntelligence.category == "geral").desc(),
+                BotIntelligence.category,
             )
-            .filter(bot_intelligence_locations.c.source_id == source.id)
             .first()
         )
         if registro is None:
             raise ValueError(
-                f"O venue '{source.name}' (inbox_id={inbox_id}) não está vinculado a "
-                "nenhuma categoria de Bot Intelligence. Configure a vinculação no painel."
+                f"O local '{source.name}' não possui categorias de Bot Intelligence."
             )
-
-        return BotContextService.obter_contexto_v2(registro.category, intent=intent)
+        return BotContextService.obter_contexto_v2(
+            registro.category,
+            intent=intent,
+            source_id=source.id,
+        )
 
     @staticmethod
-    def obter_termos(category: str) -> dict[str, Any]:
+    def obter_termos(
+        category: str,
+        *,
+        source_id: int | None = None,
+    ) -> dict[str, Any]:
         """Retorna somente os Informativos (sync_bot=True) para uso como ferramenta do AI Agent.
 
         Projetado para o parâmetro ``sections=terms_only`` do endpoint de contexto.
@@ -593,16 +711,10 @@ class BotContextService(BaseService):
         """
         category = category.strip().lower()
 
-        registro = (
-            db.session.query(BotIntelligence)
-            .filter_by(category=category)
-            .first()
+        registro = BotContextService._obter_registro(
+            category,
+            source_id=source_id,
         )
-        if registro is None:
-            raise ValueError(
-                f"Contexto não encontrado para a categoria '{category}'. "
-                "Configure-o em /admin/configuracoes/bot."
-            )
 
         informativos = BotContextService._listar_informativos_bot()
         partes: list[str] = []
@@ -616,6 +728,7 @@ class BotContextService(BaseService):
 
         return {
             "category": category,
+            "source_id": registro.source_id,
             "sections": "terms_only",
             "terms_block": terms_block,
         }
@@ -636,42 +749,29 @@ class BotContextService(BaseService):
             ValueError: Se não existir ReservaSource ativo com este inbox_id.
             ValueError: Se o source encontrado não estiver vinculado a nenhum BotIntelligence.
         """
-        from app.models.bot_intelligence import bot_intelligence_locations
-        from app.models.reservas import ReservaSource
+        from app.services.bot_venue_config_service import BotVenueConfigService
 
-        source = (
-            db.session.query(ReservaSource)
-            .filter(
-                ReservaSource.inbox_id == inbox_id,
-                ReservaSource.deleted_at.is_(None),
-            )
-            .first()
-        )
-        if source is None:
-            raise ValueError(
-                f"Nenhum venue configurado para o inbox_id '{inbox_id}'. "
-                "Configure o inbox_id no painel Reservas."
-            )
-
+        source = BotVenueConfigService.obter_source(inbox_id=inbox_id)
         registro = (
             db.session.query(BotIntelligence)
-            .join(
-                bot_intelligence_locations,
-                BotIntelligence.id == bot_intelligence_locations.c.bot_intelligence_id,
+            .filter(BotIntelligence.source_id == source.id)
+            .order_by(
+                (BotIntelligence.category == "geral").desc(),
+                BotIntelligence.category,
             )
-            .filter(bot_intelligence_locations.c.source_id == source.id)
             .first()
         )
         if registro is None:
             raise ValueError(
-                f"O venue '{source.name}' (inbox_id={inbox_id}) não está vinculado a "
-                "nenhuma categoria de Bot Intelligence. Configure a vinculação no painel."
+                f"O local '{source.name}' não possui categorias de Bot Intelligence."
             )
-
-        return BotContextService.obter_termos(registro.category)
+        return BotContextService.obter_termos(
+            registro.category,
+            source_id=source.id,
+        )
 
     # Conteúdo padrão do bloco global usado como fallback quando o banco não tem
-    # nenhum valor configurado para CHAVE_BOT_GLOBAL_RULES.
+    # nenhum valor configurado para o local.
     _GLOBAL_RULES_PADRAO = (
         "REGRAS GLOBAIS DO SISTEMA:\n"
         "- Responda sempre em português do Brasil (pt-BR).\n"
@@ -704,7 +804,7 @@ class BotContextService(BaseService):
             _dias: Lista com nomes dos dias da semana em pt-BR (segunda … domingo).
             _meses: Lista com nomes dos meses em pt-BR (janeiro … dezembro).
             global_rules_text: Regras globais editadas pelo administrador, lidas do
-                banco via ``ConfiguracaoService.get(CHAVE_BOT_GLOBAL_RULES)``.
+                banco via ``BotVenueConfig.global_rules_json``.
                 String vazia aciona o fallback padrão.
 
         Returns:
@@ -878,6 +978,7 @@ class BotContextService(BaseService):
     def criar(
         category: str,
         *,
+        source_id: int,
         ator_id: int | None = None,
     ) -> BotIntelligence:
         """Cria um novo registro de contexto de bot para uma categoria inédita.
@@ -904,22 +1005,30 @@ class BotContextService(BaseService):
 
         existente = (
             db.session.query(BotIntelligence)
-            .filter_by(category=category)
+            .filter_by(source_id=source_id, category=category)
             .first()
         )
         if existente is not None:
-            raise ValueError(f"Já existe uma categoria com o nome '{category}'.")
+            raise ValueError(
+                f"Já existe uma categoria com o nome '{category}' neste local."
+            )
+
+        from app.services.bot_venue_config_service import BotVenueConfigService
+        BotVenueConfigService.obter_source(source_id=source_id)
 
         registro = BotIntelligence(
+            source_id=source_id,
             category=category,
-            identity_json=None,
             business_rules_text=None,
             last_updated=datetime.now(timezone.utc),
         )
         db.session.add(registro)
         db.session.flush()
 
-        new_state = BaseService._snapshot(registro, ["id", "category", "last_updated"])
+        new_state = BaseService._snapshot(
+            registro,
+            ["id", "source_id", "category", "last_updated"],
+        )
         AuditService.log_create(
             "bot_intelligence",
             registro.id,
@@ -931,7 +1040,7 @@ class BotContextService(BaseService):
 
         try:
             from app.services.n8n_sync import ping, serialize_context
-            all_cats = BotContextService._listar_slugs()
+            all_cats = BotContextService._listar_slugs(source_id=source_id)
             ping("create", "context", {**serialize_context(registro), "valid_categories": all_cats})
         except Exception:
             pass
@@ -941,46 +1050,33 @@ class BotContextService(BaseService):
     @staticmethod
     def upsert(
         category: str,
-        identity_json: str | None,
         business_rules_text: str | None,
         *,
-        location_ids: list[int] | None = None,
+        source_id: int,
         ator_id: int | None = None,
     ) -> BotIntelligence:
-        """Atualiza o contexto de bot para uma categoria existente.
+        """Atualiza as regras de negócio de uma categoria existente.
 
         Args:
             category: Slug da categoria existente no banco.
-            identity_json: String JSON com a personalidade do bot.
-                None limpa o campo.  String vazia também limpa.
             business_rules_text: Texto livre com as regras de negócio.
                 None limpa o campo.  String vazia também limpa.
-            location_ids: Lista de IDs de ReservaSource a vincular a este contexto.
-                None preserva as associações existentes.  Lista vazia remove todas.
+            source_id: ID do local proprietário da categoria.
             ator_id: ID do funcionário que realizou a alteração (para auditoria).
 
         Returns:
             Instância de BotIntelligence atualizada e persistida.
 
         Raises:
-            ValueError: Se ``identity_json`` não for JSON válido.
             ValueError: Se a categoria não existir no banco.
         """
         category = category.strip().lower()
 
-        # Normaliza strings vazias para None
-        identity_json = identity_json.strip() if identity_json else None
         business_rules_text = business_rules_text.strip() if business_rules_text else None
-
-        if identity_json is not None:
-            try:
-                json.loads(identity_json)
-            except json.JSONDecodeError as exc:
-                raise ValueError(f"identity_json inválido: {exc}") from exc
 
         registro = (
             db.session.query(BotIntelligence)
-            .filter_by(category=category)
+            .filter_by(source_id=source_id, category=category)
             .first()
         )
         if registro is None:
@@ -991,29 +1087,15 @@ class BotContextService(BaseService):
 
         previous_state = BaseService._snapshot(
             registro,
-            ["id", "category", "identity_json", "business_rules_text", "last_updated"],
+            ["id", "source_id", "category", "business_rules_text", "last_updated"],
         )
 
-        registro.identity_json = identity_json
         registro.business_rules_text = business_rules_text
         registro.last_updated = datetime.now(timezone.utc)
 
-        # Atualiza vinculações com venues, se fornecidas.
-        if location_ids is not None:
-            from app.models.reservas import ReservaSource
-            fontes = (
-                db.session.query(ReservaSource)
-                .filter(
-                    ReservaSource.id.in_(location_ids),
-                    ReservaSource.deleted_at.is_(None),
-                )
-                .all()
-            )
-            registro.locations = fontes
-
         new_state = BaseService._snapshot(
             registro,
-            ["id", "category", "identity_json", "business_rules_text", "last_updated"],
+            ["id", "source_id", "category", "business_rules_text", "last_updated"],
         )
         AuditService.log_update(
             "bot_intelligence",
@@ -1027,7 +1109,7 @@ class BotContextService(BaseService):
 
         try:
             from app.services.n8n_sync import ping, serialize_context
-            all_cats = BotContextService._listar_slugs()
+            all_cats = BotContextService._listar_slugs(source_id=source_id)
             ping("update", "context", {**serialize_context(registro), "valid_categories": all_cats})
         except Exception:
             pass
@@ -1035,7 +1117,12 @@ class BotContextService(BaseService):
         return registro
 
     @staticmethod
-    def deletar(category: str, *, ator_id: int | None = None) -> None:
+    def deletar(
+        category: str,
+        *,
+        source_id: int,
+        ator_id: int | None = None,
+    ) -> None:
         """Remove permanentemente o contexto de bot de uma categoria.
 
         Args:
@@ -1049,7 +1136,7 @@ class BotContextService(BaseService):
 
         registro = (
             db.session.query(BotIntelligence)
-            .filter_by(category=category)
+            .filter_by(source_id=source_id, category=category)
             .first()
         )
         if registro is None:
@@ -1057,7 +1144,7 @@ class BotContextService(BaseService):
 
         snapshot = BaseService._snapshot(
             registro,
-            ["id", "category", "identity_json", "business_rules_text", "last_updated"],
+            ["id", "source_id", "category", "identity_json", "business_rules_text", "last_updated"],
         )
         entity_id = registro.id
 
@@ -1066,10 +1153,11 @@ class BotContextService(BaseService):
 
         try:
             from app.services.n8n_sync import ping
-            all_cats = BotContextService._listar_slugs()
+            all_cats = BotContextService._listar_slugs(source_id=source_id)
             ping("delete", "context", {
                 "id": entity_id,
                 "category": category,
+                "source_id": source_id,
                 "valid_categories": all_cats,
             })
         except Exception:
@@ -1083,20 +1171,25 @@ class BotContextService(BaseService):
         )
 
     @staticmethod
-    def listar_todos() -> list[BotIntelligence]:
+    def listar_todos(
+        *,
+        source_id: int | None = None,
+    ) -> list[BotIntelligence]:
         """Retorna todos os registros de contexto de bot, ordenados por categoria.
 
         Returns:
             Lista de BotIntelligence ordenada alfabeticamente pela categoria.
         """
-        return (
-            db.session.query(BotIntelligence)
-            .order_by(BotIntelligence.category)
-            .all()
-        )
+        query = db.session.query(BotIntelligence)
+        if source_id is not None:
+            query = query.filter(BotIntelligence.source_id == source_id)
+        return query.order_by(
+            BotIntelligence.source_id,
+            BotIntelligence.category,
+        ).all()
 
     @staticmethod
-    def _listar_slugs() -> list[str]:
+    def _listar_slugs(*, source_id: int | None = None) -> list[str]:
         """Retorna lista de slugs de categorias ativas, ordenada alfabeticamente.
 
         Método interno usado pelos pings pós-commit para incluir a lista atualizada
@@ -1105,15 +1198,14 @@ class BotContextService(BaseService):
         Returns:
             Lista de strings com os slugs de todas as categorias persistidas.
         """
-        rows = (
-            db.session.query(BotIntelligence.category)
-            .order_by(BotIntelligence.category)
-            .all()
-        )
-        return [r.category for r in rows]
+        query = db.session.query(BotIntelligence.category)
+        if source_id is not None:
+            query = query.filter(BotIntelligence.source_id == source_id)
+        rows = query.distinct().order_by(BotIntelligence.category).all()
+        return [row.category for row in rows]
 
     @staticmethod
-    def listar_slugs() -> list[str]:
+    def listar_slugs(*, source_id: int | None = None) -> list[str]:
         """Retorna lista pública de slugs de categorias ativas.
 
         Consumido pelo endpoint GET /api/v1/bot/categories e pelo sync-all.
@@ -1121,4 +1213,4 @@ class BotContextService(BaseService):
         Returns:
             Lista de strings com os slugs de todas as categorias persistidas.
         """
-        return BotContextService._listar_slugs()
+        return BotContextService._listar_slugs(source_id=source_id)

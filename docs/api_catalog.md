@@ -1313,10 +1313,12 @@ Suporta dois modos de resolução e duas versões de payload (`v=1` / `v=2`).
 | Param | Tipo | Obrig. | Descrição |
 |---|---|---|---|
 | `inbox_id` | int | ✅¹ | ID do inbox Chatwoot — resolução automática via venue. Tem prioridade sobre `category`. |
+| `source_id` | int | ❌ | ID do local quando `category` for usado sem `inbox_id`. |
 | `category` | string | ✅¹ | Slug da categoria: `reserva`, `gastronomia`, `vinhedo`, `geral`. Obrigatório se `inbox_id` ausente. |
 | `v` | string | ❌ | Versão do payload: `"1"` (padrão, retrocompat.) ou `"2"` (arquitetura 3 blocos). |
 
 > ¹ Fornecer `inbox_id` **ou** `category` — pelo menos um é obrigatório.
+> Slug existente em mais de um local exige `source_id` ou `inbox_id`.
 
 ---
 
@@ -1385,6 +1387,106 @@ Os blocos são ordenados do mais estável ao mais volátil para habilitar cache 
 > `live_info` é mantido no payload v=2 para consumo programático pelo n8n (ex: roteamento de ferramentas). Os 3 blocos de texto são para injeção direta como system prompt no LLM, na ordem `global_block → identity_block → context_block`.
 
 **Erros:** `400` params ausentes ou inválidos · `401` chave inválida · `404` categoria/inbox não configurado · `500` erro interno · `503` BOT_API_KEY ausente
+
+---
+
+### `GET /api/v1/bot/context-catalog`
+
+Retorna metadados compactos dos contextos ativos e vigentes. O campo com o texto
+completo não é exposto, reduzindo o prompt do seletor.
+
+**Query parameters:**
+
+| Param | Tipo | Obrig. | Descrição |
+|---|---|---|---|
+| `inbox_id` | int | ✅¹ | Resolve o local pelo inbox do Chatwoot. |
+| `source_id` | int | ✅¹ | Resolve o local diretamente. |
+| `applies_to` | string | ❌ | Filtra pela modalidade; contextos transversais continuam incluídos. |
+| `priority` | string | ❌ | Prioridades separadas por vírgula, como `critical,operational`. |
+
+> ¹ Informar `inbox_id` ou `source_id`.
+
+**Resposta (200):**
+
+```json
+{
+  "status": "success",
+  "data": {
+    "contexts": [{
+      "id": 12,
+      "slug": "churrasqueira",
+      "title": "Churrasqueira",
+      "selector_summary": "Uso, aluguel e restrições de churrasqueiras.",
+      "topics": ["churrasqueira portátil", "carvão"],
+      "negative_topics": [],
+      "sample_questions": ["Posso levar minha churrasqueira?"],
+      "applies_to": ["day_use", "camping"],
+      "dependencies": ["comida"],
+      "conflicts": [],
+      "priority": "critical",
+      "version": 3,
+      "source": "context_catalog"
+    }],
+    "count": 1,
+    "source": "context_catalog"
+  }
+}
+```
+
+Quando a tabela nova estiver vazia, `source` será
+`legacy_bot_intelligence`. **Erros:** `401`, `500`, `503`.
+
+---
+
+### `POST /api/v1/bot/contexts/resolve`
+
+Resolve uma seleção multilabel em blocos completos e versionados. Não persiste
+estado na conversa.
+
+**JSON body:**
+
+```json
+{
+  "inbox_id": 2,
+  "context_ids": [12],
+  "context_slugs": ["comida"],
+  "applies_to": "day_use",
+  "include_base": true
+}
+```
+
+Ao menos uma das listas de IDs ou slugs deve conter valores. `include_base`
+inclui o contexto `geral` por padrão.
+
+**Resposta (200):**
+
+```json
+{
+  "status": "success",
+  "data": {
+    "contexts": [{
+      "id": 12,
+      "slug": "churrasqueira",
+      "version": 3,
+      "content": "Não é permitido levar churrasqueira portátil no Day Use."
+    }],
+    "count": 1,
+    "context_refs": [{
+      "id": 12,
+      "slug": "churrasqueira",
+      "version": 3,
+      "source": "context_catalog"
+    }],
+    "merged_content": "## CONTEXTO: Churrasqueira [churrasqueira@v3]\n..."
+  }
+}
+```
+
+**Erros:** `400` seleção vazia, desconhecida, conflitante, acima do limite ou
+incompatível com a modalidade · `401` chave inválida · `500` erro interno ·
+`503` BOT_API_KEY ausente.
+
+Detalhes do modelo e da integração: [`docs/bot/context_catalog.md`](bot/context_catalog.md).
 
 ---
 

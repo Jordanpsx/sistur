@@ -978,8 +978,15 @@ class BotConversationStateService:
                 )
             else:
                 workflow_state = "quoted_waiting_confirmation"
-                allowed_actions = ["ask_confirmation", "create_reservation_from_draft", "update_draft"]
-                instruction = "Cotação já feita. Aguarde confirmação explícita antes de criar a reserva."
+                if cls.quote_awaits_new_message(state):
+                    allowed_actions = ["ask_confirmation", "update_draft"]
+                    instruction = (
+                        "Cotação gerada nesta mensagem. Apresente o valor ao cliente e "
+                        "aguarde a confirmação dele em uma NOVA mensagem antes de criar a reserva."
+                    )
+                else:
+                    allowed_actions = ["ask_confirmation", "create_reservation_from_draft", "update_draft"]
+                    instruction = "Cotação já feita. Aguarde confirmação explícita antes de criar a reserva."
         elif draft_summary["ready_to_quote"]:
             workflow_state = "ready_to_quote"
             allowed_actions = ["quote_draft", "update_draft"]
@@ -1305,6 +1312,164 @@ class BotConversationStateService:
         }
 
     @classmethod
+    def verify_pending_payments(
+        cls,
+        *,
+        provider: str = "chatwoot",
+        min_age_hours: int | None = None,
+    ) -> dict[str, Any]:
+        """Verifica estados aguardando pagamento e marca os já pagos como concluídos.
+
+        Reutilizado pelo botão administrativo e pelo scheduler. Quando
+        ``min_age_hours`` é informado, limita a rotina a estados pendentes cujo
+        ``updated_at`` é mais antigo que o limite, evitando reconsultas agressivas.
+        """
+        from app.models.reservas import ReservaStatus
+        from app.services.payment_service import MercadoPagoService
+
+        provider = cls._normalize_provider(provider)
+        status_nao_pago = {
+            ReservaStatus.PENDING.value,
+            ReservaStatus.CANCELED.value,
+            ReservaStatus.ARCHIVED_VERSION.value,
+            ReservaStatus.PARTIALLY_PAID.value,
+        }
+
+        def status_value(status: Any) -> str:
+            return getattr(status, "value", str(status))
+
+        def status_indica_pago(status: Any) -> bool:
+            return status_value(status) not in status_nao_pago
+
+        def latest_reserva_no_grupo(reserva: Reserva) -> Reserva:
+            if not reserva.group_id:
+                return reserva
+            latest = (
+                db.session.query(Reserva)
+                .filter(Reserva.group_id == reserva.group_id)
+                .order_by(Reserva.version.desc())
+                .first()
+            )
+            return latest or reserva
+
+        def payment_ids_no_grupo(reserva: Reserva) -> list[str]:
+            if not reserva.group_id:
+                return [reserva.payment_id] if reserva.payment_id else []
+            rows = (
+                db.session.query(Reserva.payment_id)
+                .filter(
+                    Reserva.group_id == reserva.group_id,
+                    Reserva.payment_id.isnot(None),
+                )
+                .distinct()
+                .all()
+            )
+            return [r[0] for r in rows]
+
+        query = db.session.query(BotConversationState).filter(
+            BotConversationState.provider == provider,
+            BotConversationState.awaiting_payment_method.is_(True),
+            BotConversationState.completed_at.is_(None),
+            BotConversationState.last_reservation_id.isnot(None),
+        )
+        if min_age_hours is not None:
+            min_age_hours = max(0, int(min_age_hours or 0))
+            threshold = cls._utcnow() - timedelta(hours=min_age_hours)
+            query = query.filter(BotConversationState.updated_at <= threshold)
+
+        verificadas = 0
+        concluidas = 0
+        erros = 0
+        detalhes: list[dict[str, Any]] = []
+
+        for estado in query.all():
+            reserva_id = estado.last_reservation_id
+            try:
+                reserva = db.session.get(Reserva, reserva_id)
+                if reserva is None:
+                    erros += 1
+                    detalhes.append({
+                        "conversation_id": estado.conversation_id,
+                        "reserva_id": reserva_id,
+                        "erro": "Reserva não encontrada no banco.",
+                    })
+                    continue
+
+                verificadas += 1
+                latest = latest_reserva_no_grupo(reserva)
+                payment_ids = payment_ids_no_grupo(reserva)
+                customer_name = latest.customer_name or reserva.customer_name
+
+                if status_indica_pago(latest.status):
+                    marcou = cls.marcar_concluido(latest.id)
+                    if not marcou:
+                        db.session.refresh(estado)
+                        marcou = estado.completed_at is not None
+                    if marcou:
+                        concluidas += 1
+                    detalhes.append({
+                        "conversation_id": estado.conversation_id,
+                        "reserva_id": reserva_id,
+                        "latest_reserva_id": latest.id,
+                        "customer_name": customer_name,
+                        "status": status_value(latest.status),
+                        "concluido": marcou,
+                        "fonte": "banco",
+                    })
+
+                elif payment_ids:
+                    status_anterior = status_value(latest.status)
+                    for payment_id in payment_ids:
+                        try:
+                            MercadoPagoService.processar_webhook({
+                                "type": "payment",
+                                "data": {"id": payment_id},
+                            })
+                        except Exception:
+                            pass
+                    db.session.refresh(latest)
+                    db.session.refresh(estado)
+                    foi_concluido = estado.completed_at is not None
+                    if foi_concluido:
+                        concluidas += 1
+                    detalhes.append({
+                        "conversation_id": estado.conversation_id,
+                        "reserva_id": reserva_id,
+                        "latest_reserva_id": latest.id,
+                        "customer_name": customer_name,
+                        "status_anterior": status_anterior,
+                        "status_novo": status_value(latest.status),
+                        "concluido": foi_concluido,
+                        "fonte": "mercadopago",
+                    })
+
+                else:
+                    detalhes.append({
+                        "conversation_id": estado.conversation_id,
+                        "reserva_id": reserva_id,
+                        "latest_reserva_id": latest.id,
+                        "customer_name": customer_name,
+                        "status": status_value(latest.status),
+                        "concluido": False,
+                        "fonte": "sem_payment_id",
+                    })
+
+            except Exception as exc:
+                erros += 1
+                detalhes.append({
+                    "conversation_id": estado.conversation_id,
+                    "reserva_id": reserva_id,
+                    "erro": str(exc),
+                })
+
+        return {
+            "verificadas": verificadas,
+            "concluidas": concluidas,
+            "erros": erros,
+            "detalhes": detalhes,
+        }
+
+    @classmethod
     def get_effective_draft_for_action(
         cls,
         conversation_id: str,
@@ -1341,6 +1506,26 @@ class BotConversationStateService:
 
     @classmethod
     def store_quote(cls, state: BotConversationState, quote: dict[str, Any]) -> BotConversationState:
+        """Persiste a cotação e marca o turno (message_id) em que ela foi gerada.
+
+        O marcador ``_turn_message_id`` permite rejeitar a criação de reserva no
+        mesmo turno da cotação: confirmação explícita exige uma nova mensagem do
+        cliente depois que a cotação foi apresentada.
+        """
+        metadata = cls._decode_json(state.metadata_json)
+        turn_marker = metadata.get("message_id") if isinstance(metadata, dict) else None
+
+        # Re-cotação idêntica preserva o marcador original: se o conteúdo não
+        # mudou, o cliente já viu essa cotação em turno anterior e a confirmação
+        # atual continua válida.
+        previous = cls._decode_json(state.last_quote_json)
+        if isinstance(previous, dict) and "_turn_message_id" in previous:
+            previous_content = {k: v for k, v in previous.items() if k != "_turn_message_id"}
+            if previous_content == quote:
+                turn_marker = previous["_turn_message_id"]
+
+        if turn_marker is not None:
+            quote = {**quote, "_turn_message_id": turn_marker}
         state.last_quote_json = json.dumps(quote, ensure_ascii=False, sort_keys=True)
         state.awaiting_confirmation = True
         state.awaiting_payment_method = False
@@ -1348,6 +1533,27 @@ class BotConversationStateService:
         state.current_step = "quoted_waiting_confirmation"
         db.session.commit()
         return state
+
+    @classmethod
+    def quote_awaits_new_message(cls, state: BotConversationState) -> bool:
+        """Indica se a cotação foi gerada no turno da mensagem atual.
+
+        Compara o ``_turn_message_id`` gravado na cotação com o ``message_id``
+        do ``metadata_json`` (atualizado a cada mensagem recebida). Quando ambos
+        existem e coincidem, o cliente ainda não viu a cotação — a criação de
+        reserva deve aguardar uma nova mensagem de confirmação.
+        """
+        quote = cls._decode_json(state.last_quote_json)
+        if not isinstance(quote, dict):
+            return False
+        quote_marker = quote.get("_turn_message_id")
+        if quote_marker is None:
+            return False
+        metadata = cls._decode_json(state.metadata_json)
+        current_marker = metadata.get("message_id") if isinstance(metadata, dict) else None
+        if current_marker is None:
+            return False
+        return str(quote_marker) == str(current_marker)
 
     @classmethod
     def store_reservation_created(
@@ -1359,9 +1565,29 @@ class BotConversationStateService:
         state.awaiting_confirmation = False
         state.awaiting_payment_method = True
         state.current_intent = "reservation"
-        state.current_step = "reservation_created"
+        state.current_step = "waiting_payment_method"
         db.session.commit()
         return state
+
+    @staticmethod
+    def _apply_state_invariants(state: BotConversationState) -> None:
+        """Normaliza combinações de flags sem sentido antes de persistir."""
+        if not state.last_reservation_id:
+            state.awaiting_payment_method = False
+        else:
+            state.awaiting_confirmation = False
+
+    @staticmethod
+    def _has_active_workflow_marker(state: BotConversationState) -> bool:
+        return bool(
+            state.completed_at
+            or state.handoff_required
+            or state.last_reservation_id
+            or state.awaiting_confirmation
+            or state.awaiting_payment_method
+            or state.draft_json
+            or state.last_quote_json
+        )
 
     @classmethod
     def upsert_state(cls, payload: dict[str, Any]) -> BotConversationState:
@@ -1381,7 +1607,7 @@ class BotConversationStateService:
             state = BotConversationState(provider=provider, conversation_id=conversation_id)
             db.session.add(state)
 
-        for field in cls._STRING_FIELDS:
+        for field in cls._STRING_FIELDS - {"current_step"}:
             if field in payload:
                 value = payload[field]
                 setattr(state, field, None if value in (None, "") else str(value).strip())
@@ -1402,6 +1628,18 @@ class BotConversationStateService:
         for field in cls._JSON_FIELDS:
             if field in payload:
                 setattr(state, field, cls._coerce_json(payload[field], field))
+
+        cls._apply_state_invariants(state)
+
+        if "current_step" in payload:
+            value = payload["current_step"]
+            next_step = None if value in (None, "") else str(value).strip()
+            if not (
+                next_step == "message_received"
+                and state.current_step
+                and cls._has_active_workflow_marker(state)
+            ):
+                state.current_step = next_step
 
         db.session.commit()
         return state
@@ -1479,6 +1717,17 @@ class BotConversationStateService:
         ):
             next_draft.pop("booking_name_confirmed", None)
 
+        if next_draft != current_draft and (state.last_reservation_id or state.awaiting_payment_method):
+            force_after_reservation = cls._coerce_bool(
+                payload.get("force_after_reservation", False),
+                "force_after_reservation",
+            )
+            if not force_after_reservation:
+                raise ValueError(
+                    "Rascunho bloqueado: a conversa já possui reserva criada. "
+                    "Não altere o rascunho; siga para pagamento ou encaminhe para atendimento humano."
+                )
+
         if next_draft != current_draft:
             state.last_quote_json = None
             state.awaiting_confirmation = False
@@ -1542,6 +1791,8 @@ class BotConversationStateService:
             "awaiting_confirmation": state.awaiting_confirmation,
             "awaiting_payment_method": state.awaiting_payment_method,
             "handoff_required": state.handoff_required,
+            "completed_at": iso(state.completed_at),
+            "completion_reason": state.completion_reason,
             "created_at": iso(state.created_at),
             "updated_at": iso(state.updated_at),
         }
