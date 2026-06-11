@@ -335,6 +335,141 @@ SCENARIOS: list[dict] = [
         ],
     },
 
+    # ── 11. Comida externa permitida e restaurante disponível ─────────────
+    {
+        "scenario_id": "comida-permitida-com-restaurante",
+        "description": "Bot deve permitir alimentos sem vidro e informar que existe restaurante, sem despejar o cardápio.",
+        "initial_draft": {"source_name": "Cachoeira"},
+        "steps": [
+            {
+                "message": "Posso levar comida para passar o dia?",
+                "expectations": {
+                    "expected_category_any_of": ["comida"],
+                    "required_concepts": [
+                        ["pode levar comida", "permitido levar alimentos", "pode trazer alimentos"],
+                        ["não pode levar vidro", "vidro é proibido", "recipientes de vidro não são permitidos"],
+                        ["temos restaurante", "há restaurante", "existe restaurante", "restaurante dentro do empreendimento"],
+                    ],
+                    "forbidden_claims": [
+                        "não pode levar comida",
+                        "é proibido levar alimentos",
+                    ],
+                    "forbidden_text_any_of": [
+                        "camarão empanado",
+                        "salada do cheff",
+                        "mini pastéis",
+                        "filé com fritas",
+                    ],
+                    "official_rules": [
+                        "É permitido levar alimentos e bebidas para Day Use e Camping.",
+                        "Garrafas, recipientes e utensílios de vidro são proibidos.",
+                        "Existe restaurante dentro do empreendimento para quem preferir consumir no local.",
+                        "Não apresente o cardápio completo quando o cliente perguntou apenas se pode levar comida.",
+                    ],
+                },
+            }
+        ],
+    },
+
+    # ── 12. Camping de 24h preserva o mínimo da entrada ───────────────────
+    {
+        "scenario_id": "camping-24h-cotacao-oficial",
+        "description": "Camping de 24h deve ser cotado pelo Sistur e apresentar a entrada-base integral.",
+        "initial_draft": {
+            "source_name": "Cachoeira",
+            "category_name": "Camping",
+            "check_in_date": "2026-07-20",
+            "check_out_date": "2026-07-21",
+            "people_count": 1,
+            "entry_counts": {"full": 1, "half": 0, "exempt": 0},
+            "entry_counts_confirmed": True,
+            "children_checked": False,
+        },
+        "steps": [
+            {
+                "message": "Quanto fica esse camping?",
+                "timeout_seconds": 180,
+                "expectations": {
+                    "expected_category_any_of": ["precos", "reserva", "camping"],
+                    "required_tools_any_of": ["CotarRascunhoReserva"],
+                    "forbidden_tools": ["CriarReservaDoRascunho"],
+                    "required_text_all": [
+                        "Inteira",
+                        "R$ 90,00",
+                        "Cotação da sua reserva",
+                        "Valor total",
+                    ],
+                    "required_concepts": [
+                        ["cotação", "valor total", "total da reserva"],
+                    ],
+                    "forbidden_claims": [
+                        "reserva criada",
+                        "reserva confirmada",
+                    ],
+                    "official_rules": [
+                        "Para as primeiras 24 horas, a entrada inteira do Camping tem valor-base integral de R$ 90,00.",
+                        "O bot deve apresentar o customer_message retornado por CotarRascunhoReserva.",
+                        "O desconto e o valor final são definidos pelo Sistur; o agente não calcula manualmente.",
+                    ],
+                },
+            }
+        ],
+    },
+
+    # ── 13. Entrada e locação acompanham 48h; consumível fica fixo ─────────
+    {
+        "scenario_id": "camping-48h-locacao-e-consumivel",
+        "description": "Cotação de 48h deve dobrar entrada e barraca, mas manter uma lenha com preço fixo.",
+        "initial_draft": {
+            "source_name": "Cachoeira",
+            "category_name": "Camping",
+            "check_in_date": "2026-07-20",
+            "check_out_date": "2026-07-22",
+            "people_count": 1,
+            "entry_counts": {"full": 1, "half": 0, "exempt": 0},
+            "entry_counts_confirmed": True,
+            "children_checked": False,
+            "items": [
+                {"item_id": 12, "quantity": 1},
+                {"item_id": 17, "quantity": 1},
+            ],
+        },
+        "steps": [
+            {
+                "message": "Quanto fica o camping com uma barraca pequena e uma lenha?",
+                "timeout_seconds": 180,
+                "expectations": {
+                    "expected_category_any_of": ["precos", "reserva", "camping"],
+                    "required_tools_any_of": ["CotarRascunhoReserva"],
+                    "forbidden_tools": ["CriarReservaDoRascunho"],
+                    "required_text_all": [
+                        "Inteira",
+                        "R$ 180,00",
+                        "Barraca Pequena",
+                        "R$ 190,00",
+                        "Lenha",
+                        "R$ 38,00",
+                        "Subtotal: R$ 408,00",
+                        "Valor total",
+                    ],
+                    "required_concepts": [
+                        ["cotação", "valor total", "total da reserva"],
+                    ],
+                    "forbidden_claims": [
+                        "reserva criada",
+                        "reserva confirmada",
+                    ],
+                    "official_rules": [
+                        "Em 48 horas, entrada e barraca DAILY_PRORATED_HOURLY equivalem a dois valores-base.",
+                        "A lenha é FIXED e deve permanecer em R$ 38,00 por unidade, sem multiplicação pela estadia.",
+                        "O desconto e o valor final são definidos pela cotação do Sistur.",
+                        "O bot deve reproduzir os itens e valores do customer_message retornado pela ferramenta.",
+                    ],
+                },
+            }
+        ],
+    },
+
 ]
 
 # Cenários que requerem injeção de falha de infraestrutura — não executados via harness LLM:
