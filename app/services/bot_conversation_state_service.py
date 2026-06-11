@@ -63,6 +63,18 @@ class BotConversationStateService:
     }
     _QUOTE_REQUIRED_FIELDS = {"source_name", "category_name", "check_in_date", "items"}
     _CREATE_REQUIRED_FIELDS = {"source_name", "category_name", "booking_name", "check_in_date", "items"}
+    # Campos que não afetam preço: atualizar esses campos após cotar não invalida a cotação existente.
+    _QUOTE_PRESERVING_FIELDS = {
+        "booking_name",
+        "booking_name_confirmed",
+        "reservation_name",
+        "customer_name",
+        "customer_name_source",
+        "customer_name_confirmed",
+        "customer_document",
+        "customer_phone",
+        "notes",
+    }
     _CUSTOMER_NAME_BLOCKED_TERMS = {
         "adm",
         "admin",
@@ -465,6 +477,17 @@ class BotConversationStateService:
             .first()
         )
         return source.name if source else None
+
+    @classmethod
+    def _price_affecting_fields_changed(cls, old_draft: dict, new_draft: dict) -> bool:
+        """Retorna True se algum campo que afeta o preço mudou entre dois rascunhos.
+
+        Campos em _QUOTE_PRESERVING_FIELDS (ex: booking_name, customer_phone) são ignorados
+        porque não impactam o valor calculado — atualizar esses campos não deve invalidar
+        uma cotação já gerada.
+        """
+        price_fields = cls._DRAFT_ALLOWED_FIELDS - cls._QUOTE_PRESERVING_FIELDS
+        return any(old_draft.get(f) != new_draft.get(f) for f in price_fields)
 
     @classmethod
     def _normalize_draft(cls, draft: dict[str, Any]) -> dict[str, Any]:
@@ -1729,8 +1752,9 @@ class BotConversationStateService:
                 )
 
         if next_draft != current_draft:
-            state.last_quote_json = None
-            state.awaiting_confirmation = False
+            if cls._price_affecting_fields_changed(current_draft, next_draft):
+                state.last_quote_json = None
+                state.awaiting_confirmation = False
             state.awaiting_payment_method = False
             state.last_reservation_id = None
 
