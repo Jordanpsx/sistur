@@ -517,6 +517,12 @@
       Catálogo de Contextos
       <span class="main-tab-count">{{ context_catalog | selectattr('is_active') | list | length }}</span>
     </button>
+    <button type="button" class="main-tab-btn" id="mainTabEscalacoes"
+            onclick="switchMainTab('escalacoes')" role="tab" aria-controls="panel-escalacoes" aria-selected="false">
+      Perguntas sem resposta
+      {% set pend = escalation_logs | selectattr('status', 'equalto', 'pending') | list | length %}
+      <span class="main-tab-count" {% if pend > 0 %}style="background:#ef4444;color:#fff"{% endif %}>{{ pend }}</span>
+    </button>
   </div>
 
   <section class="main-tab-panel active" id="panel-prompts" role="tabpanel" aria-labelledby="mainTabPrompts">
@@ -1102,6 +1108,106 @@
 
   </section>
 
+  <!-- ─── Perguntas sem resposta (Escalações) ─── -->
+  <section class="main-tab-panel" id="panel-escalacoes" role="tabpanel" aria-labelledby="mainTabEscalacoes">
+
+    <div class="catalog-header" style="margin-bottom:1rem">
+      <div class="catalog-header-left">
+        <span class="catalog-section-title">Perguntas sem resposta</span>
+        <span class="catalog-count">Perguntas que o bot escalou por não ter contexto suficiente</span>
+      </div>
+      <form method="GET" action="" class="flex items-center gap-2">
+        {% if selected_source %}<input type="hidden" name="source_id" value="{{ selected_source.id }}">{% endif %}
+        <select name="esc_status" onchange="this.form.submit()"
+                class="text-xs border border-slate-200 rounded-lg px-2 py-1.5 text-slate-600 bg-white">
+          <option value="pending"           {% if escalation_status_filter == 'pending'           %}selected{% endif %}>Pendentes</option>
+          <option value="resolved"          {% if escalation_status_filter == 'resolved'          %}selected{% endif %}>Resolvidos</option>
+          <option value="added_to_catalog"  {% if escalation_status_filter == 'added_to_catalog'  %}selected{% endif %}>Adicionados ao catálogo</option>
+          <option value="all"               {% if escalation_status_filter == 'all'               %}selected{% endif %}>Todos</option>
+        </select>
+      </form>
+    </div>
+
+    {% if escalation_logs %}
+    <div style="overflow-x:auto">
+      <table style="width:100%;border-collapse:collapse;font-size:0.82rem">
+        <thead>
+          <tr style="background:#f8fafc;border-bottom:2px solid #e2e8f0;text-align:left">
+            <th style="padding:8px 10px;color:#475569;font-weight:600">#</th>
+            <th style="padding:8px 10px;color:#475569;font-weight:600">Data</th>
+            <th style="padding:8px 10px;color:#475569;font-weight:600">Conversa</th>
+            <th style="padding:8px 10px;color:#475569;font-weight:600">Pergunta / situação</th>
+            <th style="padding:8px 10px;color:#475569;font-weight:600">Status</th>
+            <th style="padding:8px 10px;color:#475569;font-weight:600">Ação</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for esc in escalation_logs %}
+          <tr style="border-bottom:1px solid #f1f5f9;vertical-align:top"
+              {% if loop.index is odd %}style="background:#fafafa;border-bottom:1px solid #f1f5f9;vertical-align:top"{% endif %}>
+            <td style="padding:8px 10px;color:#94a3b8">{{ esc.id }}</td>
+            <td style="padding:8px 10px;white-space:nowrap;color:#64748b">
+              {{ esc.created_at.strftime('%d/%m %H:%M') if esc.created_at else '—' }}
+            </td>
+            <td style="padding:8px 10px">
+              <a href="/app/accounts/1/conversations/{{ esc.conversation_id }}"
+                 target="_blank"
+                 style="color:#0d9488;text-decoration:underline;font-weight:500">#{{ esc.conversation_id }}</a>
+            </td>
+            <td style="padding:8px 10px;max-width:460px">
+              {% if esc.pergunta_cliente %}
+                <div style="font-weight:500;color:#1e293b;margin-bottom:2px">{{ esc.pergunta_cliente }}</div>
+              {% endif %}
+              {% if esc.descricao_bot %}
+                <div style="color:#64748b;font-size:0.78rem;white-space:pre-wrap">{{ esc.descricao_bot }}</div>
+              {% endif %}
+            </td>
+            <td style="padding:8px 10px">
+              {% if esc.status == 'pending' %}
+                <span style="background:#fef3c7;color:#92400e;padding:2px 8px;border-radius:999px;font-size:0.75rem;font-weight:600">Pendente</span>
+              {% elif esc.status == 'resolved' %}
+                <span style="background:#d1fae5;color:#065f46;padding:2px 8px;border-radius:999px;font-size:0.75rem;font-weight:600">Resolvido</span>
+              {% elif esc.status == 'added_to_catalog' %}
+                <span style="background:#dbeafe;color:#1e40af;padding:2px 8px;border-radius:999px;font-size:0.75rem;font-weight:600">No catálogo</span>
+              {% endif %}
+            </td>
+            <td style="padding:8px 10px;white-space:nowrap">
+              {% if esc.status == 'pending' %}
+              <form method="POST"
+                    action="{{ url_for('configuracoes.bot_escalacao_status', esc_id=esc.id) }}"
+                    style="display:inline">
+                <input type="hidden" name="source_id" value="{{ selected_source.id if selected_source else '' }}">
+                <input type="hidden" name="status" value="resolved">
+                <button type="submit"
+                        style="background:#10b981;color:#fff;border:none;border-radius:6px;padding:3px 10px;font-size:0.75rem;cursor:pointer;margin-right:4px">
+                  Resolvido
+                </button>
+              </form>
+              <form method="POST"
+                    action="{{ url_for('configuracoes.bot_escalacao_status', esc_id=esc.id) }}"
+                    style="display:inline">
+                <input type="hidden" name="source_id" value="{{ selected_source.id if selected_source else '' }}">
+                <input type="hidden" name="status" value="added_to_catalog">
+                <button type="submit"
+                        style="background:#3b82f6;color:#fff;border:none;border-radius:6px;padding:3px 10px;font-size:0.75rem;cursor:pointer">
+                  No catálogo
+                </button>
+              </form>
+              {% endif %}
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+      <p style="text-align:center;color:#94a3b8;padding:3rem 0">
+        Nenhuma pergunta sem resposta {{ 'pendente' if escalation_status_filter == 'pending' else '' }}.
+      </p>
+    {% endif %}
+
+  </section>
+
 </main>
 
 <!-- ─── Modal: Nova Categoria ─── -->
@@ -1345,9 +1451,10 @@
 <script>
 // ── Main page tabs ──────────────────────────────────────────────────────────
 function switchMainTab(tab) {
-  const tabs = ['prompts', 'drafts', 'catalog'];
+  const tabs = ['prompts', 'drafts', 'catalog', 'escalacoes'];
   tabs.forEach(function(t) {
-    const btn   = document.getElementById('mainTab' + t.charAt(0).toUpperCase() + t.slice(1));
+    const key   = t === 'escalacoes' ? 'Escalacoes' : t.charAt(0).toUpperCase() + t.slice(1);
+    const btn   = document.getElementById('mainTab' + key);
     const panel = document.getElementById('panel-' + t);
     const cont  = t === 'prompts' ? document.getElementById('panel-prompts-continuation') : null;
     const active = t === tab;
@@ -1356,9 +1463,10 @@ function switchMainTab(tab) {
     if (cont)  { cont.classList.toggle('active', active); }
   });
 
-  if (tab === 'drafts' && window.location.hash !== '#rascunhos') history.replaceState(null, '', '#rascunhos');
-  if (tab === 'catalog' && window.location.hash !== '#catalogo') history.replaceState(null, '', '#catalogo');
-  if (tab === 'prompts' && (window.location.hash === '#rascunhos' || window.location.hash === '#catalogo')) {
+  if (tab === 'drafts')     history.replaceState(null, '', window.location.pathname + window.location.search + '#rascunhos');
+  if (tab === 'catalog')    history.replaceState(null, '', window.location.pathname + window.location.search + '#catalogo');
+  if (tab === 'escalacoes') history.replaceState(null, '', window.location.pathname + window.location.search + '#escalacoes');
+  if (tab === 'prompts' && ['#rascunhos','#catalogo','#escalacoes'].includes(window.location.hash)) {
     history.replaceState(null, '', window.location.pathname + window.location.search);
   }
 }
@@ -1648,6 +1756,8 @@ window.addEventListener('DOMContentLoaded', () => {
     switchMainTab('drafts');
   } else if (window.location.hash === '#catalogo') {
     switchMainTab('catalog');
+  } else if (window.location.hash === '#escalacoes') {
+    switchMainTab('escalacoes');
   }
   checkStatus();
   // Open first card by default if only one exists

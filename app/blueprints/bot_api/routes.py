@@ -1320,6 +1320,93 @@ def registrar_feedback_contexto():
 
 
 # ---------------------------------------------------------------------------
+# POST /api/v1/bot/escalations/log   — registra pergunta não respondida
+# GET  /api/v1/bot/escalations       — lista escalações (admin)
+# PATCH /api/v1/bot/escalations/<id>/status — atualiza status
+# ---------------------------------------------------------------------------
+
+@bp.route("/escalations/log", methods=["POST"])
+@_require_bot_api_key
+def escalation_log_create():
+    """Registra uma pergunta que o bot não conseguiu responder."""
+    from app.models.bot_escalation_log import BotEscalationLog
+    data = request.get_json(silent=True) or {}
+
+    inbox_id        = data.get("inbox_id") or request.args.get("inbox_id")
+    conversation_id = data.get("conversation_id", "")
+    source_id       = data.get("source_id")
+    pergunta        = data.get("pergunta_cliente", "").strip()
+    descricao       = data.get("descricao_bot", "").strip()
+
+    if not conversation_id:
+        return jsonify({"status": "error", "message": "conversation_id obrigatório"}), 400
+
+    # Resolve source_id via inbox_id se não fornecido
+    if not source_id and inbox_id:
+        try:
+            from app.models.bot_venue_config import BotVenueConfig
+            from app.models.reservas import ReservaSource
+            src = ReservaSource.query.filter_by(chatwoot_inbox_id=int(inbox_id)).first()
+            if src:
+                source_id = src.id
+        except Exception:
+            pass
+
+    entry = BotEscalationLog(
+        source_id=source_id,
+        inbox_id=int(inbox_id) if inbox_id else None,
+        conversation_id=str(conversation_id),
+        pergunta_cliente=pergunta or None,
+        descricao_bot=descricao or None,
+        status="pending",
+    )
+    db.session.add(entry)
+    db.session.commit()
+    return jsonify({"status": "success", "id": entry.id}), 201
+
+
+@bp.route("/escalations", methods=["GET"])
+@_require_bot_api_key
+def escalation_log_list():
+    """Lista escalações com filtros opcionais."""
+    from app.models.bot_escalation_log import BotEscalationLog
+    source_id = request.args.get("source_id", type=int)
+    status    = request.args.get("status")
+    page      = request.args.get("page", 1, type=int)
+    per_page  = min(request.args.get("per_page", 50, type=int), 200)
+
+    q = BotEscalationLog.query
+    if source_id:
+        q = q.filter_by(source_id=source_id)
+    if status:
+        q = q.filter_by(status=status)
+    q = q.order_by(BotEscalationLog.created_at.desc())
+
+    pagination = q.paginate(page=page, per_page=per_page, error_out=False)
+    return jsonify({
+        "status": "success",
+        "data": [e.to_dict() for e in pagination.items],
+        "meta": {"page": page, "per_page": per_page, "total": pagination.total},
+    }), 200
+
+
+@bp.route("/escalations/<int:esc_id>/status", methods=["PATCH"])
+@_require_bot_api_key
+def escalation_log_status(esc_id):
+    """Atualiza o status de uma escalação (pending/resolved/added_to_catalog)."""
+    from app.models.bot_escalation_log import BotEscalationLog
+    VALID = {"pending", "resolved", "added_to_catalog"}
+    data   = request.get_json(silent=True) or {}
+    status = data.get("status", "")
+    if status not in VALID:
+        return jsonify({"status": "error", "message": f"status inválido. Válidos: {VALID}"}), 400
+    entry = BotEscalationLog.query.get_or_404(esc_id)
+    entry.status = status
+    db.session.commit()
+    return jsonify({"status": "success", "data": entry.to_dict()}), 200
+
+
+# ---------------------------------------------------------------------------
 # POST   /api/v1/bot/harness/cleanup
 # GET    /api/v1/bot/harness/clock
 # POST   /api/v1/bot/harness/clock
