@@ -165,6 +165,7 @@ def create_app(config_name: str = "default") -> Flask:
         from app.models import bot_conversation_state  # noqa: F401  — sistur_bot_conversation_states
         from app.models import bot_conversation_context  # noqa: F401  — sistur_bot_conversation_contexts
         from app.models import bot_transcription_log  # noqa: F401  — sistur_bot_transcription_logs
+        from app.models import bot_escalation_log  # noqa: F401  — sistur_bot_escalation_logs
         from app.models import informativo  # noqa: F401  — sistur_informativos
 
     # Seed padrões de status de reserva se a tabela existir mas estiver vazia.
