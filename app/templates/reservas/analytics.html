@@ -310,15 +310,72 @@
 
 </div>
 
-<div class="bg-white rounded-xl border border-slate-200 p-5 shadow-sm mb-5">
-  <h2 class="text-sm font-bold text-slate-700 mb-4">Top Itens por Receita</h2>
+<div class="bg-white rounded-xl border border-slate-200 p-5 shadow-sm mb-5" id="cardTopItens">
+
+  {# ── Cabeçalho do card ── #}
+  <div class="flex flex-wrap items-start gap-3 mb-4">
+    <div class="grow">
+      <h2 class="text-sm font-bold text-slate-700">Itens por Receita</h2>
+      <p class="text-xs text-slate-400 mt-0.5">
+        Scroll para ver todos · <span id="tiTotalLabel"></span>
+      </p>
+    </div>
+
+    {# Legenda de origens #}
+    <div class="flex items-center gap-2 flex-wrap" id="tiLegend">
+      <span class="inline-flex items-center gap-1 text-xs font-semibold text-slate-600 px-2 py-1 rounded-full border border-slate-200 bg-slate-50 cursor-pointer select-none ti-legend-chip" data-origin="WEB">
+        <span class="w-2 h-2 rounded-full shrink-0" style="background:#0d9488"></span>WEB
+      </span>
+      <span class="inline-flex items-center gap-1 text-xs font-semibold text-slate-600 px-2 py-1 rounded-full border border-slate-200 bg-slate-50 cursor-pointer select-none ti-legend-chip" data-origin="BALCAO">
+        <span class="w-2 h-2 rounded-full shrink-0" style="background:#4f46e5"></span>BALCÃO
+      </span>
+      <span class="inline-flex items-center gap-1 text-xs font-semibold text-slate-600 px-2 py-1 rounded-full border border-slate-200 bg-slate-50 cursor-pointer select-none ti-legend-chip" data-origin="BOT">
+        <span class="w-2 h-2 rounded-full shrink-0" style="background:#f59e0b"></span>BOT
+      </span>
+    </div>
+
+    {# Toggle Receita / Quantidade #}
+    <div class="inline-flex rounded-lg border border-slate-200 overflow-hidden text-xs font-semibold shrink-0">
+      <button id="btnTiReceita" onclick="tiSetModo('receita')"
+              class="px-3 py-1.5 bg-teal-600 text-white transition-colors">
+        Receita
+      </button>
+      <button id="btnTiQtd" onclick="tiSetModo('quantidade')"
+              class="px-3 py-1.5 bg-white text-slate-500 hover:bg-slate-50 transition-colors">
+        Quantidade
+      </button>
+    </div>
+
+    {# Ordenar #}
+    <select id="tiOrdemSelect" onchange="tiSetOrdem(this.value)"
+            class="text-xs border border-slate-200 rounded-lg px-2 py-1.5 text-slate-600 bg-white shrink-0">
+      <option value="receita">Ordenar: Receita ▾</option>
+      <option value="quantidade">Ordenar: Quantidade ▾</option>
+    </select>
+
+    {# Exportar CSV (client-side) #}
+    <button onclick="tiExportCSV()"
+            class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold
+                   bg-emerald-50 text-emerald-700 border border-emerald-200
+                   hover:bg-emerald-100 transition-colors shrink-0">
+      <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+        <path stroke-linecap="round" stroke-linejoin="round"
+              d="M12 10v6m0 0l-3-3m3 3l3-3M3 17V7a2 2 0 012-2h14a2 2 0 012 2v10a2 2 0 01-2 2H5a2 2 0 01-2-2z"/>
+      </svg>
+      CSV
+    </button>
+  </div>
+
   {% if top_itens %}
-    <div style="max-height:340px;overflow:hidden">
-      <canvas id="chartTopItens" style="max-height:340px"></canvas>
+    {# Wrapper com scroll — sempre mostra ~10 barras visíveis #}
+    <div id="tiScrollWrapper"
+         style="max-height:380px; overflow-y:auto; overflow-x:hidden; position:relative;">
+      <canvas id="chartTopItens"></canvas>
     </div>
   {% else %}
     <p class="text-sm text-slate-400 text-center py-10">Nenhum dado no período.</p>
   {% endif %}
+
 </div>
 
 {% endblock %}
@@ -328,9 +385,9 @@
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4/dist/chart.umd.min.js"></script>
 <script>
   // ── Dados servidor → JS ────────────────────────────────────────────────
-  const dadosOrigem    = {{ por_origem    | tojson }};
-  const dadosCategoria = {{ por_categoria | tojson }};
-  const dadosTopItens  = {{ top_itens     | tojson }};
+  const dadosOrigem         = {{ por_origem    | tojson }};
+  const dadosCategoria      = {{ por_categoria | tojson }};
+  const dadosTopItensOrigem = {{ top_itens     | tojson }};
 
   const PALETTE = [
     '#0d9488','#4f46e5','#f59e0b','#10b981','#ef4444',
@@ -395,32 +452,213 @@
     });
   })();
 
-  // ── Gráfico 3: Top Itens (Horizontal bar) ─────────────────────────────
-  (function () {
+  // ══════════════════════════════════════════════════════════════════════
+  // ── Gráfico 3: Itens por Origem — Stacked horizontal bar, com scroll ─
+  // ══════════════════════════════════════════════════════════════════════
+  const TI_ORIGENS = ['WEB', 'BALCAO', 'BOT'];
+  const TI_CORES   = { WEB: '#0d9488', BALCAO: '#4f46e5', BOT: '#f59e0b' };
+  const TI_LABELS  = { WEB: 'WEB', BALCAO: 'BALCÃO', BOT: 'BOT' };
+  const TI_BAR_H   = 38;   // altura por barra em px
+  const TI_MAX_VIS = 10;   // barras visíveis sem scroll
+  const TI_LABEL_MAX = 32; // chars antes de truncar
+
+  let _tiModo  = 'receita';    // 'receita' | 'quantidade'
+  let _tiOrdem = 'receita';    // 'receita' | 'quantidade'
+  let _tiHidden = new Set();   // origens ocultadas pelo clique no chip
+  let _tiChart  = null;
+  let _tiSorted = [];          // dados ordenados (recalculados no rebuild)
+
+  // Formata valor conforme modo
+  const _tiFmt = (v, short) => {
+    if (_tiModo === 'quantidade') return Number(v).toLocaleString('pt-BR') + (short ? '' : ' unid.');
+    return Number(v).toLocaleString('pt-BR', {
+      style: 'currency', currency: 'BRL',
+      minimumFractionDigits: 0, maximumFractionDigits: 0,
+    });
+  };
+
+  // Plugin inline: escreve o total no fim de cada barra empilhada
+  const _tiTotalLabelPlugin = {
+    id: 'tiTotalLabel',
+    afterDraw(chart) {
+      const { ctx, data } = chart;
+      // Último dataset visível = referência para x final da barra
+      const visibleDs = chart.data.datasets.map((_, i) => chart.getDatasetMeta(i))
+                            .filter(m => !m.hidden);
+      if (!visibleDs.length) return;
+      const lastMeta = visibleDs[visibleDs.length - 1];
+      data.labels.forEach((_, i) => {
+        const bar = lastMeta.data[i];
+        if (!bar) return;
+        const item  = _tiSorted[i];
+        const total = _tiModo === 'quantidade' ? item.quantidade_total : item.receita_total;
+        // Soma apenas origens visíveis para o total exibido
+        const visTotal = TI_ORIGENS
+          .filter(o => !_tiHidden.has(o))
+          .reduce((s, o) => s + (item.por_origem[o]?.[_tiModo === 'quantidade' ? 'quantidade' : 'receita'] || 0), 0);
+        ctx.save();
+        ctx.fillStyle = '#475569';
+        ctx.font = '500 11px Inter, system-ui, sans-serif';
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(_tiFmt(visTotal, true), bar.x + 6, bar.y);
+        ctx.restore();
+      });
+    },
+  };
+
+  function _tiBuild() {
     const el = document.getElementById('chartTopItens');
-    if (!el || !dadosTopItens.length) return;
-    new Chart(el, {
+    if (!el || !dadosTopItensOrigem.length) return;
+
+    // Ordenar dados
+    const key = _tiOrdem === 'quantidade' ? 'quantidade_total' : 'receita_total';
+    _tiSorted = [...dadosTopItensOrigem].sort((a, b) => b[key] - a[key]);
+
+    // Labels truncados (nome completo no tooltip)
+    const truncate = s => s.length > TI_LABEL_MAX ? s.slice(0, TI_LABEL_MAX) + '…' : s;
+    const labels     = _tiSorted.map(d => truncate(d.label));
+    const fullLabels = _tiSorted.map(d => d.label);
+
+    // Datasets por origem
+    const datasets = TI_ORIGENS.map((o, dsIdx) => {
+      const isLast = dsIdx === TI_ORIGENS.length - 1;
+      return {
+        label: TI_LABELS[o] || o,
+        data:  _tiSorted.map(d => {
+          const val = d.por_origem[o];
+          if (!val) return 0;
+          return _tiModo === 'quantidade' ? val.quantidade : val.receita;
+        }),
+        backgroundColor: TI_CORES[o] || '#94a3b8',
+        borderRadius: isLast ? { topRight: 5, bottomRight: 5 } : 0,
+        borderSkipped: false,
+        hidden: _tiHidden.has(o),
+      };
+    });
+
+    // Altura dinâmica do canvas: cresce com o número de itens
+    const totalH = _tiSorted.length * TI_BAR_H + 32;
+    el.style.height = totalH + 'px';
+    el.style.width  = '100%';
+
+    // Atualiza o wrapper de scroll
+    const wrapper = document.getElementById('tiScrollWrapper');
+    if (wrapper) wrapper.style.maxHeight = (TI_MAX_VIS * TI_BAR_H + 12) + 'px';
+
+    if (_tiChart) { _tiChart.destroy(); _tiChart = null; }
+
+    _tiChart = new Chart(el, {
       type: 'bar',
-      data: {
-        labels:   dadosTopItens.map(d => d.item + ' (' + d.categoria + ')'),
-        datasets: [{
-          label: 'Receita (R$)',
-          data:  dadosTopItens.map(d => d.receita),
-          backgroundColor: '#0d9488', borderRadius: 5,
-        }],
-      },
+      plugins: [_tiTotalLabelPlugin],
+      data: { labels, datasets },
       options: {
-        indexAxis: 'y', responsive: true, maintainAspectRatio: true,
-        plugins: { legend: { display: false },
-          tooltip: { callbacks: { label: ctx => {
-            const item = dadosTopItens[ctx.dataIndex];
-            return ` Qtd: ${item.quantidade} · ${item.receita.toLocaleString('pt-BR',{style:'currency',currency:'BRL'})}`;
-          }}}
+        indexAxis: 'y',
+        responsive: true,
+        maintainAspectRatio: false,
+        layout: { padding: { right: 90 } }, // espaço p/ rótulo de total
+        animation: { duration: 300 },
+        plugins: {
+          legend: { display: false },
+          tooltip: {
+            mode: 'index',
+            intersect: false,
+            filter: item => item.raw > 0,
+            callbacks: {
+              title: items => fullLabels[items[0].dataIndex],
+              label: ctx => {
+                const item = _tiSorted[ctx.dataIndex];
+                const o    = TI_ORIGENS[ctx.datasetIndex];
+                const val  = item.por_origem[o];
+                if (!val || (!val.receita && !val.quantidade)) return null;
+                const base  = _tiModo === 'quantidade' ? val.quantidade : val.receita;
+                const total = _tiModo === 'quantidade' ? item.quantidade_total : item.receita_total;
+                const pct   = total > 0 ? ((base / total) * 100).toFixed(0) : 0;
+                return ` ${TI_LABELS[o] || o}: ${_tiFmt(base)} (${pct}%)`;
+              },
+              footer: items => {
+                const item  = _tiSorted[items[0].dataIndex];
+                const total = _tiModo === 'quantidade' ? item.quantidade_total : item.receita_total;
+                const qtd   = item.quantidade_total;
+                return `Total: ${_tiFmt(total)}  ·  ${qtd.toLocaleString('pt-BR')} unid.`;
+              },
+            },
+          },
         },
-        scales: { x: { ticks: { callback: v => 'R$ ' + Number(v).toLocaleString('pt-BR') } } },
+        scales: {
+          x: {
+            stacked: true,
+            grid: { color: '#f1f5f9' },
+            ticks: {
+              maxTicksLimit: 6,
+              callback: v => _tiModo === 'quantidade'
+                ? Number(v).toLocaleString('pt-BR')
+                : 'R$ ' + Number(v).toLocaleString('pt-BR'),
+            },
+          },
+          y: {
+            stacked: true,
+            ticks: { font: { size: 11 }, color: '#475569' },
+          },
+        },
       },
     });
-  })();
+
+    // Atualiza contador no subtítulo
+    const lbl = document.getElementById('tiTotalLabel');
+    if (lbl) lbl.textContent = _tiSorted.length + ' ' + (_tiSorted.length === 1 ? 'item' : 'itens');
+  }
+
+  // Controles públicos
+  function tiSetModo(modo) {
+    _tiModo = modo;
+    document.getElementById('btnTiReceita').className =
+      'px-3 py-1.5 transition-colors ' + (modo === 'receita' ? 'bg-teal-600 text-white' : 'bg-white text-slate-500 hover:bg-slate-50');
+    document.getElementById('btnTiQtd').className =
+      'px-3 py-1.5 transition-colors ' + (modo === 'quantidade' ? 'bg-teal-600 text-white' : 'bg-white text-slate-500 hover:bg-slate-50');
+    _tiBuild();
+  }
+
+  function tiSetOrdem(ordem) {
+    _tiOrdem = ordem;
+    _tiBuild();
+  }
+
+  // Toggle de chip de origem (clique na legenda)
+  document.querySelectorAll('.ti-legend-chip').forEach(chip => {
+    chip.addEventListener('click', function () {
+      const o = this.dataset.origin;
+      if (_tiHidden.has(o)) {
+        _tiHidden.delete(o);
+        this.style.opacity = '1';
+      } else {
+        _tiHidden.add(o);
+        this.style.opacity = '0.35';
+      }
+      _tiBuild();
+    });
+  });
+
+  // Export CSV client-side
+  function tiExportCSV() {
+    const rows = [['Item','Categoria','WEB R$','BALCÃO R$','BOT R$','Total R$','Qtd Total']];
+    const sorted = [...dadosTopItensOrigem].sort((a, b) => b.receita_total - a.receita_total);
+    sorted.forEach(d => {
+      const web  = (d.por_origem['WEB']?.receita   || 0).toFixed(2);
+      const bal  = (d.por_origem['BALCAO']?.receita || 0).toFixed(2);
+      const bot  = (d.por_origem['BOT']?.receita    || 0).toFixed(2);
+      rows.push([d.item, d.categoria, web, bal, bot, d.receita_total.toFixed(2), d.quantidade_total]);
+    });
+    const csv = rows.map(r => r.map(c => `"${String(c).replace(/"/g,'""')}"`).join(',')).join('\n');
+    const blob = new Blob(['﻿' + csv], { type: 'text/csv;charset=utf-8;' });
+    const url  = URL.createObjectURL(blob);
+    const a    = document.createElement('a');
+    a.href = url; a.download = 'itens-por-receita.csv'; a.click();
+    URL.revokeObjectURL(url);
+  }
+
+  // Inicializa ao carregar
+  document.addEventListener('DOMContentLoaded', _tiBuild);
 
   // ── Seleção rápida de período ──────────────────────────────────────────
   function setPeriod(days) {
