@@ -6058,8 +6058,10 @@ def analytics_dashboard():
     top_itens    = AnalyticsService.itens_mais_vendidos_por_origem(
         data_inicio, data_fim, statuses=statuses, source_id=source_id
     )
-    antecedencia = AnalyticsService.antecedencia_media(data_inicio, data_fim, statuses, source_id)
+    antecedencia_stats = AnalyticsService.antecedencia_stats(data_inicio, data_fim, statuses, source_id)
     conversao    = AnalyticsService.taxa_conversao_inteligente(data_inicio, data_fim, source_id)
+    serie_temporal = AnalyticsService.serie_temporal(data_inicio, data_fim, statuses, source_id)
+    conversao_origem = AnalyticsService.conversao_por_origem(data_inicio, data_fim, source_id)
 
     sources = (
         db.session.query(ReservaSource)
@@ -6074,8 +6076,11 @@ def analytics_dashboard():
         por_origem=por_origem,
         por_categoria=por_categoria,
         top_itens=top_itens,
-        antecedencia=antecedencia,
+        antecedencia=antecedencia_stats["media"],
+        antecedencia_stats=antecedencia_stats,
         conversao=conversao,
+        serie_temporal=serie_temporal,
+        conversao_origem=conversao_origem,
         sources=sources,
         all_status_configs=all_status_configs,
         selected_statuses=selected_statuses,
@@ -6246,7 +6251,10 @@ def analytics_api_dados():
             data_inicio, data_fim, statuses=statuses, source_id=source_id
         ),
         "antecedencia": AnalyticsService.antecedencia_media(data_inicio, data_fim, statuses, source_id),
+        "antecedencia_stats": AnalyticsService.antecedencia_stats(data_inicio, data_fim, statuses, source_id),
         "conversao":    AnalyticsService.taxa_conversao_inteligente(data_inicio, data_fim, source_id),
+        "serie_temporal": AnalyticsService.serie_temporal(data_inicio, data_fim, statuses, source_id),
+        "conversao_origem": AnalyticsService.conversao_por_origem(data_inicio, data_fim, source_id),
     })
 
 

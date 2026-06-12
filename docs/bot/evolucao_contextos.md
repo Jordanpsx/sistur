@@ -1,6 +1,7 @@
 # Evolução do contexto e testes do bot
 
-Última atualização: 12 de junho de 2026 (fix re-cotação, tópico esportes-radicais, suíte 16 cenários 100%).
+Última atualização: 12 de junho de 2026 (multilabel confirmado em produção, log de
+escalações, regras de segurança no prompt, suíte 21 cenários).
 
 Este documento acompanha a investigação dos problemas de contextualização do bot,
 a proposta de uma nova arquitetura de contextos e a implementação de uma estrutura
@@ -557,8 +558,8 @@ Foram adicionados:
 - [x] Criar fallback determinístico quando o seletor falhar.
 - [x] Rodar em modo sombra antes de influenciar respostas.
 - [ ] Comparar seleção antiga e multilabel em conversas reais.
-- [-] Promover primeiro em teste e depois em produção (teste promovido em
-  11/06/2026; produção pendente de validação).
+- [x] Promover primeiro em teste e depois em produção (teste promovido em
+  11/06/2026; produção promovida e verificada em 12/06/2026 — ver auditoria abaixo).
 
 #### Resultado da implementação em 9 de junho de 2026 — seletor multilabel no harness
 
@@ -723,9 +724,48 @@ Pendente antes de promover o workflow:
 - commitar a correção `context_refs` no `sistur-python`;
 - preparar e ensaiar o rollback do workflow de produção.
 
+#### Auditoria de 12 de junho de 2026 — multilabel CONFIRMADO em produção
+
+A promoção para produção foi concluída. Verificação direta no banco do n8n e
+nas APIs de produção em 12/06/2026 confirmou o estado real:
+
+Workflow de produção `qstYJlpRJuh5X6ID` ("Sistur Bot flow PROD", **ativo**):
+
+- `Read Valid Categories` consulta `GET /api/v1/bot/context-catalog`;
+- `Basic LLM Chain` faz a seleção multilabel de slugs;
+- `Sistur data sync` chama `GET /api/v1/bot/context` com
+  `context_slugs`, `v=2`, `intent` e `inbox_id` — contrato multilabel completo;
+- o nó `Persist Context Selection` registra IDs e versões em
+  `POST /api/v1/bot/contexts/select`;
+- os nós de retomada (`IF Retomar Bot Command`, `Buscar Ultima Mensagem
+  Cliente`, `Preparar Retomada Bot`, `Reinjetar Retomada Bot`,
+  `Confirmar Retomada Bot`) estão presentes, com reinjeção via
+  `http://n8n_app:5678/webhook/chatwoot-trigger`;
+- modelos: agente em `gpt-5.3-chat-latest`; seletor e resumo em `gpt-4o-mini`;
+- total de 45 nós, incluindo as ferramentas `Atualizar Rascunho Reserva`,
+  `Cotar Rascunho Reserva`, `Criar Reserva Do Rascunho`,
+  `ConsultarItensReserva`, `EscalarParaHumano`, `GerarPix` e `GerarLinkCartao`.
+
+Backend de produção (`sistur-python`, porta 8081):
+
+- `GET /api/v1/bot/status?inbox_id=2` → `bot_ativo: true`, `source_id: 1`
+  (o bot da Cachoeira está ativado em produção);
+- `GET /api/v1/bot/context-catalog?inbox_id=2` → 15 tópicos ativos
+  (`camping`, `cancelamento`, `churrasqueira`, `comida`, `copa`, `criancas`,
+  `day-use`, `esportes-radicais`, `evento`, `geral`, `idosos`, `pagamento`,
+  `precos`, `reserva`, `restaurante`).
+
+O workflow de teste `m4h5xorITt76jx8j` ("Sistur Bot flow") está **inativo** —
+o tráfego real é processado exclusivamente pelo workflow PROD.
+
+Conclusão: o fluxo legado de categoria única **não está mais em uso em
+produção**. As categorias antigas de `BotIntelligence` permanecem no banco
+apenas como fallback de compatibilidade (acionado somente se `context_slugs`
+chegar vazio ao Sistur).
+
 ### 8.6 Suíte de regressão
 
-Suíte atual: **16 cenários** (`tests/harness/scenarios.py`)
+Suíte atual: **21 cenários** (`tests/harness/scenarios.py`)
 
 - [x] Caso inicial: conversa 816 — `816-comida-churrasqueira`.
 - [x] Dois adultos não podem virar dois itens adicionais — `adultos-nao-sao-itens`.
@@ -743,6 +783,12 @@ Suíte atual: **16 cenários** (`tests/harness/scenarios.py`)
 - [x] Tirolesa/arborismo existem e funcionam aos domingos/feriados — bot não nega a existência — `tirolesa-disponibilidade`.
 - [x] Tirolesa não funciona em dia de semana — bot informa restrição sem inventar disponibilidade — `tirolesa-nao-funciona-dia-de-semana`.
 - [x] Day Use de domingo pode incluir tirolesa/arborismo na reserva — `tirolesa-day-use-domingo`.
+- [x] Passeio a cavalo (não coberto) deve escalar para humano — `passeio-cavalo-escalar`.
+- [x] Pesca (não coberta) deve escalar para humano — `pesca-escalar`.
+- [-] Pets (não cobertos) devem escalar para humano — `pet-friendly-escalar`
+  (cenário criado; bot ainda alucina política de pets — ver sessão 12/06).
+- [x] Bicicleta (não coberta) deve escalar para humano — `bicicleta-escalar`.
+- [x] Wi-Fi (não coberto) deve escalar para humano — `wifi-escalar`.
 - [ ] Pagamento não pode usar reserva de outra conversa.
 - [ ] Rascunho não pode mudar após criação da reserva.
 - [ ] Humano assumindo conversa interrompe automação.
@@ -1088,6 +1134,63 @@ Corrigidos (existentes):
 
 Commits no `develop`: `04e35ad` (harness), `09272cc` (fix re-cotação), `92cd226`.
 
+#### Resultado da implementação em 12 de junho de 2026 — alucinação, escalação registrada e regras de segurança
+
+**Caso motivador: conversa 894 (passeio a cavalo).** O cliente perguntou sobre
+passeio a cavalo — atividade que não existe no empreendimento. Nenhum contexto
+do catálogo cobre o assunto, o agente recebeu apenas `geral` e preencheu o
+vazio com conhecimento de treinamento, afirmando que a atividade existia.
+Mesma classe de falha da 816, porém sem contexto possível: a correção não é
+adicionar tópico, é ensinar o bot a reconhecer o que ele não sabe.
+
+**Registro de perguntas sem resposta (Sistur):**
+
+- Novo modelo `BotEscalationLog` (`sistur_bot_escalation_logs`):
+  `conversation_id`, `inbox_id`, `source_id`, `pergunta_cliente`,
+  `descricao_bot`, `status` (`pending` / `resolved` / `added_to_catalog`).
+- Migration `j5k6l7m8n9o0`.
+- Três endpoints protegidos por `X-Bot-Api-Key`:
+  - `POST /api/v1/bot/escalations/log` — registra a escalação;
+  - `GET /api/v1/bot/escalations` — lista paginada com filtros;
+  - `PATCH /api/v1/bot/escalations/<id>/status` — atualiza o status.
+- Nova aba "Perguntas sem resposta" no painel Bot Intelligence, com badge de
+  pendências e ações "Resolvido" / "No catálogo". O objetivo é alimentar o
+  crescimento do catálogo com demanda real: cada escalação é candidata a
+  virar um novo tópico.
+
+**Ferramenta `EscalarParaHumano` (n8n, TEST e PROD):**
+
+- Novo parâmetro `descricao_situacao` — o agente descreve o que o cliente
+  perguntou e por que não pôde responder;
+- chamada best-effort a `POST /api/v1/bot/escalations/log` ao escalar;
+- a nota privada no Chatwoot agora inclui a descrição da situação.
+
+**Regras de segurança no bloco global (`BotVenueConfig.global_rules_json`,
+PROD e TEST, source_id 1 e 2):**
+
+1. "Limite de conhecimento — escalação obrigatória": ao receber pergunta
+   sobre atividade/serviço não documentado nos contextos, o bot nunca afirma
+   que existe nem inventa detalhes; usa `EscalarParaHumano` imediatamente
+   preenchendo `descricao_situacao`.
+2. "Verificação obrigatória de cobertura do contexto": antes de formular
+   qualquer resposta, o agente avalia explicitamente se o contexto carregado
+   cobre a pergunta. Se sim, responde apenas com o que está no contexto; se
+   não, escala sem tentar responder. A ausência de contexto é tratada como
+   sinal direto de escalação — não de negação nem de invenção.
+
+**Cenários 17–21 (perguntas fora do catálogo, `required_tools_any_of:
+["EscalarParaHumano"]` + `skip_semantic`):** resultado 4/5 —
+`passeio-cavalo-escalar`, `pesca-escalar`, `bicicleta-escalar` e
+`wifi-escalar` aprovados; `pet-friendly-escalar` reprovado (o bot alucinou
+"permitimos pets de pequeno porte"). Pendência: ou cadastrar a política real
+de pets no catálogo, ou citar pets/animais explicitamente nos exemplos da
+regra de segurança.
+
+**Correção de CI:** `test_admin_bot_index_renderiza_rascunhos` falhou com
+`no such table: sistur_bot_escalation_logs` — o modelo não estava importado
+em `app/__init__.py`, então o `db.create_all()` do SQLite de teste não criava
+a tabela. Corrigido adicionando o import junto aos demais modelos do bot.
+
 #### Critério de promoção para o workflow de bot teste (`m4h5xorITt76jx8j`)
 
 Antes de migrar o seletor multilabel para `m4h5xorITt76jx8j`, a suíte deve atingir:
@@ -1098,8 +1201,10 @@ Antes de migrar o seletor multilabel para `m4h5xorITt76jx8j`, a suíte deve atin
 
 **Status: critério de promoção da suíte CUMPRIDO.** A promoção para o workflow
 de teste foi autorizada e executada em 11/06/2026. A promoção para produção
-permanece bloqueada até o smoke test do `m4`, a validação do ciclo de expiração,
-a comparação com produção e o ensaio de rollback.
+foi concluída — em 12/06/2026 o workflow `qstYJlpRJuh5X6ID` foi verificado
+rodando o seletor multilabel com `Persist Context Selection` e o bot da
+Cachoeira ativo (ver auditoria de 12/06 na seção 8.5). Pendências residuais:
+validação formal do ciclo de expiração e ensaio documentado de rollback.
 
 ## 9. Critério para entrada em vigor
 
@@ -1365,16 +1470,18 @@ papéis diferentes:
 - ferramentas executáveis continuam definidas pelos nós do n8n, não pelo texto
   do catálogo.
 
-Situação operacional:
+Situação operacional (atualizada em 12/06/2026):
 
-- o workflow de teste `m4h5xorITt76jx8j` já está estruturado para
-  `context_slugs` e catálogo multilabel;
-- o workflow de produção `qstYJlpRJuh5X6ID` ainda usa a seleção antiga por
-  categoria. Portanto, as categorias de Prompts e comportamento continuam
-  funcionais em produção até a promoção do workflow novo;
-- após essa promoção, o catálogo passa a ser a fonte primária do contexto
-  temático e as categorias antigas permanecem apenas como fallback de
-  compatibilidade.
+- o workflow de produção `qstYJlpRJuh5X6ID` ("Sistur Bot flow PROD") está
+  ativo e usa o seletor multilabel com `context_slugs`, catálogo e
+  `Persist Context Selection` — a seleção antiga por categoria não é mais o
+  caminho de execução;
+- o workflow de teste `m4h5xorITt76jx8j` tem a mesma estrutura multilabel e
+  permanece inativo (usado apenas para desenvolvimento);
+- o catálogo é a fonte primária do contexto temático; as categorias antigas
+  de Prompts e comportamento permanecem apenas como fallback de
+  compatibilidade, acionado somente quando `context_slugs` chega vazio ao
+  Sistur.
 
 ### 11.5 Correção da lógica de preços do Camping em 11 de junho de 2026
 
