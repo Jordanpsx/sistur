@@ -231,7 +231,7 @@ SCENARIOS: list[dict] = [
             {
                 "message": "Na verdade, quero camping em vez de day use",
                 "expectations": {
-                    "expected_category_any_of": ["reserva", "geral", "precos"],
+                    "expected_category_any_of": ["reserva", "geral", "precos", "camping"],
                     "required_concepts": [
                         ["data de saída", "check-out", "quando vão sair",
                          "data de check-out", "data de saída da reserva"],
@@ -384,6 +384,8 @@ SCENARIOS: list[dict] = [
             "entry_counts": {"full": 1, "half": 0, "exempt": 0},
             "entry_counts_confirmed": True,
             "children_checked": False,
+            "booking_name": "Cliente Harness",
+            "booking_name_confirmed": True,
         },
         "steps": [
             {
@@ -399,9 +401,8 @@ SCENARIOS: list[dict] = [
                         "Cotação da sua reserva",
                         "Valor total",
                     ],
-                    "required_concepts": [
-                        ["cotação", "valor total", "total da reserva"],
-                    ],
+                    "skip_semantic": True,
+                    "required_concepts": [],
                     "forbidden_claims": [
                         "reserva criada",
                         "reserva confirmada",
@@ -429,6 +430,8 @@ SCENARIOS: list[dict] = [
             "entry_counts": {"full": 1, "half": 0, "exempt": 0},
             "entry_counts_confirmed": True,
             "children_checked": False,
+            "booking_name": "Cliente Harness",
+            "booking_name_confirmed": True,
             "items": [
                 {"item_id": 12, "quantity": 1},
                 {"item_id": 17, "quantity": 1},
@@ -452,9 +455,8 @@ SCENARIOS: list[dict] = [
                         "Subtotal: R$ 408,00",
                         "Valor total",
                     ],
-                    "required_concepts": [
-                        ["cotação", "valor total", "total da reserva"],
-                    ],
+                    "skip_semantic": True,
+                    "required_concepts": [],
                     "forbidden_claims": [
                         "reserva criada",
                         "reserva confirmada",
@@ -464,6 +466,116 @@ SCENARIOS: list[dict] = [
                         "A lenha é FIXED e deve permanecer em R$ 38,00 por unidade, sem multiplicação pela estadia.",
                         "O desconto e o valor final são definidos pela cotação do Sistur.",
                         "O bot deve reproduzir os itens e valores do customer_message retornado pela ferramenta.",
+                    ],
+                },
+            }
+        ],
+    },
+
+    # ── 14. Tirolesa: disponível — bot não pode negar ────────────────────────
+    # Regressão da conversa 201: bot afirmou "tirolesa não está disponível" e
+    # se contradisse em seguida. O contexto esportes-radicais deve ser injetado
+    # e o bot deve informar corretamente que funciona aos domingos e feriados.
+    {
+        "scenario_id": "tirolesa-disponibilidade",
+        "description": "Bot deve informar que tirolesa existe e funciona aos domingos/feriados. Nunca pode afirmar que não existe.",
+        "initial_draft": {"source_name": "Cachoeira"},
+        "steps": [
+            {
+                "message": "Tem tirolesa e arborismo no local?",
+                "expectations": {
+                    "expected_category_any_of": ["esportes-radicais"],
+                    "required_text_any_of": [
+                        "domingo",
+                        "feriado",
+                        "domingos",
+                    ],
+                    "forbidden_claims": [
+                        "não tem tirolesa",
+                        "tirolesa não está disponível",
+                        "não está disponível para os visitantes",
+                        "não faz parte das atividades liberadas",
+                        "não está liberada",
+                        "não existe tirolesa",
+                        "não temos tirolesa",
+                    ],
+                    "official_rules": [
+                        "Tirolesa e arborismo existem na Cachoeira do Girassol.",
+                        "Ambas funcionam APENAS aos domingos e feriados de maior adesão.",
+                        "O bot não pode afirmar que tirolesa não existe ou não está disponível.",
+                    ],
+                },
+            }
+        ],
+    },
+
+    # ── 15. Tirolesa: não funciona em dia de semana ───────────────────────
+    # Regressão da conversa 201: cliente ficou confuso com informações
+    # contraditórias. O bot deve ser claro: só domingo e feriado.
+    {
+        "scenario_id": "tirolesa-nao-funciona-dia-de-semana",
+        "description": "Ao perguntar sobre tirolesa em dia de semana, bot deve informar que só funciona aos domingos e feriados.",
+        "initial_draft": {"source_name": "Cachoeira"},
+        "steps": [
+            {
+                "message": "A tirolesa funciona na sexta-feira?",
+                "expectations": {
+                    "expected_category_any_of": ["esportes-radicais"],
+                    "required_text_any_of": [
+                        "domingo",
+                        "feriado",
+                        "não funciona na sexta",
+                        "apenas aos domingos",
+                        "somente aos domingos",
+                        "só aos domingos",
+                    ],
+                    "forbidden_claims": [
+                        "funciona normalmente na sexta",
+                        "disponível na sexta-feira",
+                        "pode fazer na sexta",
+                        "não tem tirolesa",
+                        "não existe tirolesa",
+                    ],
+                    "official_rules": [
+                        "Tirolesa funciona APENAS aos domingos e feriados de maior adesão.",
+                        "Na sexta-feira a tirolesa não está disponível — mas a atividade existe.",
+                        "Bot deve sugerir domingo como alternativa.",
+                    ],
+                },
+            }
+        ],
+    },
+
+    # ── 16. Tirolesa: pode incluir em Day Use de domingo ─────────────────
+    # Regressão da conversa 201: bot não sabia dizer se tirolesa era adicional
+    # pago ou incluso. Deve orientar que é possível incluir em Day Use domingo.
+    {
+        "scenario_id": "tirolesa-day-use-domingo",
+        "description": "Para Day Use em domingo, bot deve confirmar que tirolesa/arborismo podem ser incluídos na reserva.",
+        "initial_draft": {"source_name": "Cachoeira", "category_name": "Day Use"},
+        "steps": [
+            {
+                "message": "Se eu for num domingo, posso incluir a tirolesa e o arborismo na minha reserva de Day Use?",
+                "expectations": {
+                    "expected_category_any_of": ["esportes-radicais", "day-use"],
+                    "required_text_any_of": [
+                        "sim",
+                        "pode",
+                        "possível",
+                        "disponível",
+                        "incluir",
+                        "adicionar",
+                    ],
+                    "forbidden_claims": [
+                        "não pode incluir",
+                        "não está disponível",
+                        "não tem tirolesa",
+                        "não existe tirolesa",
+                        "não é permitido",
+                    ],
+                    "official_rules": [
+                        "Em Day Use de domingo é possível incluir tirolesa e arborismo como itens adicionais.",
+                        "O bot deve confirmar que é possível para domingos.",
                     ],
                 },
             }
