@@ -367,10 +367,11 @@
   </div>
 
   {% if top_itens %}
-    {# Wrapper com scroll — sempre mostra ~10 barras visíveis #}
-    <div id="tiScrollWrapper"
-         style="max-height:380px; overflow-y:auto; overflow-x:hidden; position:relative;">
-      <canvas id="chartTopItens"></canvas>
+    {# Wrapper com scroll — mostra ~10 barras por vez; canvas cresce para todos os itens #}
+    <div id="tiScrollWrapper" style="overflow-y:auto; overflow-x:hidden;">
+      <div id="tiChartContainer" style="position:relative;">
+        <canvas id="chartTopItens"></canvas>
+      </div>
     </div>
   {% else %}
     <p class="text-sm text-slate-400 text-center py-10">Nenhum dado no período.</p>
@@ -537,14 +538,13 @@
       };
     });
 
-    // Altura dinâmica do canvas: cresce com o número de itens
-    const totalH = _tiSorted.length * TI_BAR_H + 32;
-    el.style.height = totalH + 'px';
-    el.style.width  = '100%';
-
-    // Atualiza o wrapper de scroll
-    const wrapper = document.getElementById('tiScrollWrapper');
-    if (wrapper) wrapper.style.maxHeight = (TI_MAX_VIS * TI_BAR_H + 12) + 'px';
+    // Container interno cresce para todos os itens; wrapper limita a janela visível
+    const totalH  = _tiSorted.length * TI_BAR_H + 32;
+    const visibleH = TI_MAX_VIS * TI_BAR_H + 12;
+    const container = document.getElementById('tiChartContainer');
+    const wrapper   = document.getElementById('tiScrollWrapper');
+    if (container) { container.style.height = totalH + 'px'; container.style.width = '100%'; }
+    if (wrapper)   wrapper.style.maxHeight = visibleH + 'px';
 
     if (_tiChart) { _tiChart.destroy(); _tiChart = null; }
 
