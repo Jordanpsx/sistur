@@ -6055,7 +6055,7 @@ def analytics_dashboard():
     resumo       = AnalyticsService.resumo_periodo(data_inicio, data_fim, statuses, source_id)
     por_origem   = AnalyticsService.por_origem(data_inicio, data_fim, statuses, source_id)
     por_categoria = AnalyticsService.por_categoria(data_inicio, data_fim, source_id, statuses)
-    top_itens    = AnalyticsService.itens_mais_vendidos(
+    top_itens    = AnalyticsService.itens_mais_vendidos_por_origem(
         data_inicio, data_fim, statuses=statuses, source_id=source_id
     )
     antecedencia = AnalyticsService.antecedencia_media(data_inicio, data_fim, statuses, source_id)

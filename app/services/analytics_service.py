@@ -389,6 +389,93 @@ class AnalyticsService:
             for row in rows
         ]
 
+    @staticmethod
+    def itens_mais_vendidos_por_origem(
+        data_inicio: date,
+        data_fim: date,
+        statuses: list[str] | None = None,
+        source_id: int | None = None,
+    ) -> list[dict]:
+        """Lista todos os itens/tarifas com receita e quantidade detalhadas por origem.
+
+        Agrega em duas dimensões (item × origem) e faz o pivot em Python,
+        retornando uma lista ordenada por receita total decrescente. Sem limit —
+        retorna todos os itens do período para permitir scroll completo no frontend.
+
+        Args:
+            data_inicio: Data inicial do filtro (inclusive).
+            data_fim: Data final do filtro (inclusive).
+            statuses: Lista de internal_names para filtrar. None = padrão.
+            source_id: ID do venue ou None para todos os venues.
+
+        Returns:
+            Lista de dicionários ordenada por receita_total decrescente, com chaves:
+              - item (str): Nome do item/tarifa.
+              - categoria (str): Nome da categoria.
+              - label (str): "item (categoria)" — pronto para uso no gráfico.
+              - receita_total (float): Soma de receita de todas as origens.
+              - quantidade_total (int): Soma de quantidade de todas as origens.
+              - por_origem (dict): Mapeamento origem → {receita (float), quantidade (int)}.
+        """
+        receita_efetiva = func.coalesce(
+            ReservaItemLink.item_total, ReservaItemLink.locked_price
+        )
+        rows = _apply_source(
+            db.session.query(
+                ReservaItem.id.label("item_id"),
+                ReservaItem.name.label("item"),
+                ReservaCategory.name.label("categoria"),
+                Reserva.origin.label("origin"),
+                func.sum(ReservaItemLink.quantity).label("quantidade"),
+                func.coalesce(func.sum(receita_efetiva), 0).label("receita"),
+            )
+            .join(ReservaItem, ReservaItemLink.item_id == ReservaItem.id)
+            .join(Reserva, ReservaItemLink.reserva_id == Reserva.id)
+            .join(ReservaCategory, ReservaItem.category_id == ReservaCategory.id)
+            .filter(
+                ReservaItemLink.deleted_at.is_(None),
+                Reserva.deleted_at.is_(None),
+                _status_clause(statuses),
+                cast(Reserva.check_in_date, Date) >= data_inicio,
+                cast(Reserva.check_in_date, Date) <= data_fim,
+            )
+            .group_by(
+                ReservaItem.id,
+                ReservaItem.name,
+                ReservaCategory.name,
+                Reserva.origin,
+            )
+            .order_by(ReservaItem.id),
+            source_id,
+        ).all()
+
+        items: dict[int, dict] = {}
+        for row in rows:
+            if row.item_id not in items:
+                items[row.item_id] = {
+                    "item": row.item,
+                    "categoria": row.categoria,
+                    "label": f"{row.item} ({row.categoria})",
+                    "receita_total": 0.0,
+                    "quantidade_total": 0,
+                    "por_origem": {},
+                }
+            origem_key = (
+                row.origin.value
+                if isinstance(row.origin, ReservaOrigin)
+                else str(row.origin)
+            )
+            qty = int(row.quantidade) if row.quantidade else 0
+            rec = float(row.receita)
+            items[row.item_id]["por_origem"][origem_key] = {
+                "receita": rec,
+                "quantidade": qty,
+            }
+            items[row.item_id]["receita_total"] += rec
+            items[row.item_id]["quantidade_total"] += qty
+
+        return sorted(items.values(), key=lambda x: x["receita_total"], reverse=True)
+
     # ------------------------------------------------------------------
     # Novos KPIs
     # ------------------------------------------------------------------
