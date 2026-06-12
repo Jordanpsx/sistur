@@ -91,7 +91,8 @@ class AnalyticsService:
     Filtros comuns aplicados a todas as consultas:
       - deleted_at IS NULL
       - status conforme _status_clause() — por padrão exclui CANCELED e ARCHIVED_VERSION
-      - check_in_date no intervalo solicitado (cast para Date, inclusive)
+      - check_in_date no intervalo solicitado (func.date(), inclusive —
+        portável entre MySQL e SQLite, ao contrário de CAST(... AS DATE))
     """
 
     # ------------------------------------------------------------------
@@ -116,7 +117,11 @@ class AnalyticsService:
                                 − SUM(PaymentTransaction.amount WHERE status=REFUNDED).
                                 É o caixa líquido das reservas cuja check-in cai no período.
         - `receita_reembolsada`: SUM(PaymentTransaction.amount WHERE status=REFUNDED).
-        - `ticket_medio`:        receita_recebida / total_reservas (ticket líquido real).
+        - `ticket_medio`:        receita_contratada / total_reservas (ticket de venda).
+                                 Usa a contratada porque o denominador são TODAS as
+                                 reservas do período — dividir o caixa recebido por
+                                 reservas ainda não pagas produzia um número híbrido
+                                 sem significado (nem ticket de venda, nem de caixa).
 
         Args:
             data_inicio: Data inicial do filtro (inclusive).
@@ -140,8 +145,8 @@ class AnalyticsService:
             base_filters = [
                 Reserva.deleted_at.is_(None),
                 _status_clause(statuses),
-                cast(Reserva.check_in_date, Date) >= d_ini,
-                cast(Reserva.check_in_date, Date) <= d_fim,
+                func.date(Reserva.check_in_date) >= d_ini,
+                func.date(Reserva.check_in_date) <= d_fim,
             ]
 
             # Query 1: contagens e receita contratada direto da tabela de reservas.
@@ -190,7 +195,7 @@ class AnalyticsService:
             reembolsada = float(row["soma_reembolsada"] or 0)
             recebida    = aprovada - reembolsada
             count       = int(row["total_reservas"] or 0)
-            ticket      = (recebida / count) if count else 0.0
+            ticket      = (contratada / count) if count else 0.0
             return {
                 "total_reservas":      count,
                 "receita_contratada":  contratada,
@@ -255,8 +260,8 @@ class AnalyticsService:
             .filter(
                 Reserva.deleted_at.is_(None),
                 _status_clause(statuses),
-                cast(Reserva.check_in_date, Date) >= data_inicio,
-                cast(Reserva.check_in_date, Date) <= data_fim,
+                func.date(Reserva.check_in_date) >= data_inicio,
+                func.date(Reserva.check_in_date) <= data_fim,
             )
             .group_by(Reserva.origin)
         )
@@ -305,8 +310,8 @@ class AnalyticsService:
             .filter(
                 Reserva.deleted_at.is_(None),
                 _status_clause(statuses),
-                cast(Reserva.check_in_date, Date) >= data_inicio,
-                cast(Reserva.check_in_date, Date) <= data_fim,
+                func.date(Reserva.check_in_date) >= data_inicio,
+                func.date(Reserva.check_in_date) <= data_fim,
             )
             .group_by(categoria_label)
             .order_by(func.sum(Reserva.total_amount).desc())
@@ -370,8 +375,8 @@ class AnalyticsService:
                 ReservaItemLink.deleted_at.is_(None),
                 Reserva.deleted_at.is_(None),
                 _status_clause(statuses),
-                cast(Reserva.check_in_date, Date) >= data_inicio,
-                cast(Reserva.check_in_date, Date) <= data_fim,
+                func.date(Reserva.check_in_date) >= data_inicio,
+                func.date(Reserva.check_in_date) <= data_fim,
             )
             .group_by(ReservaItem.id, ReservaItem.name, ReservaCategory.name)
             .order_by(func.sum(receita_efetiva).desc())
@@ -436,8 +441,8 @@ class AnalyticsService:
                 ReservaItemLink.deleted_at.is_(None),
                 Reserva.deleted_at.is_(None),
                 _status_clause(statuses),
-                cast(Reserva.check_in_date, Date) >= data_inicio,
-                cast(Reserva.check_in_date, Date) <= data_fim,
+                func.date(Reserva.check_in_date) >= data_inicio,
+                func.date(Reserva.check_in_date) <= data_fim,
             )
             .group_by(
                 ReservaItem.id,
@@ -481,17 +486,18 @@ class AnalyticsService:
     # ------------------------------------------------------------------
 
     @staticmethod
-    def antecedencia_media(
+    def antecedencia_stats(
         data_inicio: date,
         data_fim: date,
         statuses: list[str] | None = None,
         source_id: int | None = None,
-    ) -> float | None:
-        """Calcula a antecedência média de reserva em dias.
+    ) -> dict:
+        """Calcula estatísticas de antecedência de reserva em dias.
 
         Antecedência = número de dias entre a criação da reserva (criado_em)
-        e a data de check-in. Mede com quanto de antecedência os clientes
-        costumam reservar no período selecionado.
+        e a data de check-in. A média sozinha é distorcida por caudas (uma
+        reserva feita com 180 dias puxa o valor para cima), por isso o
+        retorno inclui mediana e p90.
 
         Exclui reservas de balcão walk-in (toggle "Reserva de Balcão" ativado),
         pois esses clientes chegam sem reserva prévia e distorcem a métrica.
@@ -503,51 +509,247 @@ class AnalyticsService:
              já que walk-ins recebem nome sequencial gerado automaticamente
              ("Balcão 1", "Balcão 2" etc.).
 
+        A filtragem de walk-ins e o cálculo dos percentis são feitos em Python
+        (não em SQL) para manter o método portável entre MySQL (produção) e
+        SQLite (suíte de testes) — DATEDIFF e JSON_UNQUOTE não existem no SQLite.
+
         Args:
             data_inicio: Data inicial do filtro (check_in_date, inclusive).
             data_fim: Data final do filtro (check_in_date, inclusive).
             statuses: Lista de internal_names para filtrar. None = padrão.
+            source_id: ID do venue para filtrar. None = todos.
 
         Returns:
-            Média de dias arredondada a 1 casa decimal, ou None se sem dados.
+            Dicionário com:
+              - media (float|None): Média em dias, 1 casa decimal.
+              - mediana (float|None): Mediana em dias, 1 casa decimal.
+              - p90 (float|None): Percentil 90 em dias, 1 casa decimal.
+              - n (int): Quantidade de reservas consideradas.
+            Valores None quando não há dados no período.
         """
-        # Exclui walk-ins por dois critérios (OR) — robusto a renomeação manual
-        # do cliente após a criação:
-        #   1. metadata_info.is_balcao_mode == true  (flag gravado no ato da criação)
-        #   2. customer_name LIKE 'Balcão %'         (proxy p/ dados legados sem flag)
-        # Um só filtro por nome falha se o operador editar o registro depois; um só
-        # filtro por flag falha em reservas antigas. Combinados cobrem os dois casos.
-        is_balcao_flag = func.json_unquote(
-            func.json_extract(Reserva.metadata_info, "$.is_balcao_mode")
-        ) == "true"
-        nao_walkin = ~(
-            Reserva.customer_name.like("Balcão %") | is_balcao_flag
-        )
-
         query = (
             db.session.query(
-                func.avg(
-                    func.datediff(Reserva.check_in_date, Reserva.criado_em)
-                ).label("media_dias")
+                Reserva.check_in_date,
+                Reserva.criado_em,
+                Reserva.customer_name,
+                Reserva.metadata_info,
             )
             .filter(
                 Reserva.deleted_at.is_(None),
                 _status_clause(statuses),
-                cast(Reserva.check_in_date, Date) >= data_inicio,
-                cast(Reserva.check_in_date, Date) <= data_fim,
+                func.date(Reserva.check_in_date) >= data_inicio,
+                func.date(Reserva.check_in_date) <= data_fim,
                 Reserva.criado_em.isnot(None),
-                # Exclui casos onde criado_em > check_in_date (reservas criadas
-                # retroativamente ou editadas depois do check-in — DATEDIFF negativo
-                # distorce o AVG para baixo ou até valores negativos).
-                func.datediff(Reserva.check_in_date, Reserva.criado_em) >= 0,
-                nao_walkin,
             )
         )
-        row = _apply_source(query, source_id).one()
+        rows = _apply_source(query, source_id).all()
 
-        if row.media_dias is None:
-            return None
-        return round(float(row.media_dias), 1)
+        import json as _json
+
+        dias: list[float] = []
+        for r in rows:
+            # Exclui walk-ins por dois critérios (OR) — robusto a renomeação
+            # manual do cliente após a criação.
+            if r.customer_name and r.customer_name.startswith("Balcão "):
+                continue
+            meta = r.metadata_info
+            if isinstance(meta, str):
+                try:
+                    meta = _json.loads(meta)
+                except (ValueError, TypeError):
+                    meta = None
+            if isinstance(meta, dict) and meta.get("is_balcao_mode") is True:
+                continue
+
+            check_in = r.check_in_date.date() if hasattr(r.check_in_date, "date") else r.check_in_date
+            criado = r.criado_em.date() if hasattr(r.criado_em, "date") else r.criado_em
+            delta = (check_in - criado).days
+            # Exclui criado_em > check_in_date (reservas retroativas) — delta
+            # negativo distorce a média para baixo ou até valores negativos.
+            if delta < 0:
+                continue
+            dias.append(float(delta))
+
+        if not dias:
+            return {"media": None, "mediana": None, "p90": None, "n": 0}
+
+        dias.sort()
+        n = len(dias)
+
+        def _percentile(p: float) -> float:
+            # Interpolação linear entre os vizinhos (método padrão do numpy).
+            idx = (n - 1) * p
+            lo, hi = int(idx), min(int(idx) + 1, n - 1)
+            frac = idx - lo
+            return dias[lo] * (1 - frac) + dias[hi] * frac
+
+        return {
+            "media":   round(sum(dias) / n, 1),
+            "mediana": round(_percentile(0.5), 1),
+            "p90":     round(_percentile(0.9), 1),
+            "n":       n,
+        }
+
+    @staticmethod
+    def antecedencia_media(
+        data_inicio: date,
+        data_fim: date,
+        statuses: list[str] | None = None,
+        source_id: int | None = None,
+    ) -> float | None:
+        """Calcula a antecedência média de reserva em dias.
+
+        Mantido por compatibilidade com o endpoint JSON — delega para
+        antecedencia_stats() e retorna apenas a média.
+
+        Args:
+            data_inicio: Data inicial do filtro (check_in_date, inclusive).
+            data_fim: Data final do filtro (check_in_date, inclusive).
+            statuses: Lista de internal_names para filtrar. None = padrão.
+            source_id: ID do venue para filtrar. None = todos.
+
+        Returns:
+            Média de dias arredondada a 1 casa decimal, ou None se sem dados.
+        """
+        return AnalyticsService.antecedencia_stats(
+            data_inicio, data_fim, statuses, source_id
+        )["media"]
+
+    @staticmethod
+    def serie_temporal(
+        data_inicio: date,
+        data_fim: date,
+        statuses: list[str] | None = None,
+        source_id: int | None = None,
+    ) -> list[dict]:
+        """Agrega reservas e receita contratada por dia de check-in.
+
+        Base do gráfico de evolução temporal do dashboard. Dias sem reservas
+        não aparecem no retorno — o frontend preenche os buracos com zero
+        para a média móvel ficar correta.
+
+        Args:
+            data_inicio: Data inicial do filtro (check_in_date, inclusive).
+            data_fim: Data final do filtro (check_in_date, inclusive).
+            statuses: Lista de internal_names para filtrar. None = padrão.
+            source_id: ID do venue para filtrar. None = todos.
+
+        Returns:
+            Lista ordenada por dia ascendente, com chaves:
+              - dia (str): Data ISO "YYYY-MM-DD".
+              - count (int): Quantidade de reservas com check-in nesse dia.
+              - receita (float): Soma de total_amount (contratada).
+        """
+        checkin_day = func.date(Reserva.check_in_date)
+        query = (
+            db.session.query(
+                checkin_day.label("dia"),
+                func.count(Reserva.id).label("count"),
+                func.coalesce(func.sum(Reserva.total_amount), 0).label("receita"),
+            )
+            .filter(
+                Reserva.deleted_at.is_(None),
+                _status_clause(statuses),
+                checkin_day >= data_inicio,
+                checkin_day <= data_fim,
+            )
+            .group_by(checkin_day)
+            .order_by(checkin_day)
+        )
+        rows = _apply_source(query, source_id).all()
+
+        return [
+            {
+                "dia":     row.dia.isoformat() if hasattr(row.dia, "isoformat") else str(row.dia),
+                "count":   int(row.count),
+                "receita": float(row.receita),
+            }
+            for row in rows
+        ]
+
+    @staticmethod
+    def conversao_por_origem(
+        data_inicio: date,
+        data_fim: date,
+        source_id: int | None = None,
+    ) -> list[dict]:
+        """Calcula a taxa de conversão inteligente separada por origem.
+
+        Mesma lógica de taxa_conversao_inteligente() (deduplicação por
+        CPF + data de check-in, denominador com todos os status exceto
+        ARCHIVED_VERSION), mas com a origem como dimensão extra — mede
+        diretamente a eficácia de cada canal (WEB / BALCÃO / BOT).
+
+        Args:
+            data_inicio: Data inicial do filtro (check_in_date, inclusive).
+            data_fim: Data final do filtro (check_in_date, inclusive).
+            source_id: ID do venue para filtrar. None = todos.
+
+        Returns:
+            Lista ordenada por total de intenções decrescente, com chaves:
+              - origem (str): Valor do enum ReservaOrigin (ex: "WEB").
+              - total_intents (int): Intenções únicas (CPF+data) da origem.
+              - converted_intents (int): Intenções convertidas.
+              - taxa (float): Percentual de conversão (0–100).
+        """
+        from sqlalchemy import literal
+
+        # literal().concat() compila para CONCAT() no MySQL e || no SQLite —
+        # ao contrário de func.concat(), que não existe em SQLite < 3.44.
+        doc_key = func.coalesce(
+            func.nullif(Reserva.customer_document, ""),
+            literal("_id_").concat(cast(Reserva.id, String)),
+        )
+        checkin_day = func.date(Reserva.check_in_date)
+        converted_case = case(
+            (Reserva.status.notin_(_STATUS_NAO_CONVERTIDOS), 1),
+            else_=0,
+        )
+
+        subq_base = (
+            db.session.query(
+                Reserva.origin.label("origin"),
+                doc_key.label("doc_key"),
+                checkin_day.label("checkin_day"),
+                func.max(converted_case).label("is_converted"),
+            )
+            .filter(
+                Reserva.deleted_at.is_(None),
+                Reserva.status != _ARCHIVED,
+                checkin_day >= data_inicio,
+                checkin_day <= data_fim,
+            )
+            .group_by(Reserva.origin, doc_key, checkin_day)
+        )
+        subq = _apply_source(subq_base, source_id).subquery()
+
+        rows = (
+            db.session.query(
+                subq.c.origin,
+                func.count().label("total_intents"),
+                func.coalesce(func.sum(subq.c.is_converted), 0).label("converted_intents"),
+            )
+            .group_by(subq.c.origin)
+            .all()
+        )
+
+        resultado = []
+        for row in rows:
+            origem = (
+                row.origin.value
+                if isinstance(row.origin, ReservaOrigin)
+                else str(row.origin)
+            )
+            total = int(row.total_intents)
+            converted = int(row.converted_intents)
+            resultado.append({
+                "origem":            origem,
+                "total_intents":     total,
+                "converted_intents": converted,
+                "taxa":              round(converted / total * 100, 1) if total else 0.0,
+            })
+
+        return sorted(resultado, key=lambda d: d["total_intents"], reverse=True)
 
     @staticmethod
     def taxa_conversao_inteligente(
@@ -589,7 +791,7 @@ class AnalyticsService:
             func.concat("_id_", cast(Reserva.id, String)),
         )
 
-        checkin_day = cast(Reserva.check_in_date, Date)
+        checkin_day = func.date(Reserva.check_in_date)
 
         # Status não-convertidos (PENDING, CANCELED, ARCHIVED_VERSION em string)
         converted_case = case(
@@ -709,8 +911,8 @@ class AnalyticsService:
                 .filter(
                     status_filter,
                     timestamp_col.isnot(None),
-                    cast(timestamp_col, Date) >= data_inicio,
-                    cast(timestamp_col, Date) <= data_fim,
+                    func.date(timestamp_col) >= data_inicio,
+                    func.date(timestamp_col) <= data_fim,
                 )
             )
             if source_id is not None:
