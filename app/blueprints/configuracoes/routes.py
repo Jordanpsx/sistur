@@ -1066,6 +1066,17 @@ def bot_index():
         for t in context_topics_raw
     ]
 
+    # Escalações pendentes (perguntas que o bot não conseguiu responder)
+    from app.models.bot_escalation_log import BotEscalationLog
+    esc_status_filter = request.args.get("esc_status", "pending")
+    esc_q = BotEscalationLog.query
+    if selected_source:
+        esc_q = esc_q.filter_by(source_id=selected_source.id)
+    if esc_status_filter and esc_status_filter != "all":
+        esc_q = esc_q.filter_by(status=esc_status_filter)
+    escalation_logs = esc_q.order_by(BotEscalationLog.created_at.desc()).limit(100).all()
+    escalation_status_filter = esc_status_filter
+
     return render_template(
         "admin/configuracoes/bot_index.html",
         registros=registros,
@@ -1082,6 +1093,8 @@ def bot_index():
         draft_filters=draft_filters,
         draft_cleanup_settings=draft_cleanup_settings,
         context_catalog=context_catalog,
+        escalation_logs=escalation_logs,
+        escalation_status_filter=escalation_status_filter,
     )
 
 
@@ -1818,6 +1831,33 @@ def bot_catalogo_restaurar(topic_id: int):
 
     base = url_for("configuracoes.bot_index", source_id=source_id) if source_id else url_for("configuracoes.bot_index")
     return redirect(base + "#catalogo")
+
+
+# ---------------------------------------------------------------------------
+# Escalações — atualização de status pelo painel admin
+# POST /admin/configuracoes/bot/escalacoes/<id>/status
+# ---------------------------------------------------------------------------
+
+@bp.route("/bot/escalacoes/<int:esc_id>/status", methods=["POST"])
+@_login_required
+@_super_admin_required
+def bot_escalacao_status(esc_id: int):
+    """Atualiza o status de uma escalação (pending → resolved / added_to_catalog)."""
+    from app.models.bot_escalation_log import BotEscalationLog
+    VALID = {"pending", "resolved", "added_to_catalog"}
+    novo_status = request.form.get("status", "").strip()
+    source_id   = request.form.get("source_id", "")
+
+    if novo_status not in VALID:
+        flash("Status inválido.", "erro")
+    else:
+        entry = BotEscalationLog.query.get_or_404(esc_id)
+        entry.status = novo_status
+        db.session.commit()
+        flash("Status atualizado.", "sucesso")
+
+    base = url_for("configuracoes.bot_index", source_id=source_id) if source_id.isdigit() else url_for("configuracoes.bot_index")
+    return redirect(base + "#escalacoes")
 
 
 # ---------------------------------------------------------------------------
