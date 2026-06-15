@@ -1352,6 +1352,8 @@ def escalation_log_create():
         except Exception:
             pass
 
+    from app.extensions import db
+
     entry = BotEscalationLog(
         source_id=source_id,
         inbox_id=int(inbox_id) if inbox_id else None,
@@ -1394,6 +1396,7 @@ def escalation_log_list():
 @_require_bot_api_key
 def escalation_log_status(esc_id):
     """Atualiza o status de uma escalação (pending/resolved/added_to_catalog)."""
+    from app.extensions import db
     from app.models.bot_escalation_log import BotEscalationLog
     VALID = {"pending", "resolved", "added_to_catalog"}
     data   = request.get_json(silent=True) or {}
