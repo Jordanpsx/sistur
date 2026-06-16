@@ -66,6 +66,7 @@ from functools import wraps
 from typing import Any
 
 from flask import jsonify, request
+from sqlalchemy import func
 
 from app.blueprints.bot_api import bp
 
@@ -1788,9 +1789,9 @@ def listar_itens():
         if source_id is not None:
             q = q.filter(ReservaSource.id == source_id)
         if source_name is not None:
-            q = q.filter(ReservaSource.name == source_name)
+            q = q.filter(func.lower(ReservaSource.name) == source_name.lower())
         if category_name is not None:
-            q = q.filter(ReservaCategory.name == category_name)
+            q = q.filter(func.lower(ReservaCategory.name) == category_name.lower())
 
         items = q.all()
 
@@ -2863,7 +2864,7 @@ def criar_reserva():
         source = (
             db.session.query(ReservaSource)
             .filter(
-                ReservaSource.name == source_name,
+                func.lower(ReservaSource.name) == source_name.lower(),
                 ReservaSource.deleted_at.is_(None),
             )
             .first()
@@ -2881,7 +2882,7 @@ def criar_reserva():
             db.session.query(ReservaCategory)
             .filter(
                 ReservaCategory.source_id == source.id,
-                ReservaCategory.name == category_name,
+                func.lower(ReservaCategory.name) == category_name.lower(),
                 ReservaCategory.deleted_at.is_(None),
             )
             .first()
@@ -3163,7 +3164,7 @@ def cotar_reserva():
     try:
         source = (
             db.session.query(ReservaSource)
-            .filter(ReservaSource.name == source_name, ReservaSource.deleted_at.is_(None))
+            .filter(func.lower(ReservaSource.name) == source_name.lower(), ReservaSource.deleted_at.is_(None))
             .first()
         )
         if not source:
@@ -3173,7 +3174,7 @@ def cotar_reserva():
             db.session.query(ReservaCategory)
             .filter(
                 ReservaCategory.source_id == source.id,
-                ReservaCategory.name == category_name,
+                func.lower(ReservaCategory.name) == category_name.lower(),
                 ReservaCategory.deleted_at.is_(None),
             )
             .first()

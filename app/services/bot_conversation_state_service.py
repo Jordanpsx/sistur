@@ -9,6 +9,8 @@ import re
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
+from sqlalchemy import func
+
 from app.core.audit import AuditService
 from app.extensions import db
 from app.models.bot_conversation_state import BotConversationState
@@ -622,9 +624,9 @@ class BotConversationStateService:
             db.session.query(ReservaCategory)
             .join(ReservaSource, ReservaCategory.source_id == ReservaSource.id)
             .filter(
-                ReservaSource.name == source_name,
+                func.lower(ReservaSource.name) == source_name.lower(),
                 ReservaSource.deleted_at.is_(None),
-                ReservaCategory.name == category_name,
+                func.lower(ReservaCategory.name) == category_name.lower(),
                 ReservaCategory.deleted_at.is_(None),
             )
             .first()

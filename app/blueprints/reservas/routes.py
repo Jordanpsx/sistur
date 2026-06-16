@@ -3973,7 +3973,7 @@ def admin_criar_source():
 
         # Check if name already exists (active records)
         existing = db.session.query(ReservaSource).filter(
-            ReservaSource.name == name,
+            db.func.lower(ReservaSource.name) == name.lower(),
             ReservaSource.deleted_at.is_(None)
         ).first()
 
@@ -4161,7 +4161,7 @@ def admin_criar_categoria():
         # Check if category name already exists in this source
         existing = db.session.query(ReservaCategory).filter(
             ReservaCategory.source_id == source_id,
-            ReservaCategory.name == name,
+            db.func.lower(ReservaCategory.name) == name.lower(),
             ReservaCategory.deleted_at.is_(None)
         ).first()
 
@@ -4255,7 +4255,7 @@ def admin_editar_categoria(category_id):
         existing = db.session.query(ReservaCategory).filter(
             ReservaCategory.id != category_id,
             ReservaCategory.source_id == source_id,
-            ReservaCategory.name == name,
+            db.func.lower(ReservaCategory.name) == name.lower(),
             ReservaCategory.deleted_at.is_(None)
         ).first()
 
@@ -4421,7 +4421,7 @@ def admin_criar_recurso():
         # Check if resource name already exists in this source
         existing = db.session.query(ReservaResource).filter(
             ReservaResource.source_id == source_id,
-            ReservaResource.name == name,
+            db.func.lower(ReservaResource.name) == name.lower(),
             ReservaResource.deleted_at.is_(None)
         ).first()
 
@@ -4565,7 +4565,7 @@ def admin_editar_recurso(resource_id):
         existing = db.session.query(ReservaResource).filter(
             ReservaResource.id != resource_id,
             ReservaResource.source_id == source_id,
-            ReservaResource.name == name,
+            db.func.lower(ReservaResource.name) == name.lower(),
             ReservaResource.deleted_at.is_(None)
         ).first()
 
@@ -4855,7 +4855,7 @@ def admin_criar_grupo():
         db.session.query(ReservaGroup)
         .filter(
             ReservaGroup.source_id == source_id,
-            ReservaGroup.name == name,
+            db.func.lower(ReservaGroup.name) == name.lower(),
             ReservaGroup.deleted_at.is_(None),
         )
         .first()
@@ -4970,7 +4970,7 @@ def admin_editar_grupo(group_id: int):
         .filter(
             ReservaGroup.id != group_id,
             ReservaGroup.source_id == source_id,
-            ReservaGroup.name == name,
+            db.func.lower(ReservaGroup.name) == name.lower(),
             ReservaGroup.deleted_at.is_(None),
         )
         .first()
@@ -5253,7 +5253,7 @@ def admin_criar_item():
     # Check unique constraint (category_id, name)
     existing = db.session.query(ReservaItem).filter(
         ReservaItem.category_id == category_id,
-        ReservaItem.name == name,
+        db.func.lower(ReservaItem.name) == name.lower(),
         ReservaItem.deleted_at.is_(None)
     ).first()
 
@@ -5458,7 +5458,7 @@ def admin_editar_item(item_id):
     existing = db.session.query(ReservaItem).filter(
         ReservaItem.id != item_id,
         ReservaItem.category_id == category_id,
-        ReservaItem.name == name,
+        db.func.lower(ReservaItem.name) == name.lower(),
         ReservaItem.deleted_at.is_(None)
     ).first()
 
