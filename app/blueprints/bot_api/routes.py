@@ -2586,9 +2586,7 @@ def buscar_reservas():
                 or_(
                     Reserva.customer_name.ilike(q_filter),
                     Reserva.customer_document.ilike(q_filter),
-                    func.json_unquote(
-                        func.json_extract(Reserva.metadata_info, "$.telefone")
-                    ).ilike(q_filter),
+                    Reserva.metadata_info["telefone"].as_string().ilike(q_filter),
                 )
             )
 

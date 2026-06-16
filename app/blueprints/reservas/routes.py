@@ -2943,7 +2943,8 @@ def admin_ajustes_preco():
         db.session.query(AdvanceDiscountRule)
         .order_by(
             AdvanceDiscountRule.source_id,
-            db.func.isnull(AdvanceDiscountRule.category_id),
+            # category_id NULL por último — portável (MySQL func.isnull não existe no Postgres)
+            AdvanceDiscountRule.category_id.is_(None),
             AdvanceDiscountRule.category_id,
             AdvanceDiscountRule.min_days_in_advance,
         )
@@ -6745,7 +6746,7 @@ def controle_itens():
             Reserva.customer_name.ilike(like_q),
             Reserva.customer_document.ilike(like_q),
             _func.COALESCE(
-                _func.JSON_UNQUOTE(_func.JSON_EXTRACT(Reserva.metadata_info, "$.telefone")),
+                Reserva.metadata_info["telefone"].as_string(),
                 ""
             ).like(like_q),
         ]
@@ -7034,7 +7035,7 @@ def relatorio_dia(date_str: str):
             Reserva.customer_name.ilike(like_q),
             Reserva.customer_document.ilike(like_q),
             _func_rd.COALESCE(
-                _func_rd.JSON_UNQUOTE(_func_rd.JSON_EXTRACT(Reserva.metadata_info, "$.telefone")),
+                Reserva.metadata_info["telefone"].as_string(),
                 ""
             ).like(like_q),
         ]
