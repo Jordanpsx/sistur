@@ -3,7 +3,7 @@
 > **Módulo:** `app/blueprints/bot_api/routes.py`
 > **Prefixo:** `/api/v1/bot`
 > **Autenticação:** Header `X-Bot-Api-Key: <BOT_API_KEY>` (variável de ambiente na VPS)
-> **Consumidor principal:** Workflow n8n + Gemini Function Calling
+> **Consumidor principal:** Workflow n8n + OpenAI (GPT) Function Calling
 > **Catálogo resumido:** [`docs/api_catalog.md`](../api_catalog.md) — seção *Bot Intelligence*
 > **Registro de mudanças recentes:** [`ALTERACOES_SISTUR_BOT_RESERVAS_2026-05-25.md`](ALTERACOES_SISTUR_BOT_RESERVAS_2026-05-25.md)
 > **Máquina de estados do rascunho:** [`state_machine.md`](state_machine.md) — ciclo de vida completo, flags, transições, limitações conhecidas
@@ -656,9 +656,9 @@ Vazio. Nenhum parâmetro necessário.
 
 ## 10. GET /tools-definition
 
-Schema de Function Calling compatível com Gemini 1.5 (Google AI / Vertex AI)
+Schema de Function Calling (tools) compatível com a API da OpenAI (GPT)
 para todas as 7 funções do bot. O n8n injeta o array `tools` no campo `tools[]`
-da requisição ao Gemini, ensinando o modelo quais funções pode chamar.
+da requisição ao modelo OpenAI, ensinando o modelo quais funções pode chamar.
 
 ### Funções declaradas
 

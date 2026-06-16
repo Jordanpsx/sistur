@@ -918,7 +918,7 @@ do webhook) disparam um retry automático do cenário com conversa nova.
 #### Limitações identificadas da suíte atual
 
 - **Não-determinismo do LLM**: cenários como `idoso-meia-entrada` e `nome-completo-obrigatorio`
-  falham em algumas execuções dependendo de como o Gemini interpreta o contexto. A taxa de
+  falham em algumas execuções dependendo de como o GPT interpreta o contexto. A taxa de
   aprovação de um cenário deve ser medida em múltiplas execuções para ser confiável.
 - **Avaliação semântica é custosa e imprecisa**: o LLM avaliador pode dar falsos negativos
   (dizer que a resposta não mencionou algo que na verdade mencionou) e falsos positivos

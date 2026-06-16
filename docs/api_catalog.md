@@ -1284,12 +1284,12 @@ Interface administrativa para visualizar logs de integração por dia.
 
 ## Module: Bot Intelligence (`/api/v1/bot`)
 
-API machine-to-machine consumida pelo workflow n8n / Gemini Function Calling
+API machine-to-machine consumida pelo workflow n8n / OpenAI (GPT) Function Calling
 para contexto dinâmico, catálogos de reserva, verificação de disponibilidade e
 criação de reservas em nome do cliente.
 
 **Auth:** Header `X-Bot-Api-Key: <BOT_API_KEY>` (variável de ambiente na VPS).
-Sem session/cookie — destinado exclusivamente ao n8n e ao bot Gemini.
+Sem session/cookie — destinado exclusivamente ao n8n e ao bot OpenAI (GPT).
 
 **Resposta padrão de erro de auth:**
 ```json
@@ -1875,8 +1875,8 @@ o webhook n8n configurado em `N8N_SYNC_WEBHOOK`.
 
 ### `GET /api/v1/bot/tools-definition`
 
-Schema de Function Calling do Gemini 1.5 para todos os 7 endpoints do bot.
-Injetar o array `tools` no campo `tools[]` da requisição ao Gemini via n8n.
+Schema de Function Calling (tools) da OpenAI (GPT) para todos os 7 endpoints do bot.
+Injetar o array `tools` no campo `tools[]` da requisição ao OpenAI via n8n.
 
 **Query parameters:** nenhum
 
@@ -1893,7 +1893,7 @@ Injetar o array `tools` no campo `tools[]` da requisição ao Gemini via n8n.
     {"name": "search_reservations", "description": "...", "parameters": {...}},
     {"name": "create_reservation", "description": "...", "parameters": {...}}
   ],
-  "usage_note": "Injete 'tools' no campo tools[] da requisição ao Gemini 1.5."
+  "usage_note": "Injete 'tools' no campo tools[] da requisição ao modelo OpenAI."
 }
 ```
 

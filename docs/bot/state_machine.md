@@ -9,7 +9,7 @@
 ## 1. Visão geral
 
 O Sistur mantém um `BotConversationState` por conversa do Chatwoot. Esse registro é a única
-fonte de verdade que o n8n/Gemini consulta para saber o que fazer a seguir.
+fonte de verdade que o n8n/OpenAI consulta para saber o que fazer a seguir.
 
 **O estado NÃO é uma coluna de enum no banco.** Ele é calculado a cada chamada de API a partir
 de 4 flags booleanas e 3 campos JSON. O campo `current_step` é uma etiqueta textual persistida
@@ -280,7 +280,7 @@ draft for diferente do salvo, o serviço zera `last_reservation_id`, `awaiting_p
 e `last_quote_json`. A reserva continua existindo no banco de reservas, mas a conversa
 "esquece" que ela existe — o bot acha que ainda está coletando dados.
 
-**Gatilho provável:** Gemini extrai novos dados da mensagem e chama `AtualizarRascunho`
+**Gatilho provável:** o GPT extrai novos dados da mensagem e chama `AtualizarRascunho`
 sem perceber que a reserva já foi criada.
 
 **Mitigação implementada em 2026-06-08:** `upsert_draft()` agora bloqueia alterações
