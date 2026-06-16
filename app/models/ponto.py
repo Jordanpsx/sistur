@@ -96,19 +96,19 @@ class TimeEntry(db.Model):
     shift_date = db.Column(db.Date, nullable=False, index=True)
 
     punch_type = db.Column(
-        db.Enum(PunchType),
+        db.Enum(PunchType, native_enum=False),
         nullable=False,
         default=PunchType.clock_in,
     )
 
     source = db.Column(
-        db.Enum(PunchSource),
+        db.Enum(PunchSource, native_enum=False),
         nullable=False,
         default=PunchSource.employee,
     )
 
     processing_status = db.Column(
-        db.Enum(ProcessingStatus),
+        db.Enum(ProcessingStatus, native_enum=False),
         nullable=False,
         default=ProcessingStatus.PENDENTE,
     )
@@ -256,7 +256,7 @@ class TimeBankDeduction(db.Model):
     )
 
     deduction_type = db.Column(
-        db.Enum(DeductionType),
+        db.Enum(DeductionType, native_enum=False),
         nullable=False,
     )
 

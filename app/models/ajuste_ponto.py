@@ -83,7 +83,7 @@ class AjustePontoRequest(db.Model):
     motivo = db.Column(db.String(500), nullable=False)
 
     status = db.Column(
-        db.Enum(StatusAjuste),
+        db.Enum(StatusAjuste, native_enum=False),
         nullable=False,
         default=StatusAjuste.PENDENTE,
         index=True,

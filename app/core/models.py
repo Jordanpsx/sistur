@@ -173,9 +173,9 @@ class AuditLog(db.Model):
     # Disambiguated by user_type field below.
     user_id = db.Column(db.Integer, nullable=True, index=True)
     user_type = db.Column(
-        db.Enum(UserType), default=UserType.employee, nullable=False
+        db.Enum(UserType, native_enum=False), default=UserType.employee, nullable=False
     )
-    action = db.Column(db.Enum(AuditAction), nullable=False)
+    action = db.Column(db.Enum(AuditAction, native_enum=False), nullable=False)
     module = db.Column(db.String(50), nullable=False, index=True)
     entity_id = db.Column(db.Integer, nullable=True, index=True)
 

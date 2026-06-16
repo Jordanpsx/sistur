@@ -53,7 +53,7 @@ class GlobalEvent(db.Model):
     data_evento = db.Column(db.Date, nullable=False, index=True)
 
     tipo = db.Column(
-        db.Enum(TipoEvento),
+        db.Enum(TipoEvento, native_enum=False),
         nullable=False,
         default=TipoEvento.NATIONAL_HOLIDAY,
     )

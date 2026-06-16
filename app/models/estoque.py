@@ -128,7 +128,7 @@ class Unidade(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     nome = db.Column(db.String(100), nullable=False)
     simbolo = db.Column(db.String(10), unique=True, nullable=False)
-    tipo = db.Column(db.Enum(TipoUnidade), nullable=False)
+    tipo = db.Column(db.Enum(TipoUnidade, native_enum=False), nullable=False)
     is_sistema = db.Column(db.Boolean, default=False, nullable=False)
     criado_em = db.Column(
         db.DateTime,
@@ -220,7 +220,7 @@ class LocalArmazenamento(db.Model):
     nome = db.Column(db.String(255), nullable=False)
     codigo = db.Column(db.String(50), nullable=True)
     descricao = db.Column(db.Text, nullable=True)
-    tipo = db.Column(db.Enum(TipoLocal), nullable=False, default=TipoLocal.almoxarifado)
+    tipo = db.Column(db.Enum(TipoLocal, native_enum=False), nullable=False, default=TipoLocal.almoxarifado)
     parent_id = db.Column(
         db.Integer,
         db.ForeignKey("sistur_locais_armazenamento.id", ondelete="SET NULL"),
@@ -289,7 +289,7 @@ class Produto(db.Model):
     )
 
     tipo = db.Column(
-        db.Enum(TipoProduto),
+        db.Enum(TipoProduto, native_enum=False),
         nullable=False,
         default=TipoProduto.RESALE,
     )
@@ -434,7 +434,7 @@ class LoteEstoque(db.Model):
 
     observacoes = db.Column(db.Text, nullable=True)
     status = db.Column(
-        db.Enum(StatusLote),
+        db.Enum(StatusLote, native_enum=False),
         nullable=False,
         default=StatusLote.ativo,
     )
@@ -511,7 +511,7 @@ class TransacaoEstoque(db.Model):
     # Ator
     funcionario_id = db.Column(db.Integer, nullable=True, index=True)
 
-    tipo = db.Column(db.Enum(TipoTransacao), nullable=False)
+    tipo = db.Column(db.Enum(TipoTransacao, native_enum=False), nullable=False)
     quantidade = db.Column(db.Numeric(10, 3), nullable=False)
     unidade_id = db.Column(
         db.Integer,
@@ -680,7 +680,7 @@ class PerdaEstoque(db.Model):
     )
 
     quantidade = db.Column(db.Numeric(10, 3), nullable=False)
-    motivo = db.Column(db.Enum(MotivoPerdaEstoque), nullable=False)
+    motivo = db.Column(db.Enum(MotivoPerdaEstoque, native_enum=False), nullable=False)
     detalhes_motivo = db.Column(db.Text, nullable=True)
 
     # Financeiro (snapshot no momento da perda)

@@ -85,7 +85,7 @@ class PaymentTransaction(db.Model):
     )
 
     status = db.Column(
-        db.Enum(TransactionStatus),
+        db.Enum(TransactionStatus, native_enum=False),
         nullable=False,
         default=TransactionStatus.PENDING,
         index=True,
