@@ -408,7 +408,7 @@ class BlacklistEntry(db.Model):
 
     __table_args__ = (
         db.CheckConstraint(
-            "block_by_name = 1 OR block_by_cpf = 1 OR block_by_phone = 1 OR block_by_email = 1",
+            "block_by_name OR block_by_cpf OR block_by_phone OR block_by_email",
             name="ck_blacklist_entry_has_rule",
         ),
     )
