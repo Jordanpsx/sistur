@@ -2,7 +2,7 @@
 
 ## Visão Geral
 
-A **Bot API** é um conjunto de endpoints HTTP exclusivo para AI Bots (Gemini via n8n),
+A **Bot API** é um conjunto de endpoints HTTP exclusivo para AI Bots (OpenAI/GPT via n8n),
 agentes externos e integrações automatizadas. Todos os endpoints ficam sob o prefixo
 `/api/v1/bot/` e exigem autenticação via header `X-Bot-Api-Key`.
 
@@ -34,7 +34,7 @@ X-Bot-Api-Key: <valor_de_BOT_API_KEY>
 Retorna o estado operacional do bot em uma chamada mínima, sem contexto completo.
 
 Usado pelo n8n no início do pipeline para decidir se deve prosseguir antes de qualquer
-chamada cara (Gemini, Redis, Sistur context).
+chamada cara (OpenAI, Redis, Sistur context).
 
 **Query:** informar `inbox_id` ou `source_id`.
 
@@ -50,7 +50,7 @@ chamada cara (Gemini, Redis, Sistur context).
 Retorna data e hora atual de Brasília (GMT-3) pronta para injeção no system prompt.
 
 Chamado pelo n8n antes do agente IA. O campo `system_prompt_line` deve ser inserido
-como primeira linha do system prompt do agente para garantir que o Gemini use a data
+como primeira linha do system prompt do agente para garantir que o GPT use a data
 real e não a data do treinamento.
 
 **Resposta (200):**
@@ -183,7 +183,7 @@ Retorna contexto completo (estático + tempo real) para o AI Bot baseado em cate
 
 ### `GET /api/v1/bot/items`
 
-Retorna catálogo leve de itens de reserva para Function Calling do Gemini.
+Retorna catálogo leve de itens de reserva para Function Calling da OpenAI (GPT).
 
 **Query Params:**
 
@@ -524,7 +524,7 @@ reservas com `check_in_date >= hoje`. Para buscar reservas passadas use `check_i
 
 ### `GET /api/v1/bot/tools-definition`
 
-Retorna o schema de Function Calling do Gemini 1.5 para toda esta API.
+Retorna o schema de Function Calling (tools) da OpenAI (GPT) para toda esta API.
 
 **Resposta (200):**
 ```json
@@ -537,7 +537,7 @@ Retorna o schema de Function Calling do Gemini 1.5 para toda esta API.
       "parameters": {}
     }
   ],
-  "usage_note": "Injete 'tools' no campo tools[] da requisição ao Gemini 1.5."
+  "usage_note": "Injete 'tools' no campo tools[] da requisição ao modelo OpenAI."
 }
 ```
 

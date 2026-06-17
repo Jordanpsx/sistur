@@ -51,7 +51,7 @@ class SystemSetting(db.Model):
     )
     valor = db.Column(db.Text, nullable=True)
     tipo = db.Column(
-        db.Enum(SettingType),
+        db.Enum(SettingType, native_enum=False),
         nullable=False,
         default=SettingType.string,
     )

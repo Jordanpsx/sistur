@@ -408,7 +408,7 @@ class BlacklistEntry(db.Model):
 
     __table_args__ = (
         db.CheckConstraint(
-            "block_by_name = 1 OR block_by_cpf = 1 OR block_by_phone = 1 OR block_by_email = 1",
+            "block_by_name OR block_by_cpf OR block_by_phone OR block_by_email",
             name="ck_blacklist_entry_has_rule",
         ),
     )
@@ -635,7 +635,7 @@ class ReservaItem(db.Model):
     price_weekday = db.Column(db.Numeric(10, 2), nullable=True)   # Mon–Fri override
     price_weekend = db.Column(db.Numeric(10, 2), nullable=True)   # Sat–Sun override
     price_holiday = db.Column(db.Numeric(10, 2), nullable=True)   # Holiday override (highest priority)
-    billing_type = db.Column(db.Enum(BillingType), nullable=False)
+    billing_type = db.Column(db.Enum(BillingType, native_enum=False), nullable=False)
     requires_deposit = db.Column(db.Boolean, default=False, nullable=False)
     is_entry_ticket = db.Column(db.Boolean, nullable=False, default=False, server_default="0")
     visible_to_bot = db.Column(db.Boolean, nullable=False, default=True, server_default="1")
@@ -824,7 +824,7 @@ class Reserva(db.Model):
     )
     customer_name = db.Column(db.String(255), nullable=False)
     customer_document = db.Column(db.String(20), nullable=True)
-    origin = db.Column(db.Enum(ReservaOrigin), nullable=False)
+    origin = db.Column(db.Enum(ReservaOrigin, native_enum=False), nullable=False)
     status = db.Column(ReservaStatusType(), default=ReservaStatus.PENDING, nullable=False, index=True)
     check_in_date = db.Column(db.DateTime, nullable=False, index=True)
     check_out_date = db.Column(db.DateTime, nullable=True)
@@ -1506,7 +1506,7 @@ class PhysicalAsset(db.Model):
     name = db.Column(db.String(200), nullable=False)
     asset_type = db.Column(db.String(100), nullable=True)
     current_status = db.Column(
-        db.Enum(AssetStatus),
+        db.Enum(AssetStatus, native_enum=False),
         nullable=False,
         default=AssetStatus.AVAILABLE,
         index=True,

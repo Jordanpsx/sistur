@@ -219,8 +219,11 @@ class ReservaService(BaseService):
             raise ValueError("A reserva deve conter ao menos um item.")
 
         # 5. Source lookup-or-create
+        # Comparação case-insensitive (func.lower) — o MySQL casava sem distinção
+        # de caixa por collation; o Postgres é case-sensitive no operador "=".
+        # Sem isso, um source_name com caixa diferente cria fonte duplicada.
         source = db.session.query(ReservaSource).filter(
-            ReservaSource.name == source_name,
+            func.lower(ReservaSource.name) == source_name.lower(),
             ReservaSource.deleted_at.is_(None),
         ).first()
 
@@ -231,8 +234,8 @@ class ReservaService(BaseService):
                 db.session.flush()  # triggers RBAC event listener
             except IntegrityError:
                 db.session.rollback()
-                source = db.session.query(ReservaSource).filter_by(
-                    name=source_name
+                source = db.session.query(ReservaSource).filter(
+                    func.lower(ReservaSource.name) == source_name.lower()
                 ).first()
                 if not source:
                     raise ValueError(f"Falha ao criar/recuperar fonte '{source_name}'.")
@@ -254,9 +257,12 @@ class ReservaService(BaseService):
         )
 
         # 6. Category lookup-or-create within source
+        # Case-insensitive (func.lower) — ver nota no source lookup acima. Sem isso,
+        # "Day Use" não casa com "Day use" no Postgres e cria categoria duplicada
+        # sem regras de desconto, causando divergência de preço na validação anti-fraude.
         category = db.session.query(ReservaCategory).filter(
             ReservaCategory.source_id == source.id,
-            ReservaCategory.name == category_name,
+            func.lower(ReservaCategory.name) == category_name.lower(),
             ReservaCategory.deleted_at.is_(None),
         ).first()
 
@@ -269,7 +275,7 @@ class ReservaService(BaseService):
                 db.session.rollback()
                 category = db.session.query(ReservaCategory).filter(
                     ReservaCategory.source_id == source.id,
-                    ReservaCategory.name == category_name,
+                    func.lower(ReservaCategory.name) == category_name.lower(),
                 ).first()
                 if not category:
                     raise ValueError(
@@ -571,9 +577,7 @@ class ReservaService(BaseService):
                 or_(
                     Reserva.customer_name.ilike(q_filter),
                     Reserva.customer_document.ilike(q_filter),
-                    func.json_unquote(
-                        func.json_extract(Reserva.metadata_info, "$.telefone")
-                    ).ilike(q_filter),
+                    Reserva.metadata_info["telefone"].as_string().ilike(q_filter),
                 )
             )
 

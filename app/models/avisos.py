@@ -83,7 +83,7 @@ class Aviso(db.Model):
     mensagem = db.Column(db.Text, nullable=True)
 
     tipo = db.Column(
-        db.Enum(TipoAviso),
+        db.Enum(TipoAviso, native_enum=False),
         nullable=False,
         default=TipoAviso.SISTEMA,
     )
@@ -160,7 +160,7 @@ class AusenciaJustificada(db.Model):
 
     data = db.Column(db.Date, nullable=False, index=True)
 
-    tipo = db.Column(db.Enum(TipoAusencia), nullable=False)
+    tipo = db.Column(db.Enum(TipoAusencia, native_enum=False), nullable=False)
 
     # False = registrado pelo RH mas ainda não aprovado pela gestão
     aprovado = db.Column(db.Boolean, nullable=False, default=False)
