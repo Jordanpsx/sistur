@@ -29,6 +29,17 @@ class Config:
     CHATWOOT_API_TOKEN = os.environ.get("CHATWOOT_API_TOKEN", "")
     CHATWOOT_ACCOUNT_ID = os.environ.get("CHATWOOT_ACCOUNT_ID", "1")
 
+    # === IA interna do Sistur (LLMService) ===
+    # Chave de API PRÓPRIA do Sistur — separada da chave do bot WhatsApp (n8n) para
+    # rastrear o gasto real por aplicação no billing da OpenAI. Nunca commitar (Rule #3).
+    # O LLMService lê via os.environ diretamente (Flask-free); estes campos espelham
+    # a config para consistência com o restante do projeto.
+    SISTUR_OPENAI_API_KEY = os.environ.get("SISTUR_OPENAI_API_KEY", "")
+    SISTUR_OPENAI_MODEL = os.environ.get("SISTUR_OPENAI_MODEL", "gpt-4o-mini")
+    SISTUR_OPENAI_EMBED_MODEL = os.environ.get(
+        "SISTUR_OPENAI_EMBED_MODEL", "text-embedding-3-small"
+    )
+
 
 class DevelopmentConfig(Config):
     DEBUG = True
