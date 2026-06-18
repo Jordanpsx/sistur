@@ -1,7 +1,7 @@
 # Copyright (c) 2026 Jordan Barbosa Machado — All Rights Reserved
 
 """
-Configurações — Painel de Controle Global (super_admin exclusivo).
+Configurações — Painel de Controle Global.
 
 Rotas
 -----
@@ -16,7 +16,9 @@ POST /admin/configuracoes/roles/<id>/desativar    → desativa role
 
 Controle de Acesso
 ------------------
-Exclusivo para funcionários com Role.is_super_admin=True.
+Configurações globais permanecem exclusivas para super_admin. O editor de
+permissões de roles também aceita supervisores delegados por domínio, limitado
+ao subconjunto de permissões que o próprio operador possui e pode administrar.
 """
 
 from __future__ import annotations
@@ -35,6 +37,12 @@ from flask import (
     url_for,
 )
 
+from app.core.access_policy import ActorContext, RoleDelegationPolicy
+from app.core.permission_catalog import (
+    PERMISSOES_DO_SISTEMA,
+    label_acao,
+    label_modulo,
+)
 from app.extensions import db
 from app.models.funcionario import Funcionario
 from app.models.role import Role
@@ -60,51 +68,8 @@ from app.services.role_service import RoleService
 
 bp = Blueprint("configuracoes", __name__)
 
-# ---------------------------------------------------------------------------
-# Mapa de todas as permissões conhecidas do sistema
-# Usado para renderizar o grid de toggles na UI de edição de roles
-# ---------------------------------------------------------------------------
-
-PERMISSOES_DO_SISTEMA: dict[str, list[str]] = {
-    "dashboard":    ["view"],
-    "funcionarios": ["view", "create", "edit", "desativar"],
-    "ponto":        ["view", "create", "edit_admin"],
-    "estoque":      ["view", "create", "edit", "delete"],
-    "restaurante":  ["view", "create", "edit", "delete"],
-    "audit":        ["view", "view_all"],
-    "leads":        ["view", "create", "edit"],
-    "folha_ponto":  ["view", "edit", "deducao", "imprimir"],
-    # avisos: view = pode ver as próprias notificações; receber_alertas = recebe alertas de atraso/falta
-    "avisos":       ["view", "receber_alertas"],
-    # reservas: module genérico com múltiplas fontes; view/create/edit/delete permissões base
-    "reservas":     ["view", "create", "edit", "delete"],
-}
-
-# Nomes legíveis para exibição nas permissões
-_LABELS_ACAO: dict[str, str] = {
-    "view":       "Visualizar",
-    "create":     "Criar",
-    "edit":       "Editar",
-    "delete":     "Excluir",
-    "desativar":  "Desativar",
-    "view_all":   "Visualizar Tudo",
-    "edit_admin": "Editar (Admin)",
-    "deducao":    "Registrar Dedução",
-    "imprimir":   "Imprimir / Exportar PDF",
-    "receber_alertas": "Receber Alertas",
-}
-
-_LABELS_MODULO: dict[str, str] = {
-    "dashboard":    "Dashboard",
-    "funcionarios": "Funcionários",
-    "ponto":        "Ponto Eletrônico",
-    "estoque":      "Estoque",
-    "restaurante":  "Restaurante",
-    "audit":        "Auditoria",
-    "leads":        "Leads",
-    "folha_ponto":  "Folha de Ponto",
-    "reservas":     "Reservas",
-}
+_LABELS_ACAO = {acao: label_acao(acao) for acoes in PERMISSOES_DO_SISTEMA.values() for acao in acoes}
+_LABELS_MODULO = {modulo: label_modulo(modulo) for modulo in PERMISSOES_DO_SISTEMA}
 
 
 # ---------------------------------------------------------------------------
@@ -161,6 +126,28 @@ def _get_ator_id() -> int:
         ID do funcionário autenticado.
     """
     return session["funcionario_id"]
+
+
+def _get_actor_context() -> ActorContext:
+    """Monta o contexto de autorização do funcionário autenticado."""
+    return ActorContext.from_funcionario_id(_get_ator_id())
+
+
+def _permissoes_editaveis_para_role(actor: ActorContext, role: Role) -> dict[str, list[str]]:
+    """Filtra o catálogo para o conjunto que o ator pode alterar no role."""
+    if actor.is_super_admin:
+        return PERMISSOES_DO_SISTEMA
+
+    permissoes: dict[str, list[str]] = {}
+    for modulo, acoes in PERMISSOES_DO_SISTEMA.items():
+        acoes_editaveis = [
+            acao
+            for acao in acoes
+            if RoleDelegationPolicy.can_grant_permission(actor, role, modulo, acao)
+        ]
+        if acoes_editaveis:
+            permissoes[modulo] = acoes_editaveis
+    return permissoes
 
 
 # ---------------------------------------------------------------------------
@@ -419,16 +406,38 @@ def salvar_fuso_horario():
 
 @bp.route("/roles", methods=["GET"])
 @_login_required
-@_super_admin_required
 def listar_roles():
-    """Lista todos os roles do sistema com contagem de permissões.
+    """Lista roles administráveis pelo ator.
+
+    Super admin vê todos os roles. Supervisores delegados veem apenas roles com
+    ao menos uma permissão editável dentro de seu domínio.
 
     Returns:
         Renderização de admin/configuracoes/roles.html com a lista
         de roles e flash messages de operações anteriores.
     """
+    actor = _get_actor_context()
     roles = RoleService.listar(apenas_ativos=False)
-    return render_template("admin/configuracoes/roles.html", roles=roles)
+    editable_role_ids: set[int] = set()
+
+    if actor.is_super_admin:
+        editable_role_ids = {role.id for role in roles}
+    else:
+        roles = [
+            role
+            for role in roles
+            if _permissoes_editaveis_para_role(actor, role)
+        ]
+        editable_role_ids = {role.id for role in roles}
+        if not roles:
+            abort(403)
+
+    return render_template(
+        "admin/configuracoes/roles.html",
+        roles=roles,
+        editable_role_ids=editable_role_ids,
+        is_delegated_admin=not actor.is_super_admin,
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -473,7 +482,6 @@ def criar_role():
 
 @bp.route("/roles/<int:role_id>/permissoes", methods=["GET"])
 @_login_required
-@_super_admin_required
 def editar_permissoes(role_id: int):
     """Exibe o editor de permissões de um role específico.
 
@@ -485,11 +493,17 @@ def editar_permissoes(role_id: int):
         o grid de toggles organizado por módulo.
 
     Raises:
+        HTTP 403: Se o ator não puder administrar nenhuma permissão desse role.
         HTTP 404: Se o role não existir.
     """
     role = RoleService.buscar_por_id(role_id)
     if not role:
         abort(404)
+
+    actor = _get_actor_context()
+    permissoes_editaveis = _permissoes_editaveis_para_role(actor, role)
+    if not permissoes_editaveis:
+        abort(403)
 
     # Conjunto de permissões atuais do role
     perms_atuais = {(p.modulo, p.acao) for p in role.permissoes}
@@ -497,22 +511,22 @@ def editar_permissoes(role_id: int):
     return render_template(
         "admin/configuracoes/role_permissoes.html",
         role=role,
-        permissoes_sistema=PERMISSOES_DO_SISTEMA,
+        permissoes_sistema=permissoes_editaveis,
         perms_atuais=perms_atuais,
         labels_modulo=_LABELS_MODULO,
         labels_acao=_LABELS_ACAO,
+        is_delegated_editor=not actor.is_super_admin,
     )
 
 
 @bp.route("/roles/<int:role_id>/permissoes", methods=["POST"])
 @_login_required
-@_super_admin_required
 def salvar_permissoes(role_id: int):
-    """Salva o conjunto completo de permissões de um role (bulk upsert/delete).
+    """Salva permissões de um role respeitando o escopo do ator.
 
-    Recebe os checkboxes marcados como 'perm_<modulo>_<acao>' e computa
-    o diff em relação às permissões existentes, chamando add/remove
-    do RoleService para cada diferença.
+    Para super_admin, opera sobre o catálogo completo. Para supervisores
+    delegados, opera apenas no subconjunto de permissões administrável pelo
+    ator e preserva permissões fora desse escopo.
 
     Args:
         role_id: PK do role a editar.
@@ -521,6 +535,7 @@ def salvar_permissoes(role_id: int):
         Redirect para o editor de permissões com mensagem de resultado.
 
     Raises:
+        HTTP 403: Se o ator não puder administrar nenhuma permissão desse role.
         HTTP 404: Se o role não existir.
     """
     role = RoleService.buscar_por_id(role_id)
@@ -528,10 +543,20 @@ def salvar_permissoes(role_id: int):
         abort(404)
 
     ator_id = _get_ator_id()
+    actor = ActorContext.from_funcionario_id(ator_id)
+    permissoes_editaveis = _permissoes_editaveis_para_role(actor, role)
+    if not permissoes_editaveis:
+        abort(403)
 
-    # Permissões que devem estar ativas (vindas dos checkboxes do formulário)
+    permissoes_editaveis_set: set[tuple[str, str]] = {
+        (modulo, acao)
+        for modulo, acoes in permissoes_editaveis.items()
+        for acao in acoes
+    }
+
+    # Permissões editáveis que devem estar ativas (vindas dos checkboxes).
     perms_desejadas: set[tuple[str, str]] = set()
-    for modulo, acoes in PERMISSOES_DO_SISTEMA.items():
+    for modulo, acoes in permissoes_editaveis.items():
         for acao in acoes:
             campo = f"perm_{modulo}_{acao}"
             if request.form.get(campo) == "on":
@@ -541,16 +566,17 @@ def salvar_permissoes(role_id: int):
     perms_atuais: set[tuple[str, str]] = {
         (p.modulo, p.acao) for p in role.permissoes
     }
+    perms_atuais_editaveis = perms_atuais & permissoes_editaveis_set
 
     # Adicionar as que estão faltando
-    for modulo, acao in perms_desejadas - perms_atuais:
+    for modulo, acao in perms_desejadas - perms_atuais_editaveis:
         try:
             RoleService.adicionar_permissao(role_id, modulo, acao, ator_id=ator_id)
         except ValueError:
             pass
 
-    # Remover as que não deveriam mais existir
-    for modulo, acao in perms_atuais - perms_desejadas:
+    # Remover apenas permissões editáveis que não deveriam mais existir.
+    for modulo, acao in perms_atuais_editaveis - perms_desejadas:
         try:
             RoleService.remover_permissao(role_id, modulo, acao, ator_id=ator_id)
         except ValueError:

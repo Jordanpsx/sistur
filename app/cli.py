@@ -14,6 +14,7 @@ Usage
 
 import click
 
+from app.core.permission_catalog import PERMISSOES_DO_SISTEMA
 from app.extensions import db
 from app.models.funcionario import Funcionario, validar_cpf
 from app.models.role import Role, RolePermission
@@ -100,15 +101,6 @@ def register_commands(app) -> None:
         db.create_all()
 
         # -----------------------------------------------------------------
-        # Permissões disponíveis por módulo (apenas o que está implementado)
-        # Adicione novas entradas aqui à medida que novos módulos são criados
-        # -----------------------------------------------------------------
-        PERMISSOES_MODULOS = {
-            "dashboard":    ["view"],
-            "funcionarios": ["view", "create", "edit", "desativar"],
-        }
-
-        # -----------------------------------------------------------------
         # Role: super_admin
         # -----------------------------------------------------------------
         super_admin = db.session.query(Role).filter_by(nome="super_admin").first()
@@ -153,7 +145,7 @@ def register_commands(app) -> None:
         # Resumo de todas as permissões disponíveis (para referência)
         # -----------------------------------------------------------------
         click.echo("\nPermissoes registradas no sistema:")
-        for modulo, acoes in PERMISSOES_MODULOS.items():
+        for modulo, acoes in PERMISSOES_DO_SISTEMA.items():
             for acao in acoes:
                 click.echo(f"  {modulo}.{acao}")
 

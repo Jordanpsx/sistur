@@ -252,11 +252,11 @@
   <!-- ── Topbar ───────────────────────────────────────────────────────────── -->
   <nav class="topbar">
     <div class="topbar-inner">
-      <a href="{{ url_for('configuracoes.listar_roles') }}" class="topbar-back">
+      <a href="{{ url_for('portal.dashboard') if is_delegated_editor else url_for('configuracoes.listar_roles') }}" class="topbar-back">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round">
           <path d="M19 12H5M5 12l7-7M5 12l7 7"/>
         </svg>
-        Roles
+        {{ "Dashboard" if is_delegated_editor else "Roles" }}
       </a>
       <span style="font-size:0.8rem; font-weight:700; color:#64748b;">Editar Permissões</span>
     </div>
@@ -306,6 +306,19 @@
     </div>
     {% endif %}
 
+    {% if is_delegated_editor %}
+    <div class="super-banner">
+      <span class="super-banner-icon">i</span>
+      <div class="super-banner-text">
+        <p class="super-banner-title">Edição delegada por domínio</p>
+        <p class="super-banner-desc">
+          Esta tela mostra somente as permissões que seu role pode administrar.
+          Permissões de outros domínios permanecem preservadas.
+        </p>
+      </div>
+    </div>
+    {% endif %}
+
     <form method="POST" action="{{ url_for('configuracoes.salvar_permissoes', role_id=role.id) }}">
 
       {% for modulo, acoes in permissoes_sistema.items() %}
@@ -348,7 +361,7 @@
 
       <div class="form-actions">
         <button type="submit" class="btn-save">Salvar Permissões</button>
-        <a href="{{ url_for('configuracoes.listar_roles') }}" class="btn-cancel">Cancelar</a>
+        <a href="{{ url_for('portal.dashboard') if is_delegated_editor else url_for('configuracoes.listar_roles') }}" class="btn-cancel">Cancelar</a>
       </div>
 
     </form>

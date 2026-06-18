@@ -20,6 +20,7 @@ import functools
 from flask import Blueprint, abort, flash, jsonify, redirect, render_template, request, session, url_for
 
 from app.core.audit import AuditService
+from app.core.permission_catalog import permissoes_dashboard
 from app.core.permissions import has_permission
 from app.extensions import db
 from app.models.funcionario import Funcionario, validar_cpf
@@ -154,42 +155,11 @@ def dashboard():
     fid = funcionario.id
 
     perms = {
-        "dashboard": {
-            "view": has_permission(fid, "dashboard", "view"),
-        },
-        "funcionarios": {
-            "view":      has_permission(fid, "funcionarios", "view"),
-            "create":    has_permission(fid, "funcionarios", "create"),
-            "edit":      has_permission(fid, "funcionarios", "edit"),
-            "desativar": has_permission(fid, "funcionarios", "desativar"),
-        },
-        "ponto": {
-            "view":   has_permission(fid, "ponto", "view"),
-            "create": has_permission(fid, "ponto", "create"),
-        },
-        "estoque": {
-            "view":    has_permission(fid, "estoque", "view"),
-            "create":  has_permission(fid, "estoque", "create"),
-            "edit":    has_permission(fid, "estoque", "edit"),
-            "delete":  has_permission(fid, "estoque", "delete"),
-        },
-        "restaurante": {
-            "view": has_permission(fid, "restaurante", "view"),
-        },
-        "audit": {
-            "view":     has_permission(fid, "audit", "view"),
-            "view_all": has_permission(fid, "audit", "view_all"),
-        },
-        "avisos": {
-            "view":             has_permission(fid, "avisos", "view"),
-            "receber_alertas":  has_permission(fid, "avisos", "receber_alertas"),
-        },
-        "reservas": {
-            "view":   has_permission(fid, "reservas", "view"),
-            "create": has_permission(fid, "reservas", "create"),
-            "edit":   has_permission(fid, "reservas", "edit"),
-            "delete": has_permission(fid, "reservas", "delete"),
-        },
+        modulo: {
+            acao: has_permission(fid, modulo, acao)
+            for acao in acoes
+        }
+        for modulo, acoes in permissoes_dashboard().items()
     }
 
     modulos_ativos = {

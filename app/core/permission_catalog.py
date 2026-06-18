@@ -1,0 +1,123 @@
+# Copyright (c) 2026 Jordan Barbosa Machado — All Rights Reserved
+
+"""Catálogo central de permissões RBAC do Sistur.
+
+Este módulo é a fonte única para permissões exibidas no editor de roles,
+seeds, dashboard e policies de IA/tools. Permissões continuam armazenadas em
+`RolePermission(modulo, acao)`, mas o catálogo evita listas divergentes.
+"""
+
+from __future__ import annotations
+
+PERMISSOES_DO_SISTEMA: dict[str, list[str]] = {
+    "dashboard": ["view"],
+    "funcionarios": ["view", "create", "edit", "desativar"],
+    "ponto": ["view", "create", "edit_admin"],
+    "estoque": ["view", "create", "edit", "delete", "registrar_entrada"],
+    "restaurante": ["view", "create", "edit", "delete"],
+    "cmv": ["view", "gerenciar_receitas"],
+    "audit": ["view", "view_all"],
+    "leads": ["view", "create", "edit"],
+    "rh": ["view", "edit"],
+    "folha_ponto": ["view", "edit", "deducao", "imprimir"],
+    "ajuste_ponto": ["aprovar"],
+    "avisos": ["view", "receber_alertas"],
+    "roles": [
+        "manage_reservas",
+        "manage_rh",
+        "manage_estoque",
+        "manage_restaurante",
+        "manage_bot_intelligence",
+    ],
+    "reservas": [
+        "view",
+        "view_contact",
+        "view_financial",
+        "view_payments",
+        "create",
+        "edit",
+        "delete",
+        "export",
+    ],
+    "bot_intelligence": ["view", "test", "draft", "publish", "version"],
+}
+
+_LABELS_ACAO: dict[str, str] = {
+    "view": "Visualizar",
+    "view_all": "Visualizar Tudo",
+    "view_contact": "Ver Contatos",
+    "view_financial": "Ver Valores",
+    "view_payments": "Ver Pagamentos",
+    "create": "Criar",
+    "edit": "Editar",
+    "delete": "Excluir",
+    "desativar": "Desativar",
+    "edit_admin": "Editar (Admin)",
+    "deducao": "Registrar Dedução",
+    "imprimir": "Imprimir / Exportar PDF",
+    "registrar_entrada": "Registrar Entrada",
+    "gerenciar_receitas": "Gerenciar Receitas",
+    "aprovar": "Aprovar",
+    "receber_alertas": "Receber Alertas",
+    "manage_reservas": "Gerenciar Permissões de Reservas",
+    "manage_rh": "Gerenciar Permissões de RH",
+    "manage_estoque": "Gerenciar Permissões de Estoque",
+    "manage_restaurante": "Gerenciar Permissões de Restaurante",
+    "manage_bot_intelligence": "Gerenciar Permissões de Bot Intelligence",
+    "export": "Exportar",
+    "test": "Testar",
+    "draft": "Rascunhar",
+    "publish": "Publicar",
+    "version": "Versionar",
+}
+
+_LABELS_MODULO: dict[str, str] = {
+    "dashboard": "Dashboard",
+    "funcionarios": "Funcionários",
+    "ponto": "Ponto Eletrônico",
+    "estoque": "Estoque",
+    "restaurante": "Restaurante",
+    "cmv": "CMV / Receitas",
+    "audit": "Auditoria",
+    "leads": "Leads",
+    "rh": "RH",
+    "folha_ponto": "Folha de Ponto",
+    "ajuste_ponto": "Ajuste de Ponto",
+    "avisos": "Avisos",
+    "roles": "Administração de Permissões",
+    "reservas": "Reservas",
+    "bot_intelligence": "Bot Intelligence",
+}
+
+
+def label_modulo(modulo: str) -> str:
+    """Retorna o rótulo legível de um módulo de permissão.
+
+    Args:
+        modulo: Slug do módulo (ex.: ``reservas``).
+
+    Returns:
+        Rótulo legível para UI; fallback para o próprio slug.
+    """
+    return _LABELS_MODULO.get(modulo, modulo)
+
+
+def label_acao(acao: str) -> str:
+    """Retorna o rótulo legível de uma ação de permissão.
+
+    Args:
+        acao: Slug da ação (ex.: ``view_financial``).
+
+    Returns:
+        Rótulo legível para UI; fallback para o próprio slug.
+    """
+    return _LABELS_ACAO.get(acao, acao)
+
+
+def permissoes_dashboard() -> dict[str, list[str]]:
+    """Retorna as permissões relevantes para o mapa do dashboard do portal.
+
+    Returns:
+        Cópia superficial do catálogo para montagem de ``perms`` no template.
+    """
+    return {modulo: list(acoes) for modulo, acoes in PERMISSOES_DO_SISTEMA.items()}

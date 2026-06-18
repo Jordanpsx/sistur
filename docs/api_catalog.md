@@ -218,7 +218,8 @@ Visualizador de logs de auditoria com filtros dinâmicos e paginação server-si
 
 ## Module: Configurações (`/admin/configuracoes`)
 
-> **Access:** Exclusivo para `Role.is_super_admin = True`. HTTP 403 para qualquer outro perfil.
+> **Access:** Configurações globais são exclusivas para `Role.is_super_admin = True`.
+> O editor de permissões de roles também aceita supervisores delegados por domínio.
 
 ### `GET /admin/configuracoes/`
 
@@ -263,10 +264,15 @@ Salva configurações de identidade visual.
 
 ### `GET /admin/configuracoes/roles`
 
-Lista todos os roles do sistema (ativos e inativos).
+Lista roles do sistema.
 
-**Auth required:** Yes (super_admin)
+**Auth required:** Yes (`super_admin` ou supervisor delegado)
 **Response:** `200 text/html` — `admin/configuracoes/roles.html`
+
+**Super admin:** vê todos os roles ativos e inativos, com criação/desativação disponíveis.
+
+**Supervisor delegado:** vê roles comuns administráveis e pode abrir o editor apenas para alterar
+permissões do domínio delegado. Não vê formulário de criação nem ação de desativação.
 
 ---
 
@@ -285,10 +291,10 @@ Cria um novo role.
 
 Exibe o editor de permissões de um role específico.
 
-**Auth required:** Yes (super_admin)
+**Auth required:** Yes (`super_admin` ou supervisor delegado com permissão editável no role)
 **Path param:** `id` (int) — PK do role
 **Response:** `200 text/html` — `admin/configuracoes/role_permissoes.html`
-**Error:** HTTP 404 se role não encontrado
+**Error:** HTTP 403 se o ator não puder administrar nenhuma permissão do role; HTTP 404 se role não encontrado
 
 **Template variables:**
 
@@ -299,17 +305,25 @@ Exibe o editor de permissões de um role específico.
 | `perms_atuais` | `set[tuple[str,str]]` | Pares (modulo, acao) atualmente concedidos |
 | `labels_modulo` | `dict[str,str]` | Nomes legíveis por módulo |
 | `labels_acao` | `dict[str,str]` | Nomes legíveis por ação |
+| `is_delegated_editor` | `bool` | True quando o ator não é super_admin |
+
+**Permission source:** `app/core/permission_catalog.py`. Para supervisores, a lista é filtrada por
+`RoleDelegationPolicy`.
 
 ---
 
 ### `POST /admin/configuracoes/roles/<id>/permissoes`
 
-Salva o conjunto completo de permissões de um role (bulk diff).
+Salva permissões de um role por diff.
 
-**Auth required:** Yes (super_admin)
+**Auth required:** Yes (`super_admin` ou supervisor delegado com permissão editável no role)
 **Path param:** `id` (int)
 **Form fields:** Checkboxes `perm_<modulo>_<acao>` = "on" para cada permissão habilitada
 **Response:** Redirect `GET /admin/configuracoes/roles/<id>/permissoes` com flash de sucesso
+
+**Delegated mode:** supervisores de domínio alteram somente permissões delegáveis do domínio que
+administram. O POST preserva permissões fora do escopo do supervisor, bloqueia edição de
+`super_admin`, bloqueia autoedição e impede conceder permissões que o supervisor não possui.
 
 ---
 

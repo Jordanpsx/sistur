@@ -255,11 +255,11 @@
   <!-- ── Topbar ───────────────────────────────────────────────────────────── -->
   <nav class="topbar">
     <div class="topbar-inner">
-      <a href="{{ url_for('configuracoes.index') }}" class="topbar-back">
+      <a href="{{ url_for('portal.dashboard') if is_delegated_admin else url_for('configuracoes.index') }}" class="topbar-back">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round">
           <path d="M19 12H5M5 12l7-7M5 12l7 7"/>
         </svg>
-        Configurações
+        {{ "Dashboard" if is_delegated_admin else "Configurações" }}
       </a>
       <span style="font-size:0.85rem; font-weight:700; color:#1e293b;">Roles do Sistema</span>
     </div>
@@ -268,8 +268,14 @@
   <!-- ── Hero ─────────────────────────────────────────────────────────────── -->
   <div class="hero">
     <div class="hero-inner">
-      <h1 class="hero-title">🔐 Controle de Acesso — Roles</h1>
-      <p class="hero-sub">Crie roles, edite permissões e gerencie o acesso dos colaboradores ao portal.</p>
+      <h1 class="hero-title">Controle de Acesso — Roles</h1>
+      <p class="hero-sub">
+        {% if is_delegated_admin %}
+          Revise e edite permissões dos roles dentro do seu domínio de supervisão.
+        {% else %}
+          Crie roles, edite permissões e gerencie o acesso dos colaboradores ao portal.
+        {% endif %}
+      </p>
     </div>
   </div>
 
@@ -290,7 +296,7 @@
     <!-- ── Roles table ──────────────────────────────────────────────────── -->
     <div class="card">
       <div class="card-header">
-        <p class="card-title">Roles Cadastrados</p>
+        <p class="card-title">{{ "Roles Administráveis" if is_delegated_admin else "Roles Cadastrados" }}</p>
         <span style="font-size:0.8rem; color:#64748b;">{{ roles|length }} role(s)</span>
       </div>
       <div class="table-wrap">
@@ -336,16 +342,18 @@
               </td>
               <td>
                 <div class="actions">
-                  <a href="{{ url_for('configuracoes.editar_permissoes', role_id=role.id) }}"
-                     class="btn-sm btn-edit">Permissões</a>
+                  {% if role.id in editable_role_ids %}
+                    <a href="{{ url_for('configuracoes.editar_permissoes', role_id=role.id) }}"
+                       class="btn-sm btn-edit">Permissões</a>
+                  {% endif %}
 
-                  {% if not role.is_super_admin and role.ativo %}
+                  {% if not is_delegated_admin and not role.is_super_admin and role.ativo %}
                     <form method="POST"
                           action="{{ url_for('configuracoes.desativar_role', role_id=role.id) }}"
                           onsubmit="return confirm('Desativar o role \'{{ role.nome }}\'? Colaboradores perderão o acesso.')">
                       <button type="submit" class="btn-sm btn-danger">Desativar</button>
                     </form>
-                  {% elif role.is_super_admin %}
+                  {% elif not is_delegated_admin and role.is_super_admin %}
                     <span class="btn-sm btn-disabled" title="Não é possível desativar um role de super_admin">Protegido</span>
                   {% endif %}
                 </div>
@@ -364,6 +372,7 @@
     </div>
 
     <!-- ── Novo Role ─────────────────────────────────────────────────────── -->
+    {% if not is_delegated_admin %}
     <div class="new-role-card">
       <p class="new-role-title">+ Criar Novo Role</p>
 
@@ -398,6 +407,7 @@
         <button type="submit" class="btn-primary">Criar Role</button>
       </form>
     </div>
+    {% endif %}
 
   </main>
 
