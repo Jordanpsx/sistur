@@ -14,6 +14,7 @@ from __future__ import annotations
 
 from app.extensions import db as _db
 from app.models.funcionario import Funcionario
+from app.models.reservas import ReservaSource
 from app.models.role import Role, RolePermission
 
 
@@ -46,7 +47,23 @@ def _login(client, funcionario_id: int) -> None:
 
 def _permissoes(role: Role) -> set[tuple[str, str]]:
     _db.session.refresh(role)
-    return {(p.modulo, p.acao) for p in role.permissoes}
+    return {(p.modulo, p.acao) for p in role.permissoes if p.source_id is None}
+
+
+def _source(nome: str) -> ReservaSource:
+    source = ReservaSource(name=nome, display_name=nome, is_active=True)
+    _db.session.add(source)
+    _db.session.commit()
+    return source
+
+
+def _permissoes_escopadas(role: Role) -> set[tuple[str, str, int]]:
+    _db.session.refresh(role)
+    return {
+        (p.modulo, p.acao, int(p.source_id))
+        for p in role.permissoes
+        if p.source_id is not None
+    }
 
 
 def test_supervisor_de_reservas_ve_apenas_permissoes_editaveis(app, client, db):
@@ -80,6 +97,26 @@ def test_supervisor_de_reservas_ve_apenas_permissoes_editaveis(app, client, db):
     assert "reservas.create" in body
     assert "rh.view" not in body
     assert "Edição delegada por domínio" in body
+
+
+def test_editor_exibe_matriz_de_reservas_por_venue(app, client, db):
+    with app.app_context():
+        super_role = _role("super_admin", is_super_admin=True)
+        target_role = _role("atendimento")
+        source = _source("Cachoeira")
+        super_admin = _funcionario("Super Admin", "55120799723", super_role)
+        target_id = target_role.id
+        source_nome = source.name
+        super_admin_id = super_admin.id
+
+    _login(client, super_admin_id)
+    response = client.get(f"/admin/configuracoes/roles/{target_id}/permissoes")
+    body = response.data.decode()
+
+    assert response.status_code == 200
+    assert "Reservas por venue" in body
+    assert source_nome in body
+    assert "scoped_reservas_view_" in body
 
 
 def test_supervisor_de_reservas_lista_roles_comuns_administraveis(app, client, db):
@@ -230,3 +267,115 @@ def test_super_admin_continua_editando_catalogo_completo(app, client, db):
         target_role = _db.session.get(Role, target_id)
         assert ("reservas", "view") in _permissoes(target_role)
         assert ("rh", "edit") in _permissoes(target_role)
+
+
+def test_super_admin_salva_permissao_reservas_escopada_por_venue(app, client, db):
+    with app.app_context():
+        super_role = _role("super_admin", is_super_admin=True)
+        target_role = _role("atendimento")
+        source = _source("Cachoeira")
+        super_admin = _funcionario("Super Admin", "64792940557", super_role)
+        target_id = target_role.id
+        source_id = source.id
+        super_admin_id = super_admin.id
+
+    _login(client, super_admin_id)
+    response = client.post(
+        f"/admin/configuracoes/roles/{target_id}/permissoes",
+        data={
+            f"scoped_reservas_view_{source_id}": "on",
+            f"scoped_reservas_view_contact_{source_id}": "on",
+        },
+    )
+
+    assert response.status_code == 302
+    with app.app_context():
+        target_role = _db.session.get(Role, target_id)
+        assert ("reservas", "view") not in _permissoes(target_role)
+        assert _permissoes_escopadas(target_role) == {
+            ("reservas", "view", source_id),
+            ("reservas", "view_contact", source_id),
+        }
+
+
+def test_supervisor_escopado_concede_apenas_mesma_venue(app, client, db):
+    with app.app_context():
+        cachoeira = _source("Cachoeira")
+        vinhedo = _source("Vinhedo")
+        supervisor_role = _role(
+            "supervisor_cachoeira",
+            permissoes=[("roles", "manage_reservas")],
+        )
+        _db.session.add(
+            RolePermission(
+                role_id=supervisor_role.id,
+                modulo="reservas",
+                acao="view",
+                source_id=cachoeira.id,
+            )
+        )
+        target_role = _role("atendimento")
+        _db.session.commit()
+        supervisor = _funcionario("Supervisor", "37948473690", supervisor_role)
+        supervisor_id = supervisor.id
+        target_id = target_role.id
+        cachoeira_id = cachoeira.id
+        vinhedo_nome = vinhedo.name
+
+    _login(client, supervisor_id)
+    response_get = client.get(f"/admin/configuracoes/roles/{target_id}/permissoes")
+    body = response_get.data.decode()
+
+    assert response_get.status_code == 200
+    assert "Reservas por venue" in body
+    assert "scoped_reservas_view_" in body
+    assert vinhedo_nome not in body
+
+    response_post = client.post(
+        f"/admin/configuracoes/roles/{target_id}/permissoes",
+        data={
+            f"scoped_reservas_view_{cachoeira_id}": "on",
+        },
+    )
+
+    assert response_post.status_code == 302
+    with app.app_context():
+        target_role = _db.session.get(Role, target_id)
+        assert _permissoes_escopadas(target_role) == {
+            ("reservas", "view", cachoeira_id),
+        }
+
+
+def test_permissao_global_remove_escopo_redundante_de_reservas(app, client, db):
+    with app.app_context():
+        super_role = _role("super_admin", is_super_admin=True)
+        target_role = _role("atendimento")
+        source = _source("Cachoeira")
+        _db.session.add(
+            RolePermission(
+                role_id=target_role.id,
+                modulo="reservas",
+                acao="view",
+                source_id=source.id,
+            )
+        )
+        _db.session.commit()
+        super_admin = _funcionario("Super Admin", "72377126489", super_role)
+        target_id = target_role.id
+        source_id = source.id
+        super_admin_id = super_admin.id
+
+    _login(client, super_admin_id)
+    response = client.post(
+        f"/admin/configuracoes/roles/{target_id}/permissoes",
+        data={
+            "perm_reservas_view": "on",
+            f"scoped_reservas_view_{source_id}": "on",
+        },
+    )
+
+    assert response.status_code == 302
+    with app.app_context():
+        target_role = _db.session.get(Role, target_id)
+        assert ("reservas", "view") in _permissoes(target_role)
+        assert ("reservas", "view", source_id) not in _permissoes_escopadas(target_role)

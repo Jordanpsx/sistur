@@ -28,7 +28,7 @@ from __future__ import annotations
 import enum
 from datetime import date, datetime, timezone
 
-from sqlalchemy import event
+from sqlalchemy import and_, event, select
 from sqlalchemy.types import TypeDecorator, String as SAString
 
 from app.extensions import db
@@ -1412,43 +1412,59 @@ def _criar_permissoes_source(mapper, connection, target):
     Quando uma nova ReservaSource é inserida, esta função dispara e adiciona
     permissões (view + edit) para a fonte em todos os roles com is_super_admin=True.
 
-    Nota: SQLAlchemy emite um warning sobre Session.add() durante flush, mas
-    as permissões SÃO criadas corretamente. O warning é benign e não afeta
-    a funcionalidade. Alternativas mais complexas foram evitadas em favor
-    da simplicidade e clareza do código.
-
     Args:
         mapper: SQLAlchemy mapper (unused).
-        connection: Database connection (unused).
+        connection: Database connection da transação em andamento.
         target: A instância de ReservaSource que foi inserida.
     """
+    del mapper
     try:
-        # Lazy imports para evitar circular imports no carregamento do módulo
         from app.models.role import Role, RolePermission
-        from app.extensions import db
 
         # Cria nome do módulo baseado no nome da fonte
         modulo = f"reservas_{target.name.lower().replace(' ', '_').replace('-', '_')}"
 
-        # Busca todos os roles super_admin ativos
-        super_roles = (
-            db.session.query(Role)
-            .filter_by(is_super_admin=True, ativo=True)
-            .all()
-        )
+        roles_table = Role.__table__
+        permissions_table = RolePermission.__table__
+        super_role_ids = connection.execute(
+            select(roles_table.c.id).where(
+                roles_table.c.is_super_admin.is_(True),
+                roles_table.c.ativo.is_(True),
+            )
+        ).scalars()
 
-        # Para cada role super_admin, cria permissões view + edit (se não existirem)
-        for role in super_roles:
+        inserts = []
+        now = datetime.now(timezone.utc)
+        for role_id in super_role_ids:
             for acao in ("view", "edit"):
-                exists = (
-                    db.session.query(RolePermission)
-                    .filter_by(role_id=role.id, modulo=modulo, acao=acao)
-                    .first()
-                )
-                if not exists:
-                    db.session.add(
-                        RolePermission(role_id=role.id, modulo=modulo, acao=acao)
+                exists = connection.execute(
+                    select(permissions_table.c.id)
+                    .where(
+                        and_(
+                            permissions_table.c.role_id == role_id,
+                            permissions_table.c.modulo == modulo,
+                            permissions_table.c.acao == acao,
+                            permissions_table.c.source_id.is_(None),
+                        )
                     )
+                    .limit(1)
+                ).first()
+                if not exists:
+                    inserts.append(
+                        {
+                            "role_id": role_id,
+                            "modulo": modulo,
+                            "acao": acao,
+                            "source_id": None,
+                            "criado_em": now,
+                        }
+                    )
+
+        if inserts:
+            connection.execute(
+                permissions_table.insert(),
+                inserts,
+            )
     except Exception as e:
         # Log silenciosamente — não deve causar falha na inserção do source
         import sys

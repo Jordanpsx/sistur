@@ -202,6 +202,86 @@
     .switch.super-mode input + .slider { background: #c4b5fd; cursor: default; }
     .switch.super-mode input:checked + .slider { background: #7c3aed; opacity: 0.6; }
 
+    /* ─── Scoped permissions ─────────────────────────────────────────────── */
+    .scoped-section {
+      background: #fff;
+      border: 1px solid #dbeafe;
+      border-radius: 14px;
+      margin: 1.25rem 0;
+      overflow: hidden;
+    }
+
+    .scoped-header {
+      padding: 1rem 1.25rem;
+      background: #eff6ff;
+      border-bottom: 1px solid #dbeafe;
+    }
+
+    .scoped-title {
+      margin: 0;
+      font-size: 0.95rem;
+      font-weight: 800;
+      color: #1e3a8a;
+    }
+
+    .scoped-sub {
+      margin: 0.25rem 0 0;
+      font-size: 0.78rem;
+      color: #475569;
+      line-height: 1.45;
+    }
+
+    .scoped-table-wrap {
+      overflow-x: auto;
+    }
+
+    .scoped-table {
+      width: 100%;
+      min-width: 680px;
+      border-collapse: collapse;
+    }
+
+    .scoped-table th,
+    .scoped-table td {
+      padding: 0.75rem 1rem;
+      border-bottom: 1px solid #f1f5f9;
+      text-align: center;
+      vertical-align: middle;
+    }
+
+    .scoped-table th {
+      background: #f8fafc;
+      color: #334155;
+      font-size: 0.72rem;
+      font-weight: 800;
+      text-transform: uppercase;
+    }
+
+    .scoped-table th:first-child,
+    .scoped-table td:first-child {
+      text-align: left;
+      position: sticky;
+      left: 0;
+      background: #fff;
+      min-width: 190px;
+      z-index: 1;
+    }
+
+    .scoped-table th:first-child { background: #f8fafc; z-index: 2; }
+
+    .venue-check {
+      width: 18px;
+      height: 18px;
+      accent-color: var(--purple);
+      cursor: pointer;
+    }
+
+    .scope-muted {
+      color: #94a3b8;
+      font-size: 0.75rem;
+      font-weight: 600;
+    }
+
     /* ─── Buttons ────────────────────────────────────────────────────────── */
     .form-actions {
       display: flex; gap: 0.75rem; align-items: center;
@@ -358,6 +438,61 @@
         </div>
       </div>
       {% endfor %}
+
+      {% if reservas_acoes_escopaveis and reserva_sources %}
+      <section class="scoped-section" aria-labelledby="reservas-scope-title">
+        <div class="scoped-header">
+          <h2 class="scoped-title" id="reservas-scope-title">Reservas por venue</h2>
+          <p class="scoped-sub">
+            Quando uma ação de Reservas não estiver marcada como global acima,
+            marque abaixo as venues onde esse role pode exercer a permissão.
+            Se a ação global estiver marcada, ela vale para todas as venues.
+          </p>
+        </div>
+
+        <div class="scoped-table-wrap">
+          <table class="scoped-table">
+            <thead>
+              <tr>
+                <th>Permissão</th>
+                {% for source in reserva_sources %}
+                <th>{{ source.display_name or source.name }}</th>
+                {% endfor %}
+              </tr>
+            </thead>
+            <tbody>
+              {% for acao in reservas_acoes_escopaveis %}
+              {% set is_global = ("reservas", acao) in perms_atuais %}
+              <tr>
+                <td>
+                  <p class="perm-label">{{ labels_acao.get(acao, acao) }}</p>
+                  <p class="perm-key">reservas.{{ acao }}</p>
+                </td>
+                {% for source in reserva_sources %}
+                <td>
+                  {% if is_global %}
+                    <span class="scope-muted">Global</span>
+                  {% elif source.id in reservas_acoes_escopadas.get(acao, []) %}
+                    <input
+                      class="venue-check"
+                      type="checkbox"
+                      name="scoped_reservas_{{ acao }}_{{ source.id }}"
+                      value="on"
+                      {% if (acao, source.id) in scoped_perms_atuais %}checked{% endif %}
+                      aria-label="{{ labels_acao.get(acao, acao) }} em {{ source.display_name or source.name }}"
+                    />
+                  {% else %}
+                    <span class="scope-muted">Sem acesso</span>
+                  {% endif %}
+                </td>
+                {% endfor %}
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </section>
+      {% endif %}
 
       <div class="form-actions">
         <button type="submit" class="btn-save">Salvar Permissões</button>

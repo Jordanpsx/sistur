@@ -37,7 +37,7 @@ from flask import (
     url_for,
 )
 
-from app.core.access_policy import ActorContext, RoleDelegationPolicy
+from app.core.access_policy import ActorContext, ReservaAccessPolicy, RoleDelegationPolicy
 from app.core.permission_catalog import (
     PERMISSOES_DO_SISTEMA,
     label_acao,
@@ -45,6 +45,7 @@ from app.core.permission_catalog import (
 )
 from app.extensions import db
 from app.models.funcionario import Funcionario
+from app.models.reservas import ReservaSource
 from app.models.role import Role
 from app.services.configuracao_service import (
     CHAVE_BRANDING_EMPRESA_LOGO,
@@ -148,6 +149,67 @@ def _permissoes_editaveis_para_role(actor: ActorContext, role: Role) -> dict[str
         if acoes_editaveis:
             permissoes[modulo] = acoes_editaveis
     return permissoes
+
+
+def _reserva_sources_editaveis(actor: ActorContext) -> list[ReservaSource]:
+    """Lista venues que o ator pode usar no escopo de permissões de Reservas.
+
+    Returns:
+        Lista de `ReservaSource` ativas e não removidas. Super admins e atores
+        com `reservas.view` global veem todas; atores com escopo por venue veem
+        somente as fontes já visíveis por sua política.
+    """
+    query = db.session.query(ReservaSource).filter(
+        ReservaSource.deleted_at.is_(None),
+        ReservaSource.is_active.is_(True),
+    )
+    source_ids = ReservaAccessPolicy.visible_source_ids(actor)
+    if source_ids is not None:
+        if not source_ids:
+            return []
+        query = query.filter(ReservaSource.id.in_(source_ids))
+    return query.order_by(ReservaSource.display_name, ReservaSource.name).all()
+
+
+def _reservas_acoes_escopadas_editaveis(
+    actor: ActorContext,
+    role: Role,
+    sources: list[ReservaSource],
+) -> dict[str, set[int]]:
+    """Mapeia ações de Reservas que o ator pode administrar por venue.
+
+    Args:
+        actor: Contexto do operador autenticado.
+        role: Role alvo da edição.
+        sources: Venues candidatas para edição.
+
+    Returns:
+        Dicionário `acao -> {source_id}`. Super admins recebem todas as ações
+        em todas as venues; supervisores delegados recebem apenas pares
+        ação/venue nos quais já possuem a mesma permissão.
+    """
+    if not RoleDelegationPolicy.can_manage_role(actor, role):
+        return {}
+    if not RoleDelegationPolicy.can_manage_domain(actor, "reservas"):
+        return {}
+
+    source_ids = {source.id for source in sources}
+    if actor.is_super_admin:
+        return {
+            acao: set(source_ids)
+            for acao in PERMISSOES_DO_SISTEMA.get("reservas", [])
+        }
+
+    acoes_por_source: dict[str, set[int]] = {}
+    for acao in PERMISSOES_DO_SISTEMA.get("reservas", []):
+        ids_permitidos = {
+            source_id
+            for source_id in source_ids
+            if actor.has("reservas", acao, source_id)
+        }
+        if ids_permitidos:
+            acoes_por_source[acao] = ids_permitidos
+    return acoes_por_source
 
 
 # ---------------------------------------------------------------------------
@@ -423,10 +485,14 @@ def listar_roles():
     if actor.is_super_admin:
         editable_role_ids = {role.id for role in roles}
     else:
+        reserva_sources = _reserva_sources_editaveis(actor)
         roles = [
             role
             for role in roles
-            if _permissoes_editaveis_para_role(actor, role)
+            if (
+                _permissoes_editaveis_para_role(actor, role)
+                or _reservas_acoes_escopadas_editaveis(actor, role, reserva_sources)
+            )
         ]
         editable_role_ids = {role.id for role in roles}
         if not roles:
@@ -502,7 +568,9 @@ def editar_permissoes(role_id: int):
 
     actor = _get_actor_context()
     permissoes_editaveis = _permissoes_editaveis_para_role(actor, role)
-    if not permissoes_editaveis:
+    reserva_sources = _reserva_sources_editaveis(actor)
+    reservas_acoes_escopadas = _reservas_acoes_escopadas_editaveis(actor, role, reserva_sources)
+    if not permissoes_editaveis and not reservas_acoes_escopadas:
         abort(403)
 
     # Conjunto de permissões atuais do role
@@ -511,12 +579,26 @@ def editar_permissoes(role_id: int):
         for p in role.permissoes
         if p.source_id is None
     }
+    scoped_perms_atuais = {
+        (p.acao, p.source_id)
+        for p in role.permissoes
+        if p.modulo == "reservas" and p.source_id is not None
+    }
+    reservas_acoes_escopaveis = [
+        acao
+        for acao in PERMISSOES_DO_SISTEMA.get("reservas", [])
+        if acao in reservas_acoes_escopadas
+    ]
 
     return render_template(
         "admin/configuracoes/role_permissoes.html",
         role=role,
         permissoes_sistema=permissoes_editaveis,
         perms_atuais=perms_atuais,
+        scoped_perms_atuais=scoped_perms_atuais,
+        reserva_sources=reserva_sources,
+        reservas_acoes_escopaveis=reservas_acoes_escopaveis,
+        reservas_acoes_escopadas=reservas_acoes_escopadas,
         labels_modulo=_LABELS_MODULO,
         labels_acao=_LABELS_ACAO,
         is_delegated_editor=not actor.is_super_admin,
@@ -549,7 +631,9 @@ def salvar_permissoes(role_id: int):
     ator_id = _get_ator_id()
     actor = ActorContext.from_funcionario_id(ator_id)
     permissoes_editaveis = _permissoes_editaveis_para_role(actor, role)
-    if not permissoes_editaveis:
+    reserva_sources = _reserva_sources_editaveis(actor)
+    reservas_acoes_escopadas = _reservas_acoes_escopadas_editaveis(actor, role, reserva_sources)
+    if not permissoes_editaveis and not reservas_acoes_escopadas:
         abort(403)
 
     permissoes_editaveis_set: set[tuple[str, str]] = {
@@ -587,6 +671,60 @@ def salvar_permissoes(role_id: int):
             RoleService.remover_permissao(role_id, modulo, acao, ator_id=ator_id)
         except ValueError:
             pass
+
+    # Reservas também aceita permissões escopadas por venue. Para cada ação,
+    # permissão global e permissões por venue são alternativas: se a global
+    # estiver marcada, os escopos redundantes daquela ação são removidos.
+    reservas_acoes_editaveis = set(reservas_acoes_escopadas)
+    if reservas_acoes_editaveis:
+        source_ids_editaveis = {
+            source_id
+            for source_ids in reservas_acoes_escopadas.values()
+            for source_id in source_ids
+        }
+        scoped_desejadas: set[tuple[str, int]] = set()
+        for acao in reservas_acoes_editaveis:
+            if ("reservas", acao) in perms_desejadas:
+                continue
+            for source_id in reservas_acoes_escopadas[acao]:
+                campo = f"scoped_reservas_{acao}_{source_id}"
+                if request.form.get(campo) == "on":
+                    scoped_desejadas.add((acao, source_id))
+
+        scoped_atuais: set[tuple[str, int]] = {
+            (p.acao, int(p.source_id))
+            for p in role.permissoes
+            if (
+                p.modulo == "reservas"
+                and p.source_id is not None
+                and p.acao in reservas_acoes_editaveis
+                and int(p.source_id) in reservas_acoes_escopadas[p.acao]
+            )
+        }
+
+        for acao, source_id in scoped_desejadas - scoped_atuais:
+            try:
+                RoleService.adicionar_permissao(
+                    role_id,
+                    "reservas",
+                    acao,
+                    source_id=source_id,
+                    ator_id=ator_id,
+                )
+            except ValueError:
+                pass
+
+        for acao, source_id in scoped_atuais - scoped_desejadas:
+            try:
+                RoleService.remover_permissao(
+                    role_id,
+                    "reservas",
+                    acao,
+                    source_id=source_id,
+                    ator_id=ator_id,
+                )
+            except ValueError:
+                pass
 
     flash(f"Permissões do role '{role.nome}' atualizadas.", "sucesso")
     return redirect(url_for("configuracoes.editar_permissoes", role_id=role_id))

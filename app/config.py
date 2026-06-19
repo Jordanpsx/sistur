@@ -39,6 +39,7 @@ class Config:
     SISTUR_OPENAI_EMBED_MODEL = os.environ.get(
         "SISTUR_OPENAI_EMBED_MODEL", "text-embedding-3-small"
     )
+    SOCKETIO_ASYNC_MODE = os.environ.get("SOCKETIO_ASYNC_MODE", "eventlet")
 
 
 class DevelopmentConfig(Config):
@@ -71,6 +72,9 @@ class TestingConfig(Config):
     WTF_CSRF_ENABLED = False
     # Token fixo para testes do endpoint QR scanner
     QR_SERVICE_TOKEN = "test-qr-service-token"
+    # Evita carregar eventlet durante pytest; produção/desenvolvimento seguem
+    # usando o async mode padrão configurado em Config.
+    SOCKETIO_ASYNC_MODE = "threading"
     # Scheduler NÃO é inicializado em modo de teste
 
 

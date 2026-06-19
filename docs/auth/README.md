@@ -171,6 +171,18 @@ Exemplo: um role pode ter `reservas.view` global, mas `reservas.view_financial` 
 venue Cachoeira. Nesse caso ele vê reservas de todas as venues, mas só vê valores financeiros da
 Cachoeira.
 
+Na UI de Configurações > Roles > Permissões:
+
+- Os toggles principais continuam representando permissões globais (`source_id = NULL`).
+- A seção "Reservas por venue" permite marcar a mesma ação em venues específicas.
+- Para cada ação de Reservas, global e escopado são alternativas operacionais: ao salvar uma ação como
+  global, o sistema remove escopos redundantes daquela ação; ao deixar global desmarcado, as venues
+  marcadas definem onde a permissão vale.
+- Permissões escopadas de Reservas não aparecem como permissões globais no editor, evitando confusão
+  entre "vale em todo o módulo" e "vale apenas nesta venue".
+- Supervisores delegados com permissão escopada só conseguem conceder/remover essa mesma permissão nas
+  venues que já estão dentro do próprio escopo. Isso preserva a regra "mesmo nível ou menor".
+
 RH possui permissões já existentes:
 
 | Permissão | Uso |

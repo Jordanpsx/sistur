@@ -25,7 +25,7 @@ def create_app(config_name: str = "default") -> Flask:
     migrate.init_app(app, db)
     socketio.init_app(
         app,
-        async_mode="eventlet",
+        async_mode=app.config["SOCKETIO_ASYNC_MODE"],
         cors_allowed_origins="*",
         logger=False,
         engineio_logger=False,
