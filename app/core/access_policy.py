@@ -38,6 +38,7 @@ class ActorContext:
         role_id: ID do role atribuído ao funcionário.
         is_super_admin: Se True, bypassa permissões explícitas.
         permissions: Conjunto de pares ``(modulo, acao)`` do role.
+        scoped_permissions: Conjunto de triplas ``(modulo, acao, source_id)``.
         area_id: Área organizacional do funcionário, quando existir.
     """
 
@@ -45,6 +46,7 @@ class ActorContext:
     role_id: int | None
     is_super_admin: bool
     permissions: frozenset[tuple[str, str]]
+    scoped_permissions: frozenset[tuple[str, str, int]] = frozenset()
     area_id: int | None = None
 
     @classmethod
@@ -71,33 +73,52 @@ class ActorContext:
                 role_id=None,
                 is_super_admin=False,
                 permissions=frozenset(),
+                scoped_permissions=frozenset(),
                 area_id=funcionario.area_id,
             )
 
         rows = (
-            db.session.query(RolePermission.modulo, RolePermission.acao)
+            db.session.query(RolePermission.modulo, RolePermission.acao, RolePermission.source_id)
             .filter(RolePermission.role_id == role.id)
             .all()
+        )
+        global_permissions = frozenset(
+            (modulo, acao)
+            for modulo, acao, source_id in rows
+            if source_id is None
+        )
+        scoped_permissions = frozenset(
+            (modulo, acao, int(source_id))
+            for modulo, acao, source_id in rows
+            if source_id is not None
         )
         return cls(
             funcionario_id=funcionario.id,
             role_id=role.id,
             is_super_admin=bool(role.is_super_admin),
-            permissions=frozenset((modulo, acao) for modulo, acao in rows),
+            permissions=global_permissions,
+            scoped_permissions=scoped_permissions,
             area_id=funcionario.area_id,
         )
 
-    def has(self, modulo: str, acao: str) -> bool:
+    def has(self, modulo: str, acao: str, source_id: int | None = None) -> bool:
         """Verifica se o ator possui uma permissão.
 
         Args:
             modulo: Módulo da permissão.
             acao: Ação da permissão.
+            source_id: Venue/fonte para avaliar permissão escopada.
 
         Returns:
-            True se super admin ou se o par ``(modulo, acao)`` estiver presente.
+            True se super admin, se há permissão global ou, quando `source_id`
+            é informado, se há permissão escopada para aquela venue.
         """
-        return self.is_super_admin or (modulo, acao) in self.permissions
+        if self.is_super_admin or (modulo, acao) in self.permissions:
+            return True
+        return (
+            source_id is not None
+            and (modulo, acao, int(source_id)) in self.scoped_permissions
+        )
 
 
 def reserva_source_permission_modulo(source_name: str) -> str:
@@ -127,7 +148,7 @@ class ReservaAccessPolicy:
             True quando o ator tem `reservas.view` global ou permissão dinâmica
             da fonte da reserva.
         """
-        if actor.has("reservas", "view"):
+        if actor.has("reservas", "view", reserva.source_id):
             return True
         source = db.session.get(ReservaSource, reserva.source_id) if reserva.source_id else None
         if not source:
@@ -159,8 +180,29 @@ class ReservaAccessPolicy:
         return [
             source.id
             for source in sources
-            if actor.has(reserva_source_permission_modulo(source.name), "view")
+            if actor.has("reservas", "view", source.id)
+            or actor.has(reserva_source_permission_modulo(source.name), "view")
         ]
+
+    @staticmethod
+    def visible_source_ids_for_action(actor: ActorContext, acao: str) -> list[int] | None:
+        """Retorna fontes onde uma ação granular de Reservas é permitida.
+
+        Args:
+            actor: Contexto do operador.
+            acao: Ação dentro do módulo `reservas`.
+
+        Returns:
+            None quando a ação é global; lista de IDs quando escopada; lista
+            vazia quando a ação não existe para nenhuma venue.
+        """
+        if actor.has("reservas", acao):
+            return None
+        return sorted(
+            source_id
+            for modulo, scoped_acao, source_id in actor.scoped_permissions
+            if modulo == "reservas" and scoped_acao == acao
+        )
 
     @classmethod
     def filter_query(cls, query, actor: ActorContext):
@@ -193,7 +235,9 @@ class ReservaAccessPolicy:
         """
         out = dict(data)
 
-        if not actor.has("reservas", "view_contact"):
+        source_id = out.get("source_id")
+
+        if not actor.has("reservas", "view_contact", source_id):
             for key in ("customer_document", "customer_email", "customer_phone"):
                 out.pop(key, None)
             metadata = out.get("metadata_info")
@@ -203,7 +247,7 @@ class ReservaAccessPolicy:
                     metadata.pop(key, None)
                 out["metadata_info"] = metadata
 
-        if not actor.has("reservas", "view_financial"):
+        if not actor.has("reservas", "view_financial", source_id):
             for key in (
                 "total_amount",
                 "subtotal_amount",
@@ -213,8 +257,8 @@ class ReservaAccessPolicy:
             ):
                 out.pop(key, None)
 
-        if not actor.has("reservas", "view_payments"):
-            for key in ("payment_data", "payment_transactions", "deposits"):
+        if not actor.has("reservas", "view_payments", source_id):
+            for key in ("payment_id", "payment_data", "payment_transactions", "pix_data", "deposits"):
                 out.pop(key, None)
 
         return out

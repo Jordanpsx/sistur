@@ -748,13 +748,24 @@ Cria nova entrada de `ReservaStatusConfig` personalizada (ex: `DEPOSIT` para ind
 
 ### `GET /reservas/`
 
-List all active bookings (pagination 50 per page).
+Dashboard operacional de reservas. Suporta `view=semanal` e `view=lista`.
 
 **Auth required:** Yes
 **Permission required:** `reservas` → `view`
-**Query params:** `q` (search), `source_id` (filter), `status` (filter), `page` (pagination)
-**Response:** `200 application/json` — list of bookings with sources and categories
-**Status:** 501 Not Implemented (placeholder)
+**Query params:** `view`, `q`, `status`, `categoria_id`, `sort`, `dir`, `week_offset`
+**Response:** `200 text/html` — `reservas/dashboard.html`
+
+**Granular permissions:**
+
+| Permissão | Efeito |
+|---|---|
+| `reservas.view_contact` | Exibe telefone/contato na lista e nos cards semanais. |
+| `reservas.view_financial` | Exibe totais financeiros da lista e da semana. |
+
+Quando uma permissão de Reservas tem `RolePermission.source_id`, ela vale apenas para aquela
+`ReservaSource`. Sem `source_id`, continua global para o módulo.
+
+Na visão semanal, a query passa por `ReservaAccessPolicy.filter_query()`.
 
 ---
 
@@ -777,7 +788,19 @@ Exibe a página de detalhes de uma reserva (`detalhe.html`). Mostra dados da res
 **Permission required:** `reservas` → `view`
 **Path params:** `reserva_id` (int)
 **Response:** `200 text/html` — renderiza `reservas/detalhe.html`
-**Errors:** `404` se reserva não encontrada ou soft-deleted
+**Errors:** `403` se a policy negar visibilidade; `404` se reserva não encontrada ou soft-deleted
+
+**Granular permissions:**
+
+| Permissão | Efeito |
+|---|---|
+| `reservas.view_contact` | Exibe CPF/CNPJ e telefone. |
+| `reservas.view_financial` | Exibe valores, subtotais, descontos, taxa e saldo. |
+| `reservas.view_payments` | Exibe transações, PIX, dados de pagamento e cauções. |
+
+Permissões escopadas por `source_id` só liberam esses dados quando a reserva pertence à venue
+correspondente.
+
 **For full template context, see `docs/reservas/README.md` → `GET /reservas/<int:reserva_id>`.**
 
 ---

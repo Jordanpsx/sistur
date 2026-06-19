@@ -136,7 +136,8 @@ Campos:
 | `funcionario_id` | Operador logado. |
 | `role_id` | Role atual, se houver. |
 | `is_super_admin` | Bypass de permissões explícitas. |
-| `permissions` | Conjunto de pares `(modulo, acao)`. |
+| `permissions` | Conjunto de pares globais `(modulo, acao)`. |
+| `scoped_permissions` | Conjunto de triplas `(modulo, acao, source_id)` para permissões por venue. |
 | `area_id` | Área do funcionário, quando existir. |
 
 Princípio para IA:
@@ -158,6 +159,17 @@ O catálogo já possui permissões granulares por domínio. Reservas é o primei
 | `reservas.edit` | Editar reservas. |
 | `reservas.delete` | Excluir/soft-delete reservas. |
 | `reservas.export` | Exportar/listar em massa. |
+
+Permissões de Reservas podem ser globais ou escopadas por venue:
+
+| Forma | Regra |
+|---|---|
+| `source_id = NULL` | A permissão vale para todas as venues do módulo Reservas. |
+| `source_id = <ReservaSource.id>` | A permissão vale somente naquela venue. |
+
+Exemplo: um role pode ter `reservas.view` global, mas `reservas.view_financial` apenas para a
+venue Cachoeira. Nesse caso ele vê reservas de todas as venues, mas só vê valores financeiros da
+Cachoeira.
 
 RH possui permissões já existentes:
 
@@ -186,9 +198,18 @@ Redação atual:
 |---|---|
 | `reservas.view_contact` | CPF/documento, telefone, e-mail em campos diretos e `metadata_info`. |
 | `reservas.view_financial` | Totais, subtotais, descontos, taxa de serviço, caução. |
-| `reservas.view_payments` | `payment_data`, transações e cauções. |
+| `reservas.view_payments` | `payment_id`, `payment_data`, `pix_data`, transações e cauções. |
 
-As tools de IA devem usar essa policy antes de devolver qualquer dado ao modelo.
+Estado atual em Reservas:
+
+- `GET /reservas/api/<id>` e `GET /reservas/api/` serializam reservas com `ReservaAccessPolicy.redact_dict()`.
+- `GET /reservas/<id>` oculta contato, financeiro e pagamentos conforme as permissões granulares.
+- `GET /reservas/` oculta telefone e totais na lista/semana quando o ator não possui a permissão granular.
+- A visão semanal já aplica `ReservaAccessPolicy.filter_query()` sobre a query de reservas.
+- `RolePermission.source_id` permite limitar `reservas.view`, `view_contact`, `view_financial`,
+  `view_payments` e demais ações de Reservas a uma venue específica.
+
+As tools de IA devem usar a mesma policy antes de devolver qualquer dado ao modelo.
 
 ## Administração delegada por domínio
 

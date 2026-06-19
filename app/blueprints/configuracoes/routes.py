@@ -506,7 +506,11 @@ def editar_permissoes(role_id: int):
         abort(403)
 
     # Conjunto de permissões atuais do role
-    perms_atuais = {(p.modulo, p.acao) for p in role.permissoes}
+    perms_atuais = {
+        (p.modulo, p.acao)
+        for p in role.permissoes
+        if p.source_id is None
+    }
 
     return render_template(
         "admin/configuracoes/role_permissoes.html",
@@ -564,7 +568,9 @@ def salvar_permissoes(role_id: int):
 
     # Permissões atualmente existentes no role
     perms_atuais: set[tuple[str, str]] = {
-        (p.modulo, p.acao) for p in role.permissoes
+        (p.modulo, p.acao)
+        for p in role.permissoes
+        if p.source_id is None
     }
     perms_atuais_editaveis = perms_atuais & permissoes_editaveis_set
 

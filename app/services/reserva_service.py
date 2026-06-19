@@ -531,6 +531,7 @@ class ReservaService(BaseService):
         per_page: int = 20,
         sort_by: str = "criado_em",
         sort_dir: str = "desc",
+        actor=None,
     ) -> tuple[list[Reserva], int]:
         """Lista reservas ativas com filtros, ordenação e paginação.
 
@@ -543,6 +544,8 @@ class ReservaService(BaseService):
             per_page: Quantidade de itens por página
             sort_by: Campo de ordenação (check_in_date, customer_name, status, total_amount, criado_em, visualizada_em)
             sort_dir: Direção (asc | desc)
+            actor: Contexto de autorização do operador. Quando informado,
+                aplica o escopo de venues antes do count/paginação.
 
         Returns:
             Tupla (lista de Reserva, total de registros)
@@ -555,6 +558,10 @@ class ReservaService(BaseService):
             Reserva.deleted_at.is_(None),
             Reserva.status != ReservaStatus.ARCHIVED_VERSION,
         )
+        if actor is not None:
+            from app.core.access_policy import ReservaAccessPolicy
+
+            query = ReservaAccessPolicy.filter_query(query, actor)
 
         # Apply optional filters
         if source_id:

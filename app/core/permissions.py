@@ -184,11 +184,16 @@ def has_permission(funcionario_id: int, modulo: str, acao: str) -> bool:
     if role.is_super_admin:
         return True
 
-    return (
-        db.session.query(RolePermission)
-        .filter_by(role_id=role.id, modulo=modulo, acao=acao)
-        .first()
-    ) is not None
+    query = db.session.query(RolePermission).filter_by(
+        role_id=role.id,
+        modulo=modulo,
+        acao=acao,
+    )
+
+    if modulo == "reservas" and acao == "view":
+        return query.first() is not None
+
+    return query.filter(RolePermission.source_id.is_(None)).first() is not None
 
 
 def require_permission(modulo: str, acao: str):

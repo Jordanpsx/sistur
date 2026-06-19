@@ -103,6 +103,33 @@ def test_reserva_policy_filtra_por_fonte_dinamica(db):
     assert [r.id for r in query.order_by(Reserva.id).all()] == [r1.id]
 
 
+def test_reserva_policy_filtra_por_permissao_escopada_de_source(db):
+    cachoeira = _source("Cachoeira")
+    vinhedo = _source("Vinhedo Girassol")
+    r1 = _reserva(cachoeira, "Cliente Cachoeira")
+    _reserva(vinhedo, "Cliente Vinhedo")
+
+    role = _role("operador_cachoeira")
+    db.session.add(
+        RolePermission(
+            role_id=role.id,
+            modulo="reservas",
+            acao="view",
+            source_id=cachoeira.id,
+        )
+    )
+    funcionario = _funcionario("64110585900", role)
+    db.session.commit()
+
+    actor = ActorContext.from_funcionario_id(funcionario.id)
+    query = ReservaAccessPolicy.filter_query(db.session.query(Reserva), actor)
+
+    assert actor.has("reservas", "view") is False
+    assert actor.has("reservas", "view", cachoeira.id) is True
+    assert actor.has("reservas", "view", vinhedo.id) is False
+    assert [r.id for r in query.order_by(Reserva.id).all()] == [r1.id]
+
+
 def test_reserva_policy_redacta_campos_sem_permissao_granular(db):
     role = _role("reservas_view", perms=[("reservas", "view")])
     funcionario = _funcionario("28625587887", role)
@@ -124,6 +151,41 @@ def test_reserva_policy_redacta_campos_sem_permissao_granular(db):
     assert out["metadata_info"] == {}
     assert "total_amount" not in out
     assert "payment_data" not in out
+
+
+def test_reserva_policy_redacta_campos_conforme_source_id(db):
+    cachoeira = _source("Cachoeira")
+    vinhedo = _source("Vinhedo")
+    role = _role("reservas_contato_cachoeira", perms=[("reservas", "view")])
+    db.session.add(
+        RolePermission(
+            role_id=role.id,
+            modulo="reservas",
+            acao="view_contact",
+            source_id=cachoeira.id,
+        )
+    )
+    funcionario = _funcionario("07699220030", role)
+    db.session.commit()
+    actor = ActorContext.from_funcionario_id(funcionario.id)
+
+    base = {
+        "customer_document": "12345678901",
+        "metadata_info": {"telefone": "11999999999"},
+    }
+
+    out_cachoeira = ReservaAccessPolicy.redact_dict(
+        actor,
+        {"source_id": cachoeira.id, **base},
+    )
+    out_vinhedo = ReservaAccessPolicy.redact_dict(
+        actor,
+        {"source_id": vinhedo.id, **base},
+    )
+
+    assert out_cachoeira["customer_document"] == "12345678901"
+    assert "customer_document" not in out_vinhedo
+    assert out_vinhedo["metadata_info"] == {}
 
 
 def test_reserva_policy_preserva_campos_com_permissoes_granulares(db):

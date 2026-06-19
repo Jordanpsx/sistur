@@ -298,7 +298,7 @@ Reserva #1
 
 #### `GET /reservas/`
 
-List all active bookings.
+Dashboard operacional de reservas.
 
 **Auth required:** Yes → redirects to `/portal/login`
 **Permission required:** `reservas` → `view`
@@ -306,36 +306,28 @@ List all active bookings.
 
 | Param | Type | Default | Description |
 |---|---|---|---|
-| `q` | string | "" | Free-text search on customer name or CPF |
-| `source_id` | int | null | Filter by venue ID |
+| `view` | string | "semanal" | `semanal` ou `lista` |
+| `q` | string | "" | Free-text search on customer name, CPF or phone |
+| `categoria_id` | int | null | Filter by category ID |
 | `status` | enum | "" | Filter by booking status (PENDING, PAID, CANCELED, COMPLETED) |
-| `page` | int | 1 | Pagination (50 per page) |
+| `sort` | string | "criado_em" | Sort field in list view |
+| `dir` | string | "desc" | Sort direction |
+| `week_offset` | int | 0 | Week offset in weekly view |
 
-**Response:** `200 application/json`
+**Response:** `200 text/html` — renderiza `reservas/dashboard.html`
 
-```json
-{
-  "reservas": [
-    {
-      "id": 1,
-      "group_id": "550e8400-e29b-41d4-a716-446655440000",
-      "version": 1,
-      "source": {"id": 1, "name": "Cachoeira"},
-      "category": {"id": 1, "name": "Day Use"},
-      "customer_name": "João Silva",
-      "customer_document": "12345678901",
-      "origin": "WEB",
-      "status": "PENDING",
-      "check_in_date": "2026-03-15",
-      "check_out_date": "2026-03-17",
-      "criado_em": "2026-02-24T18:30:00Z"
-    }
-  ],
-  "total": 42,
-  "page": 1,
-  "per_page": 50
-}
-```
+**Granular permissions:**
+
+| Permission | Effect |
+|---|---|
+| `reservas.view_contact` | Shows phone/contact in list and weekly cards. |
+| `reservas.view_financial` | Shows totals in list and weekly summaries. |
+
+Reservation permissions may be global or venue-scoped. `RolePermission.source_id = NULL`
+keeps the permission global; a non-null `source_id` limits that permission to the matching
+`ReservaSource`.
+
+Weekly view applies `ReservaAccessPolicy.filter_query()` to the reservation query.
 
 **Error responses:**
 
@@ -505,6 +497,12 @@ Exibe a página de detalhes de uma reserva (`detalhe.html`).
 | Variable | Type | Description |
 |---|---|---|
 | `reserva` | `Reserva` | Objeto da reserva com todos os relacionamentos carregados |
+| `can_view_contact` | bool | Exibe CPF/CNPJ e telefone. |
+| `can_view_financial` | bool | Exibe valores, subtotais, descontos, taxa e saldo. |
+| `can_view_payments` | bool | Exibe transações, PIX, dados de pagamento e cauções. |
+
+Essas flags são calculadas para a venue da reserva. Uma permissão escopada por `source_id` libera
+o dado apenas quando `reserva.source_id` corresponde à venue da permissão.
 
 **Items table — o que é exibido por linha (`ReservaItemLink`):**
 - Badge de grupo (`link.item.group.display_path`) — caminho hierárquico (ex: "Churrasqueiras > Área A")
@@ -517,7 +515,7 @@ Exibe a página de detalhes de uma reserva (`detalhe.html`).
 |---|---|---|
 | Reservation not found or soft-deleted | 404 | Renderiza `reservas/erro.html` |
 | Unauthenticated | 401 | Redirect to `/portal/login` |
-| Missing permission | 403 | HTTP 403 |
+| Missing permission or denied by policy | 403 | HTTP 403 |
 
 **Audit:** No (read-only)
 
@@ -698,6 +696,17 @@ List all active bookings with filtering and pagination. Headless JSON API versio
 | `per_page` | int | 20 | Items per page |
 
 **Response:** `200 application/json`
+
+Returned reservation fields are redacted by `ReservaAccessPolicy.redact_dict()`:
+
+| Missing permission | Redacted fields |
+|---|---|
+| `reservas.view_contact` | `customer_document`, phone/e-mail/document keys inside `metadata_info`. |
+| `reservas.view_financial` | `subtotal_amount`, `discount_amount`, `service_fee_amount`, `total_amount`. |
+| `reservas.view_payments` | `payment_id`, `payment_data`, `pix_data`, payment transactions and deposits. |
+
+If a permission is scoped by `RolePermission.source_id`, the field is only returned for reservations
+from that same venue. A global permission (`source_id = NULL`) returns the field for all venues.
 
 ```json
 {

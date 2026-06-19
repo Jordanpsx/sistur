@@ -22,6 +22,7 @@ from app.core.models import AuditAction, AuditLog
 from app.core.permissions import has_permission
 from app.extensions import db as _db
 from app.models.funcionario import Funcionario
+from app.models.reservas import ReservaSource
 from app.models.role import Role, RolePermission
 from app.services.role_service import RoleService
 
@@ -148,6 +149,27 @@ def test_adicionar_permissao_idempotente(app, db):
         assert count == 1
 
 
+def test_adicionar_permissao_escopada_por_source(app, db):
+    """Permissão escopada deve coexistir com permissão global da mesma ação."""
+    with app.app_context():
+        role = RoleService.criar(nome="operador_venue")
+        source = ReservaSource(name="Cachoeira", display_name="Cachoeira", is_active=True)
+        _db.session.add(source)
+        _db.session.commit()
+
+        global_perm = RoleService.adicionar_permissao(role.id, "reservas", "view")
+        scoped_perm = RoleService.adicionar_permissao(
+            role.id,
+            "reservas",
+            "view",
+            source_id=source.id,
+        )
+
+        assert global_perm.id != scoped_perm.id
+        assert global_perm.source_id is None
+        assert scoped_perm.source_id == source.id
+
+
 def test_remover_permissao(app, db):
     """Remover permissão deve excluir o registro e gerar AuditLog."""
     with app.app_context():
@@ -161,6 +183,28 @@ def test_remover_permissao(app, db):
             .count()
         )
         assert count == 0
+
+
+def test_remover_permissao_escopada_preserva_global(app, db):
+    """Remover permissão de uma venue não deve remover a permissão global."""
+    with app.app_context():
+        role = RoleService.criar(nome="operador_venue_remove")
+        source = ReservaSource(name="Cachoeira", display_name="Cachoeira", is_active=True)
+        _db.session.add(source)
+        _db.session.commit()
+
+        RoleService.adicionar_permissao(role.id, "reservas", "view")
+        RoleService.adicionar_permissao(role.id, "reservas", "view", source_id=source.id)
+        RoleService.remover_permissao(role.id, "reservas", "view", source_id=source.id)
+
+        rows = (
+            _db.session.query(RolePermission)
+            .filter_by(role_id=role.id, modulo="reservas", acao="view")
+            .all()
+        )
+
+        assert len(rows) == 1
+        assert rows[0].source_id is None
 
 
 def test_remover_permissao_inexistente_nao_levanta_erro(app, db):
@@ -270,6 +314,26 @@ def test_has_permission_role_regular_falso(app, db, funcionario):
         RoleService.atribuir_ao_funcionario(funcionario, role.id)
 
         assert has_permission(funcionario, "funcionarios", "create") is False
+
+
+def test_has_permission_reservas_view_aceita_escopo_de_source(app, db, funcionario):
+    """reservas.view escopado libera entrada no módulo; a policy filtra a venue."""
+    with app.app_context():
+        role = RoleService.criar(nome="reservas_view_source")
+        source = ReservaSource(name="Cachoeira", display_name="Cachoeira", is_active=True)
+        _db.session.add(source)
+        _db.session.commit()
+
+        RoleService.adicionar_permissao(
+            role.id,
+            "reservas",
+            "view",
+            source_id=source.id,
+        )
+        RoleService.atribuir_ao_funcionario(funcionario, role.id)
+
+        assert has_permission(funcionario, "reservas", "view") is True
+        assert has_permission(funcionario, "reservas", "edit") is False
 
 
 def test_has_permission_sem_role_retorna_false(app, db, funcionario):
