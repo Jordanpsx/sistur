@@ -86,6 +86,23 @@ def test_segredos_super_admin_200(client_super):
     assert "Não configurado" in resp.get_data(as_text=True)
 
 
+def test_dashboard_super_admin_exibe_widget_chat_ia(client_super):
+    resp = client_super.get("/portal/dashboard")
+    assert resp.status_code == 200
+    html = resp.get_data(as_text=True)
+    assert 'id="iaChatToggle"' in html
+    assert 'id="iaChatPanel"' in html
+    assert "/admin/ia/perguntar" in html
+
+
+def test_dashboard_usuario_comum_nao_exibe_widget_chat_ia(client_comum):
+    resp = client_comum.get("/portal/dashboard")
+    assert resp.status_code == 200
+    html = resp.get_data(as_text=True)
+    assert 'id="iaChatToggle"' not in html
+    assert 'id="iaChatPanel"' not in html
+
+
 # ---------------------------------------------------------------------------
 # Cofre de segredos
 # ---------------------------------------------------------------------------
