@@ -1,6 +1,6 @@
 """Create sistur_ia_usage_log table
 
-Revision ID: k6l7m8n9o0p1
+Revision ID: fca5b8a12020
 Revises: j5k6l7m8n9o0
 Create Date: 2026-06-17 13:00:00.000000
 """
@@ -8,7 +8,7 @@ Create Date: 2026-06-17 13:00:00.000000
 from alembic import op
 import sqlalchemy as sa
 
-revision = 'k6l7m8n9o0p1'
+revision = 'fca5b8a12020'
 down_revision = 'j5k6l7m8n9o0'
 branch_labels = None
 depends_on = None

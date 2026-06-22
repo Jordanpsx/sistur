@@ -17,6 +17,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
+from cryptography.fernet import Fernet
 
 from app.models.ia_usage_log import IAUsageLog
 from app.services.configuracao_service import ConfiguracaoService
@@ -25,6 +26,7 @@ from app.services.llm_service import (
     LLMDesabilitadoError,
     LLMIndisponivelError,
 )
+from app.services.secret_service import SecretService
 
 
 # ---------------------------------------------------------------------------
@@ -113,6 +115,14 @@ def test_sem_chave_levanta_indisponivel(db, monkeypatch):
     with patch.object(LLMService, "_habilitada", return_value=True):
         with pytest.raises(LLMIndisponivelError):
             LLMService.completar([{"role": "user", "content": "oi"}])
+
+
+def test_api_key_prefere_secret_service(db, monkeypatch):
+    monkeypatch.setenv("SISTUR_SECRETS_KEY", Fernet.generate_key().decode("utf-8"))
+    monkeypatch.setenv("SISTUR_OPENAI_API_KEY", "sk-env")
+    SecretService.set(SecretService.OPENAI_API_KEY, "sk-secret")
+
+    assert LLMService._api_key() == "sk-secret"
 
 
 def test_chamar_com_ferramentas_despacha_in_process(db):

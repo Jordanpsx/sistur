@@ -1,7 +1,7 @@
 """scope role permissions by reserva source
 
 Revision ID: l6m7n8o9p0q1
-Revises: j5k6l7m8n9o0
+Revises: fca5b8a12020
 Create Date: 2026-06-18
 """
 
@@ -10,7 +10,7 @@ import sqlalchemy as sa
 
 
 revision = "l6m7n8o9p0q1"
-down_revision = "j5k6l7m8n9o0"
+down_revision = "fca5b8a12020"
 branch_labels = None
 depends_on = None
 

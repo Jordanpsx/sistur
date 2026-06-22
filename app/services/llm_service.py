@@ -82,8 +82,16 @@ class LLMService(BaseService):
         """Retorna a chave de API própria do Sistur (separada da do bot).
 
         Returns:
-            Conteúdo de SISTUR_OPENAI_API_KEY ou string vazia.
+            Segredo `openai.api_key`, `SISTUR_OPENAI_API_KEY` ou string vazia.
         """
+        try:
+            from app.services.secret_service import SecretService
+
+            secret_value = SecretService.get(SecretService.OPENAI_API_KEY)
+            if secret_value:
+                return secret_value.strip()
+        except Exception:
+            pass
         return os.environ.get("SISTUR_OPENAI_API_KEY", "").strip()
 
     @classmethod

@@ -221,7 +221,13 @@ Estado atual em Reservas:
 - `RolePermission.source_id` permite limitar `reservas.view`, `view_contact`, `view_financial`,
   `view_payments` e demais ações de Reservas a uma venue específica.
 
-As tools de IA devem usar a mesma policy antes de devolver qualquer dado ao modelo.
+As tools de IA usam a mesma policy antes de devolver qualquer dado ao modelo.
+O primeiro conjunto está em `app/services/ai_tools_service.py`:
+
+- `buscar_reservas` — lista reservas visíveis ao operador, com paginação limitada e campos redigidos.
+- `detalhar_reserva` — retorna uma reserva específica somente se `ReservaAccessPolicy.can_view()` permitir.
+- `listar_itens_reserva` — lista catálogo por venue/categoria dentro do escopo do operador; preços só
+  aparecem quando há `reservas.view_financial` global ou naquela venue.
 
 ## Administração delegada por domínio
 
@@ -264,6 +270,22 @@ Estado atual:
 - Para supervisores, o editor mostra e altera somente permissões do domínio administrável.
 - Permissões fora do escopo delegado são preservadas no POST, mesmo se não aparecerem na tela.
 - Criação, desativação e demais configurações globais continuam exclusivas de `super_admin`.
+
+## Cofre de segredos
+
+Credenciais sensíveis não devem ser salvas como `SystemSetting` comum. O padrão novo é
+`SecretService` em `app/services/secret_service.py`, com tabela `sistur_secrets`.
+
+Regras:
+
+- Valor bruto nunca é salvo em texto puro; `value_encrypted` usa `cryptography.fernet`.
+- A chave mestra fica fora do banco em `SISTUR_SECRETS_KEY`.
+- UI/services só devem exibir máscara (`********abcd`), nunca o segredo completo.
+- Auditoria registra criação/alteração/remoção sem valor bruto e sem ciphertext.
+- `LLMService` já tenta ler `openai.api_key` pelo `SecretService` antes do fallback
+  `SISTUR_OPENAI_API_KEY`.
+- Mercado Pago ainda tem configuração legada em `SystemSetting`; a migração recomendada é ler
+  `mercadopago.access_token` pelo `SecretService` e manter fallback legado durante transição.
 
 ## Auditoria
 
