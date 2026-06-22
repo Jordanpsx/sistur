@@ -101,6 +101,96 @@ Employee dashboard page.
 
 ---
 
+## Module: IA Interna (`/admin/ia`)
+
+Assistente administrativo nativo do Sistur. Executa dentro do Flask, usando
+`LLMService` e tools in-process. Nesta fase, o acesso é restrito a `super_admin`.
+
+### `GET /admin/ia/`
+
+Renderiza o chat interno da IA.
+
+**Auth required:** Yes, `Funcionario.role.is_super_admin=True`
+**Response:** `200 text/html` — `admin/ia/chat.html`
+
+---
+
+### `POST /admin/ia/perguntar`
+
+Executa uma rodada do assistente com histórico enviado pelo cliente.
+
+**Auth required:** Yes, `Funcionario.role.is_super_admin=True`
+**Content-Type:** `application/json`
+
+**Request body:**
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `mensagem` | string | Yes | Pergunta atual do operador |
+| `historico` | array | No | Mensagens anteriores `{role, content}`; limitado no backend |
+
+**Success response:** `200 application/json`
+
+```json
+{
+  "ok": true,
+  "resposta": "Texto final do modelo",
+  "tool_calls": [{"nome": "buscar_reservas", "argumentos": {"q": "joao"}}],
+  "rounds": 2
+}
+```
+
+**Error responses:**
+
+| Status | Body | Meaning |
+|---|---|---|
+| `400` | `{ "ok": false, "erro": "Mensagem vazia." }` | Payload sem pergunta |
+| `401` | `{ "ok": false, "erro": "Sessão expirada..." }` | Sem sessão ativa |
+| `403` | `{ "ok": false, "erro": "Sem permissão..." }` | Não-super-admin |
+| `503` | `{ "ok": false, "erro": "..." }` | IA desabilitada ou indisponível |
+
+---
+
+### `GET /admin/ia/segredos`
+
+Renderiza o cofre de segredos/integrações. Valores são exibidos apenas como máscara.
+
+**Auth required:** Yes, `Funcionario.role.is_super_admin=True`
+**Response:** `200 text/html` — `admin/ia/segredos.html`
+
+---
+
+### `POST /admin/ia/segredos/salvar`
+
+Salva ou atualiza um segredo permitido pelo catálogo do blueprint.
+
+**Auth required:** Yes, `Funcionario.role.is_super_admin=True`
+**Content-Type:** `application/x-www-form-urlencoded`
+
+**Form fields:**
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `key` | string | Yes | Chave do segredo, ex. `openai.api_key` |
+| `value` | string | Yes | Valor bruto a criptografar |
+
+**Success response:** `302` -> `GET /admin/ia/segredos`
+
+**Audit:** `AuditLog(module="secrets")`, sem valor bruto e sem ciphertext.
+
+---
+
+### `POST /admin/ia/segredos/<key>/remover`
+
+Desativa um segredo permitido pelo catálogo.
+
+**Auth required:** Yes, `Funcionario.role.is_super_admin=True`
+**Success response:** `302` -> `GET /admin/ia/segredos`
+
+**Audit:** `AuditLog(module="secrets")`
+
+---
+
 ## Module: Funcionários (planned — `/admin/funcionarios`)
 
 > Not yet implemented. Planned for next sprint.

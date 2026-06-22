@@ -1,0 +1,163 @@
+# Copyright (c) 2026 Jordan Barbosa Machado — All Rights Reserved
+
+"""
+Testes de integração do blueprint IA (assistente + cofre de segredos).
+
+Cenários
+--------
+- Acesso sem sessão → redirect/401.
+- Acesso sem super_admin → 403.
+- Painel do assistente e tela de segredos abrem para super_admin.
+- Salvar segredo grava no cofre (mascarado) e rejeita chave fora do catálogo.
+- /perguntar exige sessão, valida mensagem e despacha ao LLMService (mockado).
+"""
+
+from __future__ import annotations
+
+from unittest.mock import patch
+
+import pytest
+from cryptography.fernet import Fernet
+
+from app.extensions import db as _db
+from app.models.funcionario import Funcionario
+from app.models.role import Role
+from app.services.secret_service import SecretService
+
+
+# ---------------------------------------------------------------------------
+# Helpers / fixtures
+# ---------------------------------------------------------------------------
+
+def _criar_funcionario(role: Role, cpf: str = "52998224725") -> Funcionario:
+    f = Funcionario(nome="Operador IA", cpf=cpf, ativo=True, role_id=role.id)
+    _db.session.add(f)
+    _db.session.commit()
+    return f
+
+
+@pytest.fixture
+def client_super(app, client, db):
+    """Cliente autenticado como super_admin."""
+    with app.app_context():
+        role = Role(nome="super_admin", descricao="Total", is_super_admin=True, ativo=True)
+        _db.session.add(role)
+        _db.session.flush()
+        fid = _criar_funcionario(role).id
+    with client.session_transaction() as sess:
+        sess["funcionario_id"] = fid
+    return client
+
+
+@pytest.fixture
+def client_comum(app, client, db):
+    """Cliente autenticado sem super_admin."""
+    with app.app_context():
+        role = Role(nome="funcionario", descricao="Básico", is_super_admin=False, ativo=True)
+        _db.session.add(role)
+        _db.session.flush()
+        fid = _criar_funcionario(role, cpf="07699220030").id
+    with client.session_transaction() as sess:
+        sess["funcionario_id"] = fid
+    return client
+
+
+# ---------------------------------------------------------------------------
+# Acesso
+# ---------------------------------------------------------------------------
+
+def test_index_sem_sessao_redireciona(client):
+    resp = client.get("/admin/ia/")
+    assert resp.status_code == 302
+    assert "/portal/login" in resp.headers["Location"]
+
+
+def test_index_sem_super_admin_403(client_comum):
+    assert client_comum.get("/admin/ia/").status_code == 403
+
+
+def test_index_super_admin_200(client_super):
+    assert client_super.get("/admin/ia/").status_code == 200
+
+
+def test_segredos_super_admin_200(client_super):
+    resp = client_super.get("/admin/ia/segredos")
+    assert resp.status_code == 200
+    assert "Não configurado" in resp.get_data(as_text=True)
+
+
+# ---------------------------------------------------------------------------
+# Cofre de segredos
+# ---------------------------------------------------------------------------
+
+def test_salvar_segredo_grava_no_cofre(client_super, monkeypatch):
+    monkeypatch.setenv("SISTUR_SECRETS_KEY", Fernet.generate_key().decode("utf-8"))
+    resp = client_super.post(
+        "/admin/ia/segredos/salvar",
+        data={"key": SecretService.OPENAI_API_KEY, "value": "sk-teste-1234"},
+    )
+    assert resp.status_code == 302
+    assert SecretService.exists(SecretService.OPENAI_API_KEY)
+    assert SecretService.masked(SecretService.OPENAI_API_KEY).endswith("1234")
+
+
+def test_salvar_segredo_chave_invalida_nao_grava(client_super, monkeypatch):
+    monkeypatch.setenv("SISTUR_SECRETS_KEY", Fernet.generate_key().decode("utf-8"))
+    resp = client_super.post(
+        "/admin/ia/segredos/salvar",
+        data={"key": "chave.fantasma", "value": "x"},
+    )
+    assert resp.status_code == 302
+    assert not SecretService.exists("chave.fantasma")
+
+
+# ---------------------------------------------------------------------------
+# Assistente (/perguntar)
+# ---------------------------------------------------------------------------
+
+def test_perguntar_sem_sessao_401(client):
+    resp = client.post("/admin/ia/perguntar", json={"mensagem": "oi"})
+    assert resp.status_code == 401
+    assert resp.get_json()["ok"] is False
+
+
+def test_perguntar_mensagem_vazia_400(client_super):
+    resp = client_super.post("/admin/ia/perguntar", json={"mensagem": "   "})
+    assert resp.status_code == 400
+
+
+def test_perguntar_despacha_ao_llm(client_super):
+    fake = {"resposta": "Encontrei 2 reservas.", "tool_calls":
+            [{"nome": "buscar_reservas", "argumentos": {"q": "joão"}, "resultado": {}}],
+            "rounds": 2}
+    with patch(
+        "app.blueprints.ia.routes.LLMService.chamar_com_ferramentas",
+        return_value=fake,
+    ) as mock_call:
+        resp = client_super.post(
+            "/admin/ia/perguntar",
+            json={"mensagem": "reservas do joão", "historico": []},
+        )
+    assert resp.status_code == 200
+    data = resp.get_json()
+    assert data["ok"] is True
+    assert data["resposta"] == "Encontrei 2 reservas."
+    assert data["tool_calls"][0]["nome"] == "buscar_reservas"
+    # Confere que o modulo de log foi 'assistente'.
+    assert mock_call.call_args.kwargs["modulo"] == "assistente"
+
+
+def test_perguntar_ignora_historico_malformado(client_super):
+    fake = {"resposta": "Ok.", "tool_calls": [], "rounds": 1}
+    with patch(
+        "app.blueprints.ia.routes.LLMService.chamar_com_ferramentas",
+        return_value=fake,
+    ) as mock_call:
+        resp = client_super.post(
+            "/admin/ia/perguntar",
+            json={"mensagem": "reservas", "historico": "nao-e-lista"},
+        )
+
+    assert resp.status_code == 200
+    mensagens = mock_call.call_args.args[0]
+    assert mensagens[-1] == {"role": "user", "content": "reservas"}
