@@ -2,7 +2,7 @@
 
 > **Source of truth** for the Reservas (Bookings) API contract.
 > Update this file whenever a reservas endpoint is added, changed, or removed.
-> See Rule #12 in `CLAUDE.md` and `docs/antigravity.md` for the enforcement policy.
+> Política de documentação de API: ver `.claude/skills/architecture.md` (seção 6) e `.claude/skills/code-review.md`.
 
 ---
 

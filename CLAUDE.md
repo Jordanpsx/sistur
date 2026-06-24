@@ -1,37 +1,28 @@
 # CLAUDE.md — SISTUR Project
 
+@.claude/skills/architecture.md
+@.claude/skills/migration.md
+@.claude/skills/new-module.md
+@.claude/skills/ui-review.md
+@.claude/skills/test-service.md
+@.claude/skills/code-review.md
+
+---
+
 ## Project Overview
 
-**SISTUR** is a web-based ERP for tourism operations (clubs and tourist attractions).
-It manages HR, electronic time tracking (Ponto Eletrônico), inventory, leads, and more.
+**SISTUR** é um ERP de turismo multi-venue com três camadas de produto:
 
-- **Language context:** Portuguese (pt-BR) — all business logic, variable names, and user-facing text are in Brazilian Portuguese
-- **Active development stack:** Python 3 / Flask + SQLAlchemy + MySQL
-- **Deployment:** Docker Compose on VPS via GitHub Actions (triggered on `develop` branch push)
+1. **Portal interno de colaboradores** — RH, Ponto Eletrônico, Banco de Horas, Estoque, Restaurante
+2. **Sistema de reservas headless** — API consumida por WordPress, bot WhatsApp e balcão físico (POS). Suporte multi-venue (`ReservaSource`), precificação dinâmica e histórico versionado
+3. **Bot de atendimento WhatsApp** — orquestrado via n8n + OpenAI GPT, com state machine própria, isolamento por venue e integração com Chatwoot
 
-> ### ⚠️ Read `docs/antigravity.md` First (if you haven't already)
->
-> **`docs/antigravity.md` is a mandatory rules and best practices file.**
-> It contains non-negotiable architecture constraints that apply to every feature
-> implemented in the SISTUR Python rewrite, including audit logging, layered architecture,
-> mobile-first UI, mandatory docstrings, and testing requirements.
->
-> This file (`CLAUDE.md`) and `docs/antigravity.md` are **complementary rule files**:
-> - `CLAUDE.md` — project-wide conventions, stack, module index, and guidelines
-> - `docs/antigravity.md` — non-negotiable architecture constraints
->
-> Both must be read before implementing any feature.
-> If you have already read `docs/antigravity.md` in this session, you do not need to re-read it —
-> but do not skip it on the first interaction of any new session.
+Inclui também um assistente de IA administrativo interno (`/admin/ia/`) para super admins.
 
-## Current Goal: Python Rewrite
-
-**We are rewriting SISTUR in Python/Flask from scratch**, using `legacy/` (the original PHP WordPress plugin) as the functional reference.
-
-- `legacy/` is **read-only reference** — do not modify it, do not add features to it
-- Once all legacy features are ported to Python, `legacy/` will be permanently deleted
-- All new code goes into the Python project at the repository root
-- The Python version is a standalone web application — **not** a WordPress plugin
+- **Idioma:** Português (pt-BR) — toda lógica de negócio, variáveis e textos de interface
+- **Stack:** Python 3 / Flask + SQLAlchemy + MySQL
+- **Desenvolvimento:** SSH direto na VPS (sistur-teste/). Deploy via push para `develop` → GitHub Actions
+- **Produção:** `sistur-python/` — nunca modificar diretamente
 
 ---
 
@@ -62,8 +53,9 @@ sistur/
 │   ├── qr_reader.py         # OpenCV + pyzbar camera daemon (headless)
 │   ├── requirements.txt     # Deps: opencv-python-headless, pyzbar, requests
 │   └── Dockerfile           # python:3.11-slim + libzbar0
+├── .claude/
+│   └── skills/              # Skills de desenvolvimento (arquitetura, migração, UI, testes)
 ├── docs/
-│   └── antigravity.md       # Non-negotiable architecture rules
 ├── requirements.txt         # Python dependencies (Flask, SQLAlchemy, MySQL)
 ├── .github/workflows/       # CI/CD: deploy.yml triggers on develop branch
 ├── CLAUDE.md                # This file
@@ -805,7 +797,7 @@ docker exec -it sistur-flask-app flask db upgrade
 |---|---|
 | `resumo_mensal(ano, mes)` | `func.sum()` on TimeDay: total employees, minutes, balance, days to review |
 | `alertas_revisao(janela_dias=7)` | JOIN TimeDay+Funcionario where `needs_review=True` in last N days |
-| `listar_com_filtros(q, area_id, status)` | Filtered Funcionario list (enforces Antigravity Rule #2 — no DB queries in blueprints) |
+| `listar_com_filtros(q, area_id, status)` | Filtered Funcionario list (arquitetura em camadas — sem queries em blueprints) |
 
 ### Alert Center Logic
 
@@ -899,212 +891,24 @@ Schema for hour banking: `legacy/sql/create-timebank-tables.sql`
 
 ## Development Guidelines
 
-### Services Layer & Future Protection
+### Code Standards
 
-**All core business logic must reside in `app/services/`.**
-Routes must only call these services and handle HTTP responses.
-This structure is mandatory to facilitate future code obfuscation/compilation
-for commercial distribution.
+- **Flask blueprints** por módulo — um blueprint por área de negócio
+- **SQLAlchemy models** para todo acesso ao banco — sem SQL raw salvo necessidade absoluta
+- **Nomenclatura:** nomes em português para entidades de negócio (`funcionario`, `banco_horas`, `ponto`, `estoque`)
+- **Segurança:** validar input na fronteira, queries parametrizadas, sanitizar output
+- **Arquitetura, testes, UI e docstrings:** ver skills em `.claude/skills/`
 
-```
-app/services/
-├── base.py                  # BaseService: _snapshot(), _require()
-├── funcionario_service.py   # FuncionarioService: criar, atualizar, desativar
-└── banco_horas_service.py   # BancoDeHorasService: calcular_saldo_dia, formatar_minutos
-```
+### Ao Implementar uma Feature com Referência no Legacy
 
-**Rules for every service file:**
-1. **No Flask imports** — no `request`, `session`, `current_app`, `g`
-2. Receive explicit parameters; never reach into HTTP context
-3. Call `AuditService` for every mutation (Antigravity Rule #1)
-4. Use `BaseService._snapshot(obj, fields)` to build audit state dicts
-5. Accept `actor_id: int | None` (not a User object) for Cython compatibility
-
-**Blueprint → Service call pattern:**
-```python
-# In a route (blueprint):
-from app.services.funcionario_service import FuncionarioService
-
-@bp.route("/funcionarios", methods=["POST"])
-@login_required
-def criar_funcionario():
-    ator_id = session["funcionario_id"]
-    try:
-        f = FuncionarioService.criar(
-            nome=request.form["nome"],
-            cpf=request.form["cpf"],
-            ator_id=ator_id,
-        )
-    except ValueError as exc:
-        flash(str(exc), "erro")
-        return render_template("..."), 400
-    return redirect(url_for("..."))
-```
-
-See `docs/antigravity.md` for the full layered architecture specification.
-
----
-
-### Testing Protocol
-
-Every new feature **must** include unit tests before merging to `develop`.
-
-**Run tests:**
-```bash
-pytest                        # all tests
-pytest tests/services/        # service layer only
-pytest -v --tb=short          # verbose with short tracebacks
-```
-
-**Rules:**
-1. Tests run against **SQLite in-memory** — never against dev/prod database
-2. Every mutation test must assert that **exactly one `AuditLog` row** was created
-3. Hardware integrations (printer, QR scanner) must use mocks from `tests/hardware/mocks.py`
-4. The `db` fixture in `conftest.py` is `autouse=True` — no manual teardown needed
-5. Use `app.app_context()` inside tests when calling services directly
-
-**Audit assertion pattern:**
-```python
-def test_criar_dispara_audit(app, db):
-    with app.app_context():
-        f = FuncionarioService.criar(nome="Teste", cpf="52998224725")
-        count = db.session.query(AuditLog).filter_by(
-            action=AuditAction.create, entity_id=f.id
-        ).count()
-    assert count == 1
-```
-
-### Documentation Protocol
-
-Every module has a dedicated directory under `docs/`:
-
-```
-docs/
-├── antigravity.md            # Non-negotiable architecture rules
-├── api_catalog.md            # All endpoints, schemas, error codes
-├── auth/README.md
-├── funcionarios/README.md
-├── banco_horas/README.md
-├── ponto/README.md
-└── estoque/README.md
-```
-
-**Rules:**
-- Document new endpoints in `docs/api_catalog.md` when adding routes
-- Document business rules and edge cases in the module's `README.md`
-- Reference the legacy PHP equivalent when porting a module
-
----
-
-### When implementing a feature
-1. Read the corresponding PHP class in `legacy/includes/` to understand the business logic
-2. Check `legacy/docs/` for documentation and edge cases — especially for Banco de Horas
-3. Replicate the behavior, not the code structure — Flask patterns, not WordPress patterns
-4. Verify Brazilian-specific business rules (CLT labor law, CPF format, etc.) against `legacy/docs/`
-
-### Code standards
-- **Flask blueprints** for each module (one blueprint per business area)
-- **SQLAlchemy models** for all DB access — no raw SQL unless absolutely necessary
-- **Naming:** Use Portuguese names for business entities (`funcionario`, `banco_horas`, `ponto`, `estoque`)
-- **Security:** Validate all input at the boundary, use parameterized queries, sanitize output
-- **Docstrings:** Every function and method must have a Google-style docstring in **Portuguese (pt-BR)**
-- **Templates:** Always mobile-first — see UI standards below
-
-### Templates & UI — Mobile-First Standards
-
-The primary users of the Portal do Colaborador are **employees on their phones** (Android, iOS).
-Every Jinja2 template must be designed mobile-first before scaling up to desktop.
-
-**Non-negotiable rules for every template:**
-
-| Rule | Requirement |
-|------|-------------|
-| **Default layout is single-column** | Stack everything vertically on mobile; expand to 2-3 cols at `sm`/`lg` |
-| **Touch targets ≥ 44px** | Buttons, links, and interactive elements must be at least 44×44 px |
-| **Readable font sizes** | Body text ≥ 14px; labels ≥ 12px; never smaller |
-| **No horizontal scroll** | Content must fit viewport at 375px width with no overflow |
-| **Hero/banner sections** | Must collapse gracefully — side-by-side panels become stacked on mobile |
-| **Tables on mobile** | Replace wide tables with cards or add horizontal scroll (`overflow-x: auto`) |
-| **Forms** | Full-width inputs on mobile; never place two inputs side-by-side below `sm` |
-| **Navbar/top bar** | Employee name and secondary labels can hide on mobile (`hidden sm:block`) |
-
-**CSS breakpoint convention (Tailwind):**
-
-```
-Mobile first (default) → no prefix   → 0px+
-Small tablet           → sm:          → 640px+
-Tablet / small laptop  → md:          → 768px+
-Desktop                → lg:          → 1024px+
-```
-
-**Checklist before any template commit:**
-- [ ] Viewed at 375px width (iPhone SE) in browser DevTools
-- [ ] Viewed at 768px width (iPad portrait)
-- [ ] All buttons/links are easily tappable
-- [ ] No content is cut off or requires horizontal scroll
-- [ ] Forms are usable with an on-screen keyboard (inputs not hidden behind it)
-
-### Docstring Standard (Google-style, pt-BR)
-
-Every function and method — in services, blueprints, models, and utilities — **must** have a docstring.
-Use Google-style format. Write in Portuguese. Document intent, not implementation.
-
-**Template obrigatório para serviços:**
-```python
-def criar(cls, nome: str, cpf: str, ator_id: int | None = None) -> Funcionario:
-    """Cria um novo funcionário e registra o evento no log de auditoria.
-
-    Args:
-        nome: Nome completo do funcionário.
-        cpf: CPF no formato somente dígitos (11 caracteres).
-        ator_id: ID do usuário que está realizando a ação. None em operações de sistema.
-
-    Returns:
-        Instância de Funcionario persistida no banco de dados.
-
-    Raises:
-        ValueError: Se o CPF for inválido ou já estiver cadastrado.
-    """
-```
-
-**Template para rotas (blueprints):**
-```python
-@bp.route("/funcionarios", methods=["POST"])
-@login_required
-def criar_funcionario():
-    """Recebe o formulário de cadastro e delega criação ao FuncionarioService.
-
-    Form fields:
-        nome (str): Nome completo.
-        cpf (str): CPF somente dígitos.
-
-    Returns:
-        Redirect para a listagem em caso de sucesso, ou renderiza o
-        formulário com mensagem de erro (HTTP 400) em caso de falha.
-    """
-```
-
-**Regras:**
-1. Docstrings em **português (pt-BR)** — idioma do domínio de negócio do projeto
-2. A primeira linha é um resumo conciso da responsabilidade (imperativo, sem ponto final)
-3. Seções `Args:`, `Returns:` e `Raises:` são **obrigatórias** quando aplicáveis
-4. Não documente o óbvio — documente regras de negócio, restrições e comportamentos não triviais
-5. Métodos privados (prefixo `_`) também precisam de docstring se a lógica não for autoexplicativa
-
-### Port priority order (reference)
-Follow the dependency order from the legacy system:
-1. Core auth / session (CPF login)
-2. Funcionários (employees)
-3. Ponto Eletrônico (time tracking)
-4. Banco de Horas (hour banking — most complex)
-5. Estoque / CMV (inventory)
-6. Leads
-7. Aprovações, Auditoria, Permissões
+1. Ler a classe PHP correspondente em `legacy/includes/` para entender a lógica de negócio
+2. Consultar `legacy/docs/` para edge cases — especialmente Banco de Horas
+3. Replicar o comportamento, não a estrutura do código — padrões Flask, não WordPress
+4. Verificar regras brasileiras (CLT, CPF, etc.) em `legacy/docs/`
 
 ### What NOT to do
 - Do not modify anything in `legacy/` — it is read-only reference
 - Do not port WordPress-specific patterns (hooks, shortcodes, nonces) — use Flask equivalents
-- Do not assume Portuguese business logic — always verify against `legacy/docs/`
 - Do not commit directly to `main`; use `develop` for deployed changes
 - Do not add abstractions for one-time operations — keep it simple
 
@@ -1112,196 +916,25 @@ Follow the dependency order from the legacy system:
 
 ## Deployment
 
-- **CI/CD:** Push to `develop` → GitHub Actions → SSH into VPS → `docker-compose up -d --build`
-- Secrets required: `VPS_HOST`, `VPS_USER`, `VPS_SSH_KEY`
-- See `.github/workflows/deploy.yml` for full pipeline
-
-### Local Python setup
-```bash
-pip install -r requirements.txt
-```
+- **Desenvolvimento:** SSH direto na VPS, editando em `sistur-teste/`
+- **Staging:** push para `develop` → GitHub Actions → `docker compose up -d --build` no `sistur-teste`
+- **Produção:** `sistur-python/` — nunca modificar diretamente; promovido via merge `develop → main`
+- Secrets: `VPS_HOST`, `VPS_USER`, `VPS_SSH_KEY` — ver `.github/workflows/deploy.yml`
 
 ---
 
 ## Database Management & Migrations
 
-**Flask-Migrate** is configured for automatic schema versioning. Use it whenever models change.
+Ver protocolo completo em `.claude/skills/migration.md`.
 
-### ⚠️ CRITICAL: Migration File Integrity Rules (Added 2026-03-09)
-
-These rules prevent database corruption from ghost migration IDs and chain breaks:
-
-1. **Always check physical migration files first**
-   ```bash
-   ls -la migrations/versions/
-   ```
-   Before proposing any schema change, verify which migration files actually exist in the repository.
-
-2. **Sequential integrity is mandatory**
-   - Every migration must have the correct `down_revision` pointing to the previous migration
-   - Never create migrations with arbitrary revision IDs
-   - If the chain is broken, stop and investigate before proceeding
-
-3. **Never write migration files manually** ⛔
-   - ALWAYS use `flask db migrate` to auto-generate migration files
-   - Alembic auto-generates unique revision IDs and maintains chain integrity
-   - Manual migrations introduce "ghost" IDs that corrupt the migration history
-
-4. **In-container migrations (VPS)**
-   ```bash
-   # Generate inside container (ensures correct Alembic environment)
-   docker exec -it sistur-flask-app flask db migrate -m "Descriptive message"
-
-   # Verify chain before upgrading
-   docker exec -it sistur-flask-app flask db history
-
-   # Check current head
-   docker exec -it sistur-flask-app flask db current
-
-   # Apply pending migrations
-   docker exec -it sistur-flask-app flask db upgrade
-   ```
-
-5. **Verify schema after every migration**
-   ```bash
-   # On VPS: check table structure
-   docker exec -it sistur-mysql mysql -u sistur_user -p sistur_prod -e "DESC sistur_reserva_items;"
-   ```
-
-6. **Never reference phantom migration IDs**
-   - IDs like `12793ae5bbb3` are "ghosts" if the `.py` file doesn't exist in `migrations/versions/`
-   - Always use `flask db history` to see actual chain
-   - **Ghost revision cleanup:**
-     ```bash
-     # On VPS — remove the ghost ID from alembic_version table
-     docker exec -it sistur-mysql mysql -u sistur_user -p sistur_prod \
-       -e "DELETE FROM alembic_version WHERE version_num = 'GHOST_ID_HERE';"
-     # Then stamp the DB to the actual last good migration
-     docker exec -it sistur-flask-app flask db stamp d9e0f1a2b3c4
-     # Verify
-     docker exec -it sistur-flask-app flask db current
-     ```
-
-**Current Production Head:** `j4k5l6m7n8o9` (add_reserva_preferencias)
-
-### Initial Setup (VPS after first deployment)
+Comandos de referência rápida:
 
 ```bash
-# Create migrations folder (one-time, after flask deploy)
-flask db init
-
-# Run pending migrations to initialize production schema
-flask db upgrade
+docker exec sistur-teste-sistur-flask-1 flask db migrate -m "descrição"
+docker exec sistur-teste-sistur-flask-1 flask db upgrade
+docker exec sistur-teste-sistur-flask-1 flask db current
+docker exec sistur-teste-sistur-flask-1 flask db history
 ```
-
-### ⚠️ IMPORTANT: Flask runs on VPS inside Docker — NOT locally
-
-The Flask application **cannot be run on the developer's local machine**.
-It only runs inside a Docker container on the VPS.
-This means `flask db migrate` **cannot be run locally** — it must always be executed inside the container.
-
-**Do not follow any instructions that say "run `flask db migrate` locally" — they are wrong for this project.**
-
-### Development Workflow
-
-When you **modify or add SQLAlchemy models**, follow these steps **in order**:
-
-```bash
-# 1. Commit the model code changes to Git and push to VPS
-git add app/models/
-git commit -m "feat: add new model fields"
-git push origin develop
-# Wait for GitHub Actions to deploy (docker compose up -d --build)
-
-# 2. Generate migration INSIDE the running container on the VPS
-docker exec -it sistur-flask-app flask db migrate -m "Descriptive message of what changed"
-
-# 3. Copy the generated migration file from container to local machine
-#    First, find the filename:
-docker exec -it sistur-flask-app ls migrations/versions/ | tail -3
-#    Then copy it out (replace XXXXX with the actual filename):
-docker cp sistur-flask-app:/app/migrations/versions/XXXXX_descriptive.py ./migrations/versions/
-
-# 4. Commit the migration file to Git and push
-git add migrations/versions/
-git commit -m "feat: alembic migration — descriptive message"
-git push origin develop
-
-# 5. Apply the migration on VPS
-docker exec -it sistur-flask-app flask db upgrade
-
-# 6. Verify
-docker exec -it sistur-flask-app flask db current
-```
-
-> **Why this order?**
-> If you generate the migration inside Docker but forget to `docker cp` + commit it,
-> the next `docker compose up --build` will rebuild the container from Git (which lacks the file)
-> while the DB's `alembic_version` table still references the now-missing revision ID.
-> This creates a **ghost revision** that makes `flask db upgrade` fail on every future deploy.
-
-### Common Commands
-
-| Command | Purpose |
-|---------|---------|
-| `flask db init` | Create migrations folder (one-time) |
-| `flask db migrate -m "message"` | Auto-generate migration from model changes |
-| `flask db upgrade` | Apply pending migrations to database |
-| `flask db downgrade` | Rollback to previous schema version |
-| `flask db current` | Show current schema revision |
-| `flask db history` | View migration history (shows revision chain) |
-
-**Important:** Never edit migration files manually — they are version-controlled source of truth.
-
----
-
-## Rule #12 — API Contract Documentation
-
-Every HTTP endpoint in the `app/blueprints/` layer **must** be documented in `docs/api_catalog.md` and module-specific documentation files.
-
-**When is documentation required?**
-
-- **Adding a new endpoint:** Document in `docs/api_catalog.md` immediately
-- **Changing request/response payload:** Update the endpoint documentation with new schema
-- **Changing authentication or permission requirements:** Update the documentation
-- **Adding query parameters or path parameters:** Document in the parameter table
-- **Changes to error codes or status codes:** Update error responses section
-
-**What must be documented?**
-
-For each endpoint, document:
-
-| Item | Details |
-|---|---|
-| **Method & path** | `GET /reservas/`, `POST /reservas/`, etc. |
-| **Auth required** | Yes/No and where it redirects if missing |
-| **Permission required** | The `@require_permission(modulo, acao)` decorator requirement |
-| **Query/path parameters** | Table with type, default, description |
-| **Request body** | For POST/PUT/PATCH: JSON/form schema with required fields |
-| **Success response** | HTTP status code and full JSON/HTML response schema |
-| **Error responses** | All possible error codes with status codes and error messages |
-| **Audit trail** | Whether and how the endpoint is logged in `AuditLog` |
-
-**Examples:**
-
-- `docs/api_catalog.md` — centralized catalog of ALL endpoints (module, method, path, description)
-- `docs/reservas/README.md` — detailed schemas for each reservas endpoint (request/response payloads)
-- `docs/ponto/README.md` — detailed schemas for time tracking endpoints
-
-**Enforcement:**
-
-1. **Before committing:** Verify that the endpoint documentation in `docs/` matches the actual route decorator and logic in `app/blueprints/`
-2. **Before merging to develop:** PR reviewer checks that documentation is complete and accurate
-3. **Failing to document:** Blocks the PR merge
-
-**Special rule for Reservas module:**
-
-The Reservas module (`app/models/reservas.py`, `app/blueprints/reservas/routes.py`, `app/services/reserva_service.py`) enforces strict API contract documentation:
-
-- The headless API design (used by multiple frontends) means the request/response payload is a **binding contract**
-- Any change to how an endpoint receives or returns data **must** be reflected in `docs/reservas/README.md`
-- Request body schema, response schema, and all fields **must match** the actual code
-- Schema changes without documentation updates are **blocking issues**
 
 ---
 
