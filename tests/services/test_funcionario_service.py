@@ -63,7 +63,7 @@ class TestCriar:
             assert f.cpf == _CPF_VALIDO
 
     def test_cria_dispara_audit_log(self, app, db):
-        """Antigravity Rule #1 — criar() must produce one AuditLog(create)."""
+        """Auditoria obrigatória — criar() must produce one AuditLog(create)."""
         with app.app_context():
             f = FuncionarioService.criar(nome="Ana Lima", cpf=_CPF_VALIDO)
             count = _count_audit(db, AuditAction.create, entity_id=f.id)

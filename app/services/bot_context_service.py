@@ -3,10 +3,10 @@
 """
 BotContextService — agregador de contexto dinâmico para o AI Bot (n8n/Gemini).
 
-Design constraints (Antigravity Rule #2 + compatibilidade com Cython):
+Design constraints (Arquitetura em camadas + compatibilidade com Cython):
 - SEM imports Flask (sem request, session, current_app, g).
 - Recebe parâmetros explícitos; nunca acessa o contexto HTTP.
-- Chama AuditService em toda mutação (Antigravity Rule #1).
+- Chama AuditService em toda mutação (Auditoria obrigatória).
 
 Categorias são completamente dinâmicas e escopadas por ReservaSource.
 O endpoint resolve o local por inbox_id/source_id antes de buscar o slug.

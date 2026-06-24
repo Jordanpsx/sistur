@@ -3,8 +3,8 @@
 """
 FuncionarioService — all business logic for the Funcionario domain.
 
-Antigravity Rule #1: every mutation calls AuditService.
-Antigravity Rule #2: no Flask imports — pure Python, Cython-compatible.
+Auditoria obrigatória: every mutation calls AuditService.
+Arquitetura em camadas: no Flask imports — pure Python, Cython-compatible.
 """
 
 from __future__ import annotations
@@ -125,7 +125,7 @@ class FuncionarioService(BaseService):
         db.session.add(funcionario)
         db.session.flush()  # get PK before audit commit
 
-        # Antigravity Rule #1
+        # Auditoria obrigatória
         AuditService.log_create(
             "funcionarios",
             entity_id=funcionario.id,
@@ -179,7 +179,7 @@ class FuncionarioService(BaseService):
 
         db.session.flush()
 
-        # Antigravity Rule #1
+        # Auditoria obrigatória
         AuditService.log_update(
             "funcionarios",
             entity_id=funcionario.id,
@@ -261,7 +261,7 @@ class FuncionarioService(BaseService):
         funcionario.ativo = False
         db.session.flush()
 
-        # Antigravity Rule #1
+        # Auditoria obrigatória
         AuditService.log_update(
             "funcionarios",
             entity_id=funcionario.id,
@@ -300,7 +300,7 @@ class FuncionarioService(BaseService):
         funcionario.token_qr = QRService.gerar_token()
         db.session.flush()
 
-        # Antigravity Rule #1
+        # Auditoria obrigatória
         AuditService.log_update(
             "funcionarios",
             entity_id=funcionario.id,

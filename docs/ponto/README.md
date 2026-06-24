@@ -2,7 +2,7 @@
 
 ## Visão Geral
 
-O módulo **Ponto Eletrônico** registra, armazena e calcula o saldo diário de horas dos colaboradores do Portal do Colaborador. Ele implementa as regras de negócio definidas em `CLAUDE.md` e respeita as diretrizes de arquitetura de `docs/Antigravity.md`.
+O módulo **Ponto Eletrônico** registra, armazena e calcula o saldo diário de horas dos colaboradores do Portal do Colaborador. Ele implementa as regras de negócio definidas em `CLAUDE.md` e respeita as diretrizes de `.claude/skills/architecture.md`.
 
 ---
 
@@ -45,7 +45,7 @@ Agregado diário por colaborador. Recalculado por `PontoService.processar_dia()`
 
 ## Service (`app/services/ponto_service.py`)
 
-Todos os métodos são **estáticos** e **sem imports do Flask** (Antigravity Rule #2).
+Todos os métodos são **estáticos** e **sem imports do Flask** (arquitetura em camadas).
 
 ### Métodos de Cálculo Puro (sem banco)
 

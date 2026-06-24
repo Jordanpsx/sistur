@@ -6,7 +6,7 @@ Princípio (ver briefing_ia_sistur.md): a IA do Sistur roda **in-process**. Quan
 o modelo pede uma ferramenta, o despacho é uma **chamada de função Python direta**
 ao service correspondente — nunca um HTTP de volta à Bot API nem um hop pelo n8n.
 
-Restrições (Antigravity Rule #2 + Cython):
+Restrições (Arquitetura em camadas + Cython):
 - Sem imports do Flask (request/session/current_app).
 - Credenciais lidas via os.environ; modelo/kill-switch via ConfiguracaoService (DB).
 - A SDK `openai` é importada de forma lazy (não força a dependência em testes/mocks).

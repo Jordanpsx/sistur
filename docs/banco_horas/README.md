@@ -33,7 +33,7 @@ A conversão para string legível é responsabilidade da apresentação (`format
 ## Service — `BancoDeHorasService`
 
 Todos os métodos são `@staticmethod` — sem estado de instância, sem I/O, sem imports do Flask.  
-Compatível com compilação via **Cython** (Antigravity Rule #2).
+Compatível com compilação via **Cython** (arquitetura em camadas).
 
 ---
 

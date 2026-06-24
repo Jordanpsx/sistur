@@ -1328,7 +1328,7 @@ Business logic for all operations lives in `app/services/reserva_service.py` (to
 
 **Mandatory operations:**
 
-1. **Every mutation calls `AuditService`** (Antigravity Rule #1)
+1. **Every mutation calls `AuditService`** (auditoria obrigatória)
    - `AuditService.log_create()` — when creating
    - `AuditService.log_update()` — when editing (with `previous_state` and `new_state`)
    - `AuditService.log_delete()` — when soft-deleting

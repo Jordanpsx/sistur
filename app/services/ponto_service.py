@@ -3,8 +3,8 @@
 """
 PontoService — lógica de negócio do módulo Ponto Eletrônico.
 
-Antigravity Rule #1: toda mutação chama AuditService.
-Antigravity Rule #2: sem imports do Flask — pure Python, Cython-compatível.
+Auditoria obrigatória: toda mutação chama AuditService.
+Arquitetura em camadas: sem imports do Flask — pure Python, Cython-compatível.
 
 Regras de negócio implementadas
 ---------------------------------
@@ -491,7 +491,7 @@ class PontoService(BaseService):
         db.session.add(entry)
         db.session.flush()  # obtém o PK antes do AuditLog
 
-        # Antigravity Rule #1
+        # Auditoria obrigatória
         AuditService.log_create(
             "ponto",
             entity_id=entry.id,
@@ -642,8 +642,8 @@ class PontoService(BaseService):
         """
         Edita o timestamp de uma batida existente (operação exclusiva de admin).
 
-        Antigravity Rule #1: registra AuditLog com snapshots antes e depois.
-        Antigravity Rule #2: sem imports do Flask.
+        Auditoria obrigatória: registra AuditLog com snapshots antes e depois.
+        Arquitetura em camadas: sem imports do Flask.
         Rule #3: motivo não vazio é obrigatório.
 
         Após editar, recalcula o TimeDay do dia afetado via processar_dia().
@@ -681,7 +681,7 @@ class PontoService(BaseService):
         entry.changed_by_user_id   = ator_id
         db.session.flush()
 
-        # Antigravity Rule #1
+        # Auditoria obrigatória
         AuditService.log_update(
             "ponto",
             entity_id=entry.id,
@@ -713,8 +713,8 @@ class PontoService(BaseService):
         """
         Remove uma batida de ponto existente (operação exclusiva de admin).
 
-        Antigravity Rule #1: registra AuditLog com snapshot completo antes da exclusão.
-        Antigravity Rule #2: sem imports do Flask.
+        Auditoria obrigatória: registra AuditLog com snapshot completo antes da exclusão.
+        Arquitetura em camadas: sem imports do Flask.
         Rule #3: motivo não vazio é obrigatório.
 
         Após deletar, recalcula o TimeDay do dia afetado via processar_dia() para
@@ -753,7 +753,7 @@ class PontoService(BaseService):
         funcionario_id = entry.funcionario_id
         shift_date = entry.shift_date
 
-        # Antigravity Rule #1 — audita antes de deletar para o entity_id ainda existir
+        # Auditoria obrigatória — audita antes de deletar para o entity_id ainda existir
         AuditService.log_delete(
             "ponto",
             entity_id=entry.id,

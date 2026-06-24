@@ -52,7 +52,7 @@ Use this checklist to track implementation of the 3-tier inventory architecture 
   - [ ] `deletar_resource()` — soft-delete resource
   - [ ] `listar_recursos()` — query resources for venue
   - [ ] `obter_resource()` — get single resource with items
-  - [ ] **NOTE:** Must call `AuditService.log_create/update/delete()` for all mutations (Antigravity Rule #1)
+  - [ ] **NOTE:** Must call `AuditService.log_create/update/delete()` for all mutations (auditoria obrigatória)
 
 - [ ] **ReservaConfigService (NEW):**
   - [ ] `obter(source_id, config_key, default=None)` — fetch config value

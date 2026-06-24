@@ -127,7 +127,7 @@ def login():
     session["funcionario_id"] = funcionario.id
     session.permanent = True
 
-    # 6. Audit — Antigravity Rule #1
+    # 6. Audit — Auditoria obrigatória
     AuditService.log_login(funcionario.id, success=True)
 
     return redirect(url_for("portal.dashboard"))
@@ -252,7 +252,7 @@ def logout():
     funcionario_id = session.get("funcionario_id")
 
     if funcionario_id:
-        # Antigravity Rule #1 — log before clearing
+        # Auditoria obrigatória — log before clearing
         AuditService.log_logout(funcionario_id)
 
     session.clear()

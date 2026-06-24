@@ -3,7 +3,7 @@
 """
 RHService — Agregações e consultas de leitura para o módulo de Recursos Humanos.
 
-Antigravity Rule #2: sem imports do Flask — puro Python, compatível com Cython.
+Arquitetura em camadas: sem imports do Flask — puro Python, compatível com Cython.
 Este serviço contém apenas operações de leitura (sem mutações), portanto não
 chama AuditService.
 """
@@ -144,7 +144,7 @@ class RHService(BaseService):
     ) -> list[Funcionario]:
         """Lista funcionários com filtros combinados de busca, área e status.
 
-        Move a lógica de query do blueprint para o serviço (Antigravity Rule #2 —
+        Move a lógica de query do blueprint para o serviço (Arquitetura em camadas —
         sem queries em blueprints).
 
         Args:
@@ -189,7 +189,7 @@ class RHService(BaseService):
         cartesiano) e monta a estrutura de 10 colunas usada na tabela CLT
         e no PDF da Folha de Ponto.
 
-        Antigravity Rule #2: sem queries em blueprints — toda lógica aqui.
+        Arquitetura em camadas: sem queries em blueprints — toda lógica aqui.
 
         Args:
             funcionario_id: PK do funcionário.

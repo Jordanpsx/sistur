@@ -3,8 +3,8 @@
 """
 RoleService — toda a lógica de negócio do sistema de roles (RBAC).
 
-Antigravity Rule #1: toda mutação chama AuditService.
-Antigravity Rule #2: sem imports do Flask — puro Python, compatível com Cython.
+Auditoria obrigatória: toda mutação chama AuditService.
+Arquitetura em camadas: sem imports do Flask — puro Python, compatível com Cython.
 
 Módulo de referência no legado:
     legacy/includes/class-sistur-permissions.php :: SISTUR_Permissions
@@ -110,7 +110,7 @@ class RoleService(BaseService):
         db.session.add(role)
         db.session.flush()
 
-        # Antigravity Rule #1
+        # Auditoria obrigatória
         AuditService.log_create(
             "roles",
             entity_id=role.id,
@@ -154,7 +154,7 @@ class RoleService(BaseService):
 
         db.session.flush()
 
-        # Antigravity Rule #1
+        # Auditoria obrigatória
         AuditService.log_update(
             "roles",
             entity_id=role.id,
@@ -199,7 +199,7 @@ class RoleService(BaseService):
         role.ativo = False
         db.session.flush()
 
-        # Antigravity Rule #1
+        # Auditoria obrigatória
         AuditService.log_update(
             "roles",
             entity_id=role.id,
@@ -261,7 +261,7 @@ class RoleService(BaseService):
         db.session.add(permissao)
         db.session.flush()
 
-        # Antigravity Rule #1
+        # Auditoria obrigatória
         AuditService.log_update(
             "roles",
             entity_id=role_id,
@@ -314,7 +314,7 @@ class RoleService(BaseService):
         db.session.delete(permissao)
         db.session.flush()
 
-        # Antigravity Rule #1
+        # Auditoria obrigatória
         AuditService.log_update(
             "roles",
             entity_id=role_id,
@@ -383,7 +383,7 @@ class RoleService(BaseService):
             "role_nome": role.nome,
         }
 
-        # Antigravity Rule #1 — action=permission_change para atribuição de role
+        # Auditoria obrigatória — action=permission_change para atribuição de role
         AuditService.log(
             AuditAction.permission_change,
             "roles",
@@ -430,7 +430,7 @@ class RoleService(BaseService):
         funcionario.role_id = None
         db.session.flush()
 
-        # Antigravity Rule #1
+        # Auditoria obrigatória
         AuditService.log(
             AuditAction.permission_change,
             "roles",

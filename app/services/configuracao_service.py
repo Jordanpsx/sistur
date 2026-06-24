@@ -3,8 +3,8 @@
 """
 ConfiguracaoService — lógica de negócio para configurações globais do sistema.
 
-Antigravity Rule #1: toda mutação chama AuditService.
-Antigravity Rule #2: sem imports do Flask — puro Python, compatível com Cython.
+Auditoria obrigatória: toda mutação chama AuditService.
+Arquitetura em camadas: sem imports do Flask — puro Python, compatível com Cython.
 
 Chaves conhecidas (constantes):
     CHAVE_MODULO_*    → toggles de habilitação de módulos (bool, default True)

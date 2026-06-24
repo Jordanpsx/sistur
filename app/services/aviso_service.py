@@ -9,8 +9,8 @@ Responsabilidades:
         verificar_atrasos()   — roda a cada 5 minutos, detecta atrasos.
         finalizar_ausencias() — roda às 23h, confirma faltas do dia.
 
-Antigravity Rule #1: toda mutação chama AuditService.
-Antigravity Rule #2: sem imports do Flask — pure Python, Cython-compatível.
+Auditoria obrigatória: toda mutação chama AuditService.
+Arquitetura em camadas: sem imports do Flask — pure Python, Cython-compatível.
 """
 
 from __future__ import annotations

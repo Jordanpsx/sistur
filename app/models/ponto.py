@@ -12,7 +12,7 @@ Referências legacy:
     legacy/includes/class-sistur-timebank-manager.php
     legacy/sql/create-timebank-tables.sql
 
-Antigravity Rule #2: modelos só contêm definição ORM e propriedades simples.
+Arquitetura em camadas: modelos só contêm definição ORM e propriedades simples.
 Toda lógica de negócio reside em PontoService.
 """
 

@@ -10,7 +10,7 @@ A chave Fernet é derivada de QR_SECRET_KEY via SHA-256 + base64url, de modo
 que nenhuma dependência extra de configuração é necessária em ambientes que
 já definem SECRET_KEY.
 
-Regras Antigravity:
+Regras de arquitetura:
     - Sem importações Flask — puro Python, compatível com Cython.
     - Nenhuma mutação de banco de dados neste serviço — apenas geração de imagem.
 """

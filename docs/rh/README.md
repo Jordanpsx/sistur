@@ -148,8 +148,10 @@ Se a razão social não estiver configurada, o template faz fallback para `brand
 
 ---
 
-## Regras Antigravity aplicadas
+## Regras de arquitetura aplicadas
 
-- **Rule #1** — Toda operação de escrita (add/edit/delete batida, dedução) registra `AuditLog`.
-- **Rule #2** — Queries de banco ficam em `RHService` e `PontoService`, nunca nos blueprints.
-- **Rule #3** — Edições e exclusões de ponto sempre exigem `motivo` não vazio e salvam snapshot before/after.
+Ver `.claude/skills/architecture.md` para a especificação completa.
+
+- **Auditoria obrigatória** — Toda operação de escrita (add/edit/delete batida, dedução) registra `AuditLog`.
+- **Arquitetura em camadas** — Queries de banco ficam em `RHService` e `PontoService`, nunca nos blueprints.
+- **Auditoria de ponto** — Edições e exclusões de ponto sempre exigem `motivo` não vazio e salvam snapshot before/after.

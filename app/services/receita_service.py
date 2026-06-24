@@ -3,9 +3,9 @@
 """
 ReceitaService — Gestão de fichas técnicas (receitas) do módulo Restaurante.
 
-Regras Antigravity obrigatórias:
+Regras de arquitetura obrigatórias:
     - Nenhum import Flask.
-    - Toda mutação chama AuditService (Regra #1).
+    - Toda mutação chama AuditService.
     - Compatível com compilação Cython.
 
 Conceitos-chave:

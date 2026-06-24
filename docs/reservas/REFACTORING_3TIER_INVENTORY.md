@@ -522,6 +522,6 @@ def test_multiple_items_share_resource():
 
 ## Reference
 
-- **Antigravity Rule #6 — Audit Logging:** All mutations to ReservaConfig must call `AuditService.log_update()`
-- **Antigravity Rule #8 — Testing:** All new service methods must have unit tests
+- **Auditoria obrigatória:** All mutations to ReservaConfig must call `AuditService.log_update()`
+- **Testes obrigatórios:** All new service methods must have unit tests
 - **CLAUDE.md Rule #12 — API Contracts:** All new/updated endpoints must be documented in `docs/api_catalog.md`

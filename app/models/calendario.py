@@ -7,7 +7,7 @@ Fonte única de verdade para todas as datas especiais do sistema.
 Nenhum módulo deve hardcodar feriados ou datas especiais — todos devem
 consultar o CalendarService.
 
-Antigravity Rule #1: toda mutação é auditada via CalendarService.
+Auditoria obrigatória: toda mutação é auditada via CalendarService.
 """
 
 from __future__ import annotations
