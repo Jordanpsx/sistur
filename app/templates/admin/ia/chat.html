@@ -48,7 +48,7 @@
     .top-actions { margin-left: auto; display: flex; gap: 8px; }
     .btn {
       display: inline-flex; align-items: center; justify-content: center;
-      min-height: 40px; padding: 0 14px; border-radius: 10px;
+      min-height: 44px; padding: 0 16px; border-radius: 10px;
       font-size: 14px; font-weight: 600; text-decoration: none;
       border: 1px solid var(--border); background: #fff; color: #334155;
       cursor: pointer;
@@ -70,13 +70,44 @@
     }
     .msg { max-width: 88%; padding: 10px 13px; border-radius: 14px; font-size: 14px; line-height: 1.5; white-space: pre-wrap; word-wrap: break-word; }
     .msg.user { align-self: flex-end; background: var(--primary); color: #fff; border-bottom-right-radius: 4px; }
-    .msg.bot { align-self: flex-start; background: #fff; border: 1px solid var(--border); border-bottom-left-radius: 4px; }
+    .msg.bot { align-self: flex-start; background: #fff; border: 1px solid var(--border); border-bottom-left-radius: 4px; white-space: normal; }
     .msg.erro { align-self: flex-start; background: #fee2e2; border: 1px solid #fecaca; color: #991b1b; }
+    .msg-rich { display: flex; flex-direction: column; gap: 7px; }
+    .msg-rich p { margin: 0; }
+    .msg-rich h3 {
+      margin: 2px 0 0; color: #0f172a; font-size: 15px;
+      line-height: 1.35; font-weight: 800;
+    }
+    .msg-rich ul { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; }
+    .msg-rich li { margin: 0; }
+    .msg-rich strong { color: #0f172a; font-weight: 800; }
+    .msg-rich code {
+      font-family: monospace; font-size: 13px; background: #f1f5f9;
+      color: #334155; padding: 1px 4px; border-radius: 5px;
+    }
     .tools {
-      align-self: flex-start; font-size: 11px; color: var(--muted);
+      align-self: flex-start; font-size: 12px; color: var(--muted);
       background: #f1f5f9; border-radius: 8px; padding: 6px 10px; max-width: 88%;
     }
     .tools code { font-family: monospace; color: #475569; }
+    .sources {
+      align-self: flex-start; max-width: 88%; display: flex; flex-direction: column;
+      gap: 6px; padding: 8px; border-radius: 10px; border: 1px solid #dbeafe;
+      background: #eff6ff;
+    }
+    .sources-title {
+      color: #1e40af; font-size: 12px; font-weight: 800;
+      letter-spacing: .04em; text-transform: uppercase;
+    }
+    .source-link {
+      display: flex; flex-direction: column; justify-content: center;
+      min-height: 44px; gap: 2px; padding: 7px 8px;
+      border-radius: 8px; background: #fff; border: 1px solid #bfdbfe;
+      color: #1d4ed8; text-decoration: none;
+    }
+    .source-link:hover { border-color: #60a5fa; background: #f8fbff; }
+    .source-link strong { font-size: 14px; line-height: 1.25; }
+    .source-link span { color: #64748b; font-size: 12px; line-height: 1.3; }
     .empty { color: var(--muted); text-align: center; font-size: 14px; margin: auto 0; }
     .composer {
       position: sticky; bottom: 0; background: var(--bg-page);
@@ -97,7 +128,7 @@
 
 <body>
   <header>
-    <a href="{{ url_for('portal.dashboard') }}" class="btn" title="Voltar" style="min-width:40px;padding:0 10px;">Voltar</a>
+    <a href="{{ url_for('portal.dashboard') }}" class="btn" title="Voltar" style="min-width:44px;padding:0 12px;">Voltar</a>
     <div>
       <h1>Assistente IA</h1>
       <div class="sub">Consulta in-process · Reservas (leitura)</div>
@@ -146,14 +177,94 @@
       if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); $form.requestSubmit(); }
     });
 
+    function escapeHtml(text) {
+      return String(text || "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#039;");
+    }
+
+    function formatInline(text) {
+      return escapeHtml(text)
+        .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
+        .replace(/`([^`]+)`/g, "<code>$1</code>");
+    }
+
+    function renderRichText(text) {
+      const lines = String(text || "").split(/\r?\n/);
+      let html = '<div class="msg-rich">';
+      let inList = false;
+      const closeList = () => {
+        if (inList) { html += "</ul>"; inList = false; }
+      };
+
+      for (const rawLine of lines) {
+        const line = rawLine.trim();
+        if (!line) { closeList(); continue; }
+
+        const heading = line.match(/^#{1,3}\s+(.+)$/);
+        if (heading) {
+          closeList();
+          html += "<h3>" + formatInline(heading[1]) + "</h3>";
+          continue;
+        }
+
+        const bullet = line.match(/^[-*]\s+(.+)$/);
+        if (bullet) {
+          if (!inList) { html += "<ul>"; inList = true; }
+          html += "<li>" + formatInline(bullet[1]) + "</li>";
+          continue;
+        }
+
+        closeList();
+        html += "<p>" + formatInline(line) + "</p>";
+      }
+      closeList();
+      html += "</div>";
+      return html;
+    }
+
     function addMsg(texto, classe) {
       if ($empty) $empty.remove();
       const div = document.createElement("div");
       div.className = "msg " + classe;
-      div.textContent = texto;
+      if (classe === "bot") {
+        div.innerHTML = renderRichText(texto);
+      } else {
+        div.textContent = texto;
+      }
       $msgs.appendChild(div);
       $msgs.scrollTop = $msgs.scrollHeight;
       return div;
+    }
+
+    function addSources(fontes) {
+      if (!Array.isArray(fontes) || !fontes.length) return;
+      const wrap = document.createElement("div");
+      wrap.className = "sources";
+      const title = document.createElement("div");
+      title.className = "sources-title";
+      title.textContent = "Fontes";
+      wrap.appendChild(title);
+
+      for (const fonte of fontes) {
+        const node = document.createElement(fonte.url ? "a" : "div");
+        node.className = "source-link";
+        if (fonte.url) node.href = fonte.url;
+        const strong = document.createElement("strong");
+        strong.textContent = fonte.title || "Fonte";
+        node.appendChild(strong);
+        if (fonte.subtitle) {
+          const span = document.createElement("span");
+          span.textContent = fonte.subtitle;
+          node.appendChild(span);
+        }
+        wrap.appendChild(node);
+      }
+      $msgs.appendChild(wrap);
+      $msgs.scrollTop = $msgs.scrollHeight;
     }
 
     function addTools(tools) {
@@ -190,6 +301,7 @@
 
         if (data.ok) {
           addMsg(data.resposta, "bot");
+          addSources(data.fontes);
           addTools(data.tool_calls);
           historico.push({ role: "user", content: mensagem });
           historico.push({ role: "assistant", content: data.resposta });

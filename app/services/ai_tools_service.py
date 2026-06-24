@@ -10,6 +10,7 @@ ou menores que as do operador.
 
 from __future__ import annotations
 
+from datetime import date, timedelta
 from decimal import Decimal
 from typing import Any, Callable
 
@@ -18,6 +19,8 @@ from sqlalchemy import func
 from app.core.access_policy import ActorContext, ReservaAccessPolicy
 from app.extensions import db
 from app.models.reservas import Reserva, ReservaCategory, ReservaItem, ReservaSource
+from app.services.calendar_service import CalendarService
+from app.services.reserva_pricing_service import ReservaPricingService
 from app.services.reserva_service import ReservaService
 
 
@@ -120,6 +123,87 @@ class AIToolsService:
                     },
                 },
             },
+            {
+                "type": "function",
+                "function": {
+                    "name": "consultar_disponibilidade",
+                    "description": (
+                        "Consulta disponibilidade operacional dos itens de uma categoria "
+                        "em um período. Não retorna preços."
+                    ),
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "category_id": {
+                                "type": "integer",
+                                "description": "ID da categoria de reserva.",
+                            },
+                            "check_in": {
+                                "type": "string",
+                                "description": "Data inicial no formato YYYY-MM-DD.",
+                            },
+                            "check_out": {
+                                "type": "string",
+                                "description": "Data final no formato YYYY-MM-DD.",
+                            },
+                        },
+                        "required": ["category_id", "check_in", "check_out"],
+                    },
+                },
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "cotar_reserva",
+                    "description": (
+                        "Calcula cotação read-only para itens de reserva usando a "
+                        "precificação oficial do Sistur. Requer permissão financeira "
+                        "na venue."
+                    ),
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "source_id": {
+                                "type": "integer",
+                                "description": "ID da venue/fonte.",
+                            },
+                            "source_name": {
+                                "type": "string",
+                                "description": "Nome exato da venue/fonte, usado se source_id não for informado.",
+                            },
+                            "category_id": {
+                                "type": "integer",
+                                "description": "ID da categoria.",
+                            },
+                            "category_name": {
+                                "type": "string",
+                                "description": "Nome exato da categoria, usado se category_id não for informado.",
+                            },
+                            "check_in_date": {
+                                "type": "string",
+                                "description": "Data de check-in no formato YYYY-MM-DD.",
+                            },
+                            "check_out_date": {
+                                "type": "string",
+                                "description": "Data de check-out no formato YYYY-MM-DD. Opcional para categoria de dia único.",
+                            },
+                            "items": {
+                                "type": "array",
+                                "description": "Itens da cotação.",
+                                "items": {
+                                    "type": "object",
+                                    "properties": {
+                                        "item_id": {"type": "integer"},
+                                        "quantity": {"type": "integer", "minimum": 1},
+                                    },
+                                    "required": ["item_id"],
+                                },
+                            },
+                        },
+                        "required": ["check_in_date", "items"],
+                    },
+                },
+            },
         ]
 
     @classmethod
@@ -136,6 +220,8 @@ class AIToolsService:
             "buscar_reservas": lambda **kwargs: cls.buscar_reservas(actor, **kwargs),
             "detalhar_reserva": lambda **kwargs: cls.detalhar_reserva(actor, **kwargs),
             "listar_itens_reserva": lambda **kwargs: cls.listar_itens_reserva(actor, **kwargs),
+            "consultar_disponibilidade": lambda **kwargs: cls.consultar_disponibilidade(actor, **kwargs),
+            "cotar_reserva": lambda **kwargs: cls.cotar_reserva(actor, **kwargs),
         }
 
     @classmethod
@@ -314,6 +400,180 @@ class AIToolsService:
         }
 
     @classmethod
+    def consultar_disponibilidade(
+        cls,
+        actor: ActorContext,
+        *,
+        category_id: int,
+        check_in: str,
+        check_out: str,
+    ) -> dict[str, Any]:
+        """Consulta disponibilidade dos itens de uma categoria.
+
+        Args:
+            actor: Contexto de autorização.
+            category_id: ID da categoria.
+            check_in: Data inicial no formato ISO ``YYYY-MM-DD``.
+            check_out: Data final no formato ISO ``YYYY-MM-DD``.
+
+        Returns:
+            Dict serializável com os itens e consumo/disponibilidade do período,
+            ou erro de autorização/validação.
+        """
+        try:
+            category = db.session.get(ReservaCategory, int(category_id))
+        except (TypeError, ValueError):
+            return {"status": "error", "message": "category_id deve ser um inteiro."}
+        if not category or category.deleted_at is not None:
+            return {"status": "error", "message": "Categoria não encontrada."}
+
+        source = category.source
+        if not source or source.deleted_at is not None or not source.is_active:
+            return {"status": "error", "message": "Venue da categoria não está ativa."}
+        if not actor.has("reservas", "view", source.id):
+            return {"status": "error", "message": "Operador sem permissão para consultar esta venue."}
+
+        try:
+            check_in_date = cls._parse_date(check_in, "check_in")
+            check_out_date = cls._parse_date(check_out, "check_out")
+        except ValueError as exc:
+            return {"status": "error", "message": str(exc)}
+
+        try:
+            items = ReservaService.verificar_disponibilidade(
+                category_id=category.id,
+                check_in=check_in_date,
+                check_out=check_out_date,
+            )
+        except ValueError as exc:
+            return {"status": "error", "message": str(exc)}
+
+        return {
+            "status": "success",
+            "data": {
+                "source": {"id": source.id, "name": source.name},
+                "category": {"id": category.id, "name": category.name},
+                "check_in": check_in_date.isoformat(),
+                "check_out": check_out_date.isoformat(),
+                "items": items,
+            },
+        }
+
+    @classmethod
+    def cotar_reserva(
+        cls,
+        actor: ActorContext,
+        *,
+        items: list[dict[str, Any]],
+        check_in_date: str,
+        check_out_date: str | None = None,
+        source_id: int | None = None,
+        source_name: str | None = None,
+        category_id: int | None = None,
+        category_name: str | None = None,
+    ) -> dict[str, Any]:
+        """Calcula cotação read-only pela precificação oficial de Reservas.
+
+        Args:
+            actor: Contexto de autorização.
+            items: Lista de ``{"item_id": int, "quantity": int}``.
+            check_in_date: Data de entrada no formato ``YYYY-MM-DD``.
+            check_out_date: Data de saída no formato ``YYYY-MM-DD``. Se omitida,
+                usa a regra da categoria ou o dia seguinte.
+            source_id: ID da venue.
+            source_name: Nome da venue, usado quando `source_id` não for informado.
+            category_id: ID da categoria.
+            category_name: Nome da categoria, usado quando `category_id` não for informado.
+
+        Returns:
+            Dict serializável com cotação, ou erro quando o operador não possui
+            permissão financeira na venue.
+        """
+        if not isinstance(items, list) or not items:
+            return {"status": "error", "message": "Informe ao menos um item para cotar."}
+
+        try:
+            check_in = cls._parse_date(check_in_date, "check_in_date")
+            requested_check_out = (
+                cls._parse_date(check_out_date, "check_out_date")
+                if check_out_date else None
+            )
+        except ValueError as exc:
+            return {"status": "error", "message": str(exc)}
+
+        source = cls._resolver_source(source_id=source_id, source_name=source_name)
+        if not source:
+            source = cls._resolver_source_from_items(items)
+        if not source:
+            return {"status": "error", "message": "Venue não encontrada."}
+        if not actor.has("reservas", "view", source.id):
+            return {"status": "error", "message": "Operador sem permissão para consultar esta venue."}
+        if not actor.has("reservas", "view_financial", source.id):
+            return {"status": "error", "message": "Operador sem permissão para ver valores desta venue."}
+
+        category = cls._resolver_category(
+            source_id=source.id,
+            category_id=category_id,
+            category_name=category_name,
+        )
+        if (category_id is not None or category_name) and not category:
+            return {"status": "error", "message": "Categoria não encontrada nesta venue."}
+
+        items_list: list[dict[str, int]] = []
+        for idx, item_spec in enumerate(items, start=1):
+            if not isinstance(item_spec, dict):
+                return {"status": "error", "message": f"Item #{idx}: formato inválido."}
+            try:
+                item_id = int(item_spec.get("item_id"))
+                quantity = int(item_spec.get("quantity", 1))
+            except (TypeError, ValueError):
+                return {"status": "error", "message": f"Item #{idx}: item_id e quantity devem ser inteiros."}
+            if quantity < 1:
+                return {"status": "error", "message": f"Item #{idx}: quantity deve ser >= 1."}
+
+            item = db.session.get(ReservaItem, item_id)
+            if not item or item.deleted_at is not None:
+                return {"status": "error", "message": f"Item {item_id} não encontrado."}
+            if item.category.source_id != source.id:
+                return {"status": "error", "message": f"Item {item_id} não pertence à venue informada."}
+            if category and item.category_id != category.id:
+                return {"status": "error", "message": f"Item {item_id} não pertence à categoria informada."}
+
+            if category is None:
+                category = item.category
+            items_list.append({"item_id": item_id, "quantity": quantity})
+
+        if category is None:
+            return {"status": "error", "message": "Não foi possível resolver a categoria da cotação."}
+
+        check_out, pricing_check_out = cls._effective_checkout(category, check_in, requested_check_out)
+        if requested_check_out and requested_check_out < check_in:
+            return {"status": "error", "message": "check_out_date deve ser posterior ou igual ao check_in_date."}
+
+        try:
+            pricing = ReservaPricingService.calculate(
+                source_id=source.id,
+                check_in_date=check_in,
+                check_out_date=pricing_check_out,
+                items=items_list,
+                category_id=category.id,
+            )
+        except ValueError as exc:
+            return {"status": "error", "message": str(exc)}
+
+        return {
+            "status": "success",
+            "data": {
+                "source": {"id": source.id, "name": source.name},
+                "category": {"id": category.id, "name": category.name},
+                "check_in_date": check_in.isoformat(),
+                "check_out_date": check_out.isoformat() if check_out else None,
+                "day_type": cls._day_type(check_in),
+                "pricing": pricing,
+            },
+        }
+
+    @classmethod
     def _serializar_reserva(
         cls,
         reserva: Reserva,
@@ -374,3 +634,99 @@ class AIToolsService:
     def _decimal(value: Decimal | None) -> str | None:
         """Serializa Decimal como string preservando precisão monetária."""
         return str(value) if value is not None else None
+
+    @staticmethod
+    def _parse_date(value: str | None, field_name: str) -> date:
+        """Converte uma string ISO em `date`.
+
+        Args:
+            value: Valor textual esperado em ``YYYY-MM-DD``.
+            field_name: Nome do campo para mensagens de erro.
+
+        Returns:
+            Data convertida.
+
+        Raises:
+            ValueError: Se o valor estiver ausente ou inválido.
+        """
+        if not value:
+            raise ValueError(f"{field_name} é obrigatório.")
+        try:
+            return date.fromisoformat(str(value).strip())
+        except ValueError as exc:
+            raise ValueError(f"{field_name} inválido. Use YYYY-MM-DD.") from exc
+
+    @staticmethod
+    def _resolver_source(
+        *,
+        source_id: int | None = None,
+        source_name: str | None = None,
+    ) -> ReservaSource | None:
+        """Resolve uma venue por ID ou nome exato."""
+        query = db.session.query(ReservaSource).filter(
+            ReservaSource.deleted_at.is_(None),
+            ReservaSource.is_active.is_(True),
+        )
+        if source_id is not None:
+            return query.filter(ReservaSource.id == int(source_id)).first()
+        if source_name:
+            return query.filter(func.lower(ReservaSource.name) == source_name.strip().lower()).first()
+        return None
+
+    @staticmethod
+    def _resolver_source_from_items(items: list[dict[str, Any]]) -> ReservaSource | None:
+        """Resolve a venue a partir do primeiro item da cotação."""
+        if not items or not isinstance(items[0], dict):
+            return None
+        try:
+            item_id = int(items[0].get("item_id"))
+        except (TypeError, ValueError):
+            return None
+        item = db.session.get(ReservaItem, item_id)
+        if not item or item.deleted_at is not None or not item.category:
+            return None
+        source = item.category.source
+        if not source or source.deleted_at is not None or not source.is_active:
+            return None
+        return source
+
+    @staticmethod
+    def _resolver_category(
+        *,
+        source_id: int,
+        category_id: int | None = None,
+        category_name: str | None = None,
+    ) -> ReservaCategory | None:
+        """Resolve uma categoria por ID ou nome exato dentro da venue."""
+        query = db.session.query(ReservaCategory).filter(
+            ReservaCategory.source_id == int(source_id),
+            ReservaCategory.deleted_at.is_(None),
+        )
+        if category_id is not None:
+            return query.filter(ReservaCategory.id == int(category_id)).first()
+        if category_name:
+            return query.filter(func.lower(ReservaCategory.name) == category_name.strip().lower()).first()
+        return None
+
+    @staticmethod
+    def _effective_checkout(
+        category: ReservaCategory,
+        check_in: date,
+        requested_check_out: date | None,
+    ) -> tuple[date | None, date]:
+        """Normaliza checkout conforme a regra da categoria."""
+        if getattr(category, "single_day_only", False):
+            return None, check_in
+        check_out = requested_check_out or (check_in + timedelta(days=1))
+        if check_out == check_in:
+            check_out = check_in + timedelta(days=1)
+        return check_out, check_out
+
+    @staticmethod
+    def _day_type(day: date) -> str:
+        """Classifica a data para transparência da cotação."""
+        if CalendarService.eh_feriado(day):
+            return "holiday"
+        if day.weekday() >= 5:
+            return "weekend"
+        return "weekday"

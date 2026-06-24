@@ -136,9 +136,21 @@ Executa uma rodada do assistente com histórico enviado pelo cliente.
   "ok": true,
   "resposta": "Texto final do modelo",
   "tool_calls": [{"nome": "buscar_reservas", "argumentos": {"q": "joao"}}],
+  "fontes": [
+    {
+      "type": "reserva",
+      "title": "Reserva #123",
+      "subtitle": "Maria · PENDING · 2026-07-01",
+      "url": "/reservas/123"
+    }
+  ],
   "rounds": 2
 }
 ```
+
+`fontes` contém referências estruturadas extraídas das tools. Para poucos
+registros, pode retornar links diretos para reservas; para consultas amplas,
+pode retornar link para a busca filtrada em Reservas.
 
 **Error responses:**
 

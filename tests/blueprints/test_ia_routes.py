@@ -77,7 +77,11 @@ def test_index_sem_super_admin_403(client_comum):
 
 
 def test_index_super_admin_200(client_super):
-    assert client_super.get("/admin/ia/").status_code == 200
+    resp = client_super.get("/admin/ia/")
+    assert resp.status_code == 200
+    html = resp.get_data(as_text=True)
+    assert "msg-rich" in html
+    assert "sources-title" in html
 
 
 def test_segredos_super_admin_200(client_super):
@@ -92,6 +96,8 @@ def test_dashboard_super_admin_exibe_widget_chat_ia(client_super):
     html = resp.get_data(as_text=True)
     assert 'id="iaChatToggle"' in html
     assert 'id="iaChatPanel"' in html
+    assert "ia-chat-rich" in html
+    assert "ia-chat-sources" in html
     assert "/admin/ia/perguntar" in html
 
 
@@ -160,8 +166,55 @@ def test_perguntar_despacha_ao_llm(client_super):
     assert data["ok"] is True
     assert data["resposta"] == "Encontrei 2 reservas."
     assert data["tool_calls"][0]["nome"] == "buscar_reservas"
+    assert data["fontes"] == []
     # Confere que o modulo de log foi 'assistente'.
     assert mock_call.call_args.kwargs["modulo"] == "assistente"
+
+
+def test_perguntar_retorna_fontes_clicaveis_de_reservas(client_super):
+    fake = {
+        "resposta": "**Reserva encontrada**.",
+        "tool_calls": [
+            {
+                "nome": "buscar_reservas",
+                "argumentos": {"q": "maria"},
+                "resultado": {
+                    "status": "success",
+                    "data": {
+                        "total": 1,
+                        "reservas": [
+                            {
+                                "id": 123,
+                                "customer_name": "Maria",
+                                "status": "PENDING",
+                                "check_in_date": "2026-07-01T00:00:00+00:00",
+                            }
+                        ],
+                    },
+                },
+            }
+        ],
+        "rounds": 2,
+    }
+    with patch(
+        "app.blueprints.ia.routes.LLMService.chamar_com_ferramentas",
+        return_value=fake,
+    ):
+        resp = client_super.post(
+            "/admin/ia/perguntar",
+            json={"mensagem": "reserva da maria", "historico": []},
+        )
+
+    assert resp.status_code == 200
+    data = resp.get_json()
+    assert data["fontes"] == [
+        {
+            "type": "reserva",
+            "title": "Reserva #123",
+            "subtitle": "Maria · PENDING · 2026-07-01",
+            "url": "/reservas/123",
+        }
+    ]
 
 
 def test_perguntar_ignora_historico_malformado(client_super):

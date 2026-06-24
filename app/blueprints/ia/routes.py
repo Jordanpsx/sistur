@@ -22,6 +22,7 @@ despacha as ferramentas read-only de Reservas como chamadas Python, sempre com o
 from __future__ import annotations
 
 import functools
+from typing import Any
 
 from flask import (
     Blueprint,
@@ -84,7 +85,9 @@ _SYSTEM_PROMPT = (
     "consultar isso.\n"
     "- Os dados já vêm filtrados pelas permissões do operador; não comente sobre "
     "campos que vieram ocultos.\n"
-    "- Ao listar resultados, seja sucinto e cite os totais considerados."
+    "- Ao listar resultados, seja sucinto e cite os totais considerados.\n"
+    "- Use Markdown leve para legibilidade: **negrito** para nomes, status e valores "
+    "principais; listas curtas com '-'; subtítulos curtos quando ajudar."
 )
 
 
@@ -129,6 +132,141 @@ def _super_admin_required(fn):
 def _get_ator_id() -> int:
     """Retorna o ID do funcionário em sessão."""
     return session["funcionario_id"]
+
+
+# ---------------------------------------------------------------------------
+# Fontes / grounding
+# ---------------------------------------------------------------------------
+
+def _fontes_from_tool_calls(tool_calls: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Extrai fontes clicáveis e metadados a partir do rastro das tools.
+
+    Args:
+        tool_calls: Lista interna retornada por `LLMService`, ainda com resultado
+            bruto de cada tool.
+
+    Returns:
+        Lista curta de fontes serializáveis para o frontend. Links para reservas
+        continuam sendo revalidados pela própria tela de destino.
+    """
+    fontes: list[dict[str, Any]] = []
+    seen: set[tuple[str, str]] = set()
+
+    def add(source: dict[str, Any]) -> None:
+        """Adiciona uma fonte evitando duplicatas simples."""
+        title = str(source.get("title") or "").strip()
+        url = str(source.get("url") or "").strip()
+        key = (title, url)
+        if not title or key in seen:
+            return
+        seen.add(key)
+        fontes.append(source)
+
+    for call in tool_calls:
+        nome = call.get("nome")
+        args = call.get("argumentos") or {}
+        resultado = call.get("resultado") or {}
+        if not isinstance(resultado, dict) or resultado.get("status") != "success":
+            continue
+        data = resultado.get("data") or {}
+        if not isinstance(data, dict):
+            continue
+
+        if nome == "buscar_reservas":
+            reservas = data.get("reservas") or []
+            if not isinstance(reservas, list):
+                reservas = []
+            total = int(data.get("total") or 0)
+            if isinstance(reservas, list) and 0 < len(reservas) <= 5:
+                for reserva in reservas:
+                    if not isinstance(reserva, dict) or not reserva.get("id"):
+                        continue
+                    add({
+                        "type": "reserva",
+                        "title": f"Reserva #{reserva['id']}",
+                        "subtitle": _reserva_source_subtitle(reserva),
+                        "url": url_for("reservas.detalhe", reserva_id=reserva["id"]),
+                    })
+            if total > 5 or total > len(reservas):
+                params = {"view": "lista"}
+                if args.get("q"):
+                    params["q"] = args["q"]
+                if args.get("status"):
+                    params["status"] = args["status"]
+                add({
+                    "type": "busca",
+                    "title": "Busca em Reservas",
+                    "subtitle": f"{total} registro(s) considerado(s)",
+                    "url": url_for("reservas.index", **params),
+                })
+
+        elif nome == "detalhar_reserva":
+            reserva = data.get("reserva") or {}
+            if isinstance(reserva, dict) and reserva.get("id"):
+                add({
+                    "type": "reserva",
+                    "title": f"Reserva #{reserva['id']}",
+                    "subtitle": _reserva_source_subtitle(reserva),
+                    "url": url_for("reservas.detalhe", reserva_id=reserva["id"]),
+                })
+
+        elif nome == "listar_itens_reserva":
+            items = data.get("items") or []
+            sources = data.get("sources") or []
+            add({
+                "type": "catalogo",
+                "title": "Catálogo de Reservas",
+                "subtitle": f"{len(items)} item(ns), {len(sources)} venue(s)",
+                "url": url_for("reservas.admin_listar_itens"),
+            })
+
+        elif nome == "consultar_disponibilidade":
+            category = data.get("category") or {}
+            source = data.get("source") or {}
+            items = data.get("items") or []
+            title = "Disponibilidade consultada"
+            if category.get("name"):
+                title = f"Disponibilidade: {category['name']}"
+            add({
+                "type": "disponibilidade",
+                "title": title,
+                "subtitle": (
+                    f"{source.get('name') or 'Venue'} · "
+                    f"{data.get('check_in')} a {data.get('check_out')} · "
+                    f"{len(items)} item(ns)"
+                ),
+                "url": url_for("reservas.index"),
+            })
+
+        elif nome == "cotar_reserva":
+            pricing = data.get("pricing") or {}
+            source = data.get("source") or {}
+            category = data.get("category") or {}
+            total = pricing.get("total")
+            add({
+                "type": "cotacao",
+                "title": "Cotação calculada",
+                "subtitle": (
+                    f"{source.get('name') or 'Venue'}"
+                    f"{' · ' + category['name'] if category.get('name') else ''}"
+                    f"{' · R$ %.2f' % total if isinstance(total, (int, float)) else ''}"
+                ),
+                "url": url_for("reservas.index"),
+            })
+
+    return fontes[:8]
+
+
+def _reserva_source_subtitle(reserva: dict[str, Any]) -> str:
+    """Monta subtítulo curto para uma reserva usada como fonte."""
+    parts = []
+    if reserva.get("customer_name"):
+        parts.append(str(reserva["customer_name"]))
+    if reserva.get("status"):
+        parts.append(str(reserva["status"]))
+    if reserva.get("check_in_date"):
+        parts.append(str(reserva["check_in_date"])[:10])
+    return " · ".join(parts)
 
 
 # ---------------------------------------------------------------------------
@@ -222,6 +360,7 @@ def perguntar():
         }), 503
 
     resposta = resultado.get("resposta") or "(sem resposta do modelo)"
+    fontes = _fontes_from_tool_calls(resultado.get("tool_calls", []))
     ferramentas = [
         {"nome": tc.get("nome"), "argumentos": tc.get("argumentos")}
         for tc in resultado.get("tool_calls", [])
@@ -230,6 +369,7 @@ def perguntar():
         "ok": True,
         "resposta": resposta,
         "tool_calls": ferramentas,
+        "fontes": fontes,
         "rounds": resultado.get("rounds", 0),
     })
 

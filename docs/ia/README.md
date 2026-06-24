@@ -11,6 +11,19 @@
 - Tools read-only de Reservas via `AIToolsService`.
 - Segredos sensíveis via `SecretService`, com valor criptografado e máscara.
 
+## Tools Internas
+
+As tools rodam in-process, sem Bot API HTTP e sem n8n. Todas recebem `ActorContext`
+do operador logado e aplicam `ReservaAccessPolicy` antes de devolver dados ao modelo.
+
+| Tool | Descrição | Observação de permissão |
+|---|---|---|
+| `buscar_reservas` | Busca reservas visíveis ao operador. | Redige contato, financeiro e pagamento conforme RBAC. |
+| `detalhar_reserva` | Detalha uma reserva visível. | Revalida acesso à venue e redige campos sensíveis. |
+| `listar_itens_reserva` | Lista catálogo por venue/categoria. | Preços só aparecem com `reservas.view_financial`. |
+| `consultar_disponibilidade` | Consulta disponibilidade operacional por categoria/período. | Não retorna preços. |
+| `cotar_reserva` | Calcula cotação read-only pela precificação oficial. | Exige `reservas.view_financial` na venue. |
+
 ## Rotas
 
 ### `GET /admin/ia/`
@@ -51,9 +64,21 @@ Resposta:
   "ok": true,
   "resposta": "Texto final do modelo",
   "tool_calls": [{"nome": "buscar_reservas", "argumentos": {"q": "joao"}}],
+  "fontes": [
+    {
+      "type": "reserva",
+      "title": "Reserva #123",
+      "subtitle": "Maria · PENDING · 2026-07-01",
+      "url": "/reservas/123"
+    }
+  ],
   "rounds": 2
 }
 ```
+
+`fontes` contém links ou referências estruturadas extraídas das tools. Para poucos
+registros, o backend retorna links diretos para as reservas; para consultas amplas,
+retorna um link para a busca filtrada em Reservas quando aplicável.
 
 Erros esperados:
 

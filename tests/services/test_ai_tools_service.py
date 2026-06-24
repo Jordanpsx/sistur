@@ -121,11 +121,15 @@ def test_reservas_tool_schemas_e_dispatch(db):
         "buscar_reservas",
         "detalhar_reserva",
         "listar_itens_reserva",
+        "consultar_disponibilidade",
+        "cotar_reserva",
     }
     assert set(dispatch) == {
         "buscar_reservas",
         "detalhar_reserva",
         "listar_itens_reserva",
+        "consultar_disponibilidade",
+        "cotar_reserva",
     }
 
 
@@ -211,3 +215,86 @@ def test_listar_itens_reserva_exibe_precos_com_permissao_financeira(db):
     assert item_data["base_price"] == "120.00"
     assert item_data["price_weekday"] == "100.00"
     assert item_data["price_weekend"] == "140.00"
+
+
+def test_consultar_disponibilidade_respeita_escopo_de_venue(db):
+    cachoeira = _source("Cachoeira")
+    vinhedo = _source("Vinhedo")
+    categoria_cachoeira = _category(cachoeira)
+    categoria_vinhedo = _category(vinhedo)
+    item = _item(categoria_cachoeira, "Inteira Cachoeira")
+    _item(categoria_vinhedo, "Inteira Vinhedo")
+    role = _role("operador_cachoeira")
+    _scoped(role, "view", cachoeira.id)
+    funcionario = _funcionario(role, "49172240769")
+    actor = _actor(funcionario)
+
+    permitido = AIToolsService.consultar_disponibilidade(
+        actor,
+        category_id=categoria_cachoeira.id,
+        check_in="2026-07-01",
+        check_out="2026-07-02",
+    )
+    bloqueado = AIToolsService.consultar_disponibilidade(
+        actor,
+        category_id=categoria_vinhedo.id,
+        check_in="2026-07-01",
+        check_out="2026-07-02",
+    )
+
+    assert permitido["status"] == "success"
+    assert permitido["data"]["items"][0]["item_id"] == item.id
+    assert "price_on_date" not in permitido["data"]["items"][0]
+    assert bloqueado == {
+        "status": "error",
+        "message": "Operador sem permissão para consultar esta venue.",
+    }
+
+
+def test_cotar_reserva_bloqueia_operador_sem_permissao_financeira(db):
+    cachoeira = _source("Cachoeira")
+    item = _item(_category(cachoeira), "Inteira Cachoeira")
+    role = _role("operador_cachoeira")
+    _scoped(role, "view", cachoeira.id)
+    funcionario = _funcionario(role, "60727752001")
+    actor = _actor(funcionario)
+
+    result = AIToolsService.cotar_reserva(
+        actor,
+        source_id=cachoeira.id,
+        check_in_date="2026-07-01",
+        items=[{"item_id": item.id, "quantity": 2}],
+    )
+
+    assert result == {
+        "status": "error",
+        "message": "Operador sem permissão para ver valores desta venue.",
+    }
+
+
+def test_cotar_reserva_calcula_pricing_com_permissao_financeira(db):
+    cachoeira = _source("Cachoeira")
+    categoria = _category(cachoeira)
+    item = _item(categoria, "Inteira Cachoeira")
+    role = _role("operador_cachoeira")
+    _scoped(role, "view", cachoeira.id)
+    _scoped(role, "view_financial", cachoeira.id)
+    funcionario = _funcionario(role, "97468383000")
+    actor = _actor(funcionario)
+
+    result = AIToolsService.cotar_reserva(
+        actor,
+        check_in_date="2026-07-01",
+        check_out_date="2026-07-02",
+        items=[{"item_id": item.id, "quantity": 2}],
+    )
+
+    assert result["status"] == "success"
+    data = result["data"]
+    assert data["source"] == {"id": cachoeira.id, "name": "Cachoeira"}
+    assert data["category"] == {"id": categoria.id, "name": "Day Use"}
+    assert data["check_in_date"] == "2026-07-01"
+    assert data["check_out_date"] == "2026-07-02"
+    assert data["pricing"]["subtotal"] == 200.0
+    assert data["pricing"]["total"] == 200.0
+    assert data["pricing"]["items_breakdown"][0]["item_id"] == item.id

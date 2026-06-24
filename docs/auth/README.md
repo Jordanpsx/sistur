@@ -228,6 +228,10 @@ O primeiro conjunto está em `app/services/ai_tools_service.py`:
 - `detalhar_reserva` — retorna uma reserva específica somente se `ReservaAccessPolicy.can_view()` permitir.
 - `listar_itens_reserva` — lista catálogo por venue/categoria dentro do escopo do operador; preços só
   aparecem quando há `reservas.view_financial` global ou naquela venue.
+- `consultar_disponibilidade` — consulta disponibilidade operacional por categoria/período dentro do
+  escopo da venue, sem retornar preços.
+- `cotar_reserva` — calcula cotação read-only pela precificação oficial; exige
+  `reservas.view_financial` global ou naquela venue.
 
 ## Administração delegada por domínio
 
