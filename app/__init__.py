@@ -84,6 +84,12 @@ def create_app(config_name: str = "default") -> Flask:
             pass
         return {"avisos_nao_lidos": 0, "ajustes_pendentes_count": 0}
 
+    @app.context_processor
+    def inject_permissions():
+        """Injeta has_permission como callable em todos os templates."""
+        from app.core.permissions import has_permission
+        return {"has_permission": has_permission}
+
     def _get_system_tz():
         """Retorna o ZoneInfo do fuso configurado em system.timezone, ou America/Sao_Paulo."""
         from zoneinfo import ZoneInfo
