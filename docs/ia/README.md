@@ -8,13 +8,15 @@
 - Acesso restrito a `super_admin`.
 - Chat administrativo em `/admin/ia/`.
 - Cofre de segredos em `/admin/ia/segredos`.
-- Tools read-only de Reservas via `AIToolsService`.
+- Tools read-only de Reservas e RH via `AIToolsService`.
 - Segredos sensíveis via `SecretService`, com valor criptografado e máscara.
 
 ## Tools Internas
 
 As tools rodam in-process, sem Bot API HTTP e sem n8n. Todas recebem `ActorContext`
-do operador logado e aplicam `ReservaAccessPolicy` antes de devolver dados ao modelo.
+do operador logado e aplicam RBAC/policies antes de devolver dados ao modelo.
+
+### Reservas
 
 | Tool | Descrição | Observação de permissão |
 |---|---|---|
@@ -23,6 +25,14 @@ do operador logado e aplicam `ReservaAccessPolicy` antes de devolver dados ao mo
 | `listar_itens_reserva` | Lista catálogo por venue/categoria. | Preços só aparecem com `reservas.view_financial`. |
 | `consultar_disponibilidade` | Consulta disponibilidade operacional por categoria/período. | Não retorna preços. |
 | `cotar_reserva` | Calcula cotação read-only pela precificação oficial. | Exige `reservas.view_financial` na venue. |
+
+### RH
+
+| Tool | Descrição | Observação de permissão |
+|---|---|---|
+| `listar_funcionarios_ativos` | Lista funcionários ativos com filtros leves. | Exige `funcionarios.view`; não retorna CPF, email, telefone, QR code nem documentos trabalhistas. |
+| `saldo_banco_horas` | Consulta saldo atual de banco de horas de um funcionário. | Exige `funcionarios.view`; resolve por `funcionario_id` ou nome quando houver match único. |
+| `folha_ponto_resumo` | Resume folha de ponto mensal com totais, saldo e dias de revisão. | Exige `folha_ponto.view`; retorna apenas horários operacionais e totais do mês. |
 
 ## Rotas
 
@@ -89,12 +99,13 @@ Resposta:
 ```
 
 `fontes` contém links ou referências estruturadas extraídas das tools. Para poucos
-registros, o backend retorna links diretos para as reservas; para consultas amplas,
-retorna um link para a busca filtrada em Reservas quando aplicável.
+registros, o backend retorna links diretos para reservas, funcionários, banco de
+horas ou folha de ponto; para consultas amplas, retorna link para a busca filtrada
+quando aplicável.
 
 `tool_trace` contém metadados operacionais não sensíveis das tools chamadas:
 filtros efetivos, limites, volume retornado/considerado, grupos de campos
-redigidos e bloqueios por permissão. Não inclui dados brutos de reserva.
+redigidos e bloqueios por permissão. Não inclui dados brutos sensíveis.
 
 Erros esperados:
 
@@ -119,10 +130,15 @@ Form fields:
 
 | Campo | Obrigatório | Descrição |
 |---|---|---|
-| `key` | Sim | Chave do segredo, ex. `openai.api_key` |
+| `key` | Sim | Chave do segredo, ex. `openai.api_key` ou `mercadopago.access_token` |
 | `value` | Sim | Valor bruto a criptografar |
 
 O valor bruto nunca é renderizado de volta.
+
+Segredos atualmente no catálogo:
+
+- `openai.api_key` — chave própria da IA interna.
+- `mercadopago.access_token` — token privado para PIX, links de cartão e webhooks; lido antes do fallback legado em Configurações.
 
 ### `POST /admin/ia/segredos/<key>/remover`
 
@@ -131,7 +147,7 @@ Desativa um segredo permitido pelo catálogo.
 ## Segurança
 
 - A IA usa `ActorContext` do operador logado.
-- Tools aplicam `ReservaAccessPolicy`.
+- Tools aplicam policies/RBAC antes de retornar dados.
 - O modelo recebe apenas dados já filtrados/redigidos.
 - O histórico enviado ao modelo é limitado no backend.
 - Segredos são auditados sem valor bruto e sem ciphertext.

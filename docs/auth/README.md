@@ -288,8 +288,8 @@ Regras:
 - Auditoria registra criação/alteração/remoção sem valor bruto e sem ciphertext.
 - `LLMService` já tenta ler `openai.api_key` pelo `SecretService` antes do fallback
   `SISTUR_OPENAI_API_KEY`.
-- Mercado Pago ainda tem configuração legada em `SystemSetting`; a migração recomendada é ler
-  `mercadopago.access_token` pelo `SecretService` e manter fallback legado durante transição.
+- Mercado Pago já tenta ler `mercadopago.access_token` pelo `SecretService` antes do
+  `SystemSetting` legado e do `MP_ACCESS_TOKEN`.
 
 ## Auditoria
 

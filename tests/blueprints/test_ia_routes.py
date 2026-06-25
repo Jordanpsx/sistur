@@ -87,7 +87,10 @@ def test_index_super_admin_200(client_super):
 def test_segredos_super_admin_200(client_super):
     resp = client_super.get("/admin/ia/segredos")
     assert resp.status_code == 200
-    assert "Não configurado" in resp.get_data(as_text=True)
+    html = resp.get_data(as_text=True)
+    assert "Não configurado" in html
+    assert "OpenAI API Key" in html
+    assert "Mercado Pago Access Token" in html
 
 
 def test_dashboard_super_admin_exibe_widget_chat_ia(client_super):
@@ -236,6 +239,58 @@ def test_perguntar_retorna_fontes_clicaveis_de_reservas(client_super):
             "permission_blocks": [],
         }
     ]
+
+
+def test_perguntar_retorna_fontes_clicaveis_de_rh(client_super):
+    fake = {
+        "resposta": "Saldo encontrado.",
+        "tool_calls": [
+            {
+                "nome": "saldo_banco_horas",
+                "argumentos": {"funcionario_id": 45},
+                "resultado": {
+                    "status": "success",
+                    "trace": {
+                        "filters": {"funcionario_id": 45},
+                        "returned_count": 1,
+                        "redactions": ["cpf", "email"],
+                        "permission_blocks": [],
+                    },
+                    "data": {
+                        "funcionario": {
+                            "id": 45,
+                            "nome": "Ana Operacao",
+                            "cargo": "Recepcionista",
+                            "area": "Recepcao",
+                        },
+                        "saldo_formatado": "1h 35min",
+                    },
+                },
+            }
+        ],
+        "rounds": 2,
+    }
+    with patch(
+        "app.blueprints.ia.routes.LLMService.chamar_com_ferramentas",
+        return_value=fake,
+    ):
+        resp = client_super.post(
+            "/admin/ia/perguntar",
+            json={"mensagem": "saldo da Ana", "historico": []},
+        )
+
+    assert resp.status_code == 200
+    data = resp.get_json()
+    assert data["fontes"] == [
+        {
+            "type": "banco_horas",
+            "title": "Banco de horas: Ana Operacao",
+            "subtitle": "1h 35min",
+            "url": "/rh/funcionarios/45/banco-horas",
+        }
+    ]
+    assert data["tool_trace"][0]["nome"] == "saldo_banco_horas"
+    assert data["tool_trace"][0]["redactions"] == ["cpf", "email"]
 
 
 def test_perguntar_ignora_historico_malformado(client_super):

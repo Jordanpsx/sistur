@@ -67,6 +67,16 @@ SECRETS_CATALOG: list[dict[str, str]] = [
         ),
         "placeholder": "sk-...",
     },
+    {
+        "key": SecretService.MERCADOPAGO_ACCESS_TOKEN,
+        "provider": "mercadopago",
+        "label": "Mercado Pago Access Token",
+        "ajuda": (
+            "Token privado usado para gerar PIX, links de cartão e processar webhooks. "
+            "Substitui gradualmente a configuração legada em Configurações > Mercado Pago."
+        ),
+        "placeholder": "APP_USR-... ou TEST-...",
+    },
 ]
 
 _SECRETS_POR_KEY = {item["key"]: item for item in SECRETS_CATALOG}
@@ -80,12 +90,14 @@ _SYSTEM_PROMPT = (
     "forma objetiva e cordial.\n"
     "Regras:\n"
     "- Responda SOMENTE com base no que as ferramentas retornarem. Nunca invente "
-    "dados de reservas, valores ou clientes.\n"
+    "dados de reservas, RH, valores, clientes ou funcionários.\n"
     "- Se não houver ferramenta para a pergunta, diga que ainda não consegue "
     "consultar isso.\n"
     "- Os dados já vêm filtrados pelas permissões do operador; não comente sobre "
     "campos que vieram ocultos.\n"
     "- Ao listar resultados, seja sucinto e cite os totais considerados.\n"
+    "- Dados de RH são sensíveis: não peça nem exponha CPF, telefone, email, QR code, "
+    "senha, salário, diária, atestado ou documentos trabalhistas.\n"
     "- Use Markdown leve para legibilidade: **negrito** para nomes, status e valores "
     "principais; listas curtas com '-'; subtítulos curtos quando ajudar."
 )
@@ -254,6 +266,61 @@ def _fontes_from_tool_calls(tool_calls: list[dict[str, Any]]) -> list[dict[str, 
                 "url": url_for("reservas.index"),
             })
 
+        elif nome == "listar_funcionarios_ativos":
+            funcionarios = data.get("funcionarios") or []
+            total = int(data.get("total") or 0)
+            if isinstance(funcionarios, list) and 0 < len(funcionarios) <= 5:
+                for funcionario in funcionarios:
+                    if not isinstance(funcionario, dict) or not funcionario.get("id"):
+                        continue
+                    add({
+                        "type": "funcionario",
+                        "title": f"Funcionário: {funcionario.get('nome')}",
+                        "subtitle": _funcionario_subtitle(funcionario),
+                        "url": url_for("rh.banco_horas_funcionario", funcionario_id=funcionario["id"]),
+                    })
+            if total > 5 or total > len(funcionarios):
+                params = {}
+                if args.get("q"):
+                    params["q"] = args["q"]
+                if args.get("area_id"):
+                    params["area_id"] = args["area_id"]
+                add({
+                    "type": "busca_rh",
+                    "title": "Busca em Funcionários",
+                    "subtitle": f"{total} funcionário(s) considerado(s)",
+                    "url": url_for("rh.listar_funcionarios", **params),
+                })
+
+        elif nome == "saldo_banco_horas":
+            funcionario = data.get("funcionario") or {}
+            if isinstance(funcionario, dict) and funcionario.get("id"):
+                add({
+                    "type": "banco_horas",
+                    "title": f"Banco de horas: {funcionario.get('nome')}",
+                    "subtitle": str(data.get("saldo_formatado") or ""),
+                    "url": url_for("rh.banco_horas_funcionario", funcionario_id=funcionario["id"]),
+                })
+
+        elif nome == "folha_ponto_resumo":
+            funcionario = data.get("funcionario") or {}
+            periodo = data.get("periodo") or {}
+            if isinstance(funcionario, dict) and funcionario.get("id"):
+                add({
+                    "type": "folha_ponto",
+                    "title": f"Folha de ponto: {funcionario.get('nome')}",
+                    "subtitle": (
+                        f"{periodo.get('mes')}/{periodo.get('ano')} · "
+                        f"{data.get('dias_com_revisao', 0)} dia(s) com revisão"
+                    ),
+                    "url": url_for(
+                        "rh.folha_ponto",
+                        funcionario_id=funcionario["id"],
+                        mes=periodo.get("mes"),
+                        ano=periodo.get("ano"),
+                    ),
+                })
+
     return fontes[:8]
 
 
@@ -290,6 +357,16 @@ def _reserva_source_subtitle(reserva: dict[str, Any]) -> str:
         parts.append(str(reserva["status"]))
     if reserva.get("check_in_date"):
         parts.append(str(reserva["check_in_date"])[:10])
+    return " · ".join(parts)
+
+
+def _funcionario_subtitle(funcionario: dict[str, Any]) -> str:
+    """Monta subtítulo curto para um funcionário usado como fonte."""
+    parts = []
+    if funcionario.get("cargo"):
+        parts.append(str(funcionario["cargo"]))
+    if funcionario.get("area"):
+        parts.append(str(funcionario["area"]))
     return " · ".join(parts)
 
 
@@ -358,8 +435,8 @@ def perguntar():
     mensagens.append({"role": "user", "content": mensagem})
 
     actor = ActorContext.from_funcionario_id(ator.id)
-    tools = AIToolsService.reservas_tool_schemas()
-    dispatch = AIToolsService.reservas_dispatch(actor)
+    tools = AIToolsService.all_tool_schemas()
+    dispatch = AIToolsService.all_dispatch(actor)
 
     try:
         resultado = LLMService.chamar_com_ferramentas(

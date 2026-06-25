@@ -227,12 +227,43 @@ class MercadoPagoService:
     """
 
     @classmethod
-    def _sdk(cls):
-        """Retorna instância autenticada do SDK do Mercado Pago.
+    def _access_token(cls) -> str | None:
+        """Resolve o Access Token do Mercado Pago com fallback retrocompatível.
 
         Prioridade de leitura do Access Token:
-          1. Banco de dados (chave 'mercadopago.access_token' em sistur_system_settings).
-          2. Variável de ambiente MP_ACCESS_TOKEN (fallback para containers).
+          1. Cofre interno (`SecretService.MERCADOPAGO_ACCESS_TOKEN`).
+          2. Configuração legada (`mercadopago.access_token` em SystemSetting).
+          3. Variável de ambiente `MP_ACCESS_TOKEN`.
+
+        Returns:
+            Token configurado ou None.
+        """
+        try:
+            from app.services.secret_service import SecretService
+
+            token = SecretService.get(SecretService.MERCADOPAGO_ACCESS_TOKEN)
+            if token:
+                return token
+        except Exception:
+            pass
+
+        try:
+            from app.services.configuracao_service import (
+                CHAVE_MP_ACCESS_TOKEN,
+                ConfiguracaoService,
+            )
+
+            token = ConfiguracaoService.get(CHAVE_MP_ACCESS_TOKEN)
+            if token:
+                return token
+        except Exception:
+            pass
+
+        return os.environ.get("MP_ACCESS_TOKEN")
+
+    @classmethod
+    def _sdk(cls):
+        """Retorna instância autenticada do SDK do Mercado Pago.
 
         Returns:
             Instância de mercadopago.SDK configurada com o Access Token.
@@ -242,24 +273,11 @@ class MercadoPagoService:
         """
         import mercadopago  # importação lazy — não força dependência em testes sem MP
 
-        access_token: str | None = None
-        try:
-            from app.services.configuracao_service import (
-                CHAVE_MP_ACCESS_TOKEN,
-                ConfiguracaoService,
-            )
-
-            access_token = ConfiguracaoService.get(CHAVE_MP_ACCESS_TOKEN)
-        except Exception:
-            pass  # DB pode não estar disponível em contextos de teste
-
-        if not access_token:
-            access_token = os.environ.get("MP_ACCESS_TOKEN")
-
+        access_token = cls._access_token()
         if not access_token:
             raise RuntimeError(
                 "Mercado Pago Access Token não configurado. "
-                "Acesse /admin/configuracoes/ → aba Mercado Pago para configurar."
+                "Configure em /admin/ia/segredos ou use o fallback legado em Configurações."
             )
         return mercadopago.SDK(access_token)
 
@@ -594,15 +612,7 @@ class MercadoPagoService:
 
         # Detecta automaticamente se o token é de teste (começa com "TEST-").
         # Em sandbox, o MP exige sandbox_init_point; usar init_point causa rejeição.
-        access_token = os.environ.get("MP_ACCESS_TOKEN", "")
-        try:
-            from app.services.configuracao_service import (
-                CHAVE_MP_ACCESS_TOKEN,
-                ConfiguracaoService,
-            )
-            access_token = ConfiguracaoService.get(CHAVE_MP_ACCESS_TOKEN) or access_token
-        except Exception:
-            pass
+        access_token = cls._access_token() or ""
         is_sandbox = access_token.upper().startswith("TEST-")
         checkout_url = sandbox_init_point if (is_sandbox and sandbox_init_point) else init_point
 

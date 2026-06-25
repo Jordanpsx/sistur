@@ -18,21 +18,25 @@ from sqlalchemy import func
 
 from app.core.access_policy import ActorContext, ReservaAccessPolicy
 from app.extensions import db
+from app.models.funcionario import Funcionario
 from app.models.reservas import Reserva, ReservaCategory, ReservaItem, ReservaSource
 from app.services.calendar_service import CalendarService
 from app.services.reserva_pricing_service import ReservaPricingService
 from app.services.reserva_service import ReservaService
+from app.services.rh_service import RHService
+from app.services.timezone_service import TimezoneService
 
 
 class AIToolsService:
     """Registro e execução de tools internas de IA.
 
-    Nesta fase inicial, o service expõe apenas ferramentas read-only de Reservas.
+    Nesta fase inicial, o service expõe ferramentas read-only de Reservas e RH.
     Mutações devem ser adicionadas em fases posteriores, com confirmação humana e
     auditoria explícita.
     """
 
     _RESERVAS_MAX_PER_PAGE = 20
+    _RH_MAX_LIMIT = 20
 
     @staticmethod
     def _ok(data: dict[str, Any], trace: dict[str, Any]) -> dict[str, Any]:
@@ -220,6 +224,93 @@ class AIToolsService:
         ]
 
     @classmethod
+    def rh_tool_schemas(cls) -> list[dict[str, Any]]:
+        """Retorna schemas OpenAI das tools read-only de RH.
+
+        Returns:
+            Lista no formato aceito por `chat.completions.create(tools=...)`.
+        """
+        return [
+            {
+                "type": "function",
+                "function": {
+                    "name": "listar_funcionarios_ativos",
+                    "description": (
+                        "Lista funcionários ativos visíveis ao operador. Não retorna CPF, "
+                        "telefone, email nem outros dados pessoais sensíveis."
+                    ),
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "q": {
+                                "type": "string",
+                                "description": "Filtro por nome/cargo. Use apenas quando o operador informar.",
+                            },
+                            "area_id": {
+                                "type": "integer",
+                                "description": "Filtra por ID da área, se informado.",
+                            },
+                            "limit": {"type": "integer", "minimum": 1, "maximum": 20},
+                        },
+                    },
+                },
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "saldo_banco_horas",
+                    "description": (
+                        "Consulta o saldo atual de banco de horas de um funcionário. "
+                        "Requer permissão de visualização de funcionários."
+                    ),
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "funcionario_id": {
+                                "type": "integer",
+                                "description": "ID do funcionário no Sistur.",
+                            },
+                            "q": {
+                                "type": "string",
+                                "description": "Nome do funcionário quando o ID não for conhecido.",
+                            },
+                        },
+                    },
+                },
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "folha_ponto_resumo",
+                    "description": (
+                        "Resume a folha de ponto mensal de um funcionário, com totais, "
+                        "saldo e dias que precisam de revisão."
+                    ),
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "funcionario_id": {
+                                "type": "integer",
+                                "description": "ID do funcionário no Sistur.",
+                            },
+                            "q": {
+                                "type": "string",
+                                "description": "Nome do funcionário quando o ID não for conhecido.",
+                            },
+                            "mes": {"type": "integer", "minimum": 1, "maximum": 12},
+                            "ano": {"type": "integer", "minimum": 2000, "maximum": 2100},
+                        },
+                    },
+                },
+            },
+        ]
+
+    @classmethod
+    def all_tool_schemas(cls) -> list[dict[str, Any]]:
+        """Retorna schemas de todas as tools read-only disponíveis para o chat."""
+        return cls.reservas_tool_schemas() + cls.rh_tool_schemas()
+
+    @classmethod
     def reservas_dispatch(cls, actor: ActorContext) -> dict[str, Callable[..., dict[str, Any]]]:
         """Monta o mapa nome → callable para o `LLMService`.
 
@@ -236,6 +327,216 @@ class AIToolsService:
             "consultar_disponibilidade": lambda **kwargs: cls.consultar_disponibilidade(actor, **kwargs),
             "cotar_reserva": lambda **kwargs: cls.cotar_reserva(actor, **kwargs),
         }
+
+    @classmethod
+    def rh_dispatch(cls, actor: ActorContext) -> dict[str, Callable[..., dict[str, Any]]]:
+        """Monta o mapa nome → callable para tools read-only de RH."""
+        return {
+            "listar_funcionarios_ativos": lambda **kwargs: cls.listar_funcionarios_ativos(actor, **kwargs),
+            "saldo_banco_horas": lambda **kwargs: cls.saldo_banco_horas(actor, **kwargs),
+            "folha_ponto_resumo": lambda **kwargs: cls.folha_ponto_resumo(actor, **kwargs),
+        }
+
+    @classmethod
+    def all_dispatch(cls, actor: ActorContext) -> dict[str, Callable[..., dict[str, Any]]]:
+        """Monta o mapa nome → callable de todas as tools read-only do chat."""
+        dispatch = cls.reservas_dispatch(actor)
+        dispatch.update(cls.rh_dispatch(actor))
+        return dispatch
+
+    @classmethod
+    def listar_funcionarios_ativos(
+        cls,
+        actor: ActorContext,
+        *,
+        q: str | None = None,
+        area_id: int | None = None,
+        limit: int = 10,
+    ) -> dict[str, Any]:
+        """Lista funcionários ativos com redação de campos pessoais.
+
+        Args:
+            actor: Contexto de autorização.
+            q: Filtro opcional por nome/cargo.
+            area_id: Área específica.
+            limit: Quantidade máxima, limitada para evitar exportação.
+
+        Returns:
+            Dict serializável com funcionários redigidos e trace.
+        """
+        if not actor.has("funcionarios", "view"):
+            return cls._erro(
+                "Operador sem permissão para listar funcionários.",
+                {
+                    "tool": "listar_funcionarios_ativos",
+                    "permission_blocks": ["funcionarios.view"],
+                    "redactions": cls._rh_redactions(),
+                },
+            )
+
+        limit = min(max(int(limit or 10), 1), cls._RH_MAX_LIMIT)
+        filtros = {
+            "q": (q or "").strip() or None,
+            "area_id": area_id,
+            "status": "ativo",
+            "limit": limit,
+        }
+        funcionarios = RHService.listar_com_filtros(
+            q=filtros["q"] or "",
+            area_id=area_id,
+            status="ativo",
+        )
+        visible = funcionarios[:limit]
+        return cls._ok(
+            {
+                "total": len(funcionarios),
+                "limit": limit,
+                "funcionarios": [cls._serializar_funcionario_basico(f) for f in visible],
+            },
+            {
+                "tool": "listar_funcionarios_ativos",
+                "filters": filtros,
+                "limit": limit,
+                "returned_count": len(visible),
+                "total_count": len(funcionarios),
+                "redactions": cls._rh_redactions(),
+                "permission_blocks": [],
+            },
+        )
+
+    @classmethod
+    def saldo_banco_horas(
+        cls,
+        actor: ActorContext,
+        *,
+        funcionario_id: int | None = None,
+        q: str | None = None,
+    ) -> dict[str, Any]:
+        """Consulta saldo de banco de horas de um funcionário.
+
+        Args:
+            actor: Contexto de autorização.
+            funcionario_id: ID do funcionário.
+            q: Busca por nome quando o ID não é informado.
+
+        Returns:
+            Dict serializável com o saldo redigido e trace.
+        """
+        if not actor.has("funcionarios", "view"):
+            return cls._erro(
+                "Operador sem permissão para ver funcionários.",
+                {
+                    "tool": "saldo_banco_horas",
+                    "permission_blocks": ["funcionarios.view"],
+                    "redactions": cls._rh_redactions(),
+                },
+            )
+
+        funcionario, erro = cls._resolver_funcionario(funcionario_id=funcionario_id, q=q)
+        filtros = {"funcionario_id": funcionario_id, "q": (q or "").strip() or None}
+        if erro:
+            return cls._erro(erro, {"tool": "saldo_banco_horas", "filters": filtros})
+
+        saldo = int(funcionario.banco_horas_acumulado or 0)
+        return cls._ok(
+            {
+                "funcionario": cls._serializar_funcionario_basico(funcionario),
+                "saldo_minutos": saldo,
+                "saldo_formatado": funcionario.saldo_banco_horas_formatado(),
+            },
+            {
+                "tool": "saldo_banco_horas",
+                "filters": filtros,
+                "returned_count": 1,
+                "redactions": cls._rh_redactions(),
+                "permission_blocks": [],
+            },
+        )
+
+    @classmethod
+    def folha_ponto_resumo(
+        cls,
+        actor: ActorContext,
+        *,
+        funcionario_id: int | None = None,
+        q: str | None = None,
+        mes: int | None = None,
+        ano: int | None = None,
+    ) -> dict[str, Any]:
+        """Resume a folha de ponto mensal de um funcionário.
+
+        Args:
+            actor: Contexto de autorização.
+            funcionario_id: ID do funcionário.
+            q: Busca por nome quando o ID não é informado.
+            mes: Mês do período.
+            ano: Ano do período.
+
+        Returns:
+            Dict serializável com totais mensais e dias de revisão.
+        """
+        if not actor.has("folha_ponto", "view"):
+            return cls._erro(
+                "Operador sem permissão para ver folha de ponto.",
+                {
+                    "tool": "folha_ponto_resumo",
+                    "permission_blocks": ["folha_ponto.view"],
+                    "redactions": cls._rh_redactions() + ["punch_details"],
+                },
+            )
+
+        hoje = date.today()
+        mes = int(mes or hoje.month)
+        ano = int(ano or hoje.year)
+        if mes < 1 or mes > 12:
+            return cls._erro("mes deve estar entre 1 e 12.", {"tool": "folha_ponto_resumo"})
+
+        funcionario, erro = cls._resolver_funcionario(funcionario_id=funcionario_id, q=q)
+        filtros = {
+            "funcionario_id": funcionario_id,
+            "q": (q or "").strip() or None,
+            "mes": mes,
+            "ano": ano,
+        }
+        if erro:
+            return cls._erro(erro, {"tool": "folha_ponto_resumo", "filters": filtros})
+
+        try:
+            dados = RHService.folha_ponto_mes(funcionario.id, ano, mes)
+        except ValueError as exc:
+            return cls._erro(str(exc), {"tool": "folha_ponto_resumo", "filters": filtros})
+
+        linhas = []
+        for linha in dados["linhas"]:
+            linhas.append({
+                "data": linha["shift_date"].isoformat(),
+                "dia_semana": linha["dia_semana"],
+                "minutos_trabalhados": int(linha["minutos_trabalhados"] or 0),
+                "expected_minutes": int(linha["expected_minutes_snapshot"] or 0),
+                "saldo_minutos": int(linha["saldo_calculado_minutos"] or 0),
+                "status": linha["status"],
+                "needs_review": bool(linha["needs_review"]),
+                "batidas": cls._linha_batidas_resumo(linha),
+            })
+
+        return cls._ok(
+            {
+                "funcionario": cls._serializar_funcionario_basico(funcionario),
+                "periodo": {"mes": mes, "ano": ano},
+                "total_minutos_trabalhados": int(dados["total_minutos_trabalhados"] or 0),
+                "total_saldo_minutos": int(dados["total_saldo_minutos"] or 0),
+                "total_expected_minutos": int(dados["total_expected_minutos"] or 0),
+                "dias_com_revisao": int(dados["dias_com_revisao"] or 0),
+                "linhas": linhas,
+            },
+            {
+                "tool": "folha_ponto_resumo",
+                "filters": filtros,
+                "returned_count": len(linhas),
+                "redactions": cls._rh_redactions(),
+                "permission_blocks": [],
+            },
+        )
 
     @classmethod
     def buscar_reservas(
@@ -752,6 +1053,63 @@ class AIToolsService:
                 if link.deleted_at is None
             ]
         return ReservaAccessPolicy.redact_dict(actor, data)
+
+    @staticmethod
+    def _serializar_funcionario_basico(funcionario: Funcionario) -> dict[str, Any]:
+        """Serializa funcionário para IA sem dados pessoais sensíveis."""
+        return {
+            "id": funcionario.id,
+            "nome": funcionario.nome,
+            "cargo": funcionario.cargo,
+            "area_id": funcionario.area_id,
+            "area": funcionario.area.name if funcionario.area else None,
+            "ativo": bool(funcionario.ativo),
+        }
+
+    @staticmethod
+    def _rh_redactions() -> list[str]:
+        """Lista grupos de campos de RH nunca expostos neste MVP."""
+        return ["cpf", "email", "telefone", "senha", "token_qr", "documentos_trabalhistas"]
+
+    @staticmethod
+    def _resolver_funcionario(
+        *,
+        funcionario_id: int | None = None,
+        q: str | None = None,
+    ) -> tuple[Funcionario | None, str | None]:
+        """Resolve um funcionário por ID ou busca textual curta."""
+        if funcionario_id is not None:
+            try:
+                funcionario = db.session.get(Funcionario, int(funcionario_id))
+            except (TypeError, ValueError):
+                return None, "funcionario_id deve ser um inteiro."
+            if not funcionario or not funcionario.ativo:
+                return None, "Funcionário não encontrado."
+            return funcionario, None
+
+        termo = (q or "").strip()
+        if not termo:
+            return None, "Informe funcionario_id ou q."
+
+        encontrados = RHService.listar_com_filtros(q=termo, status="ativo")
+        if not encontrados:
+            return None, "Funcionário não encontrado."
+        if len(encontrados) > 1:
+            return None, "Mais de um funcionário encontrado. Refine a busca ou informe funcionario_id."
+        return encontrados[0], None
+
+    @staticmethod
+    def _linha_batidas_resumo(linha: dict[str, Any]) -> dict[str, str | None]:
+        """Resume horários de batidas de uma linha da folha em HH:MM local."""
+        result: dict[str, str | None] = {}
+        for key in ("clock_in", "lunch_start", "lunch_end", "clock_out"):
+            entry = linha.get(key)
+            if not entry:
+                result[key] = None
+                continue
+            local_value = TimezoneService.datetime_local_input(entry.punch_time)
+            result[key] = local_value[11:16] if local_value else None
+        return result
 
     @staticmethod
     def _decimal(value: Decimal | None) -> str | None:

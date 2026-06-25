@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 from decimal import Decimal
 
 from app.core.access_policy import ActorContext
+from app.core.models import Area
 from app.extensions import db
 from app.models.funcionario import Funcionario
 from app.models.reservas import (
@@ -21,6 +22,7 @@ from app.models.reservas import (
 )
 from app.models.role import Role, RolePermission
 from app.services.ai_tools_service import AIToolsService
+from app.services.ponto_service import PontoService
 
 
 def _role(nome: str, perms: list[tuple[str, str]] | None = None) -> Role:
@@ -50,6 +52,13 @@ def _funcionario(role: Role, cpf: str = "52998224725") -> Funcionario:
     db.session.add(funcionario)
     db.session.flush()
     return funcionario
+
+
+def _area(nome: str) -> Area:
+    area = Area(name=nome, slug=nome.lower(), description=nome, is_active=True)
+    db.session.add(area)
+    db.session.flush()
+    return area
 
 
 def _source(nome: str) -> ReservaSource:
@@ -131,6 +140,130 @@ def test_reservas_tool_schemas_e_dispatch(db):
         "consultar_disponibilidade",
         "cotar_reserva",
     }
+
+
+def test_all_tool_schemas_e_dispatch_incluem_rh(db):
+    role = _role("super", [("funcionarios", "view"), ("folha_ponto", "view")])
+    funcionario = _funcionario(role)
+    actor = _actor(funcionario)
+
+    schemas = AIToolsService.all_tool_schemas()
+    dispatch = AIToolsService.all_dispatch(actor)
+
+    names = {s["function"]["name"] for s in schemas}
+    assert {"listar_funcionarios_ativos", "saldo_banco_horas", "folha_ponto_resumo"}.issubset(names)
+    assert {"listar_funcionarios_ativos", "saldo_banco_horas", "folha_ponto_resumo"}.issubset(dispatch)
+
+
+def test_listar_funcionarios_ativos_redige_dados_pessoais_e_traz_trace(db):
+    area = _area("Recepcao")
+    role = _role("rh_view", [("funcionarios", "view")])
+    operador = _funcionario(role, "11144477735")
+    funcionario = Funcionario(
+        nome="Ana Operacao",
+        cpf="39053344705",
+        email="ana@example.com",
+        telefone="11999999999",
+        cargo="Recepcionista",
+        area_id=area.id,
+        ativo=True,
+    )
+    db.session.add(funcionario)
+    db.session.flush()
+    actor = _actor(operador)
+
+    result = AIToolsService.listar_funcionarios_ativos(actor, q="Ana", limit=99)
+
+    assert result["status"] == "success"
+    assert result["data"]["limit"] == 20
+    item = result["data"]["funcionarios"][0]
+    assert item == {
+        "id": funcionario.id,
+        "nome": "Ana Operacao",
+        "cargo": "Recepcionista",
+        "area_id": area.id,
+        "area": "Recepcao",
+        "ativo": True,
+    }
+    assert "cpf" not in item
+    assert "email" not in item
+    assert "telefone" not in item
+    assert result["trace"]["redactions"] == [
+        "cpf",
+        "email",
+        "telefone",
+        "senha",
+        "token_qr",
+        "documentos_trabalhistas",
+    ]
+    assert result["trace"]["returned_count"] == 1
+
+
+def test_saldo_banco_horas_respeita_permissao_e_retorna_saldo(db):
+    role_sem = _role("sem_rh")
+    operador_sem = _funcionario(role_sem, "49172240769")
+    bloqueado = AIToolsService.saldo_banco_horas(_actor(operador_sem), q="Ana")
+    assert bloqueado["status"] == "error"
+    assert bloqueado["trace"]["permission_blocks"] == ["funcionarios.view"]
+
+    role = _role("rh_view_saldo", [("funcionarios", "view")])
+    operador = _funcionario(role, "60727752001")
+    funcionario = Funcionario(
+        nome="Bruno Banco",
+        cpf="97468383000",
+        ativo=True,
+        banco_horas_acumulado=95,
+    )
+    db.session.add(funcionario)
+    db.session.flush()
+    actor = _actor(operador)
+
+    result = AIToolsService.saldo_banco_horas(actor, funcionario_id=funcionario.id)
+
+    assert result["status"] == "success"
+    assert result["data"]["funcionario"]["nome"] == "Bruno Banco"
+    assert result["data"]["saldo_minutos"] == 95
+    assert result["data"]["saldo_formatado"] == "1h 35min"
+
+
+def test_folha_ponto_resumo_respeita_permissao_e_resume_mes(db):
+    role = _role("folha_view", [("folha_ponto", "view")])
+    operador = _funcionario(role, "09621288714")
+    funcionario = Funcionario(
+        nome="Carla Ponto",
+        cpf="64110585900",
+        ativo=True,
+        minutos_esperados_dia=480,
+        minutos_almoco=60,
+    )
+    db.session.add(funcionario)
+    db.session.flush()
+    PontoService.registrar_batida(
+        funcionario_id=funcionario.id,
+        punch_time=datetime(2026, 1, 15, 11, 0, tzinfo=timezone.utc),
+        ator_id=operador.id,
+    )
+    PontoService.registrar_batida(
+        funcionario_id=funcionario.id,
+        punch_time=datetime(2026, 1, 15, 20, 0, tzinfo=timezone.utc),
+        ator_id=operador.id,
+    )
+    actor = _actor(operador)
+
+    result = AIToolsService.folha_ponto_resumo(
+        actor,
+        funcionario_id=funcionario.id,
+        mes=1,
+        ano=2026,
+    )
+
+    assert result["status"] == "success"
+    assert result["data"]["funcionario"]["nome"] == "Carla Ponto"
+    assert result["data"]["periodo"] == {"mes": 1, "ano": 2026}
+    assert result["data"]["dias_com_revisao"] == 0
+    assert result["data"]["linhas"][0]["batidas"]["clock_in"] == "08:00"
+    assert result["data"]["linhas"][0]["batidas"]["lunch_start"] == "17:00"
+    assert result["trace"]["returned_count"] == 1
 
 
 def test_buscar_reservas_filtra_por_venue_e_redige_campos(db):

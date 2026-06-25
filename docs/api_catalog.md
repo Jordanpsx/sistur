@@ -104,7 +104,8 @@ Employee dashboard page.
 ## Module: IA Interna (`/admin/ia`)
 
 Assistente administrativo nativo do Sistur. Executa dentro do Flask, usando
-`LLMService` e tools in-process. Nesta fase, o acesso é restrito a `super_admin`.
+`LLMService` e tools in-process de Reservas/RH. Nesta fase, o acesso é restrito
+a `super_admin`.
 
 ### `GET /admin/ia/`
 
@@ -161,8 +162,9 @@ Executa uma rodada do assistente com histórico enviado pelo cliente.
 ```
 
 `fontes` contém referências estruturadas extraídas das tools. Para poucos
-registros, pode retornar links diretos para reservas; para consultas amplas,
-pode retornar link para a busca filtrada em Reservas.
+registros, pode retornar links diretos para reservas, funcionários, banco de
+horas ou folha de ponto; para consultas amplas, pode retornar link para a busca
+filtrada correspondente.
 
 `tool_trace` contém apenas metadados operacionais não sensíveis das tools:
 filtros efetivos, limites, volume retornado/considerado, redações aplicadas e
@@ -199,12 +201,14 @@ Salva ou atualiza um segredo permitido pelo catálogo do blueprint.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `key` | string | Yes | Chave do segredo, ex. `openai.api_key` |
+| `key` | string | Yes | Chave do segredo, ex. `openai.api_key` ou `mercadopago.access_token` |
 | `value` | string | Yes | Valor bruto a criptografar |
 
 **Success response:** `302` -> `GET /admin/ia/segredos`
 
 **Audit:** `AuditLog(module="secrets")`, sem valor bruto e sem ciphertext.
+
+**Catálogo atual:** `openai.api_key`, `mercadopago.access_token`.
 
 ---
 
