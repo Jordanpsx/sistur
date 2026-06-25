@@ -14,6 +14,7 @@ import calendar
 from datetime import date, timedelta
 
 from sqlalchemy import func
+from sqlalchemy.orm import joinedload
 
 from app.extensions import db
 from app.models.funcionario import Funcionario
@@ -155,7 +156,10 @@ class RHService(BaseService):
         Returns:
             Lista de Funcionario ordenada por nome.
         """
-        query = db.session.query(Funcionario)
+        query = db.session.query(Funcionario).options(
+            joinedload(Funcionario.area),
+            joinedload(Funcionario.role),
+        )
 
         if status == "ativo":
             query = query.filter(Funcionario.ativo == True)
