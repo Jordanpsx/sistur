@@ -302,12 +302,15 @@ class AvisoService(BaseService):
         dias_semana = ("segunda", "terca", "quarta", "quinta", "sexta", "sabado", "domingo")
         dia_key = dias_semana[today.weekday()]
 
-        # Buscar todos os funcionários ativos com horário de entrada configurado
+        # Buscar todos os funcionários ativos com horário de entrada configurado.
+        # Diaristas são excluídos: não têm jornada recorrente nem banco de horas,
+        # então não geram débito/aviso de atraso automático (2.2).
         funcionarios = (
             db.session.query(Funcionario)
             .filter(
                 Funcionario.ativo == True,  # noqa: E712
                 Funcionario.horario_entrada_padrao.isnot(None),
+                Funcionario.tipo_contrato != "DIARISTA",
             )
             .all()
         )

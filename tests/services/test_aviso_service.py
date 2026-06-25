@@ -192,6 +192,44 @@ class TestVerificarAtrasos:
             assert time_day.auto_debit_aplicado is True
             assert time_day.saldo_final_minutos < 0
 
+    def test_ignora_diarista(self, app, db):
+        """Diarista nunca gera Aviso/débito de atraso automático, mesmo com
+        horário de entrada configurado — não tem jornada fixa nem banco de horas (2.2)."""
+        with app.app_context():
+            f = Funcionario(
+                nome="Diarista Pontual",
+                cpf="11144477735",
+                ativo=True,
+                minutos_esperados_dia=480,
+                minutos_almoco=60,
+                horario_entrada_padrao=time(8, 0),
+                tipo_contrato="DIARISTA",
+            )
+            db.session.add(f)
+            db.session.commit()
+
+            hora_simulada = datetime(_DATA_TESTE.year, _DATA_TESTE.month, _DATA_TESTE.day,
+                                     8, 30, tzinfo=timezone.utc)
+            with patch("app.services.aviso_service.datetime") as mock_dt:
+                mock_dt.now.return_value = hora_simulada
+                mock_dt.combine = datetime.combine
+                mock_dt.side_effect = lambda *a, **kw: datetime(*a, **kw)
+                with patch(
+                    "app.services.configuracao_service.ConfiguracaoService.get",
+                    return_value="UTC",
+                ):
+                    resultado = AvisoService.verificar_atrasos()
+
+            assert resultado["processados"] == 0
+            avisos = db.session.query(Aviso).filter_by(
+                destinatario_id=f.id, tipo=TipoAviso.ATRASO
+            ).all()
+            assert avisos == []
+            time_day = db.session.query(TimeDay).filter_by(
+                funcionario_id=f.id, shift_date=_DATA_TESTE
+            ).first()
+            assert time_day is None
+
     # -----------------------------------------------------------------------
     # Teste 4 — ignora AusenciaJustificada aprovada
     # -----------------------------------------------------------------------
