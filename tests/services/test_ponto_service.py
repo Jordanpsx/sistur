@@ -509,3 +509,171 @@ class TestRegistrarAbatimentoHoras:
                     observacao="Invalido",
                     ator_id=f.id
                 )
+
+    def test_tipo_invalido_levanta_value_error(self, app, db):
+        with app.app_context():
+            f = _criar_funcionario(db)
+            with pytest.raises(ValueError):
+                PontoService.registrar_abatimento_horas(
+                    funcionario_id=f.id,
+                    deduction_type="tipo_inexistente",
+                    minutos=30,
+                    data_registro=datetime.now().date(),
+                    observacao="Teste",
+                    ator_id=f.id,
+                )
+
+    def test_audit_log_criado(self, app, db):
+        with app.app_context():
+            f = _criar_funcionario(db)
+            f.banco_horas_acumulado = 120
+            db.session.commit()
+            deduction = PontoService.registrar_abatimento_horas(
+                funcionario_id=f.id,
+                deduction_type="folga",
+                minutos=60,
+                data_registro=datetime(2026, 3, 10).date(),
+                observacao="Folga compensatória",
+                ator_id=f.id,
+            )
+            log = (
+                db.session.query(AuditLog)
+                .filter_by(action=AuditAction.create, entity_id=deduction.id, module="ponto_abatimento")
+                .one()
+            )
+            assert log.new_state["minutos"] == 60
+            assert log.new_state["saldo_anterior"] == 120
+            assert log.new_state["saldo_novo"] == 60
+
+
+# ---------------------------------------------------------------------------
+# deletar_batida_admin (com DB)
+# ---------------------------------------------------------------------------
+
+class TestDeletarBatidaAdmin:
+
+    def test_deleta_batida_e_recalcula_dia(self, app, db):
+        with app.app_context():
+            f = _criar_funcionario(db)
+            t1 = datetime(2026, 3, 10, 8, 0, tzinfo=timezone.utc)
+            t2 = datetime(2026, 3, 10, 17, 0, tzinfo=timezone.utc)
+            e1 = PontoService.registrar_batida(f.id, t1, ator_id=f.id)
+            PontoService.registrar_batida(f.id, t2, ator_id=f.id)
+
+            day_antes = (
+                db.session.query(TimeDay)
+                .filter_by(funcionario_id=f.id, shift_date=t1.date())
+                .one()
+            )
+            assert day_antes.needs_review is False  # 2 batidas = par
+
+            resultado = PontoService.deletar_batida_admin(
+                time_entry_id=e1.id,
+                motivo="Batida errada",
+                ator_id=f.id,
+            )
+
+            assert resultado["id"] == e1.id
+            # Após deleção, 1 batida restante → needs_review
+            day_depois = (
+                db.session.query(TimeDay)
+                .filter_by(funcionario_id=f.id, shift_date=t1.date())
+                .one()
+            )
+            assert day_depois.needs_review is True
+
+    def test_audit_delete_criado_antes_da_exclusao(self, app, db):
+        with app.app_context():
+            f = _criar_funcionario(db)
+            entry = PontoService.registrar_batida(
+                f.id,
+                datetime(2026, 3, 11, 8, 0, tzinfo=timezone.utc),
+                ator_id=f.id,
+            )
+            entry_id = entry.id
+            PontoService.deletar_batida_admin(
+                time_entry_id=entry_id,
+                motivo="Motivo válido",
+                ator_id=f.id,
+            )
+            log = (
+                db.session.query(AuditLog)
+                .filter_by(action=AuditAction.delete, entity_id=entry_id, module="ponto")
+                .one()
+            )
+            assert log.previous_state["admin_change_reason"] == "Motivo válido"
+            assert db.session.get(TimeEntry, entry_id) is None
+
+    def test_motivo_vazio_levanta_value_error(self, app, db):
+        with app.app_context():
+            f = _criar_funcionario(db)
+            entry = PontoService.registrar_batida(
+                f.id,
+                datetime(2026, 3, 12, 8, 0, tzinfo=timezone.utc),
+                ator_id=f.id,
+            )
+            with pytest.raises(ValueError):
+                PontoService.deletar_batida_admin(
+                    time_entry_id=entry.id,
+                    motivo="",
+                    ator_id=f.id,
+                )
+
+    def test_batida_inexistente_levanta_value_error(self, app, db):
+        with app.app_context():
+            with pytest.raises(ValueError, match="não encontrada"):
+                PontoService.deletar_batida_admin(
+                    time_entry_id=99999,
+                    motivo="Motivo válido",
+                    ator_id=1,
+                )
+
+
+# ---------------------------------------------------------------------------
+# TimezoneService — guard de regressão do bug 2.3b
+# ---------------------------------------------------------------------------
+
+class TestTimezoneGuard:
+    """
+    Garante que parse_datetime_local() interpreta corretamente o horário no
+    fuso do sistema (America/Sao_Paulo, UTC-3) e o converte para UTC.
+
+    Bug 2.3b: antes do fix, o código carimbava tzinfo=utc diretamente sobre
+    o valor local, resultando em deslocamento de 3 horas na persistência.
+    """
+
+    def test_horario_local_convertido_para_utc(self, app, db):
+        from app.services.timezone_service import TimezoneService
+        from zoneinfo import ZoneInfo
+
+        with app.app_context():
+            # Sao Paulo é UTC-3 (horário padrão)
+            resultado = TimezoneService.parse_datetime_local("2026-03-10T14:00")
+            # 14:00 BRT → 17:00 UTC
+            assert resultado.tzinfo is not None
+            assert resultado.hour == 17
+            assert resultado.minute == 0
+
+    def test_ida_e_volta_preserva_horario(self, app, db):
+        """datetime_local_input(parse_datetime_local(valor)) == valor original."""
+        from app.services.timezone_service import TimezoneService
+
+        with app.app_context():
+            original = "2026-03-10T09:30"
+            utc = TimezoneService.parse_datetime_local(original)
+            exibido = TimezoneService.datetime_local_input(utc)
+            assert exibido == original
+
+    def test_valor_vazio_levanta_value_error(self, app, db):
+        from app.services.timezone_service import TimezoneService
+
+        with app.app_context():
+            with pytest.raises(ValueError, match="obrigatório"):
+                TimezoneService.parse_datetime_local("")
+
+    def test_formato_invalido_levanta_value_error(self, app, db):
+        from app.services.timezone_service import TimezoneService
+
+        with app.app_context():
+            with pytest.raises(ValueError, match="inválido"):
+                TimezoneService.parse_datetime_local("not-a-date")
