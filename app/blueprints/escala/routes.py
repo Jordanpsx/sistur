@@ -80,6 +80,7 @@ def calendario():
         "escala/calendario.html",
         calendario=calendario,
         labels_dias=_labels_dias(ano, mes, calendario["dias_no_mes"]),
+        hoje=hoje,
         mes=mes,
         ano=ano,
         area_id=area_id,

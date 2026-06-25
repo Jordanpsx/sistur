@@ -2,6 +2,8 @@
 {% block title %}Escala — {{ mes }}/{{ ano }}{% endblock %}
 {% block topbar_title %}Escala Mensal{% endblock %}
 
+{% set pode_editar = has_permission(session.get('funcionario_id'), 'escala', 'edit') %}
+
 {% block topbar_right %}
 <a href="{{ url_for('escala.custo_diaristas', mes=mes, ano=ano) }}"
    style="font-size:.78rem;font-weight:600;color:var(--primary);text-decoration:none;
@@ -41,12 +43,35 @@
 }
 .legend-chip .total { opacity: .6; font-weight: 400; }
 
+/* ── Barra do pincel ── */
+.brush-bar {
+  display: flex; flex-wrap: wrap; align-items: center; gap: .4rem;
+  padding: .65rem .75rem; margin-bottom: .5rem;
+  background: white; border: 1px solid var(--slate-100);
+  border-radius: var(--radius-md); box-shadow: var(--shadow-sm);
+}
+.brush-bar__hint { font-size: .75rem; font-weight: 700; color: var(--slate-500); margin-right: .15rem; }
+.brush-swatch {
+  display: inline-flex; align-items: center; justify-content: center;
+  padding: .35rem .7rem; border-radius: var(--radius-sm);
+  font-size: .72rem; font-weight: 600; cursor: pointer;
+  border: 2px solid transparent; min-height: 40px;
+  transition: transform .1s, box-shadow .1s;
+}
+.brush-swatch:hover { transform: translateY(-1px); }
+.brush-swatch.active { border-color: var(--slate-800); box-shadow: 0 0 0 3px rgba(15,23,42,.12); }
+.brush-eraser { background: var(--slate-100); color: var(--slate-600); }
+.brush-off { background: white; color: var(--slate-500); border: 2px solid var(--slate-200); }
+.brush-off.active { border-color: var(--slate-800); }
+.brush-help { font-size: .72rem; color: var(--slate-400); margin: 0 0 1rem .15rem; }
+
 .cal-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
 .cal-table { border-collapse: collapse; min-width: max-content; width: 100%; table-layout: fixed; }
 .cal-table colgroup col:first-child { min-width: 130px; width: 130px; }
 .cal-table colgroup col { min-width: 38px; width: 38px; }
+.cal-table colgroup col:last-child { min-width: 56px; width: 56px; }
 .cal-th-name {
-  position: sticky; left: 0; z-index: 2; background: var(--slate-50);
+  position: sticky; left: 0; z-index: 3; background: var(--slate-50);
   padding: .4rem .5rem; text-align: left;
   font-size: .7rem; font-weight: 600; color: var(--slate-500);
   border-bottom: 1px solid var(--slate-200);
@@ -59,6 +84,27 @@
 }
 .cal-th-day.wknd { color: #ef4444; background: #fef2f2; }
 .cal-th-day div:last-child { font-weight: 400; font-size: .6rem; }
+.cal-th-day.is-today { color: var(--primary-dark); background: var(--primary-light); }
+.cal-th-day.is-today div:first-child { font-weight: 800; }
+
+/* Coluna de totais — fixa à direita */
+.cal-th-tot {
+  position: sticky; right: 0; z-index: 3; background: var(--slate-50);
+  padding: .4rem .2rem; text-align: center;
+  font-size: .65rem; font-weight: 700; color: var(--slate-500);
+  border-bottom: 1px solid var(--slate-200);
+  border-left: 2px solid var(--slate-200);
+}
+.cal-td-tot {
+  position: sticky; right: 0; z-index: 1; background: white;
+  text-align: center; font-size: .72rem;
+  border-bottom: 1px solid var(--slate-100);
+  border-left: 2px solid var(--slate-200);
+  white-space: nowrap;
+}
+.cal-td-tot .tot-work { font-weight: 800; color: var(--slate-700); }
+.cal-td-tot .tot-sep { color: var(--slate-300); margin: 0 1px; }
+.cal-td-tot .tot-folga { color: var(--slate-400); }
 
 .cal-td-name {
   position: sticky; left: 0; z-index: 1; background: white;
@@ -75,14 +121,12 @@
 .cal-td-day:hover { opacity: .7; }
 .cal-td-day span { font-size: .62rem; font-weight: 600; display: block; line-height: 1.2; }
 .cal-td-day .dot { color: #cbd5e1; font-size: .7rem; }
-
-.legend-bar {
-  display: flex; flex-wrap: wrap; gap: .5rem;
-  padding: .75rem 1rem; border-top: 1px solid var(--slate-100);
-  font-size: .72rem; color: var(--slate-500);
-}
-.legend-bar span { display: flex; align-items: center; gap: .3rem; }
-.dot-complete { width: 10px; height: 10px; border-radius: 3px; background: #d1fae5; border: 1px solid #6ee7b7; display: inline-block; }
+.cal-td-day.is-today { box-shadow: inset 2px 0 0 var(--primary), inset -2px 0 0 var(--primary); }
+/* Modo pincel ativo → cursor de pintura */
+.cal-table.painting-mode .cal-td-day { cursor: crosshair; }
+/* Sem permissão de edição → células não interativas */
+.cal-table:not(.editable) .cal-td-day { cursor: default; }
+.cal-table:not(.editable) .cal-td-day:hover { opacity: 1; }
 
 .section-card {
   background: white; border-radius: var(--radius-lg);
@@ -129,11 +173,6 @@
 }
 .btn-submit:hover { background: var(--primary-dark); }
 
-.pg-bar { display: flex; align-items: center; justify-content: center; gap: .5rem; padding: .75rem 0; flex-wrap: wrap; }
-.pg-bar a { padding: .4rem .9rem; border: 1px solid var(--slate-200); border-radius: var(--radius-sm); font-size: .8rem; color: var(--slate-700); text-decoration: none; min-height: 36px; display: inline-flex; align-items: center; }
-.pg-bar a:hover { background: var(--slate-50); }
-.pg-bar span { font-size: .8rem; color: var(--slate-500); }
-
 .empty-cal { text-align: center; padding: 3rem 1rem; color: var(--slate-400); }
 .empty-cal p:first-child { font-size: 2.5rem; margin-bottom: .75rem; }
 
@@ -164,19 +203,37 @@
   font-size: .85rem; font-weight: 500; color: #dc2626; background: #fff1f2;
   border: none; cursor: pointer; min-height: 44px; margin-bottom: .4rem;
 }
+
+/* Toast */
+.toast-wrap {
+  position: fixed; bottom: 1rem; left: 50%; transform: translateX(-50%);
+  z-index: 200; display: flex; flex-direction: column; gap: .4rem;
+  align-items: center; pointer-events: none;
+}
+.toast {
+  padding: .6rem 1rem; border-radius: var(--radius-md);
+  font-size: .82rem; font-weight: 600; color: white;
+  box-shadow: var(--shadow-lg); max-width: 90vw;
+  opacity: 0; transform: translateY(8px);
+  transition: opacity .2s, transform .2s;
+}
+.toast.show { opacity: 1; transform: translateY(0); }
+.toast--sucesso { background: #16a34a; }
+.toast--erro    { background: #dc2626; }
+.toast--aviso   { background: #d97706; }
 {% endblock %}
 
 {% block content %}
+{% set _nm = ['Jan','Fev','Mar','Abr','Mai','Jun','Jul','Ago','Set','Out','Nov','Dez'] %}
+{% set _nm3 = ['jan','fev','mar','abr','mai','jun','jul','ago','set','out','nov','dez'] %}
+{% set dia_hoje = hoje.day if (hoje.month == mes and hoje.year == ano) else 0 %}
 <div style="padding-top:1.5rem;">
 
   {# ── Navegação de mês ── #}
   <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:.75rem;margin-bottom:1.25rem;">
     <div class="nav-mes">
       <a href="{{ url_for('escala.calendario', mes=mes_ant_mes, ano=mes_ant_ano, area_id=area_id or '', equipe_id=equipe_id or '') }}">← Ant.</a>
-      <span>
-        {% set _nm = ['Jan','Fev','Mar','Abr','Mai','Jun','Jul','Ago','Set','Out','Nov','Dez'] %}
-        {{ _nm[mes - 1] }} {{ ano }}
-      </span>
+      <span>{{ _nm[mes - 1] }} {{ ano }}</span>
       <a href="{{ url_for('escala.calendario', mes=mes_prx_mes, ano=mes_prx_ano, area_id=area_id or '', equipe_id=equipe_id or '') }}">Próx. →</a>
     </div>
   </div>
@@ -208,40 +265,60 @@
   {# ── Legenda ── #}
   <div class="legend">
     {% for t, label in turno_labels.items() %}
-    <span class="legend-chip"
+    <span class="legend-chip" data-turno="{{ t }}"
           style="background:{{ turno_cores[t] }};color:{{ turno_texto[t] }}">
       {{ label }}
-      {% if calendario.totais.get(t, 0) %}
-      <span class="total">({{ calendario.totais[t] }})</span>
-      {% endif %}
+      <span class="total">{% if calendario.totais.get(t, 0) %}({{ calendario.totais[t] }}){% endif %}</span>
     </span>
     {% endfor %}
   </div>
+
+  {# ── Barra do pincel (apenas com permissão de edição) ── #}
+  {% if pode_editar and calendario.linhas %}
+  <div class="brush-bar">
+    <span class="brush-bar__hint">🖌️ Pincel:</span>
+    {% for t, label in turno_labels.items() %}
+    <button type="button" class="brush-swatch" data-brush="{{ t }}"
+            style="background:{{ turno_cores[t] }};color:{{ turno_texto[t] }}"
+            onclick="setBrush('{{ t }}', this)">{{ label }}</button>
+    {% endfor %}
+    <button type="button" class="brush-swatch brush-eraser" data-brush="__erase"
+            onclick="setBrush('__erase', this)">🧽 Apagar</button>
+    <button type="button" class="brush-swatch brush-off active" data-brush=""
+            onclick="setBrush('', this)">✋ Clique normal</button>
+  </div>
+  <p class="brush-help">Selecione um turno e clique (ou arraste) pelas células para pintar. Em “Clique normal”, cada célula abre o menu de turnos.</p>
+  {% endif %}
 
   {# ── Calendário ── #}
   {% if calendario.linhas %}
   <div class="section-card">
     <div class="cal-wrap">
-      <table class="cal-table">
+      <table class="cal-table {{ 'editable' if pode_editar else '' }}" id="cal-table">
         <colgroup>
           <col />
           {% for _ in range(calendario.dias_no_mes) %}<col />{% endfor %}
+          <col />
         </colgroup>
         <thead>
           <tr>
             <th class="cal-th-name">Colaborador</th>
             {% for d in range(1, calendario.dias_no_mes + 1) %}
-            <th class="cal-th-day {{ 'wknd' if d in calendario.fins_semana else '' }}">
+            <th class="cal-th-day {{ 'wknd' if d in calendario.fins_semana else '' }} {{ 'is-today' if d == dia_hoje else '' }}">
               <div>{{ d }}</div>
               <div>{{ labels_dias[d] }}</div>
             </th>
             {% endfor %}
+            <th class="cal-th-tot" title="Dias trabalhados / folgas">Trab.</th>
           </tr>
         </thead>
-        <tbody>
+        <tbody id="cal-body">
           {% for linha in calendario.linhas %}
           {% set f = linha.funcionario %}
-          <tr>
+          {% set _entradas = linha.dias.values() | select | list %}
+          {% set worked = _entradas | rejectattr('turno', 'equalto', 'FOLGA') | list | length %}
+          {% set folgas = _entradas | selectattr('turno', 'equalto', 'FOLGA') | list | length %}
+          <tr data-row>
             <td class="cal-td-name">
               {{ f.nome.split()[0] }}
               {% if f.nome.split()|length > 1 %}
@@ -252,11 +329,13 @@
             {% set entrada = linha.dias.get(d) %}
             {% set is_wknd = d in calendario.fins_semana %}
             {% set iso_data = '%04d-%02d-%02d' | format(ano, mes, d) %}
-            <td class="cal-td-day"
+            <td class="cal-td-day {{ 'is-today' if d == dia_hoje else '' }}"
                 data-fid="{{ f.id }}"
                 data-data="{{ iso_data }}"
+                data-nome="{{ f.nome }}"
+                data-label="{{ '%02d' | format(d) }}/{{ _nm3[mes - 1] }} ({{ labels_dias[d] }})"
+                {% if is_wknd %}data-wknd="1"{% endif %}
                 {% if entrada %}data-turno="{{ entrada.turno }}"{% endif %}
-                onclick="abrirModal(this)"
                 style="background:{{ turno_cores[entrada.turno] if entrada else ('#fef2f2' if is_wknd else 'white') }}"
                 title="{{ turno_labels[entrada.turno] if entrada else 'Clique para definir' }}">
               {% if entrada %}
@@ -266,6 +345,9 @@
               {% endif %}
             </td>
             {% endfor %}
+            <td class="cal-td-tot">
+              <span class="tot-work">{{ worked }}</span><span class="tot-sep">/</span><span class="tot-folga">{{ folgas }}</span>
+            </td>
           </tr>
           {% endfor %}
         </tbody>
@@ -281,7 +363,7 @@
   {% endif %}
 
   {# ── Lote ── #}
-  {% if has_permission(session.get('funcionario_id'), 'escala', 'edit') and calendario.linhas %}
+  {% if pode_editar and calendario.linhas %}
   <div class="section-card">
     <div class="section-card__header">
       <span class="section-card__title">📋 Aplicar turno em lote</span>
@@ -353,7 +435,7 @@
   <div class="modal-box">
     <div id="modal-titulo" class="modal-title"></div>
 
-    {% if has_permission(session.get('funcionario_id'), 'escala', 'edit') %}
+    {% if pode_editar %}
     <div id="modal-turnos">
       {% for t, label in turno_labels.items() %}
       <button type="button" class="modal-btn"
@@ -368,39 +450,158 @@
   </div>
 </div>
 
-<script>
-let _cel = null;
+{# ── Toast ── #}
+<div id="toast-wrap" class="toast-wrap"></div>
 
+<script>
+const CAN_EDIT     = {{ 'true' if pode_editar else 'false' }};
+const TURNO_LABELS = {{ turno_labels | tojson }};
+const TURNO_CORES  = {{ turno_cores | tojson }};
+const TURNO_TEXTO  = {{ turno_texto | tojson }};
+const URL_ENTRADA  = "{{ url_for('escala.registrar_entrada') }}";
+const URL_REMOVER  = "{{ url_for('escala.remover_entrada') }}";
+
+let _cel = null;       // célula ativa no modal
+let _brush = '';       // '', '__erase' ou chave de turno
+let _dragging = false; // arrasto em andamento
+
+// ─── Toast ───
+function toast(msg, tipo) {
+  const wrap = document.getElementById('toast-wrap');
+  const el = document.createElement('div');
+  el.className = 'toast toast--' + (tipo || 'sucesso');
+  el.textContent = msg;
+  wrap.appendChild(el);
+  requestAnimationFrame(() => el.classList.add('show'));
+  setTimeout(() => { el.classList.remove('show'); setTimeout(() => el.remove(), 250); }, 2600);
+}
+
+// ─── Pintura da célula no DOM (sem rede) ───
+function _pintar(td, turno) {
+  td.dataset.turno = turno;
+  td.style.background = TURNO_CORES[turno];
+  td.title = TURNO_LABELS[turno];
+  const span = document.createElement('span');
+  span.style.color = TURNO_TEXTO[turno];
+  span.textContent = TURNO_LABELS[turno].slice(0, 3);
+  td.innerHTML = '';
+  td.appendChild(span);
+}
+function _limpar(td) {
+  delete td.dataset.turno;
+  td.style.background = td.dataset.wknd ? '#fef2f2' : 'white';
+  td.title = 'Clique para definir';
+  td.innerHTML = '<span class="dot">·</span>';
+}
+function _restaurar(td, turnoAnterior) {
+  if (turnoAnterior) _pintar(td, turnoAnterior); else _limpar(td);
+}
+
+// ─── Recalcula totais (linha + legenda) a partir do DOM ───
+function recalcTotais() {
+  const globais = {};
+  document.querySelectorAll('tr[data-row]').forEach(tr => {
+    let work = 0, folga = 0;
+    tr.querySelectorAll('.cal-td-day').forEach(td => {
+      const t = td.dataset.turno;
+      if (!t) return;
+      globais[t] = (globais[t] || 0) + 1;
+      if (t === 'FOLGA') folga++; else work++;
+    });
+    const tot = tr.querySelector('.cal-td-tot');
+    if (tot) {
+      tot.querySelector('.tot-work').textContent = work;
+      tot.querySelector('.tot-folga').textContent = folga;
+    }
+  });
+  document.querySelectorAll('.legend-chip[data-turno]').forEach(chip => {
+    const n = globais[chip.dataset.turno] || 0;
+    chip.querySelector('.total').textContent = n ? '(' + n + ')' : '';
+  });
+}
+
+// ─── Operações (otimistas) + rede ───
+function aplicarTurno(td, turno) {
+  const anterior = td.dataset.turno || '';
+  _pintar(td, turno);       // atualização otimista — instantânea
+  recalcTotais();
+  fetch(URL_ENTRADA, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ funcionario_id: parseInt(td.dataset.fid), data: td.dataset.data, turno })
+  }).then(r => r.json()).then(d => {
+    if (!d.ok) { _restaurar(td, anterior); recalcTotais(); toast('Erro: ' + d.erro, 'erro'); }
+  }).catch(() => { _restaurar(td, anterior); recalcTotais(); toast('Falha de conexão', 'erro'); });
+}
+function removerCelula(td) {
+  if (!td.dataset.turno) return;
+  const anterior = td.dataset.turno;
+  _limpar(td);
+  recalcTotais();
+  fetch(URL_REMOVER, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ funcionario_id: parseInt(td.dataset.fid), data: td.dataset.data })
+  }).then(r => r.json()).then(d => {
+    if (!d.ok) { _pintar(td, anterior); recalcTotais(); toast('Erro: ' + d.erro, 'erro'); }
+  }).catch(() => { _pintar(td, anterior); recalcTotais(); toast('Falha de conexão', 'erro'); });
+}
+
+// ─── Pincel ───
+function setBrush(b, btn) {
+  _brush = b;
+  document.querySelectorAll('.brush-swatch').forEach(s => s.classList.remove('active'));
+  if (btn) btn.classList.add('active');
+  const tbl = document.getElementById('cal-table');
+  if (tbl) tbl.classList.toggle('painting-mode', b !== '');
+}
+function aplicarPincel(td) {
+  if (_brush === '__erase') {
+    if (td.dataset.turno) removerCelula(td);
+  } else if (_brush) {
+    if (td.dataset.turno !== _brush) aplicarTurno(td, _brush);  // idempotente: ignora repintura igual
+  }
+}
+
+// ─── Modal ───
 function abrirModal(td) {
+  if (!CAN_EDIT) return;
   _cel = td;
-  const nome = td.closest('tr').querySelector('td:first-child').textContent.trim().split('\n')[0].trim();
-  document.getElementById('modal-titulo').textContent = nome + ' — ' + td.dataset.data;
+  document.getElementById('modal-titulo').textContent = td.dataset.nome + ' — ' + td.dataset.label;
   document.getElementById('modal-escala').style.display = 'flex';
 }
 function fecharModal() {
   document.getElementById('modal-escala').style.display = 'none';
   _cel = null;
 }
-function salvarTurno(turno) {
-  if (!_cel) return;
-  fetch("{{ url_for('escala.registrar_entrada') }}", {
-    method: 'POST',
-    headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify({ funcionario_id: parseInt(_cel.dataset.fid), data: _cel.dataset.data, turno })
-  }).then(r => r.json()).then(d => { if (d.ok) location.reload(); else alert('Erro: ' + d.erro); });
-  fecharModal();
-}
-function removerTurno() {
-  if (!_cel || !_cel.dataset.turno) { fecharModal(); return; }
-  fetch("{{ url_for('escala.remover_entrada') }}", {
-    method: 'POST',
-    headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify({ funcionario_id: parseInt(_cel.dataset.fid), data: _cel.dataset.data })
-  }).then(r => r.json()).then(d => { if (d.ok) location.reload(); else alert('Erro: ' + d.erro); });
-  fecharModal();
-}
+function salvarTurno(turno) { if (_cel) aplicarTurno(_cel, turno); fecharModal(); }
+function removerTurno() { if (_cel) removerCelula(_cel); fecharModal(); }
+
 function toggleAll(check) {
   document.querySelectorAll('input[name="funcionario_ids"]').forEach(cb => cb.checked = check);
+}
+
+// ─── Interação com as células (delegação) ───
+const _tbody = document.getElementById('cal-body');
+if (_tbody && CAN_EDIT) {
+  _tbody.addEventListener('click', e => {
+    const td = e.target.closest('.cal-td-day');
+    if (!td) return;
+    if (_brush) aplicarPincel(td);
+    else abrirModal(td);
+  });
+  // Arrasto para pintar (desktop)
+  _tbody.addEventListener('mousedown', e => {
+    const td = e.target.closest('.cal-td-day');
+    if (!td || !_brush) return;
+    e.preventDefault();           // evita seleção de texto
+    _dragging = true;
+    aplicarPincel(td);
+  });
+  _tbody.addEventListener('mouseover', e => {
+    if (!_dragging || !_brush) return;
+    const td = e.target.closest('.cal-td-day');
+    if (td) aplicarPincel(td);
+  });
+  document.addEventListener('mouseup', () => { _dragging = false; });
 }
 </script>
 {% endblock %}
