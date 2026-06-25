@@ -23,6 +23,7 @@ PERMISSOES_DO_SISTEMA: dict[str, list[str]] = {
     "qrcode": ["view", "regenerar"],
     "equipes": ["view", "create", "edit", "delete"],
     "funcoes": ["view", "create", "edit", "delete"],
+    "escala": ["view", "edit"],
     "ajuste_ponto": ["aprovar"],
     "avisos": ["view", "receber_alertas"],
     "roles": [
