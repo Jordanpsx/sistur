@@ -210,3 +210,56 @@ def registrar_lote():
     mes = request.form.get("mes") or date.today().month
     ano = request.form.get("ano") or date.today().year
     return redirect(url_for("escala.calendario", mes=mes, ano=ano))
+
+
+# ---------------------------------------------------------------------------
+# Custo operacional com diaristas (2.5)
+# ---------------------------------------------------------------------------
+
+@bp.route("/custo")
+@login_required
+@require_permission("escala", "view")
+def custo_diaristas():
+    """Relatório de custo operacional com diaristas no mês.
+
+    Query params:
+        mes (int): Mês. Padrão: mês atual.
+        ano (int): Ano. Padrão: ano atual.
+        area_id (int): Filtra por área.
+    """
+    import calendar as _cal
+    from app.services.custo_operacional_service import CustoOperacionalService
+
+    hoje = date.today()
+    try:
+        mes = int(request.args.get("mes") or hoje.month)
+        ano = int(request.args.get("ano") or hoje.year)
+    except (ValueError, TypeError):
+        mes, ano = hoje.month, hoje.year
+
+    area_id = int(request.args["area_id"]) if request.args.get("area_id") else None
+
+    relatorio = CustoOperacionalService.custo_diaristas_mes(ano, mes, area_id=area_id)
+    areas = db.session.query(Area).filter_by(is_active=True).order_by(Area.name).all()
+
+    import datetime as _dt
+    primeiro = date(ano, mes, 1)
+    mes_ant_d = (primeiro - _dt.timedelta(days=1)).replace(day=1)
+    mes_prx_d = (primeiro.replace(day=28) + _dt.timedelta(days=4)).replace(day=1)
+
+    nomes_meses = ['Janeiro','Fevereiro','Março','Abril','Maio','Junho',
+                   'Julho','Agosto','Setembro','Outubro','Novembro','Dezembro']
+
+    return render_template(
+        "escala/custo.html",
+        relatorio=relatorio,
+        areas=areas,
+        area_id=area_id,
+        mes=mes,
+        ano=ano,
+        nome_mes=nomes_meses[mes - 1],
+        mes_ant_mes=mes_ant_d.month,
+        mes_ant_ano=mes_ant_d.year,
+        mes_prx_mes=mes_prx_d.month,
+        mes_prx_ano=mes_prx_d.year,
+    )

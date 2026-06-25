@@ -1,0 +1,115 @@
+{% extends "base.html" %}
+{% block title %}Custo Operacional — Diaristas {{ nome_mes }}/{{ ano }}{% endblock %}
+
+{% block content %}
+<div class="max-w-4xl mx-auto px-4 py-6">
+
+  <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-5">
+    <div>
+      <a href="{{ url_for('escala.calendario', mes=mes, ano=ano) }}"
+         class="text-sm text-slate-500 hover:text-primary">&larr; Escala</a>
+      <h1 class="text-xl font-bold text-slate-800 mt-0.5">Custo Operacional — Diaristas</h1>
+    </div>
+    <div class="flex items-center gap-2">
+      <a href="{{ url_for('escala.custo_diaristas', mes=mes_ant_mes, ano=mes_ant_ano, area_id=area_id or '') }}"
+         class="px-3 py-2 rounded-lg border border-slate-200 text-slate-600 text-sm hover:bg-slate-50">← Ant.</a>
+      <span class="text-sm font-semibold text-slate-700 px-1">{{ nome_mes }} {{ ano }}</span>
+      <a href="{{ url_for('escala.custo_diaristas', mes=mes_prx_mes, ano=mes_prx_ano, area_id=area_id or '') }}"
+         class="px-3 py-2 rounded-lg border border-slate-200 text-slate-600 text-sm hover:bg-slate-50">Próx. →</a>
+    </div>
+  </div>
+
+  {# Filtro por área #}
+  <form method="get" class="mb-5">
+    <div class="flex gap-3 items-end">
+      <div>
+        <label class="block text-xs font-medium text-slate-500 mb-1">Área</label>
+        <select name="area_id" onchange="this.form.submit()"
+                class="px-3 py-2 rounded-lg border border-slate-200 bg-white text-sm text-slate-700
+                       focus:outline-none focus:ring-2 focus:ring-primary/30">
+          <option value="">Todas</option>
+          {% for area in areas %}
+          <option value="{{ area.id }}" {% if area_id == area.id %}selected{% endif %}>{{ area.name }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <input type="hidden" name="mes" value="{{ mes }}" />
+      <input type="hidden" name="ano" value="{{ ano }}" />
+    </div>
+  </form>
+
+  {# Resumo #}
+  <div class="grid grid-cols-2 sm:grid-cols-3 gap-3 mb-6">
+    <div class="bg-white rounded-xl border border-slate-200 p-4 shadow-sm">
+      <p class="text-xs text-slate-500 font-medium">Diaristas no período</p>
+      <p class="text-2xl font-bold text-slate-800 mt-1">{{ relatorio.linhas | length }}</p>
+    </div>
+    <div class="bg-white rounded-xl border border-slate-200 p-4 shadow-sm">
+      <p class="text-xs text-slate-500 font-medium">Dias no mês</p>
+      <p class="text-2xl font-bold text-slate-800 mt-1">{{ relatorio.total_dias }}</p>
+    </div>
+    <div class="bg-white rounded-xl border border-slate-200 p-4 shadow-sm col-span-2 sm:col-span-1"
+         style="border-color:var(--primary);background:color-mix(in srgb,var(--primary) 6%,white)">
+      <p class="text-xs font-medium" style="color:var(--primary)">Custo total estimado</p>
+      <p class="text-2xl font-bold mt-1" style="color:var(--primary-dark, var(--primary))">
+        R$ {{ '%.2f'|format(relatorio.total_geral|float) }}
+      </p>
+    </div>
+  </div>
+
+  {# Tabela de linhas #}
+  {% if relatorio.linhas %}
+  <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+    <table class="w-full text-sm">
+      <thead>
+        <tr class="border-b border-slate-100 bg-slate-50">
+          <th class="px-5 py-3 text-left text-xs font-semibold text-slate-400 uppercase tracking-wider">Diarista</th>
+          <th class="px-5 py-3 text-center text-xs font-semibold text-slate-400 uppercase tracking-wider">Área</th>
+          <th class="px-5 py-3 text-center text-xs font-semibold text-slate-400 uppercase tracking-wider">Dias trab.</th>
+          <th class="px-5 py-3 text-right text-xs font-semibold text-slate-400 uppercase tracking-wider">Valor/dia</th>
+          <th class="px-5 py-3 text-right text-xs font-semibold text-slate-400 uppercase tracking-wider">Subtotal</th>
+        </tr>
+      </thead>
+      <tbody class="divide-y divide-slate-50">
+        {% for linha in relatorio.linhas %}
+        <tr class="hover:bg-slate-50/50 transition-colors">
+          <td class="px-5 py-3.5 font-medium text-slate-700">{{ linha.funcionario.nome }}</td>
+          <td class="px-5 py-3.5 text-center text-slate-500 text-xs">
+            {{ linha.funcionario.area.name if linha.funcionario.area else '—' }}
+          </td>
+          <td class="px-5 py-3.5 text-center font-semibold text-slate-800">{{ linha.dias_trabalhados }}</td>
+          <td class="px-5 py-3.5 text-right text-slate-600">R$ {{ '%.2f'|format(linha.valor_diaria|float) }}</td>
+          <td class="px-5 py-3.5 text-right font-semibold" style="color:var(--primary)">
+            R$ {{ '%.2f'|format(linha.subtotal|float) }}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+      <tfoot>
+        <tr class="border-t-2 border-slate-200 bg-slate-50">
+          <td colspan="4" class="px-5 py-3 text-sm font-semibold text-slate-700 text-right">Total geral</td>
+          <td class="px-5 py-3 text-right font-bold text-base" style="color:var(--primary-dark, var(--primary))">
+            R$ {{ '%.2f'|format(relatorio.total_geral|float) }}
+          </td>
+        </tr>
+      </tfoot>
+    </table>
+  </div>
+
+  <p class="text-xs text-slate-400 mt-3">
+    * Estimativa baseada nas entradas de escala registradas com turno ≠ Folga para funcionários do tipo Diarista.
+  </p>
+
+  {% else %}
+  <div class="text-center py-16 text-slate-400 bg-white rounded-2xl border border-slate-200">
+    <p class="text-4xl mb-3">💰</p>
+    <p class="text-sm">Nenhum diarista com escala registrada em {{ nome_mes }}/{{ ano }}.</p>
+    <a href="{{ url_for('escala.calendario', mes=mes, ano=ano) }}"
+       class="mt-3 inline-block text-sm font-medium" style="color:var(--primary)">
+      Registrar escala →
+    </a>
+  </div>
+  {% endif %}
+
+</div>
+{% endblock %}
