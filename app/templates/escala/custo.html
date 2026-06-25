@@ -28,22 +28,50 @@
   background:white;font-size:.83rem;color:var(--slate-700);outline:none;min-height:40px;
 }
 
+/* ── Cards de resumo ── */
 .summary-grid {
-  display:grid;grid-template-columns:repeat(3,1fr);gap:.75rem;margin-bottom:1.5rem;
+  display:grid;grid-template-columns:1fr 1fr;gap:.75rem;margin-bottom:1.5rem;
 }
-@media (max-width:500px) { .summary-grid { grid-template-columns:1fr 1fr; } }
+@media (min-width:560px) { .summary-grid { grid-template-columns:1fr 1fr 1.4fr; } }
 .summary-card {
   background:white;border-radius:var(--radius-lg);border:1px solid var(--slate-100);
   padding:1rem 1.1rem;box-shadow:var(--shadow-sm);
 }
 .summary-card__label { font-size:.72rem;font-weight:600;color:var(--slate-500);margin-bottom:.35rem; }
 .summary-card__value { font-size:1.6rem;font-weight:800;color:var(--slate-800); }
+/* Card de total: largura total no mobile (destaque), coluna larga no desktop */
 .summary-card--primary {
-  border-color:var(--primary);
-  background:color-mix(in srgb,var(--primary) 6%,white);
+  grid-column:1 / -1;
+  border:none;
+  background:linear-gradient(135deg, var(--primary) 0%, var(--primary-dark) 100%);
+  box-shadow:var(--shadow-md);
 }
-.summary-card--primary .summary-card__label { color:var(--primary); }
-.summary-card--primary .summary-card__value { color:var(--primary-dark); }
+@media (min-width:560px) { .summary-card--primary { grid-column:auto; } }
+.summary-card--primary .summary-card__label { color:rgba(255,255,255,.85); }
+.summary-card--primary .summary-card__value { color:white;font-size:1.9rem; }
+
+/* ── Pendências (diaristas sem diária cadastrada) ── */
+.alert-pend {
+  background:#fffbeb;border:1px solid #fde68a;border-radius:var(--radius-lg);
+  padding:1rem 1.1rem;margin-bottom:1.5rem;
+}
+.alert-pend__head {
+  display:flex;align-items:center;gap:.5rem;
+  font-size:.82rem;font-weight:700;color:#b45309;margin-bottom:.25rem;
+}
+.alert-pend__sub { font-size:.75rem;color:#a16207;margin-bottom:.6rem; }
+.alert-pend__item {
+  display:flex;align-items:center;justify-content:space-between;gap:.75rem;
+  padding:.55rem 0;border-top:1px solid #fde68a;flex-wrap:wrap;
+}
+.alert-pend__name { font-size:.85rem;font-weight:600;color:var(--slate-700); }
+.alert-pend__name small { font-weight:400;color:var(--slate-400); }
+.alert-pend__cta {
+  font-size:.78rem;font-weight:600;color:var(--primary);text-decoration:none;
+  padding:.35rem .8rem;border:1.5px solid var(--primary);border-radius:var(--radius-sm);
+  min-height:40px;display:inline-flex;align-items:center;
+}
+.alert-pend__cta:hover { background:var(--primary);color:white; }
 
 .report-card {
   background:white;border-radius:var(--radius-lg);border:1px solid var(--slate-100);
@@ -68,6 +96,12 @@
 .report-table tfoot td { padding:.7rem 1rem;font-weight:700; }
 .report-table tfoot td.total { text-align:right;font-size:1rem;color:var(--primary-dark); }
 .report-table tfoot td.label { text-align:right;color:var(--slate-600);font-size:.85rem; }
+.report-name { display:flex;flex-direction:column;gap:.1rem; }
+.report-name a {
+  font-size:.7rem;color:var(--primary);text-decoration:none;
+  display:inline-flex;align-items:center;width:max-content;
+}
+.report-name a:hover { text-decoration:underline; }
 
 .empty-state { text-align:center;padding:4rem 1rem;color:var(--slate-400); }
 .empty-state p:first-child { font-size:2.5rem;margin-bottom:.75rem; }
@@ -113,11 +147,27 @@
       <div class="summary-card__label">Dias no mês</div>
       <div class="summary-card__value">{{ relatorio.total_dias }}</div>
     </div>
-    <div class="summary-card summary-card--primary" style="grid-column: span 1;">
+    <div class="summary-card summary-card--primary">
       <div class="summary-card__label">Custo total estimado</div>
       <div class="summary-card__value">R$&thinsp;{{ '%.2f'|format(relatorio.total_geral|float) }}</div>
     </div>
   </div>
+
+  {# ── Pendências: diaristas que trabalharam mas não têm diária cadastrada ── #}
+  {% if relatorio.sem_valor %}
+  <div class="alert-pend">
+    <div class="alert-pend__head">⚠️ {{ relatorio.sem_valor | length }} diarista(s) sem valor de diária cadastrado</div>
+    <div class="alert-pend__sub">Trabalharam neste mês mas <strong>não entram no custo total</strong> até que a diária seja definida.</div>
+    {% for p in relatorio.sem_valor %}
+    <div class="alert-pend__item">
+      <div class="alert-pend__name">{{ p.funcionario.nome }} <small>· {{ p.dias_trabalhados }} dia(s) trabalhado(s)</small></div>
+      {% if has_permission(session.get('funcionario_id'), 'funcionarios', 'edit') %}
+      <a href="{{ url_for('rh.editar_funcionario', funcionario_id=p.funcionario.id) }}" class="alert-pend__cta">Definir diária →</a>
+      {% endif %}
+    </div>
+    {% endfor %}
+  </div>
+  {% endif %}
 
   {# ── Tabela ── #}
   {% if relatorio.linhas %}
@@ -135,7 +185,12 @@
       <tbody>
         {% for linha in relatorio.linhas %}
         <tr>
-          <td>{{ linha.funcionario.nome }}</td>
+          <td>
+            <div class="report-name">
+              <span>{{ linha.funcionario.nome }}</span>
+              <a href="{{ url_for('escala.calendario', mes=mes, ano=ano, area_id=linha.funcionario.area_id or '') }}">ver escala →</a>
+            </div>
+          </td>
           <td class="area">{{ linha.funcionario.area.name if linha.funcionario.area else '—' }}</td>
           <td class="center">{{ linha.dias_trabalhados }}</td>
           <td class="right">R$ {{ '%.2f'|format(linha.valor_diaria|float) }}</td>
@@ -153,7 +208,7 @@
   </div>
   <p class="footnote">* Estimativa baseada nas entradas de escala com turno ≠ Folga para funcionários do tipo Diarista.</p>
 
-  {% else %}
+  {% elif not relatorio.sem_valor %}
   <div class="empty-state">
     <p>💰</p>
     <p>Nenhum diarista com escala registrada em {{ nome_mes }}/{{ ano }}.</p>

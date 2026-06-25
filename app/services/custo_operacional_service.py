@@ -48,6 +48,9 @@ class CustoOperacionalService(BaseService):
                 - dias_trabalhados (int): entradas na escala com turno ≠ FOLGA
                 - valor_diaria (Decimal)
                 - subtotal (Decimal)
+            - sem_valor (list[dict]): diaristas com escala no período mas sem
+              `valor_diaria` cadastrado — não entram no total e precisam de
+              atenção do RH (cada item: funcionario, dias_trabalhados)
             - total_geral (Decimal): soma dos subtotais
         """
         if data_fim < data_inicio:
@@ -60,7 +63,6 @@ class CustoOperacionalService(BaseService):
             .filter(
                 Funcionario.ativo == True,
                 Funcionario.tipo_contrato == "DIARISTA",
-                Funcionario.valor_diaria.isnot(None),
             )
             .order_by(Funcionario.nome)
         )
@@ -76,6 +78,7 @@ class CustoOperacionalService(BaseService):
                 "data_fim": data_fim,
                 "total_dias": total_dias,
                 "linhas": [],
+                "sem_valor": [],
                 "total_geral": Decimal("0.00"),
             }
 
@@ -98,12 +101,21 @@ class CustoOperacionalService(BaseService):
         lookup_dias: dict[int, int] = {row.funcionario_id: row.dias_trab for row in entradas}
 
         linhas = []
+        sem_valor = []
         total_geral = Decimal("0.00")
 
         for f in diaristas:
             dias = lookup_dias.get(f.id, 0)
             if dias == 0:
                 continue  # diarista sem escala no período — não entra no relatório
+            if f.valor_diaria is None:
+                # Trabalhou no período mas não tem diária cadastrada: vira
+                # pendência para o RH em vez de sumir silenciosamente do total.
+                sem_valor.append({
+                    "funcionario": f,
+                    "dias_trabalhados": dias,
+                })
+                continue
             valor = Decimal(str(f.valor_diaria))
             subtotal = valor * dias
             total_geral += subtotal
@@ -119,6 +131,7 @@ class CustoOperacionalService(BaseService):
             "data_fim": data_fim,
             "total_dias": total_dias,
             "linhas": linhas,
+            "sem_valor": sem_valor,
             "total_geral": total_geral,
         }
 

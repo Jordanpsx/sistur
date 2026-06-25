@@ -101,6 +101,29 @@ class TestCustoDiaristasPeriodo:
             )
         assert r["total_dias"] == 10  # 1..10 inclusive
 
+    def test_diarista_sem_valor_vira_pendencia(self, app, db):
+        with app.app_context():
+            f = Funcionario(nome="Sem Diária", cpf="52998224725", ativo=True,
+                            tipo_contrato="DIARISTA", valor_diaria=None)
+            _db.session.add(f)
+            _db.session.flush()
+            EscalaService.registrar(f.id, date(2026, 6, 1), "MANHA", ator_id=None)
+            EscalaService.registrar(f.id, date(2026, 6, 2), "TARDE", ator_id=None)
+            r = CustoOperacionalService.custo_diaristas_periodo(_INICIO, _FIM)
+        assert r["linhas"] == []                 # não entra no cálculo
+        assert r["total_geral"] == Decimal("0.00")
+        assert len(r["sem_valor"]) == 1          # mas aparece como pendência
+        assert r["sem_valor"][0]["dias_trabalhados"] == 2
+
+    def test_sem_valor_so_aparece_com_escala(self, app, db):
+        with app.app_context():
+            f = Funcionario(nome="Sem Diária Sem Escala", cpf="52998224725", ativo=True,
+                            tipo_contrato="DIARISTA", valor_diaria=None)
+            _db.session.add(f)
+            _db.session.flush()
+            r = CustoOperacionalService.custo_diaristas_periodo(_INICIO, _FIM)
+        assert r["sem_valor"] == []
+
     def test_diarista_inativo_ignorado(self, app, db):
         with app.app_context():
             f = _func_diarista("Inativo", "52998224725", 100.00)
