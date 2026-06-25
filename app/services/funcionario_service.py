@@ -273,6 +273,43 @@ class FuncionarioService(BaseService):
         return funcionario
 
     @staticmethod
+    def reativar(
+        funcionario_id: int,
+        ator_id: int | None = None,
+    ) -> Funcionario:
+        """Reverte o soft-delete: seta ativo=True.
+
+        Args:
+            funcionario_id: PK do funcionário a reativar.
+            ator_id:        ID do ator que executou a ação.
+
+        Returns:
+            Instância do Funcionario reativado.
+
+        Raises:
+            ValueError: Se o funcionário não for encontrado ou já estiver ativo.
+        """
+        funcionario = db.session.get(Funcionario, funcionario_id)
+        if not funcionario:
+            raise ValueError(f"Funcionário {funcionario_id} não encontrado.")
+        if funcionario.ativo:
+            raise ValueError(f"Funcionário {funcionario_id} já está ativo.")
+
+        snapshot_antes = BaseService._snapshot(funcionario, _AUDIT_FIELDS)
+        funcionario.ativo = True
+        db.session.flush()
+
+        AuditService.log_update(
+            "funcionarios",
+            entity_id=funcionario.id,
+            previous_state=snapshot_antes,
+            new_state=BaseService._snapshot(funcionario, _AUDIT_FIELDS),
+            actor_id=ator_id,
+        )
+        db.session.commit()
+        return funcionario
+
+    @staticmethod
     def regenerar_token_qr(
         funcionario_id: int,
         ator_id: int | None = None,

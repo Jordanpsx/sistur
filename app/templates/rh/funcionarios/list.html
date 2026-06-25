@@ -62,7 +62,10 @@
       <div>
         <h1 class="text-2xl font-extrabold text-slate-800">Funcionários</h1>
         <p class="text-slate-500 text-sm mt-0.5">
-          {{ funcionarios | length }} funcionário{{ 's' if funcionarios | length != 1 else '' }} ativo{{ 's' if funcionarios | length != 1 else '' }}
+          {{ funcionarios | length }} funcionário{{ 's' if funcionarios | length != 1 else '' }}
+          {% if status == 'inativo' %}inativo{{ 's' if funcionarios | length != 1 else '' }}
+          {% elif status == 'todos' %}(todos)
+          {% else %}ativo{{ 's' if funcionarios | length != 1 else '' }}{% endif %}
         </p>
       </div>
       <a href="{{ url_for('rh.novo_funcionario') }}"
@@ -168,20 +171,35 @@
                 <!-- Ações -->
                 <td class="px-5 py-4">
                   <div class="flex items-center justify-end gap-2">
-                    <a href="{{ url_for('rh.editar_funcionario', funcionario_id=f.id) }}"
-                       class="px-3 py-1.5 rounded-lg text-xs font-medium
-                              text-primary bg-primary-light hover:bg-teal-100 transition-colors">
-                      Editar
-                    </a>
-                    <form method="POST"
-                          action="{{ url_for('rh.desativar_funcionario', funcionario_id=f.id) }}"
-                          onsubmit="return confirm('Desativar {{ f.nome | e }}? Esta ação pode ser revertida.')">
-                      <button type="submit"
-                              class="px-3 py-1.5 rounded-lg text-xs font-medium
-                                     text-red-600 bg-red-50 hover:bg-red-100 transition-colors">
-                        Desativar
-                      </button>
-                    </form>
+                    {% if f.ativo %}
+                      <a href="{{ url_for('rh.editar_funcionario', funcionario_id=f.id) }}"
+                         class="px-3 py-1.5 rounded-lg text-xs font-medium
+                                text-primary bg-primary-light hover:bg-teal-100 transition-colors">
+                        Editar
+                      </a>
+                      <form method="POST"
+                            action="{{ url_for('rh.desativar_funcionario', funcionario_id=f.id) }}"
+                            onsubmit="return confirm('Desativar {{ f.nome | e }}? O funcionário perderá acesso ao portal.')">
+                        <button type="submit"
+                                class="px-3 py-1.5 rounded-lg text-xs font-medium
+                                       text-red-600 bg-red-50 hover:bg-red-100 transition-colors">
+                          Desativar
+                        </button>
+                      </form>
+                    {% else %}
+                      <span class="px-2.5 py-0.5 rounded-full text-xs font-medium bg-slate-100 text-slate-400">
+                        Inativo
+                      </span>
+                      <form method="POST"
+                            action="{{ url_for('rh.reativar_funcionario', funcionario_id=f.id) }}"
+                            onsubmit="return confirm('Reativar {{ f.nome | e }}? O funcionário voltará a ter acesso ao portal.')">
+                        <button type="submit"
+                                class="px-3 py-1.5 rounded-lg text-xs font-medium
+                                       text-teal-700 bg-teal-50 hover:bg-teal-100 transition-colors">
+                          Reativar
+                        </button>
+                      </form>
+                    {% endif %}
                   </div>
                 </td>
 

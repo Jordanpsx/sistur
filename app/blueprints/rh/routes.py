@@ -485,6 +485,33 @@ def desativar_funcionario(funcionario_id: int):
     return redirect(url_for("rh.listar_funcionarios"))
 
 
+@bp.route("/funcionarios/<int:funcionario_id>/reativar", methods=["POST"])
+@login_required
+@require_permission("funcionarios", "desativar")
+def reativar_funcionario(funcionario_id: int):
+    """Reverte o soft-delete de um funcionário (ativo=True).
+
+    Usa a mesma permissão de 'desativar' pois governa o ciclo ativo/inativo.
+    A ação é auditada automaticamente por FuncionarioService.reativar.
+
+    Path params:
+        funcionario_id (int): PK do funcionário a reativar.
+
+    Returns:
+        Redirect para rh.listar_funcionarios com flash de confirmação ou erro.
+    """
+    ator_id = _get_ator_id()
+
+    try:
+        f = FuncionarioService.reativar(funcionario_id, ator_id)
+    except ValueError as exc:
+        flash(str(exc), "erro")
+        return redirect(url_for("rh.listar_funcionarios", status="inativo"))
+
+    flash(f"Funcionário {f.nome} reativado.", "sucesso")
+    return redirect(url_for("rh.listar_funcionarios", status="inativo"))
+
+
 # ---------------------------------------------------------------------------
 # Reprocessamento em Lote (Ponto Eletrônico)
 # ---------------------------------------------------------------------------
