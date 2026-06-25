@@ -20,6 +20,7 @@ PERMISSOES_DO_SISTEMA: dict[str, list[str]] = {
     "leads": ["view", "create", "edit"],
     "rh": ["view", "edit"],
     "folha_ponto": ["view", "edit", "deducao", "imprimir"],
+    "qrcode": ["view", "regenerar"],
     "ajuste_ponto": ["aprovar"],
     "avisos": ["view", "receber_alertas"],
     "roles": [
@@ -58,6 +59,7 @@ _LABELS_ACAO: dict[str, str] = {
     "registrar_entrada": "Registrar Entrada",
     "gerenciar_receitas": "Gerenciar Receitas",
     "aprovar": "Aprovar",
+    "regenerar": "Regenerar QR Code",
     "receber_alertas": "Receber Alertas",
     "manage_reservas": "Gerenciar Permissões de Reservas",
     "manage_rh": "Gerenciar Permissões de RH",
@@ -82,6 +84,7 @@ _LABELS_MODULO: dict[str, str] = {
     "leads": "Leads",
     "rh": "RH",
     "folha_ponto": "Folha de Ponto",
+    "qrcode": "QR Code de Ponto",
     "ajuste_ponto": "Ajuste de Ponto",
     "avisos": "Avisos",
     "roles": "Administração de Permissões",

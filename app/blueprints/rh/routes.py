@@ -1059,8 +1059,8 @@ def folha_ponto_pdf(funcionario_id: int):
 def qrcode_png(funcionario_id: int):
     """Serve a imagem PNG do QR code do funcionário.
 
-    Exige permissão rh.view ou que o próprio colaborador esteja visualizando
-    seu QR code (self-serve).
+    Exige permissão qrcode.view para ver o QR de outro funcionário.
+    Colaboradores podem sempre visualizar o próprio QR (self-serve).
 
     Args:
         funcionario_id: PK do funcionário cujo QR code será gerado.
@@ -1071,8 +1071,8 @@ def qrcode_png(funcionario_id: int):
     from flask import current_app
 
     ator_id = session["funcionario_id"]
-    # Permite visualização própria OU quem tem permissão de RH
-    if ator_id != funcionario_id and not has_permission(ator_id, "rh", "view"):
+    # Permite visualização própria OU quem tem permissão específica de QR code
+    if ator_id != funcionario_id and not has_permission(ator_id, "qrcode", "view"):
         abort(403)
 
     funcionario = db.session.get(Funcionario, funcionario_id)
@@ -1105,11 +1105,12 @@ def qrcode_png(funcionario_id: int):
 
 @bp.route("/funcionarios/<int:funcionario_id>/regenerar-qrcode", methods=["POST"])
 @login_required
-@require_permission("rh", "edit")
+@require_permission("qrcode", "regenerar")
 def regenerar_qrcode(funcionario_id: int):
     """Invalida o QR code atual e emite um novo token para o funcionário.
 
     Deve ser usado quando o QR code físico é perdido ou comprometido.
+    Exige permissão qrcode.regenerar (ação sensível: revoga o crachá físico).
 
     Args:
         funcionario_id: PK do funcionário cujo QR code será regenerado.
