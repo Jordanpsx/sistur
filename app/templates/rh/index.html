@@ -1250,6 +1250,21 @@
               <span class="legend-item"><span class="legend-dot legend-dot--odd"></span>Batidas ímpares (revisar)</span>
               <span class="legend-item"><span class="legend-dot legend-dot--weekend"></span>Fim de semana</span>
             </div>
+            {% if matriz.pagination.pages > 1 %}
+            <div style="display:flex;align-items:center;justify-content:center;gap:.5rem;padding:.75rem 0;flex-wrap:wrap;">
+              {% if matriz.pagination.has_prev %}
+              <a href="{{ url_for('rh.dashboard', aba='visao-geral', mes=mes, ano=ano, pag_matriz=matriz.pagination.prev_num) }}"
+                 style="padding:.4rem .9rem;border:1px solid #e2e8f0;border-radius:.5rem;font-size:.8rem;color:#374151;text-decoration:none;">← Anterior</a>
+              {% endif %}
+              <span style="font-size:.8rem;color:#6b7280;">
+                Colaboradores {{ (matriz.pagination.page - 1) * 30 + 1 }}–{{ [matriz.pagination.page * 30, matriz.pagination.total] | min }} de {{ matriz.pagination.total }}
+              </span>
+              {% if matriz.pagination.has_next %}
+              <a href="{{ url_for('rh.dashboard', aba='visao-geral', mes=mes, ano=ano, pag_matriz=matriz.pagination.next_num) }}"
+                 style="padding:.4rem .9rem;border:1px solid #e2e8f0;border-radius:.5rem;font-size:.8rem;color:#374151;text-decoration:none;">Próxima →</a>
+              {% endif %}
+            </div>
+            {% endif %}
           </div>
         </div>
 
@@ -1310,8 +1325,7 @@
         <div class="section-card">
           <div class="section-card__header">
             <span class="section-card__title">👤 Colaboradores</span>
-            <span class="result-count">{{ funcionarios | length }} encontrado{{ 's' if funcionarios | length != 1 else
-              '' }}</span>
+            <span class="result-count">{{ funcionarios.total }} encontrado{{ 's' if funcionarios.total != 1 else '' }}</span>
           </div>
 
           <!-- Filtros -->
@@ -1338,7 +1352,7 @@
           </form>
 
           <!-- Tabela -->
-          {% if funcionarios %}
+          {% if funcionarios.items %}
           <div class="table-wrap">
             <table class="emp-table">
               <thead>
@@ -1353,7 +1367,7 @@
                 </tr>
               </thead>
               <tbody>
-                {% for f in funcionarios %}
+                {% for f in funcionarios.items %}
                 <tr class="{{ 'inactive-row' if not f.ativo else '' }}">
 
                   <!-- Nome -->
@@ -1436,6 +1450,22 @@
               </tbody>
             </table>
           </div>
+
+          {% if funcionarios.pages > 1 %}
+          <div style="display:flex;align-items:center;justify-content:center;gap:.5rem;padding:1rem 0;flex-wrap:wrap;">
+            {% if funcionarios.has_prev %}
+            <a href="{{ url_for('rh.dashboard', aba='colaboradores', q=q, area_id=area_id or '', status=status, mes=mes, ano=ano, page=funcionarios.prev_num) }}"
+               style="padding:.4rem .9rem;border:1px solid #e2e8f0;border-radius:.5rem;font-size:.8rem;color:#374151;text-decoration:none;">← Anterior</a>
+            {% endif %}
+            <span style="font-size:.8rem;color:#6b7280;">
+              Página {{ funcionarios.page }} de {{ funcionarios.pages }}
+            </span>
+            {% if funcionarios.has_next %}
+            <a href="{{ url_for('rh.dashboard', aba='colaboradores', q=q, area_id=area_id or '', status=status, mes=mes, ano=ano, page=funcionarios.next_num) }}"
+               style="padding:.4rem .9rem;border:1px solid #e2e8f0;border-radius:.5rem;font-size:.8rem;color:#374151;text-decoration:none;">Próxima →</a>
+            {% endif %}
+          </div>
+          {% endif %}
 
           {% else %}
           <div class="empty-state" style="padding: 3rem 1rem;">

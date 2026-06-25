@@ -77,9 +77,14 @@ def dashboard():
         mes, ano = hoje.month, hoje.year
 
     # --- Aba 1: Visão Geral ---
+    try:
+        pag_matriz = max(1, int(request.args.get("pag_matriz") or 1))
+    except (ValueError, TypeError):
+        pag_matriz = 1
+
     resumo = RHService.resumo_mensal(ano, mes)
     alertas = RHService.alertas_revisao(7)
-    matriz = RHService.matriz_batidas_mes(ano, mes)
+    matriz = RHService.matriz_batidas_mes(ano, mes, page=pag_matriz)
 
     # Meses adjacentes para navegação ← →
     primeiro_do_mes = date(ano, mes, 1)
@@ -98,8 +103,12 @@ def dashboard():
     area_id = int(request.args["area_id"]) if request.args.get("area_id") else None
     status = request.args.get("status", "ativo")
     aba = request.args.get("aba", "visao-geral")
+    try:
+        page = max(1, int(request.args.get("page") or 1))
+    except (ValueError, TypeError):
+        page = 1
 
-    funcionarios = RHService.listar_com_filtros(q=q, area_id=area_id, status=status)
+    funcionarios = RHService.listar_com_filtros(q=q, area_id=area_id, status=status, page=page)
     areas = db.session.query(Area).filter_by(is_active=True).order_by(Area.name).all()
 
     return render_template(
@@ -116,6 +125,8 @@ def dashboard():
         aba=aba,
         mes=mes,
         ano=ano,
+        page=page,
+        pag_matriz=pag_matriz,
         mes_ant_mes=mes_ant.month,
         mes_ant_ano=mes_ant.year,
         mes_prx_mes=mes_prx.month,
@@ -239,8 +250,12 @@ def listar_funcionarios():
     q = (request.args.get("q") or "").strip()
     area_id = int(request.args["area_id"]) if request.args.get("area_id") else None
     status = request.args.get("status", "ativo")
+    try:
+        page = max(1, int(request.args.get("page") or 1))
+    except (ValueError, TypeError):
+        page = 1
 
-    funcionarios = RHService.listar_com_filtros(q=q, area_id=area_id, status=status)
+    funcionarios = RHService.listar_com_filtros(q=q, area_id=area_id, status=status, page=page)
     areas = db.session.query(Area).filter_by(is_active=True).order_by(Area.name).all()
 
     return render_template(
@@ -250,6 +265,7 @@ def listar_funcionarios():
         q=q,
         area_id=area_id,
         status=status,
+        page=page,
     )
 
 

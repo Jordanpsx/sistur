@@ -142,7 +142,9 @@ class RHService(BaseService):
         q: str = "",
         area_id: int | None = None,
         status: str = "ativo",
-    ) -> list[Funcionario]:
+        page: int = 1,
+        per_page: int = 25,
+    ):
         """Lista funcionários com filtros combinados de busca, área e status.
 
         Move a lógica de query do blueprint para o serviço (Arquitetura em camadas —
@@ -152,9 +154,11 @@ class RHService(BaseService):
             q: Termo livre para filtrar por nome ou CPF (case-insensitive).
             area_id: ID da área para filtrar. None = todas as áreas.
             status: "ativo" | "inativo" | "todos". Padrão: "ativo".
+            page: Página atual (1-indexed). Padrão: 1.
+            per_page: Itens por página. Padrão: 25.
 
         Returns:
-            Lista de Funcionario ordenada por nome.
+            Objeto Pagination com `.items`, `.total`, `.pages`, `.has_prev`, `.has_next`.
         """
         query = db.session.query(Funcionario).options(
             joinedload(Funcionario.area),
@@ -179,7 +183,9 @@ class RHService(BaseService):
                 )
             )
 
-        return query.order_by(Funcionario.nome).all()
+        return query.order_by(Funcionario.nome).paginate(
+            page=page, per_page=per_page, error_out=False
+        )
 
     # ------------------------------------------------------------------
     # Folha de Ponto Individual (Tab 3 do Dashboard RH)
@@ -308,7 +314,7 @@ class RHService(BaseService):
     # ------------------------------------------------------------------
 
     @staticmethod
-    def matriz_batidas_mes(ano: int, mes: int) -> dict:
+    def matriz_batidas_mes(ano: int, mes: int, page: int = 1, per_page: int = 30) -> dict:
         """Agrega contagem de batidas (TimeEntry) por funcionário × dia do mês.
 
         Retorna estrutura pronta para renderização da planilha mensal no dashboard RH.
@@ -318,15 +324,18 @@ class RHService(BaseService):
         Args:
             ano: Ano do período (ex.: 2026).
             mes: Mês do período (1–12).
+            page: Página atual (1-indexed). Padrão: 1.
+            per_page: Funcionários por página. Padrão: 30.
 
         Returns:
             Dicionário com:
             - dias_no_mes (int): total de dias no mês.
             - fins_semana (set[int]): dias 1..N que são sábado ou domingo.
-            - linhas (list[dict]): uma entrada por funcionário ativo, contendo:
+            - linhas (list[dict]): uma entrada por funcionário ativo na página, contendo:
                 - funcionario_id (int)
                 - nome (str)
                 - batidas (dict[int, int]): {dia: contagem}; ausente = zero batidas.
+            - pagination: objeto Pagination com .total, .pages, .has_prev, .has_next.
         """
         inicio = date(ano, mes, 1)
         dias_no_mes = calendar.monthrange(ano, mes)[1]
@@ -338,15 +347,17 @@ class RHService(BaseService):
             if date(ano, mes, d).weekday() >= 5
         }
 
-        # Funcionários ativos ordenados por nome
-        funcionarios = (
+        # Funcionários ativos ordenados por nome — paginados
+        paginacao = (
             db.session.query(Funcionario)
             .filter_by(ativo=True)
             .order_by(Funcionario.nome)
-            .all()
+            .paginate(page=page, per_page=per_page, error_out=False)
         )
+        funcionarios = paginacao.items
+        fids = [f.id for f in funcionarios]
 
-        # Contagem de batidas agrupada por funcionario_id + shift_date
+        # Contagem de batidas apenas para os funcionários desta página
         agg = (
             db.session.query(
                 TimeEntry.funcionario_id,
@@ -356,10 +367,11 @@ class RHService(BaseService):
             .filter(
                 TimeEntry.shift_date >= inicio,
                 TimeEntry.shift_date < fim,
+                TimeEntry.funcionario_id.in_(fids),
             )
             .group_by(TimeEntry.funcionario_id, TimeEntry.shift_date)
             .all()
-        )
+        ) if fids else []
 
         # Lookup: funcionario_id → {dia_do_mes: contagem}
         lookup: dict[int, dict[int, int]] = {}
@@ -379,4 +391,5 @@ class RHService(BaseService):
             "dias_no_mes": dias_no_mes,
             "fins_semana": fins_semana,
             "linhas": linhas,
+            "pagination": paginacao,
         }

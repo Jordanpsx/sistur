@@ -381,15 +381,16 @@ class AIToolsService:
             "status": "ativo",
             "limit": limit,
         }
-        funcionarios = RHService.listar_com_filtros(
+        pag = RHService.listar_com_filtros(
             q=filtros["q"] or "",
             area_id=area_id,
             status="ativo",
+            per_page=limit,
         )
-        visible = funcionarios[:limit]
+        visible = pag.items
         return cls._ok(
             {
-                "total": len(funcionarios),
+                "total": pag.total,
                 "limit": limit,
                 "funcionarios": [cls._serializar_funcionario_basico(f) for f in visible],
             },
@@ -398,7 +399,7 @@ class AIToolsService:
                 "filters": filtros,
                 "limit": limit,
                 "returned_count": len(visible),
-                "total_count": len(funcionarios),
+                "total_count": pag.total,
                 "redactions": cls._rh_redactions(),
                 "permission_blocks": [],
             },
@@ -1091,12 +1092,12 @@ class AIToolsService:
         if not termo:
             return None, "Informe funcionario_id ou q."
 
-        encontrados = RHService.listar_com_filtros(q=termo, status="ativo")
-        if not encontrados:
+        pag = RHService.listar_com_filtros(q=termo, status="ativo", per_page=50)
+        if not pag.items:
             return None, "Funcionário não encontrado."
-        if len(encontrados) > 1:
+        if pag.total > 1:
             return None, "Mais de um funcionário encontrado. Refine a busca ou informe funcionario_id."
-        return encontrados[0], None
+        return pag.items[0], None
 
     @staticmethod
     def _linha_batidas_resumo(linha: dict[str, Any]) -> dict[str, str | None]:

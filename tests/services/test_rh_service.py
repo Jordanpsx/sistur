@@ -196,44 +196,38 @@ class TestListarComFiltros:
             _func("Ativo", _CPF_BASE)
             _func("Inativo", _CPF_2, ativo=False)
             res = RHService.listar_com_filtros(status="ativo")
-
-        assert len(res) == 1
-        assert res[0].nome == "Ativo"
+            assert res.total == 1
+            assert res.items[0].nome == "Ativo"
 
     def test_status_inativo(self, app, db):
         with app.app_context():
             _func("Ativo", _CPF_BASE)
             _func("Inativo", _CPF_2, ativo=False)
             res = RHService.listar_com_filtros(status="inativo")
-
-        assert len(res) == 1
-        assert res[0].nome == "Inativo"
+            assert res.total == 1
+            assert res.items[0].nome == "Inativo"
 
     def test_status_todos(self, app, db):
         with app.app_context():
             _func("Ativo", _CPF_BASE)
             _func("Inativo", _CPF_2, ativo=False)
             res = RHService.listar_com_filtros(status="todos")
-
-        assert len(res) == 2
+            assert res.total == 2
 
     def test_busca_por_nome(self, app, db):
         with app.app_context():
             _func("Ana Lima", _CPF_BASE)
             _func("Carlos Brito", _CPF_2)
             res = RHService.listar_com_filtros(q="ana")
-
-        assert len(res) == 1
-        assert res[0].nome == "Ana Lima"
+            assert res.total == 1
+            assert res.items[0].nome == "Ana Lima"
 
     def test_busca_por_cpf(self, app, db):
         with app.app_context():
             _func("Busca CPF", _CPF_BASE)
             _func("Outro", _CPF_2)
-            # CPF sem formatação, parcial
             res = RHService.listar_com_filtros(q=_CPF_BASE[:6])
-
-        assert any(f.cpf == _CPF_BASE for f in res)
+            assert any(f.cpf == _CPF_BASE for f in res.items)
 
     def test_ordenado_por_nome(self, app, db):
         with app.app_context():
@@ -241,8 +235,7 @@ class TestListarComFiltros:
             _func("Ana", _CPF_2)
             _func("Maria", _CPF_3)
             res = RHService.listar_com_filtros(status="todos")
-
-        nomes = [f.nome for f in res]
+            nomes = [f.nome for f in res.items]
         assert nomes == sorted(nomes)
 
     def test_filtro_area_id(self, app, db):
@@ -255,11 +248,9 @@ class TestListarComFiltros:
             f_com_area.area_id = area.id
             _db.session.flush()
             _func("Sem Area", _CPF_2)
-
             res = RHService.listar_com_filtros(area_id=area.id)
-
-        assert len(res) == 1
-        assert res[0].nome == "Com Area"
+            assert res.total == 1
+            assert res.items[0].nome == "Com Area"
 
 
 # ---------------------------------------------------------------------------
