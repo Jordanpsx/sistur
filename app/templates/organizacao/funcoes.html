@@ -66,9 +66,11 @@
                   hover:bg-slate-50 min-h-[36px] flex items-center">Editar</a>
         {% endif %}
         {% if f.is_active and has_permission(session.get('funcionario_id'), 'funcoes', 'delete') %}
-        <form method="post" action="{{ url_for('organizacao.desativar_funcao', funcao_id=f.id) }}"
-              onsubmit="return confirm('Desativar esta função?')">
-          <button type="submit"
+        <form method="post" action="{{ url_for('organizacao.desativar_funcao', funcao_id=f.id) }}">
+          <button type="button"
+                  data-confirm-titulo="Desativar função?"
+                  data-confirm-msg="A função “{{ f.nome }}” ficará inativa e deixará de aparecer nas listas. Você pode reativá-la depois."
+                  onclick="abrirConfirm(this)"
                   class="px-3 py-1.5 text-xs font-medium text-red-600 border border-red-200 rounded-lg
                          hover:bg-red-50 min-h-[36px]">Desativar</button>
         </form>
@@ -89,4 +91,6 @@
   {% endif %}
 
 </div>
+
+{% include '_confirm_modal.html' %}
 {% endblock %}

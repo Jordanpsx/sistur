@@ -79,9 +79,11 @@
                     hover:bg-slate-50 min-h-[36px] flex items-center">Editar</a>
           {% endif %}
           {% if eq.is_active and has_permission(session.get('funcionario_id'), 'equipes', 'delete') %}
-          <form method="post" action="{{ url_for('organizacao.desativar_equipe', equipe_id=eq.id) }}"
-                onsubmit="return confirm('Desativar esta equipe?')">
-            <button type="submit"
+          <form method="post" action="{{ url_for('organizacao.desativar_equipe', equipe_id=eq.id) }}">
+            <button type="button"
+                    data-confirm-titulo="Desativar equipe?"
+                    data-confirm-msg="A equipe “{{ eq.nome }}” ficará inativa e deixará de aparecer nas listas. Você pode reativá-la depois."
+                    onclick="abrirConfirm(this)"
                     class="px-3 py-1.5 text-xs font-medium text-red-600 border border-red-200 rounded-lg
                            hover:bg-red-50 min-h-[36px]">Desativar</button>
           </form>
@@ -103,4 +105,6 @@
   {% endif %}
 
 </div>
+
+{% include '_confirm_modal.html' %}
 {% endblock %}
