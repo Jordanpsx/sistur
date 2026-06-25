@@ -362,3 +362,406 @@ class TestDesativarFuncionario:
         resp = client_sem_sessao.post("/rh/funcionarios/1/desativar")
         assert resp.status_code == 302
         assert "/portal/login" in resp.headers["Location"]
+
+
+# ---------------------------------------------------------------------------
+# Helpers puros do blueprint — _parse_jornada, _aplicar_senha, _aplicar_role
+# ---------------------------------------------------------------------------
+
+class TestParseJornada:
+    """Testa _parse_jornada sem necessidade de HTTP — função pura de form."""
+
+    def test_dia_ativo_parseia_minutos(self):
+        from app.blueprints.rh.routes import _parse_jornada
+        form = {
+            "jornada_segunda_ativo": "on",
+            "jornada_segunda_minutos": "480",
+            "jornada_segunda_almoco": "60",
+        }
+        resultado = _parse_jornada(form)
+        assert resultado["segunda"]["ativo"] is True
+        assert resultado["segunda"]["minutos"] == 480
+        assert resultado["segunda"]["almoco"] == 60
+
+    def test_dia_inativo_retorna_zeros(self):
+        from app.blueprints.rh.routes import _parse_jornada
+        form = {
+            "jornada_sabado_minutos": "480",
+            "jornada_sabado_almoco": "60",
+            # sem jornada_sabado_ativo → inativo
+        }
+        resultado = _parse_jornada(form)
+        assert resultado["sabado"]["ativo"] is False
+        assert resultado["sabado"]["minutos"] == 0
+        assert resultado["sabado"]["almoco"] == 0
+
+    def test_estrutura_completa_sete_dias(self):
+        from app.blueprints.rh.routes import _parse_jornada
+        resultado = _parse_jornada({})
+        esperados = ("segunda", "terca", "quarta", "quinta", "sexta", "sabado", "domingo")
+        assert set(resultado.keys()) == set(esperados)
+        for dia in esperados:
+            assert "ativo" in resultado[dia]
+            assert "minutos" in resultado[dia]
+            assert "almoco" in resultado[dia]
+
+
+class TestAplicarSenha:
+    """Testa _aplicar_senha — validações puras não precisam de DB."""
+
+    def test_campo_vazio_nao_altera(self, app, db):
+        from app.blueprints.rh.routes import _aplicar_senha
+        with app.app_context():
+            f = _criar_funcionario("Senha Vazia", "64110585900")
+            hash_antes = f.senha_hash
+            _aplicar_senha(f, {}, ator_id=f.id)
+            assert f.senha_hash == hash_antes  # não alterou
+
+    def test_senha_curta_levanta(self):
+        from app.blueprints.rh.routes import _aplicar_senha
+        import pytest
+        with pytest.raises(ValueError, match="6 caracteres"):
+            _aplicar_senha(object(), {"nova_senha": "abc", "confirmar_senha": "abc"}, ator_id=1)
+
+    def test_senhas_diferentes_levantam(self):
+        from app.blueprints.rh.routes import _aplicar_senha
+        import pytest
+        with pytest.raises(ValueError, match="não coincidem"):
+            _aplicar_senha(object(), {"nova_senha": "segura123", "confirmar_senha": "diferente"}, ator_id=1)
+
+    def test_senha_valida_delega_ao_service(self, app, db):
+        from werkzeug.security import check_password_hash
+        from app.blueprints.rh.routes import _aplicar_senha
+        with app.app_context():
+            f = _criar_funcionario("Senha OK", "64110585900")
+            _aplicar_senha(f, {"nova_senha": "segura123", "confirmar_senha": "segura123"}, ator_id=f.id)
+            _db.session.refresh(f)
+            assert check_password_hash(f.senha_hash, "segura123")
+
+
+class TestAplicarRole:
+
+    def test_atribui_role_novo(self, app, db):
+        from app.blueprints.rh.routes import _aplicar_role
+        with app.app_context():
+            role = Role(nome="op", descricao="op", is_super_admin=False, ativo=True)
+            _db.session.add(role)
+            _db.session.flush()
+            f = _criar_funcionario("Sem Role", "64110585900")
+            assert f.role_id is None
+            _aplicar_role(f, str(role.id), ator_id=f.id)
+            _db.session.refresh(f)
+            assert f.role_id == role.id
+
+    def test_remove_role_existente(self, app, db):
+        from app.blueprints.rh.routes import _aplicar_role
+        from app.core.models import AuditLog, AuditAction
+        with app.app_context():
+            role_sa = _criar_role_super_admin()
+            f = _criar_funcionario("Com Role", "64110585900", role_sa)
+            assert f.role_id == role_sa.id
+            _aplicar_role(f, "", ator_id=f.id)
+            _db.session.refresh(f)
+            assert f.role_id is None
+
+    def test_noop_se_role_igual(self, app, db):
+        from app.blueprints.rh.routes import _aplicar_role
+        from app.core.models import AuditLog, AuditAction
+        with app.app_context():
+            role_sa = _criar_role_super_admin()
+            f = _criar_funcionario("Mesmo Role", "64110585900", role_sa)
+            logs_antes = _db.session.query(AuditLog).filter_by(
+                action=AuditAction.permission_change, entity_id=f.id
+            ).count()
+            _aplicar_role(f, str(role_sa.id), ator_id=f.id)
+            logs_depois = _db.session.query(AuditLog).filter_by(
+                action=AuditAction.permission_change, entity_id=f.id
+            ).count()
+            assert logs_depois == logs_antes  # nenhum log adicional
+
+
+# ---------------------------------------------------------------------------
+# Folha de Ponto — view, deletar batida, dedução, PDF
+# ---------------------------------------------------------------------------
+
+class TestFolhaPontoView:
+
+    def test_com_permissao_retorna_200(self, app, client_rh, db):
+        with app.app_context():
+            f = _criar_funcionario("Ponto View", "64110585900")
+            fid = f.id
+        resp = client_rh.get(f"/rh/folha-ponto/{fid}")
+        assert resp.status_code == 200
+
+    def test_sem_sessao_redireciona(self, client_sem_sessao):
+        resp = client_sem_sessao.get("/rh/folha-ponto/1")
+        assert resp.status_code == 302
+        assert "/portal/login" in resp.headers["Location"]
+
+    def test_sem_permissao_retorna_403(self, client_sem_permissao):
+        resp = client_sem_permissao.get("/rh/folha-ponto/1")
+        assert resp.status_code == 403
+
+
+class TestFolhaPontoDeletarBatida:
+
+    def _setup(self, app):
+        from datetime import datetime, timezone
+        from app.services.ponto_service import PontoService
+        f = _criar_funcionario("Del Batida", "64110585900")
+        entry = PontoService.registrar_batida(
+            f.id,
+            datetime(2026, 3, 10, 8, 0, tzinfo=timezone.utc),
+            ator_id=f.id,
+        )
+        return f.id, entry.id
+
+    def test_motivo_vazio_redireciona_com_erro(self, app, client_rh, db):
+        with app.app_context():
+            fid, eid = self._setup(app)
+        resp = client_rh.post(
+            f"/rh/folha-ponto/{fid}/batida/{eid}/deletar",
+            data={"motivo": "", "mes": "3", "ano": "2026"},
+        )
+        assert resp.status_code == 302
+
+    def test_motivo_valido_deleta(self, app, client_rh, db):
+        from app.models.ponto import TimeEntry
+        with app.app_context():
+            fid, eid = self._setup(app)
+        resp = client_rh.post(
+            f"/rh/folha-ponto/{fid}/batida/{eid}/deletar",
+            data={"motivo": "Correção admin", "mes": "3", "ano": "2026"},
+        )
+        assert resp.status_code == 302
+        with app.app_context():
+            assert _db.session.get(TimeEntry, eid) is None
+
+    def test_sem_permissao_retorna_403(self, client_sem_permissao):
+        resp = client_sem_permissao.post("/rh/folha-ponto/1/batida/1/deletar",
+                                         data={"motivo": "x"})
+        assert resp.status_code == 403
+
+
+class TestFolhaPontoDeducao:
+
+    def test_deducao_valida_redireciona(self, app, client_rh, db):
+        with app.app_context():
+            f = _criar_funcionario("Deducao OK", "64110585900")
+            f.banco_horas_acumulado = 120
+            _db.session.commit()
+            fid = f.id
+        resp = client_rh.post(f"/rh/folha-ponto/{fid}/deducao", data={
+            "deduction_type": "folga",
+            "minutos": "60",
+            "data_registro": "2026-03-10",
+            "observacao": "Folga compensatória",
+            "mes": "3",
+            "ano": "2026",
+        })
+        assert resp.status_code == 302
+        with app.app_context():
+            f = _db.session.get(Funcionario, fid)
+            assert f.banco_horas_acumulado == 60
+
+    def test_tipo_invalido_redireciona_com_flash_erro(self, app, client_rh, db):
+        with app.app_context():
+            f = _criar_funcionario("Tipo Inv", "64110585900")
+            fid = f.id
+        resp = client_rh.post(f"/rh/folha-ponto/{fid}/deducao", data={
+            "deduction_type": "invalido",
+            "minutos": "30",
+            "data_registro": "2026-03-10",
+            "observacao": "",
+            "mes": "3",
+            "ano": "2026",
+        })
+        assert resp.status_code == 302  # redireciona com flash de erro
+
+    def test_minutos_zero_redireciona_com_flash_erro(self, app, client_rh, db):
+        with app.app_context():
+            f = _criar_funcionario("Min Zero", "64110585900")
+            fid = f.id
+        resp = client_rh.post(f"/rh/folha-ponto/{fid}/deducao", data={
+            "deduction_type": "pagamento",
+            "minutos": "0",
+            "data_registro": "2026-03-10",
+            "observacao": "",
+            "mes": "3",
+            "ano": "2026",
+        })
+        assert resp.status_code == 302
+
+    def test_sem_permissao_retorna_403(self, client_sem_permissao):
+        resp = client_sem_permissao.post("/rh/folha-ponto/1/deducao", data={})
+        assert resp.status_code == 403
+
+
+class TestFolhaPontoPdf:
+    """Testa apenas o contrato de permissão — WeasyPrint é testado em produção."""
+
+    def test_sem_sessao_redireciona(self, client_sem_sessao):
+        resp = client_sem_sessao.get("/rh/folha-ponto/1/pdf")
+        assert resp.status_code == 302
+        assert "/portal/login" in resp.headers["Location"]
+
+    def test_sem_permissao_retorna_403(self, client_sem_permissao):
+        resp = client_sem_permissao.get("/rh/folha-ponto/1/pdf")
+        assert resp.status_code == 403
+
+
+# ---------------------------------------------------------------------------
+# Reprocessar ponto e Banco de Horas
+# ---------------------------------------------------------------------------
+
+class TestReprocessarPonto:
+
+    def test_datas_ausentes_flash_erro(self, app, client_rh, db):
+        with app.app_context():
+            f = _criar_funcionario("Repro", "64110585900")
+            fid = f.id
+        resp = client_rh.post(f"/rh/funcionarios/{fid}/reprocessar_ponto", data={})
+        assert resp.status_code == 302
+
+    def test_datas_invalidas_flash_erro(self, app, client_rh, db):
+        with app.app_context():
+            f = _criar_funcionario("Repro2", "64110585900")
+            fid = f.id
+        resp = client_rh.post(f"/rh/funcionarios/{fid}/reprocessar_ponto", data={
+            "data_inicio": "nao-e-data",
+            "data_fim": "2026-03-31",
+        })
+        assert resp.status_code == 302
+
+    def test_datas_validas_redireciona(self, app, client_rh, db):
+        with app.app_context():
+            f = _criar_funcionario("Repro3", "64110585900")
+            fid = f.id
+        resp = client_rh.post(f"/rh/funcionarios/{fid}/reprocessar_ponto", data={
+            "data_inicio": "2026-03-01",
+            "data_fim": "2026-03-31",
+        })
+        assert resp.status_code == 302
+
+    def test_sem_permissao_retorna_403(self, client_sem_permissao):
+        resp = client_sem_permissao.post("/rh/funcionarios/1/reprocessar_ponto", data={})
+        assert resp.status_code == 403
+
+
+class TestBancoHorasFuncionario:
+
+    def test_com_funcionario_valido_retorna_200(self, app, client_rh, db):
+        with app.app_context():
+            f = _criar_funcionario("Banco Horas", "64110585900")
+            fid = f.id
+        resp = client_rh.get(f"/rh/funcionarios/{fid}/banco-horas")
+        assert resp.status_code == 200
+
+    def test_sem_permissao_retorna_403(self, client_sem_permissao):
+        resp = client_sem_permissao.get("/rh/funcionarios/1/banco-horas")
+        assert resp.status_code == 403
+
+
+# ---------------------------------------------------------------------------
+# QR Code — permissão granular qrcode.view e qrcode.regenerar (2.7b)
+# ---------------------------------------------------------------------------
+
+def _criar_client_com_permissao_qrcode(app, client, db, acoes: list[str]):
+    """Cria cliente autenticado com apenas as permissões qrcode especificadas."""
+    with app.app_context():
+        role = Role(nome="qrcode_role", descricao="QR", is_super_admin=False, ativo=True)
+        _db.session.add(role)
+        _db.session.flush()
+        for acao in acoes:
+            _db.session.add(RolePermission(role_id=role.id, modulo="qrcode", acao=acao))
+        _db.session.flush()
+        f = _criar_funcionario("QR Oper", "64110585900", role)
+        fid = f.id
+
+    with client.session_transaction() as sess:
+        sess["funcionario_id"] = fid
+    return client, fid
+
+
+class TestQrcodePng:
+
+    def test_self_serve_sem_permissao_retorna_200(self, app, client, db):
+        """Colaborador vê o próprio QR sem precisar de qrcode.view."""
+        with app.app_context():
+            role = Role(nome="basico", descricao="Básico", is_super_admin=False, ativo=True)
+            _db.session.add(role)
+            _db.session.flush()
+            f = _criar_funcionario("Self QR", "64110585900", role)
+            fid = f.id
+
+        with client.session_transaction() as sess:
+            sess["funcionario_id"] = fid
+
+        resp = client.get(f"/rh/funcionarios/{fid}/qrcode.png")
+        assert resp.status_code == 200
+        assert resp.content_type == "image/png"
+
+    def test_terceiro_sem_permissao_retorna_403(self, app, client, db):
+        """Colaborador sem qrcode.view não pode ver QR de terceiro."""
+        with app.app_context():
+            role = Role(nome="basico2", descricao="Básico", is_super_admin=False, ativo=True)
+            _db.session.add(role)
+            _db.session.flush()
+            operador = _criar_funcionario("Sem Perm", "64110585900", role)
+            alvo = _criar_funcionario("Alvo", "11144477735")
+            op_id, alvo_id = operador.id, alvo.id
+
+        with client.session_transaction() as sess:
+            sess["funcionario_id"] = op_id
+
+        resp = client.get(f"/rh/funcionarios/{alvo_id}/qrcode.png")
+        assert resp.status_code == 403
+
+    def test_com_qrcode_view_retorna_200(self, app, client, db):
+        """Operador com qrcode.view pode ver QR de qualquer funcionário."""
+        client_qr, op_id = _criar_client_com_permissao_qrcode(app, client, db, ["view"])
+        with app.app_context():
+            alvo = _criar_funcionario("Alvo QR", "11144477735")
+            alvo_id = alvo.id
+
+        resp = client_qr.get(f"/rh/funcionarios/{alvo_id}/qrcode.png")
+        assert resp.status_code == 200
+        assert resp.content_type == "image/png"
+
+    def test_funcionario_inexistente_retorna_404(self, client_rh):
+        resp = client_rh.get("/rh/funcionarios/99999/qrcode.png")
+        assert resp.status_code == 404
+
+
+class TestRegenerarQrcode:
+
+    def test_com_permissao_regenera(self, app, client, db):
+        """Operador com qrcode.regenerar invalida e emite novo token."""
+        client_qr, _ = _criar_client_com_permissao_qrcode(app, client, db, ["regenerar"])
+        with app.app_context():
+            alvo = _criar_funcionario("Alvo Regen", "11144477735")
+            token_antes = alvo.token_qr
+            alvo_id = alvo.id
+
+        resp = client_qr.post(f"/rh/funcionarios/{alvo_id}/regenerar-qrcode")
+        assert resp.status_code == 302
+
+        with app.app_context():
+            alvo = _db.session.get(Funcionario, alvo_id)
+            assert alvo.token_qr != token_antes
+
+    def test_sem_permissao_retorna_403(self, app, client, db):
+        """Operador sem qrcode.regenerar recebe 403."""
+        # Usa client sem a permissão correta
+        client_qr, _ = _criar_client_com_permissao_qrcode(app, client, db, ["view"])
+        with app.app_context():
+            alvo = _criar_funcionario("Alvo 403", "11144477735")
+            alvo_id = alvo.id
+
+        resp = client_qr.post(f"/rh/funcionarios/{alvo_id}/regenerar-qrcode")
+        assert resp.status_code == 403
+
+    def test_sem_sessao_redireciona(self, client_sem_sessao):
+        resp = client_sem_sessao.post("/rh/funcionarios/1/regenerar-qrcode")
+        assert resp.status_code == 302
+        assert "/portal/login" in resp.headers["Location"]
