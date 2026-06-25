@@ -14,10 +14,7 @@
 {% endblock %}
 
 {% block styles %}
-.nav-mes {
-  display: flex; align-items: center; gap: .5rem;
-  flex-wrap: wrap;
-}
+.nav-mes { display: flex; align-items: center; gap: .5rem; flex-wrap: wrap; }
 .nav-mes a {
   padding: .4rem .9rem; border: 1px solid var(--slate-200); border-radius: var(--radius-sm);
   font-size: .8rem; color: var(--slate-600); text-decoration: none; min-height: 44px;
@@ -26,22 +23,34 @@
 .nav-mes a:hover { background: var(--slate-50); }
 .nav-mes span { font-size: .85rem; font-weight: 700; color: var(--slate-700); padding: 0 .25rem; }
 
+.btn-gerar {
+  display: inline-flex; align-items: center; gap: .4rem;
+  padding: .5rem 1rem; border: none; border-radius: var(--radius-sm);
+  font-size: .82rem; font-weight: 700; color: white;
+  background: linear-gradient(135deg, var(--primary) 0%, var(--primary-dark) 100%);
+  cursor: pointer; min-height: 44px; box-shadow: var(--shadow-sm);
+}
+.btn-gerar:hover { filter: brightness(1.05); }
+
 .filtros { display: flex; flex-wrap: wrap; gap: .75rem; margin-bottom: 1.25rem; }
 .filtros label { font-size: .75rem; font-weight: 600; color: var(--slate-500); display: block; margin-bottom: .2rem; }
 .filtros select {
   padding: .45rem .75rem; border: 1px solid var(--slate-200); border-radius: var(--radius-sm);
-  background: white; font-size: .83rem; color: var(--slate-700);
-  outline: none; min-height: 40px;
+  background: white; font-size: .83rem; color: var(--slate-700); outline: none; min-height: 40px;
 }
 .filtros select:focus { border-color: var(--primary); box-shadow: 0 0 0 3px rgba(79,70,229,.15); }
 
-.legend { display: flex; flex-wrap: wrap; gap: .5rem; margin-bottom: 1rem; }
+.legend { display: flex; flex-wrap: wrap; gap: .5rem; margin-bottom: 1rem; align-items: center; }
 .legend-chip {
   display: inline-flex; align-items: center; gap: .35rem;
-  padding: .25rem .6rem; border-radius: var(--radius-sm);
-  font-size: .72rem; font-weight: 600;
+  padding: .25rem .6rem; border-radius: var(--radius-sm); font-size: .72rem; font-weight: 600;
 }
 .legend-chip .total { opacity: .6; font-weight: 400; }
+.legend-sep { width: 1px; height: 18px; background: var(--slate-200); margin: 0 .15rem; }
+.legend-lbl {
+  display: inline-flex; align-items: center; gap: .3rem;
+  padding: .2rem .5rem; border-radius: 999px; font-size: .68rem; font-weight: 600;
+}
 
 /* ── Barra do pincel ── */
 .brush-bar {
@@ -53,10 +62,9 @@
 .brush-bar__hint { font-size: .75rem; font-weight: 700; color: var(--slate-500); margin-right: .15rem; }
 .brush-swatch {
   display: inline-flex; align-items: center; justify-content: center;
-  padding: .35rem .7rem; border-radius: var(--radius-sm);
+  padding: .35rem .8rem; border-radius: var(--radius-sm);
   font-size: .72rem; font-weight: 600; cursor: pointer;
-  border: 2px solid transparent; min-height: 40px;
-  transition: transform .1s, box-shadow .1s;
+  border: 2px solid transparent; min-height: 40px; transition: transform .1s;
 }
 .brush-swatch:hover { transform: translateY(-1px); }
 .brush-swatch.active { border-color: var(--slate-800); box-shadow: 0 0 0 3px rgba(15,23,42,.12); }
@@ -68,39 +76,30 @@
 .cal-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
 .cal-table { border-collapse: collapse; min-width: max-content; width: 100%; table-layout: fixed; }
 .cal-table colgroup col:first-child { min-width: 130px; width: 130px; }
-.cal-table colgroup col { min-width: 38px; width: 38px; }
+.cal-table colgroup col { min-width: 40px; width: 40px; }
 .cal-table colgroup col:last-child { min-width: 56px; width: 56px; }
 .cal-th-name {
   position: sticky; left: 0; z-index: 3; background: var(--slate-50);
-  padding: .4rem .5rem; text-align: left;
-  font-size: .7rem; font-weight: 600; color: var(--slate-500);
-  border-bottom: 1px solid var(--slate-200);
+  padding: .4rem .5rem; text-align: left; font-size: .7rem; font-weight: 600;
+  color: var(--slate-500); border-bottom: 1px solid var(--slate-200);
 }
 .cal-th-day {
-  padding: .4rem .2rem; text-align: center;
-  font-size: .65rem; font-weight: 600; color: var(--slate-500);
-  border-bottom: 1px solid var(--slate-200);
-  border-left: 1px solid var(--slate-100);
+  padding: .4rem .2rem; text-align: center; font-size: .65rem; font-weight: 600;
+  color: var(--slate-500); border-bottom: 1px solid var(--slate-200); border-left: 1px solid var(--slate-100);
 }
 .cal-th-day.wknd { color: #ef4444; background: #fef2f2; }
 .cal-th-day div:last-child { font-weight: 400; font-size: .6rem; }
 .cal-th-day.is-today { color: var(--primary-dark); background: var(--primary-light); }
 .cal-th-day.is-today div:first-child { font-weight: 800; }
 
-/* Coluna de totais — fixa à direita */
 .cal-th-tot {
   position: sticky; right: 0; z-index: 3; background: var(--slate-50);
-  padding: .4rem .2rem; text-align: center;
-  font-size: .65rem; font-weight: 700; color: var(--slate-500);
-  border-bottom: 1px solid var(--slate-200);
-  border-left: 2px solid var(--slate-200);
+  padding: .4rem .2rem; text-align: center; font-size: .65rem; font-weight: 700;
+  color: var(--slate-500); border-bottom: 1px solid var(--slate-200); border-left: 2px solid var(--slate-200);
 }
 .cal-td-tot {
-  position: sticky; right: 0; z-index: 1; background: white;
-  text-align: center; font-size: .72rem;
-  border-bottom: 1px solid var(--slate-100);
-  border-left: 2px solid var(--slate-200);
-  white-space: nowrap;
+  position: sticky; right: 0; z-index: 1; background: white; text-align: center; font-size: .72rem;
+  border-bottom: 1px solid var(--slate-100); border-left: 2px solid var(--slate-200); white-space: nowrap;
 }
 .cal-td-tot .tot-work { font-weight: 800; color: var(--slate-700); }
 .cal-td-tot .tot-sep { color: var(--slate-300); margin: 0 1px; }
@@ -114,33 +113,33 @@
 }
 .cal-td-name span { color: var(--slate-400); }
 .cal-td-day {
-  padding: .2rem; text-align: center; cursor: pointer;
+  padding: .15rem; text-align: center; cursor: pointer; height: 40px;
   border-bottom: 1px solid var(--slate-100); border-left: 1px solid var(--slate-100);
-  transition: opacity .15s;
+  transition: opacity .15s; position: relative;
 }
 .cal-td-day:hover { opacity: .7; }
-.cal-td-day span { font-size: .62rem; font-weight: 600; display: block; line-height: 1.2; }
+.cal-td-day .cell-tipo { font-size: .58rem; font-weight: 700; display: block; line-height: 1.1; }
+.cal-td-day .cell-labels {
+  display: flex; gap: 1px; justify-content: center; margin-top: 1px; flex-wrap: wrap;
+}
+.cal-td-day .cell-labels b {
+  font-size: .52rem; font-weight: 800; line-height: 1; padding: 1px 2px; border-radius: 2px;
+}
 .cal-td-day .dot { color: #cbd5e1; font-size: .7rem; }
 .cal-td-day.is-today { box-shadow: inset 2px 0 0 var(--primary), inset -2px 0 0 var(--primary); }
-/* Modo pincel ativo → cursor de pintura */
 .cal-table.painting-mode .cal-td-day { cursor: crosshair; }
-/* Sem permissão de edição → células não interativas */
 .cal-table:not(.editable) .cal-td-day { cursor: default; }
 .cal-table:not(.editable) .cal-td-day:hover { opacity: 1; }
 
 .section-card {
-  background: white; border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-md); border: 1px solid var(--slate-100);
-  overflow: hidden; margin-bottom: 1.5rem;
+  background: white; border-radius: var(--radius-lg); box-shadow: var(--shadow-md);
+  border: 1px solid var(--slate-100); overflow: hidden; margin-bottom: 1.5rem;
 }
 .section-card__header {
   padding: 1rem 1.25rem .8rem; border-bottom: 1px solid var(--slate-100);
   display: flex; align-items: center; justify-content: space-between; gap: 1rem; flex-wrap: wrap;
 }
-.section-card__title {
-  font-size: .8rem; font-weight: 700; letter-spacing: .06em;
-  text-transform: uppercase; color: var(--slate-500);
-}
+.section-card__title { font-size: .8rem; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--slate-500); }
 .section-card__body { padding: .75rem 1rem 1rem; }
 
 .form-row { display: grid; grid-template-columns: 1fr; gap: 1rem; }
@@ -151,15 +150,19 @@
   border-radius: var(--radius-sm); font-size: .85rem; color: var(--slate-700);
   outline: none; min-height: 40px; background: white;
 }
-.form-field input:focus, .form-field select:focus {
-  border-color: var(--primary); box-shadow: 0 0 0 3px rgba(79,70,229,.15);
+.form-field input:focus, .form-field select:focus { border-color: var(--primary); box-shadow: 0 0 0 3px rgba(79,70,229,.15); }
+
+.chk-labels { display: flex; flex-wrap: wrap; gap: .4rem; }
+.chk-labels label {
+  display: inline-flex; align-items: center; gap: .35rem; cursor: pointer;
+  padding: .3rem .6rem; border: 1px solid var(--slate-200); border-radius: 999px;
+  font-size: .75rem; color: var(--slate-700); min-height: 36px;
 }
+.chk-labels input { accent-color: var(--primary); }
 
 .funcs-grid {
-  display: grid; grid-template-columns: 1fr 1fr;
-  gap: .4rem; max-height: 180px; overflow-y: auto;
-  border: 1px solid var(--slate-100); border-radius: var(--radius-sm);
-  padding: .75rem; background: var(--slate-50);
+  display: grid; grid-template-columns: 1fr 1fr; gap: .4rem; max-height: 180px; overflow-y: auto;
+  border: 1px solid var(--slate-100); border-radius: var(--radius-sm); padding: .75rem; background: var(--slate-50);
 }
 @media (min-width: 500px) { .funcs-grid { grid-template-columns: repeat(3, 1fr); } }
 .funcs-grid label { display: flex; align-items: center; gap: .4rem; font-size: .78rem; color: var(--slate-700); cursor: pointer; }
@@ -176,22 +179,21 @@
 .empty-cal { text-align: center; padding: 3rem 1rem; color: var(--slate-400); }
 .empty-cal p:first-child { font-size: 2.5rem; margin-bottom: .75rem; }
 
-/* Modal */
-#modal-escala {
+/* Modais */
+.modal-overlay {
   display: none; position: fixed; inset: 0; z-index: 50;
   background: rgba(0,0,0,.45); align-items: center; justify-content: center;
 }
 .modal-box {
   background: white; border-radius: var(--radius-lg); padding: 1.5rem;
-  width: min(90vw, 320px); box-shadow: 0 20px 60px rgba(0,0,0,.25);
+  width: min(92vw, 360px); box-shadow: 0 20px 60px rgba(0,0,0,.25);
 }
 .modal-title { font-size: .95rem; font-weight: 700; color: var(--slate-800); margin-bottom: 1rem; }
+.modal-sub { font-size: .72rem; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; color: var(--slate-400); margin: 1rem 0 .5rem; }
 .modal-btn {
-  display: block; width: 100%; padding: .6rem 1rem;
-  border-radius: var(--radius-sm); font-size: .85rem; font-weight: 500;
-  text-align: left; border: 1.5px solid transparent; cursor: pointer;
-  margin-bottom: .4rem; min-height: 44px;
-  transition: border-color .1s;
+  display: block; width: 100%; padding: .6rem 1rem; border-radius: var(--radius-sm);
+  font-size: .85rem; font-weight: 600; text-align: left; border: 1.5px solid transparent;
+  cursor: pointer; margin-bottom: .4rem; min-height: 44px;
 }
 .modal-btn-cancel {
   display: block; width: 100%; padding: .55rem 1rem; border-radius: var(--radius-sm);
@@ -200,27 +202,30 @@
 }
 .modal-btn-remove {
   display: block; width: 100%; padding: .6rem 1rem; border-radius: var(--radius-sm);
-  font-size: .85rem; font-weight: 500; color: #dc2626; background: #fff1f2;
-  border: none; cursor: pointer; min-height: 44px; margin-bottom: .4rem;
+  font-size: .85rem; font-weight: 600; color: #dc2626; background: #fff1f2;
+  border: none; cursor: pointer; min-height: 44px; margin-top: .5rem;
 }
+.modal-opt {
+  display: flex; align-items: flex-start; gap: .5rem; padding: .6rem;
+  border: 1px solid var(--slate-200); border-radius: var(--radius-sm); margin-bottom: .5rem; cursor: pointer;
+}
+.modal-opt input { margin-top: .15rem; accent-color: var(--primary); }
+.modal-opt span { font-size: .8rem; color: var(--slate-700); }
+.modal-opt small { display: block; color: var(--slate-400); font-size: .72rem; }
 
 /* Toast */
 .toast-wrap {
   position: fixed; bottom: 1rem; left: 50%; transform: translateX(-50%);
-  z-index: 200; display: flex; flex-direction: column; gap: .4rem;
-  align-items: center; pointer-events: none;
+  z-index: 200; display: flex; flex-direction: column; gap: .4rem; align-items: center; pointer-events: none;
 }
 .toast {
-  padding: .6rem 1rem; border-radius: var(--radius-md);
-  font-size: .82rem; font-weight: 600; color: white;
-  box-shadow: var(--shadow-lg); max-width: 90vw;
-  opacity: 0; transform: translateY(8px);
+  padding: .6rem 1rem; border-radius: var(--radius-md); font-size: .82rem; font-weight: 600; color: white;
+  box-shadow: var(--shadow-lg); max-width: 90vw; opacity: 0; transform: translateY(8px);
   transition: opacity .2s, transform .2s;
 }
 .toast.show { opacity: 1; transform: translateY(0); }
 .toast--sucesso { background: #16a34a; }
 .toast--erro    { background: #dc2626; }
-.toast--aviso   { background: #d97706; }
 {% endblock %}
 
 {% block content %}
@@ -229,13 +234,16 @@
 {% set dia_hoje = hoje.day if (hoje.month == mes and hoje.year == ano) else 0 %}
 <div style="padding-top:1.5rem;">
 
-  {# ── Navegação de mês ── #}
+  {# ── Navegação + Gerar ── #}
   <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:.75rem;margin-bottom:1.25rem;">
     <div class="nav-mes">
       <a href="{{ url_for('escala.calendario', mes=mes_ant_mes, ano=mes_ant_ano, area_id=area_id or '', equipe_id=equipe_id or '') }}">← Ant.</a>
       <span>{{ _nm[mes - 1] }} {{ ano }}</span>
       <a href="{{ url_for('escala.calendario', mes=mes_prx_mes, ano=mes_prx_ano, area_id=area_id or '', equipe_id=equipe_id or '') }}">Próx. →</a>
     </div>
+    {% if pode_editar %}
+    <button type="button" class="btn-gerar" onclick="abrirGerar()">✨ Gerar do padrão</button>
+    {% endif %}
   </div>
 
   {# ── Filtros ── #}
@@ -264,30 +272,32 @@
 
   {# ── Legenda ── #}
   <div class="legend">
-    {% for t, label in turno_labels.items() %}
-    <span class="legend-chip" data-turno="{{ t }}"
-          style="background:{{ turno_cores[t] }};color:{{ turno_texto[t] }}">
-      {{ label }}
-      <span class="total">{% if calendario.totais.get(t, 0) %}({{ calendario.totais[t] }}){% endif %}</span>
+    {% for t in tipos %}
+    <span class="legend-chip" data-tipo="{{ t }}" style="background:{{ tipo_cores[t] }};color:{{ tipo_texto[t] }}">
+      {{ tipo_labels[t] }} <span class="total">{% if calendario.totais.get(t, 0) %}({{ calendario.totais[t] }}){% endif %}</span>
+    </span>
+    {% endfor %}
+    <span class="legend-sep"></span>
+    {% for lb in label_opcoes %}
+    <span class="legend-lbl" data-label="{{ lb }}" style="background:{{ label_cores[lb] }};color:{{ label_texto[lb] }}">
+      {{ label_labels[lb] }} <span class="total" style="opacity:.6;font-weight:400">{% if calendario.totais_labels.get(lb, 0) %}({{ calendario.totais_labels[lb] }}){% endif %}</span>
     </span>
     {% endfor %}
   </div>
 
-  {# ── Barra do pincel (apenas com permissão de edição) ── #}
+  {# ── Barra do pincel ── #}
   {% if pode_editar and calendario.linhas %}
   <div class="brush-bar">
     <span class="brush-bar__hint">🖌️ Pincel:</span>
-    {% for t, label in turno_labels.items() %}
+    {% for t in tipos %}
     <button type="button" class="brush-swatch" data-brush="{{ t }}"
-            style="background:{{ turno_cores[t] }};color:{{ turno_texto[t] }}"
-            onclick="setBrush('{{ t }}', this)">{{ label }}</button>
+            style="background:{{ tipo_cores[t] }};color:{{ tipo_texto[t] }}"
+            onclick="setBrush('{{ t }}', this)">{{ tipo_labels[t] }}</button>
     {% endfor %}
-    <button type="button" class="brush-swatch brush-eraser" data-brush="__erase"
-            onclick="setBrush('__erase', this)">🧽 Apagar</button>
-    <button type="button" class="brush-swatch brush-off active" data-brush=""
-            onclick="setBrush('', this)">✋ Clique normal</button>
+    <button type="button" class="brush-swatch brush-eraser" data-brush="__erase" onclick="setBrush('__erase', this)">🧽 Apagar</button>
+    <button type="button" class="brush-swatch brush-off active" data-brush="" onclick="setBrush('', this)">✋ Clique normal</button>
   </div>
-  <p class="brush-help">Selecione um turno e clique (ou arraste) pelas células para pintar. Em “Clique normal”, cada célula abre o menu de turnos.</p>
+  <p class="brush-help">Pinte Normal/Folga clicando ou arrastando. Para detalhar turno (Manhã/Tarde/Noite) use “Clique normal” e marque os rótulos no menu da célula.</p>
   {% endif %}
 
   {# ── Calendário ── #}
@@ -305,8 +315,7 @@
             <th class="cal-th-name">Colaborador</th>
             {% for d in range(1, calendario.dias_no_mes + 1) %}
             <th class="cal-th-day {{ 'wknd' if d in calendario.fins_semana else '' }} {{ 'is-today' if d == dia_hoje else '' }}">
-              <div>{{ d }}</div>
-              <div>{{ labels_dias[d] }}</div>
+              <div>{{ d }}</div><div>{{ labels_dias[d] }}</div>
             </th>
             {% endfor %}
             <th class="cal-th-tot" title="Dias trabalhados / folgas">Trab.</th>
@@ -316,30 +325,30 @@
           {% for linha in calendario.linhas %}
           {% set f = linha.funcionario %}
           {% set _entradas = linha.dias.values() | select | list %}
-          {% set worked = _entradas | rejectattr('turno', 'equalto', 'FOLGA') | list | length %}
-          {% set folgas = _entradas | selectattr('turno', 'equalto', 'FOLGA') | list | length %}
+          {% set worked = _entradas | selectattr('tipo', 'equalto', 'NORMAL') | list | length %}
+          {% set folgas = _entradas | selectattr('tipo', 'equalto', 'FOLGA') | list | length %}
           <tr data-row>
             <td class="cal-td-name">
-              {{ f.nome.split()[0] }}
-              {% if f.nome.split()|length > 1 %}
-              <span>{{ f.nome.split()[-1] }}</span>
-              {% endif %}
+              {{ f.nome.split()[0] }}{% if f.nome.split()|length > 1 %} <span>{{ f.nome.split()[-1] }}</span>{% endif %}
             </td>
             {% for d in range(1, calendario.dias_no_mes + 1) %}
             {% set entrada = linha.dias.get(d) %}
             {% set is_wknd = d in calendario.fins_semana %}
             {% set iso_data = '%04d-%02d-%02d' | format(ano, mes, d) %}
             <td class="cal-td-day {{ 'is-today' if d == dia_hoje else '' }}"
-                data-fid="{{ f.id }}"
-                data-data="{{ iso_data }}"
-                data-nome="{{ f.nome }}"
+                data-fid="{{ f.id }}" data-data="{{ iso_data }}" data-nome="{{ f.nome }}"
                 data-label="{{ '%02d' | format(d) }}/{{ _nm3[mes - 1] }} ({{ labels_dias[d] }})"
                 {% if is_wknd %}data-wknd="1"{% endif %}
-                {% if entrada %}data-turno="{{ entrada.turno }}"{% endif %}
-                style="background:{{ turno_cores[entrada.turno] if entrada else ('#fef2f2' if is_wknd else 'white') }}"
-                title="{{ turno_labels[entrada.turno] if entrada else 'Clique para definir' }}">
+                {% if entrada %}data-tipo="{{ entrada.tipo }}" data-labels="{{ (entrada.labels or []) | join(',') }}"{% endif %}
+                style="background:{{ tipo_cores[entrada.tipo] if entrada else ('#fef2f2' if is_wknd else 'white') }}"
+                title="{{ tipo_labels[entrada.tipo] if entrada else 'Clique para definir' }}">
               {% if entrada %}
-              <span style="color:{{ turno_texto[entrada.turno] }}">{{ turno_labels[entrada.turno][:3] }}</span>
+              <span class="cell-tipo" style="color:{{ tipo_texto[entrada.tipo] }}">{{ tipo_labels[entrada.tipo] }}</span>
+              {% if entrada.labels %}
+              <span class="cell-labels">
+                {% for lb in entrada.labels %}<b style="background:{{ label_cores[lb] }};color:{{ label_texto[lb] }}">{{ label_abbr[lb] }}</b>{% endfor %}
+              </span>
+              {% endif %}
               {% else %}
               <span class="dot">·</span>
               {% endif %}
@@ -354,7 +363,6 @@
       </table>
     </div>
   </div>
-
   {% else %}
   <div class="empty-cal">
     <p>📅</p>
@@ -366,7 +374,7 @@
   {% if pode_editar and calendario.linhas %}
   <div class="section-card">
     <div class="section-card__header">
-      <span class="section-card__title">📋 Aplicar turno em lote</span>
+      <span class="section-card__title">📋 Aplicar em lote</span>
     </div>
     <div class="section-card__body">
       <form method="post" action="{{ url_for('escala.registrar_lote') }}">
@@ -374,21 +382,18 @@
         <input type="hidden" name="ano" value="{{ ano }}" />
         <div class="form-row">
           <div class="form-field">
-            <label>Turno</label>
-            <select name="turno" required>
-              {% for t, label in turno_labels.items() %}
-              <option value="{{ t }}">{{ label }}</option>
-              {% endfor %}
+            <label>Estado</label>
+            <select name="tipo" required>
+              {% for t in tipos %}<option value="{{ t }}">{{ tipo_labels[t] }}</option>{% endfor %}
             </select>
           </div>
           <div class="form-field">
-            <label>Equipe (opcional)</label>
-            <select name="equipe_id">
-              <option value="">— Sem equipe —</option>
-              {% for eq in equipes %}
-              <option value="{{ eq.id }}">{{ eq.nome }}</option>
+            <label>Rótulos de turno (opcional)</label>
+            <div class="chk-labels">
+              {% for lb in label_opcoes %}
+              <label><input type="checkbox" name="labels" value="{{ lb }}" /> {{ label_labels[lb] }}</label>
               {% endfor %}
-            </select>
+            </div>
           </div>
           <div class="form-field">
             <label>Data início</label>
@@ -409,17 +414,9 @@
           <div class="funcs-grid">
             {% for linha in calendario.linhas %}
             {% set f = linha.funcionario %}
-            <label>
-              <input type="checkbox" name="funcionario_ids" value="{{ f.id }}" />
-              {{ f.nome.split()[0] }}
-            </label>
+            <label><input type="checkbox" name="funcionario_ids" value="{{ f.id }}" /> {{ f.nome.split()[0] }}</label>
             {% endfor %}
           </div>
-        </div>
-
-        <div class="form-field" style="margin-top:1rem;">
-          <label>Observação (opcional)</label>
-          <input type="text" name="observacao" placeholder="Ex.: Plantão feriado" />
         </div>
 
         <button type="submit" class="btn-submit" style="margin-top:1rem;">Aplicar em lote</button>
@@ -430,42 +427,78 @@
 
 </div>
 
-{# ── Modal ── #}
-<div id="modal-escala" onclick="if(event.target===this)fecharModal()">
+{# ── Modal de célula ── #}
+<div id="modal-escala" class="modal-overlay" onclick="if(event.target===this)fecharModal()">
   <div class="modal-box">
     <div id="modal-titulo" class="modal-title"></div>
-
     {% if pode_editar %}
-    <div id="modal-turnos">
-      {% for t, label in turno_labels.items() %}
-      <button type="button" class="modal-btn"
-              style="background:{{ turno_cores[t] }};color:{{ turno_texto[t] }}"
-              onclick="salvarTurno('{{ t }}')">{{ label }}</button>
-      {% endfor %}
-      <button type="button" class="modal-btn-remove" onclick="removerTurno()">Remover entrada</button>
-    </div>
-    {% endif %}
+    <div class="modal-sub">Estado do dia</div>
+    {% for t in tipos %}
+    <button type="button" class="modal-btn" style="background:{{ tipo_cores[t] }};color:{{ tipo_texto[t] }}"
+            onclick="salvarTipo('{{ t }}')">{{ tipo_labels[t] }}</button>
+    {% endfor %}
 
-    <button type="button" class="modal-btn-cancel" onclick="fecharModal()">Cancelar</button>
+    <div class="modal-sub" id="modal-labels-head">Rótulos de turno (opcional)</div>
+    <div class="chk-labels" id="modal-labels">
+      {% for lb in label_opcoes %}
+      <label><input type="checkbox" value="{{ lb }}" onchange="salvarComLabels()" /> {{ label_labels[lb] }}</label>
+      {% endfor %}
+    </div>
+
+    <button type="button" class="modal-btn-remove" onclick="removerTurno()">Remover dia</button>
+    {% endif %}
+    <button type="button" class="modal-btn-cancel" onclick="fecharModal()">Fechar</button>
   </div>
 </div>
+
+{# ── Modal Gerar do padrão ── #}
+{% if pode_editar %}
+<div id="modal-gerar" class="modal-overlay" onclick="if(event.target===this)fecharGerar()">
+  <div class="modal-box">
+    <div class="modal-title">✨ Gerar escala de {{ _nm[mes - 1] }} {{ ano }}</div>
+    <p style="font-size:.82rem;color:var(--slate-500);line-height:1.5;margin-bottom:1rem;">
+      Escala automaticamente cada colaborador <strong>CLT</strong> a partir da jornada cadastrada:
+      dias de trabalho viram <strong>Normal</strong> e dias de folga viram <strong>Folga</strong>.
+      Diaristas e quem não tem jornada cadastrada não são escalados.
+    </p>
+    <form method="post" action="{{ url_for('escala.gerar_do_padrao') }}">
+      <input type="hidden" name="mes" value="{{ mes }}" />
+      <input type="hidden" name="ano" value="{{ ano }}" />
+      <input type="hidden" name="area_id" value="{{ area_id or '' }}" />
+      <input type="hidden" name="equipe_id" value="{{ equipe_id or '' }}" />
+      <label class="modal-opt">
+        <input type="radio" name="sobrescrever" value="" checked />
+        <span>Preencher só os dias vazios <small>Mantém os ajustes manuais já feitos.</small></span>
+      </label>
+      <label class="modal-opt">
+        <input type="radio" name="sobrescrever" value="1" />
+        <span>Sobrescrever tudo <small>Substitui o mês inteiro pelo padrão (apaga ajustes manuais).</small></span>
+      </label>
+      <button type="submit" class="btn-submit" style="width:100%;margin-top:.5rem;">Gerar escala</button>
+      <button type="button" class="modal-btn-cancel" onclick="fecharGerar()">Cancelar</button>
+    </form>
+  </div>
+</div>
+{% endif %}
 
 {# ── Toast ── #}
 <div id="toast-wrap" class="toast-wrap"></div>
 
 <script>
-const CAN_EDIT     = {{ 'true' if pode_editar else 'false' }};
-const TURNO_LABELS = {{ turno_labels | tojson }};
-const TURNO_CORES  = {{ turno_cores | tojson }};
-const TURNO_TEXTO  = {{ turno_texto | tojson }};
-const URL_ENTRADA  = "{{ url_for('escala.registrar_entrada') }}";
-const URL_REMOVER  = "{{ url_for('escala.remover_entrada') }}";
+const CAN_EDIT    = {{ 'true' if pode_editar else 'false' }};
+const TIPO_LABELS = {{ tipo_labels | tojson }};
+const TIPO_CORES  = {{ tipo_cores | tojson }};
+const TIPO_TEXTO  = {{ tipo_texto | tojson }};
+const LABEL_ABBR  = {{ label_abbr | tojson }};
+const LABEL_CORES = {{ label_cores | tojson }};
+const LABEL_TEXTO = {{ label_texto | tojson }};
+const URL_ENTRADA = "{{ url_for('escala.registrar_entrada') }}";
+const URL_REMOVER = "{{ url_for('escala.remover_entrada') }}";
 
-let _cel = null;       // célula ativa no modal
-let _brush = '';       // '', '__erase' ou chave de turno
-let _dragging = false; // arrasto em andamento
+let _cel = null;
+let _brush = '';
+let _dragging = false;
 
-// ─── Toast ───
 function toast(msg, tipo) {
   const wrap = document.getElementById('toast-wrap');
   const el = document.createElement('div');
@@ -476,37 +509,46 @@ function toast(msg, tipo) {
   setTimeout(() => { el.classList.remove('show'); setTimeout(() => el.remove(), 250); }, 2600);
 }
 
-// ─── Pintura da célula no DOM (sem rede) ───
-function _pintar(td, turno) {
-  td.dataset.turno = turno;
-  td.style.background = TURNO_CORES[turno];
-  td.title = TURNO_LABELS[turno];
-  const span = document.createElement('span');
-  span.style.color = TURNO_TEXTO[turno];
-  span.textContent = TURNO_LABELS[turno].slice(0, 3);
-  td.innerHTML = '';
-  td.appendChild(span);
+// ── DOM (sem rede) ──
+function _labelsDe(td) {
+  return (td.dataset.labels || '').split(',').filter(Boolean);
+}
+function _pintar(td, tipo, labels) {
+  td.dataset.tipo = tipo;
+  td.dataset.labels = (labels || []).join(',');
+  td.style.background = TIPO_CORES[tipo];
+  td.title = TIPO_LABELS[tipo];
+  let html = '<span class="cell-tipo" style="color:' + TIPO_TEXTO[tipo] + '">' + TIPO_LABELS[tipo] + '</span>';
+  if (labels && labels.length) {
+    html += '<span class="cell-labels">';
+    labels.forEach(lb => {
+      html += '<b style="background:' + LABEL_CORES[lb] + ';color:' + LABEL_TEXTO[lb] + '">' + LABEL_ABBR[lb] + '</b>';
+    });
+    html += '</span>';
+  }
+  td.innerHTML = html;
 }
 function _limpar(td) {
-  delete td.dataset.turno;
+  delete td.dataset.tipo;
+  td.dataset.labels = '';
   td.style.background = td.dataset.wknd ? '#fef2f2' : 'white';
   td.title = 'Clique para definir';
   td.innerHTML = '<span class="dot">·</span>';
 }
-function _restaurar(td, turnoAnterior) {
-  if (turnoAnterior) _pintar(td, turnoAnterior); else _limpar(td);
+function _restaurar(td, tipoAnt, labelsAnt) {
+  if (tipoAnt) _pintar(td, tipoAnt, labelsAnt); else _limpar(td);
 }
 
-// ─── Recalcula totais (linha + legenda) a partir do DOM ───
 function recalcTotais() {
-  const globais = {};
+  const gTipo = {}, gLabel = {};
   document.querySelectorAll('tr[data-row]').forEach(tr => {
     let work = 0, folga = 0;
     tr.querySelectorAll('.cal-td-day').forEach(td => {
-      const t = td.dataset.turno;
+      const t = td.dataset.tipo;
       if (!t) return;
-      globais[t] = (globais[t] || 0) + 1;
+      gTipo[t] = (gTipo[t] || 0) + 1;
       if (t === 'FOLGA') folga++; else work++;
+      _labelsDe(td).forEach(lb => { gLabel[lb] = (gLabel[lb] || 0) + 1; });
     });
     const tot = tr.querySelector('.cal-td-tot');
     if (tot) {
@@ -514,38 +556,42 @@ function recalcTotais() {
       tot.querySelector('.tot-folga').textContent = folga;
     }
   });
-  document.querySelectorAll('.legend-chip[data-turno]').forEach(chip => {
-    const n = globais[chip.dataset.turno] || 0;
+  document.querySelectorAll('.legend-chip[data-tipo]').forEach(chip => {
+    const n = gTipo[chip.dataset.tipo] || 0;
+    chip.querySelector('.total').textContent = n ? '(' + n + ')' : '';
+  });
+  document.querySelectorAll('.legend-lbl[data-label]').forEach(chip => {
+    const n = gLabel[chip.dataset.label] || 0;
     chip.querySelector('.total').textContent = n ? '(' + n + ')' : '';
   });
 }
 
-// ─── Operações (otimistas) + rede ───
-function aplicarTurno(td, turno) {
-  const anterior = td.dataset.turno || '';
-  _pintar(td, turno);       // atualização otimista — instantânea
+// ── rede (otimista) ──
+function aplicar(td, tipo, labels) {
+  const tA = td.dataset.tipo || '', lA = _labelsDe(td);
+  _pintar(td, tipo, labels || []);
   recalcTotais();
   fetch(URL_ENTRADA, {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ funcionario_id: parseInt(td.dataset.fid), data: td.dataset.data, turno })
+    body: JSON.stringify({ funcionario_id: parseInt(td.dataset.fid), data: td.dataset.data, tipo: tipo, labels: labels || [] })
   }).then(r => r.json()).then(d => {
-    if (!d.ok) { _restaurar(td, anterior); recalcTotais(); toast('Erro: ' + d.erro, 'erro'); }
-  }).catch(() => { _restaurar(td, anterior); recalcTotais(); toast('Falha de conexão', 'erro'); });
+    if (!d.ok) { _restaurar(td, tA, lA); recalcTotais(); toast('Erro: ' + d.erro, 'erro'); }
+  }).catch(() => { _restaurar(td, tA, lA); recalcTotais(); toast('Falha de conexão', 'erro'); });
 }
 function removerCelula(td) {
-  if (!td.dataset.turno) return;
-  const anterior = td.dataset.turno;
+  if (!td.dataset.tipo) return;
+  const tA = td.dataset.tipo, lA = _labelsDe(td);
   _limpar(td);
   recalcTotais();
   fetch(URL_REMOVER, {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ funcionario_id: parseInt(td.dataset.fid), data: td.dataset.data })
   }).then(r => r.json()).then(d => {
-    if (!d.ok) { _pintar(td, anterior); recalcTotais(); toast('Erro: ' + d.erro, 'erro'); }
-  }).catch(() => { _pintar(td, anterior); recalcTotais(); toast('Falha de conexão', 'erro'); });
+    if (!d.ok) { _pintar(td, tA, lA); recalcTotais(); toast('Erro: ' + d.erro, 'erro'); }
+  }).catch(() => { _pintar(td, tA, lA); recalcTotais(); toast('Falha de conexão', 'erro'); });
 }
 
-// ─── Pincel ───
+// ── pincel ──
 function setBrush(b, btn) {
   _brush = b;
   document.querySelectorAll('.brush-swatch').forEach(s => s.classList.remove('active'));
@@ -554,47 +600,66 @@ function setBrush(b, btn) {
   if (tbl) tbl.classList.toggle('painting-mode', b !== '');
 }
 function aplicarPincel(td) {
-  if (_brush === '__erase') {
-    if (td.dataset.turno) removerCelula(td);
-  } else if (_brush) {
-    if (td.dataset.turno !== _brush) aplicarTurno(td, _brush);  // idempotente: ignora repintura igual
-  }
+  if (_brush === '__erase') { if (td.dataset.tipo) removerCelula(td); }
+  else if (_brush) { if (td.dataset.tipo !== _brush) aplicar(td, _brush, []); }
 }
 
-// ─── Modal ───
+// ── modal de célula ──
 function abrirModal(td) {
   if (!CAN_EDIT) return;
   _cel = td;
   document.getElementById('modal-titulo').textContent = td.dataset.nome + ' — ' + td.dataset.label;
+  const atuais = _labelsDe(td);
+  document.querySelectorAll('#modal-labels input').forEach(cb => { cb.checked = atuais.indexOf(cb.value) !== -1; });
+  _syncLabelsVisibilidade();
   document.getElementById('modal-escala').style.display = 'flex';
 }
-function fecharModal() {
-  document.getElementById('modal-escala').style.display = 'none';
-  _cel = null;
+function fecharModal() { document.getElementById('modal-escala').style.display = 'none'; _cel = null; }
+function _tipoAtualModal() { return (_cel && _cel.dataset.tipo) || 'NORMAL'; }
+function _labelsMarcados() {
+  return Array.from(document.querySelectorAll('#modal-labels input:checked')).map(cb => cb.value);
 }
-function salvarTurno(turno) { if (_cel) aplicarTurno(_cel, turno); fecharModal(); }
+function _syncLabelsVisibilidade() {
+  // Rótulos só fazem sentido em dias NORMAL
+  const ehFolga = _tipoAtualModal() === 'FOLGA';
+  document.getElementById('modal-labels').style.opacity = ehFolga ? '.4' : '1';
+  document.getElementById('modal-labels').style.pointerEvents = ehFolga ? 'none' : 'auto';
+}
+function salvarTipo(tipo) {
+  if (!_cel) return;
+  const labels = tipo === 'FOLGA' ? [] : _labelsMarcados();
+  aplicar(_cel, tipo, labels);
+  // mantém o modal aberto para ajustar rótulos quando NORMAL; fecha se folga
+  _cel.dataset.tipo = tipo;
+  _syncLabelsVisibilidade();
+  if (tipo === 'FOLGA') fecharModal();
+}
+function salvarComLabels() {
+  if (!_cel) return;
+  aplicar(_cel, _tipoAtualModal(), _labelsMarcados());
+}
 function removerTurno() { if (_cel) removerCelula(_cel); fecharModal(); }
 
 function toggleAll(check) {
   document.querySelectorAll('input[name="funcionario_ids"]').forEach(cb => cb.checked = check);
 }
 
-// ─── Interação com as células (delegação) ───
+// ── modal gerar ──
+function abrirGerar() { document.getElementById('modal-gerar').style.display = 'flex'; }
+function fecharGerar() { document.getElementById('modal-gerar').style.display = 'none'; }
+
+// ── delegação de eventos ──
 const _tbody = document.getElementById('cal-body');
 if (_tbody && CAN_EDIT) {
   _tbody.addEventListener('click', e => {
     const td = e.target.closest('.cal-td-day');
     if (!td) return;
-    if (_brush) aplicarPincel(td);
-    else abrirModal(td);
+    if (_brush) aplicarPincel(td); else abrirModal(td);
   });
-  // Arrasto para pintar (desktop)
   _tbody.addEventListener('mousedown', e => {
     const td = e.target.closest('.cal-td-day');
     if (!td || !_brush) return;
-    e.preventDefault();           // evita seleção de texto
-    _dragging = true;
-    aplicarPincel(td);
+    e.preventDefault(); _dragging = true; aplicarPincel(td);
   });
   _tbody.addEventListener('mouseover', e => {
     if (!_dragging || !_brush) return;

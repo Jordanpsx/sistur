@@ -48,7 +48,7 @@ class TestCustoDiaristasPeriodo:
             f = _func_diarista("Ana", "52998224725", 120.00)
             # 3 dias de trabalho
             for d in [1, 2, 3]:
-                EscalaService.registrar(f.id, date(2026, 6, d), "MANHA", ator_id=None)
+                EscalaService.registrar(f.id, date(2026, 6, d), "NORMAL", ator_id=None)
             r = CustoOperacionalService.custo_diaristas_periodo(_INICIO, _FIM)
             linha = r["linhas"][0]
         assert linha["dias_trabalhados"] == 3
@@ -59,7 +59,7 @@ class TestCustoDiaristasPeriodo:
     def test_folga_nao_conta_como_dia_trabalhado(self, app, db):
         with app.app_context():
             f = _func_diarista("Ana", "52998224725", 100.00)
-            EscalaService.registrar(f.id, date(2026, 6, 1), "MANHA", ator_id=None)
+            EscalaService.registrar(f.id, date(2026, 6, 1), "NORMAL", ator_id=None)
             EscalaService.registrar(f.id, date(2026, 6, 2), "FOLGA", ator_id=None)
             r = CustoOperacionalService.custo_diaristas_periodo(_INICIO, _FIM)
         assert r["linhas"][0]["dias_trabalhados"] == 1
@@ -74,7 +74,7 @@ class TestCustoDiaristasPeriodo:
     def test_clt_ignorado(self, app, db):
         with app.app_context():
             f = _func_clt()
-            EscalaService.registrar(f.id, date(2026, 6, 1), "MANHA", ator_id=None)
+            EscalaService.registrar(f.id, date(2026, 6, 1), "NORMAL", ator_id=None)
             r = CustoOperacionalService.custo_diaristas_periodo(_INICIO, _FIM)
         assert r["linhas"] == []
 
@@ -82,9 +82,9 @@ class TestCustoDiaristasPeriodo:
         with app.app_context():
             f1 = _func_diarista("Ana", "52998224725", 100.00)
             f2 = _func_diarista("Bia", "61098798085", 200.00)
-            EscalaService.registrar(f1.id, date(2026, 6, 1), "TARDE", ator_id=None)
-            EscalaService.registrar(f2.id, date(2026, 6, 1), "NOITE", ator_id=None)
-            EscalaService.registrar(f2.id, date(2026, 6, 2), "NOITE", ator_id=None)
+            EscalaService.registrar(f1.id, date(2026, 6, 1), "NORMAL", ator_id=None)
+            EscalaService.registrar(f2.id, date(2026, 6, 1), "NORMAL", ator_id=None)
+            EscalaService.registrar(f2.id, date(2026, 6, 2), "NORMAL", ator_id=None)
             r = CustoOperacionalService.custo_diaristas_periodo(_INICIO, _FIM)
         assert len(r["linhas"]) == 2
         assert r["total_geral"] == Decimal("500.00")  # 100 + 400
@@ -107,8 +107,8 @@ class TestCustoDiaristasPeriodo:
                             tipo_contrato="DIARISTA", valor_diaria=None)
             _db.session.add(f)
             _db.session.flush()
-            EscalaService.registrar(f.id, date(2026, 6, 1), "MANHA", ator_id=None)
-            EscalaService.registrar(f.id, date(2026, 6, 2), "TARDE", ator_id=None)
+            EscalaService.registrar(f.id, date(2026, 6, 1), "NORMAL", ator_id=None)
+            EscalaService.registrar(f.id, date(2026, 6, 2), "NORMAL", ator_id=None)
             r = CustoOperacionalService.custo_diaristas_periodo(_INICIO, _FIM)
         assert r["linhas"] == []                 # não entra no cálculo
         assert r["total_geral"] == Decimal("0.00")
@@ -129,7 +129,7 @@ class TestCustoDiaristasPeriodo:
             f = _func_diarista("Inativo", "52998224725", 100.00)
             f.ativo = False
             _db.session.flush()
-            EscalaService.registrar(f.id, date(2026, 6, 1), "MANHA", ator_id=None)
+            EscalaService.registrar(f.id, date(2026, 6, 1), "NORMAL", ator_id=None)
             r = CustoOperacionalService.custo_diaristas_periodo(_INICIO, _FIM)
         assert r["linhas"] == []
 
@@ -139,8 +139,8 @@ class TestCustoDiaristasMes:
     def test_abrange_mes_completo(self, app, db):
         with app.app_context():
             f = _func_diarista("Ana", "52998224725", 50.00)
-            EscalaService.registrar(f.id, date(2026, 6, 1), "MANHA", ator_id=None)
-            EscalaService.registrar(f.id, date(2026, 6, 30), "TARDE", ator_id=None)
+            EscalaService.registrar(f.id, date(2026, 6, 1), "NORMAL", ator_id=None)
+            EscalaService.registrar(f.id, date(2026, 6, 30), "NORMAL", ator_id=None)
             r = CustoOperacionalService.custo_diaristas_mes(2026, 6)
         assert r["total_dias"] == 30
         assert r["linhas"][0]["dias_trabalhados"] == 2

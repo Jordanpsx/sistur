@@ -29,7 +29,7 @@ class CustoOperacionalService(BaseService):
     ) -> dict:
         """Calcula o custo total com diaristas em um período.
 
-        Conta os dias de trabalho (turno ≠ FOLGA) registrados na escala para
+        Conta os dias de trabalho (tipo == NORMAL) registrados na escala para
         cada funcionário com `tipo_contrato == 'DIARISTA'` e multiplica pelo
         `valor_diaria` do funcionário.
 
@@ -92,7 +92,7 @@ class CustoOperacionalService(BaseService):
                 EscalaEntrada.funcionario_id.in_(fids),
                 EscalaEntrada.data >= data_inicio,
                 EscalaEntrada.data <= data_fim,
-                EscalaEntrada.turno != "FOLGA",
+                EscalaEntrada.tipo == "NORMAL",
             )
             .group_by(EscalaEntrada.funcionario_id)
             .all()

@@ -91,10 +91,15 @@ def calendario():
         mes_ant_ano=mes_ant_d.year,
         mes_prx_mes=mes_prx_d.month,
         mes_prx_ano=mes_prx_d.year,
-        turnos=list(EscalaEntrada.TURNO_LABELS.keys()),
-        turno_labels=EscalaEntrada.TURNO_LABELS,
-        turno_cores=EscalaEntrada.TURNO_CORES,
-        turno_texto=EscalaEntrada.TURNO_TEXTO,
+        tipos=list(EscalaEntrada.TIPOS),
+        tipo_labels=EscalaEntrada.TIPO_LABELS,
+        tipo_cores=EscalaEntrada.TIPO_CORES,
+        tipo_texto=EscalaEntrada.TIPO_TEXTO,
+        label_opcoes=list(EscalaEntrada.LABELS),
+        label_labels=EscalaEntrada.LABEL_LABELS,
+        label_abbr=EscalaEntrada.LABEL_ABBR,
+        label_cores=EscalaEntrada.LABEL_CORES,
+        label_texto=EscalaEntrada.LABEL_TEXTO,
     )
 
 
@@ -111,12 +116,14 @@ def registrar_entrada():
     JSON body:
         funcionario_id (int): Obrigatório.
         data (str): ISO date (YYYY-MM-DD). Obrigatório.
-        turno (str): MANHA | TARDE | NOITE | PLANTAO | FOLGA. Obrigatório.
+        tipo (str): NORMAL | FOLGA. Obrigatório.
+        labels (list[str]): Rótulos opcionais (MANHA/TARDE/NOITE/PLANTAO).
         equipe_id (int): Opcional.
         observacao (str): Opcional.
 
     Returns:
-        JSON {"ok": true, "id": int} ou {"ok": false, "erro": str}.
+        JSON {"ok": true, "id": int, "tipo": str, "labels": list} ou
+        {"ok": false, "erro": str}.
     """
     dados = request.get_json(silent=True) or {}
     try:
@@ -124,12 +131,15 @@ def registrar_entrada():
         data_str = dados["data"]
         ano, mes_d, dia = (int(x) for x in data_str.split("-"))
         data = date(ano, mes_d, dia)
-        turno = dados["turno"]
+        tipo = dados["tipo"]
+        labels = dados.get("labels") or []
+        if not isinstance(labels, list):
+            raise ValueError("labels deve ser uma lista.")
         equipe_id = int(dados["equipe_id"]) if dados.get("equipe_id") else None
         observacao = (dados.get("observacao") or "").strip() or None
 
-        entrada = EscalaService.registrar(fid, data, turno, equipe_id, observacao, _ator_id())
-        return jsonify({"ok": True, "id": entrada.id, "turno": entrada.turno})
+        entrada = EscalaService.registrar(fid, data, tipo, labels, equipe_id, observacao, _ator_id())
+        return jsonify({"ok": True, "id": entrada.id, "tipo": entrada.tipo, "labels": entrada.labels or []})
     except (KeyError, ValueError, TypeError) as exc:
         return jsonify({"ok": False, "erro": str(exc)}), 400
 
@@ -170,13 +180,14 @@ def remover_entrada():
 @login_required
 @require_permission("escala", "edit")
 def registrar_lote():
-    """Aplica um turno a múltiplos funcionários num intervalo de datas.
+    """Aplica um estado a múltiplos funcionários num intervalo de datas.
 
     Form fields:
         funcionario_ids (list[int]): Um ou mais IDs de funcionários.
         data_inicio (str): Data inicial (YYYY-MM-DD).
         data_fim (str): Data final (YYYY-MM-DD, inclusive).
-        turno (str): Turno a aplicar.
+        tipo (str): Estado base — NORMAL | FOLGA.
+        labels (list[str]): Rótulos opcionais de turno.
         equipe_id (int): Opcional.
         observacao (str): Opcional.
         mes (int): Para redirecionar de volta ao mês certo.
@@ -199,11 +210,12 @@ def registrar_lote():
             datas.append(d)
             d += _dt.timedelta(days=1)
 
-        turno = request.form["turno"]
+        tipo = request.form["tipo"]
+        labels = request.form.getlist("labels")
         equipe_id = int(request.form["equipe_id"]) if request.form.get("equipe_id") else None
         observacao = (request.form.get("observacao") or "").strip() or None
 
-        count = EscalaService.registrar_lote(fids, datas, turno, equipe_id, observacao, _ator_id())
+        count = EscalaService.registrar_lote(fids, datas, tipo, labels, equipe_id, observacao, _ator_id())
         flash(f"{count} entrada(s) de escala registrada(s).", "sucesso")
     except (KeyError, ValueError) as exc:
         flash(str(exc), "erro")
@@ -264,3 +276,58 @@ def custo_diaristas():
         mes_prx_mes=mes_prx_d.month,
         mes_prx_ano=mes_prx_d.year,
     )
+
+
+# ---------------------------------------------------------------------------
+# Gerar escala a partir do padrão de jornada (form submit)
+# ---------------------------------------------------------------------------
+
+@bp.route("/gerar", methods=["POST"])
+@login_required
+@require_permission("escala", "edit")
+def gerar_do_padrao():
+    """Gera a escala do mês a partir da jornada semanal dos funcionários.
+
+    Para cada CLT ativo com jornada definida: dias ativos viram NORMAL (com
+    rótulo derivado do horário de entrada) e dias inativos viram FOLGA.
+
+    Form fields:
+        mes (int), ano (int): Mês alvo.
+        area_id (int): Opcional — restringe à área.
+        equipe_id (int): Opcional — restringe à equipe.
+        sobrescrever (str): Se presente, substitui entradas já existentes.
+    """
+    hoje = date.today()
+    try:
+        mes = int(request.form.get("mes") or hoje.month)
+        ano = int(request.form.get("ano") or hoje.year)
+    except (ValueError, TypeError):
+        mes, ano = hoje.month, hoje.year
+
+    area_id = int(request.form["area_id"]) if request.form.get("area_id") else None
+    equipe_id = int(request.form["equipe_id"]) if request.form.get("equipe_id") else None
+    sobrescrever = request.form.get("sobrescrever") is not None
+
+    resultado = EscalaService.gerar_a_partir_do_padrao(
+        ano, mes, area_id=area_id, equipe_id=equipe_id,
+        sobrescrever=sobrescrever, ator_id=_ator_id(),
+    )
+
+    partes = [f"{resultado['criados']} dia(s) escalado(s)"]
+    if resultado["atualizados"]:
+        partes.append(f"{resultado['atualizados']} atualizado(s)")
+    if resultado["pulados"]:
+        partes.append(f"{resultado['pulados']} mantido(s)")
+    flash("Escala gerada do padrão: " + ", ".join(partes) + ".", "sucesso")
+
+    if resultado["sem_padrao"]:
+        nomes = ", ".join(f.nome for f in resultado["sem_padrao"][:5])
+        extra = "…" if len(resultado["sem_padrao"]) > 5 else ""
+        flash(
+            f"{len(resultado['sem_padrao'])} funcionário(s) sem jornada cadastrada "
+            f"não foram escalados: {nomes}{extra}.",
+            "aviso",
+        )
+
+    return redirect(url_for("escala.calendario", mes=mes, ano=ano,
+                            area_id=area_id or "", equipe_id=equipe_id or ""))
