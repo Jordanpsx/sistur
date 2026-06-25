@@ -294,6 +294,9 @@ def novo_funcionario():
     ator_id = _get_ator_id()
 
     try:
+        _vd_raw = (request.form.get("valor_diaria") or "").strip()
+        _valor_diaria = float(_vd_raw.replace(",", ".")) if _vd_raw else None
+
         f = FuncionarioService.criar(
             nome=request.form.get("nome", ""),
             cpf=request.form.get("cpf", ""),
@@ -302,6 +305,8 @@ def novo_funcionario():
             area_id=int(request.form["area_id"]) if request.form.get("area_id") else None,
             minutos_esperados_dia=int(request.form.get("minutos_esperados_dia") or 480),
             minutos_almoco=int(request.form.get("minutos_almoco") or 60),
+            tipo_contrato=request.form.get("tipo_contrato") or "CLT",
+            valor_diaria=_valor_diaria,
             ator_id=ator_id,
         )
     except ValueError as exc:
@@ -410,6 +415,11 @@ def editar_funcionario(funcionario_id: int):
             dados[campo] = int(request.form[campo])
 
     dados["jornada_semanal"] = _parse_jornada(request.form)
+
+    # Tipo de contrato e valor de diária (2.2)
+    dados["tipo_contrato"] = request.form.get("tipo_contrato") or "CLT"
+    _vd_raw = (request.form.get("valor_diaria") or "").strip()
+    dados["valor_diaria"] = float(_vd_raw.replace(",", ".")) if _vd_raw else None
 
     # Horário de entrada padrão para monitoramento de atrasos (campo time HTML → datetime.time)
     _hep = (request.form.get("horario_entrada_padrao") or "").strip()

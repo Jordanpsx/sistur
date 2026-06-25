@@ -193,6 +193,30 @@
                           focus:outline-none focus:ring-2 focus:ring-primary/30 focus:border-primary" />
           </div>
 
+          <!-- Tipo de Contrato -->
+          <div>
+            <label for="tipo_contrato" class="block text-sm font-medium text-slate-700 mb-1">Tipo de contrato</label>
+            <select id="tipo_contrato" name="tipo_contrato"
+              onchange="document.getElementById('campo_valor_diaria').style.display=this.value==='DIARISTA'?'block':'none'"
+              class="w-full px-4 py-2.5 rounded-xl border border-slate-200 bg-white
+                     text-sm text-slate-700 focus:outline-none focus:ring-2 focus:ring-primary/30 focus:border-primary">
+              <option value="CLT"      {% if not funcionario or funcionario.tipo_contrato == 'CLT' %}selected{% endif %}>CLT</option>
+              <option value="DIARISTA" {% if funcionario and funcionario.tipo_contrato == 'DIARISTA' %}selected{% endif %}>Diarista</option>
+            </select>
+          </div>
+
+          <!-- Valor de Diária (visível apenas para DIARISTA) -->
+          <div id="campo_valor_diaria"
+               style="display:{{ 'block' if funcionario and funcionario.tipo_contrato == 'DIARISTA' else 'none' }}">
+            <label for="valor_diaria" class="block text-sm font-medium text-slate-700 mb-1">Valor da diária (R$)</label>
+            <input type="number" id="valor_diaria" name="valor_diaria" min="0" step="0.01"
+              value="{{ '%.2f'|format(funcionario.valor_diaria|float) if funcionario and funcionario.valor_diaria else '' }}"
+              placeholder="Ex.: 150,00"
+              class="w-full px-4 py-2.5 rounded-xl border border-slate-200 bg-white
+                     text-sm text-slate-700 placeholder-slate-400
+                     focus:outline-none focus:ring-2 focus:ring-primary/30 focus:border-primary" />
+          </div>
+
           <!-- Matrícula -->
           <div>
             <label for="matricula" class="block text-sm font-medium text-slate-700 mb-1">Matrícula</label>

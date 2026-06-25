@@ -22,6 +22,7 @@ from app.services.qr_service import QRService
 _AUDIT_FIELDS = [
     "id", "nome", "cpf", "cargo", "matricula",
     "area_id", "ativo", "minutos_esperados_dia", "minutos_almoco",
+    "tipo_contrato", "valor_diaria",
 ]
 
 
@@ -80,6 +81,8 @@ class FuncionarioService(BaseService):
         area_id: int | None = None,
         minutos_esperados_dia: int = 480,
         minutos_almoco: int = 60,
+        tipo_contrato: str = "CLT",
+        valor_diaria: float | None = None,
         ator_id: int | None = None,
     ) -> Funcionario:
         """
@@ -111,6 +114,9 @@ class FuncionarioService(BaseService):
         if existing:
             raise ValueError(f"CPF {cpf_limpo} já está cadastrado.")
 
+        if tipo_contrato not in ("CLT", "DIARISTA"):
+            raise ValueError(f"tipo_contrato inválido: '{tipo_contrato}'. Use 'CLT' ou 'DIARISTA'.")
+
         funcionario = Funcionario(
             nome=nome.strip(),
             cpf=cpf_limpo,
@@ -119,6 +125,8 @@ class FuncionarioService(BaseService):
             area_id=area_id,
             minutos_esperados_dia=minutos_esperados_dia,
             minutos_almoco=minutos_almoco,
+            tipo_contrato=tipo_contrato,
+            valor_diaria=valor_diaria,
             ativo=True,
             token_qr=QRService.gerar_token(),
         )
@@ -168,7 +176,11 @@ class FuncionarioService(BaseService):
             "email", "telefone", "data_admissao", "bio",
             "ctps", "ctps_uf", "cbo",
             "horario_entrada_padrao",  # campo para monitoramento de atrasos (AvisoService)
+            "tipo_contrato", "valor_diaria",
         }
+
+        if "tipo_contrato" in dados and dados["tipo_contrato"] not in ("CLT", "DIARISTA"):
+            raise ValueError(f"tipo_contrato inválido: '{dados['tipo_contrato']}'. Use 'CLT' ou 'DIARISTA'.")
 
         for campo, valor in dados.items():
             if campo not in _CAMPOS_PERMITIDOS:

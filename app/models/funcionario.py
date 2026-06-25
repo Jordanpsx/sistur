@@ -102,6 +102,17 @@ class Funcionario(db.Model):
     # Employment details
     # ------------------------------------------------------------------
     cargo = db.Column(db.String(255), nullable=True)          # job title / position
+
+    # CLT = funcionário com jornada fixa; DIARISTA = contratado por diária sem jornada recorrente
+    tipo_contrato = db.Column(
+        db.Enum("CLT", "DIARISTA", native_enum=False),
+        nullable=False,
+        default="CLT",
+        server_default="CLT",
+    )
+    # Remuneração por diária — preenchido apenas para tipo_contrato=DIARISTA
+    valor_diaria = db.Column(db.Numeric(10, 2), nullable=True)
+
     matricula = db.Column(db.String(50), nullable=True)        # employee registration number
     data_admissao = db.Column(db.Date, nullable=True)          # hire date
     ctps = db.Column(db.String(50), nullable=True)             # work card number
