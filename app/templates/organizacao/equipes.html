@@ -1,0 +1,106 @@
+{% extends "base.html" %}
+{% block title %}Equipes{% endblock %}
+
+{% block content %}
+<div class="max-w-4xl mx-auto px-4 py-6">
+
+  <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-6">
+    <div>
+      <a href="{{ url_for('rh.dashboard') }}" class="text-sm text-slate-500 hover:text-primary">&larr; RH</a>
+      <h1 class="text-xl font-bold text-slate-800 mt-1">Equipes</h1>
+    </div>
+    {% if has_permission(session.get('funcionario_id'), 'equipes', 'create') %}
+    <a href="{{ url_for('organizacao.nova_equipe') }}"
+       class="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-sm font-medium text-white"
+       style="background:var(--primary);min-height:44px">
+      + Nova Equipe
+    </a>
+    {% endif %}
+  </div>
+
+  <!-- Filtros -->
+  <form method="get" class="flex flex-col sm:flex-row gap-3 mb-6">
+    <select name="area_id" onchange="this.form.submit()"
+            class="flex-1 px-4 py-2.5 rounded-xl border border-slate-200 bg-white text-sm text-slate-700
+                   focus:outline-none focus:ring-2 focus:ring-primary/30 focus:border-primary">
+      <option value="">Todas as áreas</option>
+      {% for area in areas %}
+      <option value="{{ area.id }}" {% if area_id_filtro == area.id %}selected{% endif %}>{{ area.name }}</option>
+      {% endfor %}
+    </select>
+    <select name="status" onchange="this.form.submit()"
+            class="w-full sm:w-40 px-4 py-2.5 rounded-xl border border-slate-200 bg-white text-sm text-slate-700
+                   focus:outline-none focus:ring-2 focus:ring-primary/30 focus:border-primary">
+      <option value="ativo"   {% if status_filtro == 'ativo' %}selected{% endif %}>Ativas</option>
+      <option value="inativo" {% if status_filtro == 'inativo' %}selected{% endif %}>Inativas</option>
+      <option value="todos"   {% if status_filtro == 'todos' %}selected{% endif %}>Todas</option>
+    </select>
+  </form>
+
+  {% with msgs = get_flashed_messages(with_categories=true) %}
+  {% for cat, msg in msgs %}
+  <div class="mb-4 px-4 py-3 rounded-xl text-sm font-medium
+    {% if cat == 'sucesso' %}bg-green-50 text-green-800 border border-green-200
+    {% elif cat == 'erro' %}bg-red-50 text-red-800 border border-red-200
+    {% else %}bg-blue-50 text-blue-800 border border-blue-200{% endif %}">{{ msg }}</div>
+  {% endfor %}
+  {% endwith %}
+
+  {% if equipes %}
+  <div class="space-y-3">
+    {% for eq in equipes %}
+    <div class="bg-white rounded-xl border border-slate-200 p-4">
+      <div class="flex items-start justify-between gap-3">
+        <div class="min-w-0">
+          <p class="text-sm font-semibold text-slate-800">{{ eq.nome }}
+            {% if not eq.is_active %}<span class="ml-2 text-xs text-red-500 font-medium">Inativa</span>{% endif %}
+          </p>
+          <p class="text-xs text-slate-500 mt-0.5">{{ eq.area.name if eq.area else '— Sem área —' }}</p>
+
+          <!-- Membros (chips) -->
+          {% if eq.membros %}
+          <div class="flex flex-wrap gap-1.5 mt-2">
+            {% for m in eq.membros %}
+            <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs bg-slate-100 text-slate-700">
+              {{ m.funcionario.nome.split()[0] }}
+              {% if m.funcao %}<span class="text-slate-400">· {{ m.funcao.nome }}</span>{% endif %}
+            </span>
+            {% endfor %}
+          </div>
+          {% else %}
+          <p class="text-xs text-slate-400 mt-1 italic">Sem membros</p>
+          {% endif %}
+        </div>
+
+        <div class="flex gap-2 shrink-0">
+          {% if has_permission(session.get('funcionario_id'), 'equipes', 'edit') %}
+          <a href="{{ url_for('organizacao.editar_equipe', equipe_id=eq.id) }}"
+             class="px-3 py-1.5 text-xs font-medium text-slate-700 border border-slate-200 rounded-lg
+                    hover:bg-slate-50 min-h-[36px] flex items-center">Editar</a>
+          {% endif %}
+          {% if eq.is_active and has_permission(session.get('funcionario_id'), 'equipes', 'delete') %}
+          <form method="post" action="{{ url_for('organizacao.desativar_equipe', equipe_id=eq.id) }}"
+                onsubmit="return confirm('Desativar esta equipe?')">
+            <button type="submit"
+                    class="px-3 py-1.5 text-xs font-medium text-red-600 border border-red-200 rounded-lg
+                           hover:bg-red-50 min-h-[36px]">Desativar</button>
+          </form>
+          {% endif %}
+        </div>
+      </div>
+    </div>
+    {% endfor %}
+  </div>
+  {% else %}
+  <div class="text-center py-16 text-slate-400">
+    <p class="text-4xl mb-3">👥</p>
+    <p class="text-sm">Nenhuma equipe encontrada.</p>
+    {% if has_permission(session.get('funcionario_id'), 'equipes', 'create') %}
+    <a href="{{ url_for('organizacao.nova_equipe') }}"
+       class="mt-4 inline-block text-sm font-medium" style="color:var(--primary)">Criar primeira equipe →</a>
+    {% endif %}
+  </div>
+  {% endif %}
+
+</div>
+{% endblock %}

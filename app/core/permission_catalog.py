@@ -21,6 +21,8 @@ PERMISSOES_DO_SISTEMA: dict[str, list[str]] = {
     "rh": ["view", "edit"],
     "folha_ponto": ["view", "edit", "deducao", "imprimir"],
     "qrcode": ["view", "regenerar"],
+    "equipes": ["view", "create", "edit", "delete"],
+    "funcoes": ["view", "create", "edit", "delete"],
     "ajuste_ponto": ["aprovar"],
     "avisos": ["view", "receber_alertas"],
     "roles": [
@@ -85,6 +87,8 @@ _LABELS_MODULO: dict[str, str] = {
     "rh": "RH",
     "folha_ponto": "Folha de Ponto",
     "qrcode": "QR Code de Ponto",
+    "equipes": "Equipes",
+    "funcoes": "Funções",
     "ajuste_ponto": "Ajuste de Ponto",
     "avisos": "Avisos",
     "roles": "Administração de Permissões",

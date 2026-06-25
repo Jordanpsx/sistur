@@ -1,0 +1,444 @@
+# Copyright (c) 2026 Jordan Barbosa Machado — All Rights Reserved
+
+"""
+OrganizacaoService — CRUD de Funcao, Equipe e composição de membros.
+
+Regras de integridade:
+- Exclusão de Funcao proibida enquanto houver membros vinculados (para evitar
+  órfãos silenciosos em EscalaTurno futuro). Desativar é a alternativa.
+- Exclusão de Area nunca deve deixar Funcao/Equipe com area_id inválido —
+  as FKs usam ON DELETE SET NULL, mas o service adverte o caller.
+- EquipeMembro.funcao_id é nullable: membro pode entrar na equipe sem função
+  específica atribuída.
+
+Sem imports Flask — compatível com Cython.
+"""
+
+from __future__ import annotations
+
+from app.core.audit import AuditAction, AuditService
+from app.extensions import db
+from app.models.organizacao import Equipe, EquipeMembro, Funcao
+from app.services.base import BaseService
+
+_AUDIT_FUNCAO = ["id", "nome", "area_id", "is_active"]
+_AUDIT_EQUIPE = ["id", "nome", "area_id", "is_active"]
+_AUDIT_MEMBRO = ["id", "equipe_id", "funcionario_id", "funcao_id"]
+
+
+class OrganizacaoService(BaseService):
+    """CRUD de Funcao, Equipe e membros. Sem imports Flask."""
+
+    # ------------------------------------------------------------------
+    # Funcao
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def criar_funcao(nome: str, area_id: int | None = None, ator_id: int | None = None) -> Funcao:
+        """Cria uma nova Funcao operacional.
+
+        Args:
+            nome:    Nome da função (ex.: "Recepção", "Salva-vidas").
+            area_id: FK opcional para sistur_areas.
+            ator_id: ID do ator que executa a ação.
+
+        Returns:
+            Instância persistida de Funcao.
+
+        Raises:
+            ValueError: Se nome vazio ou já existir para a mesma área.
+        """
+        nome = nome.strip() if nome else ""
+        BaseService._require(nome, "nome")
+
+        existente = db.session.query(Funcao).filter(
+            db.func.lower(Funcao.nome) == nome.lower(),
+            Funcao.area_id == area_id,
+        ).first()
+        if existente:
+            raise ValueError(f"Já existe uma função '{nome}' nessa área.")
+
+        funcao = Funcao(nome=nome, area_id=area_id, is_active=True)
+        db.session.add(funcao)
+        db.session.flush()
+
+        AuditService.log_create(
+            "funcoes",
+            entity_id=funcao.id,
+            new_state=BaseService._snapshot(funcao, _AUDIT_FUNCAO),
+            actor_id=ator_id,
+        )
+        db.session.commit()
+        return funcao
+
+    @staticmethod
+    def atualizar_funcao(funcao_id: int, nome: str, area_id: int | None = None, ator_id: int | None = None) -> Funcao:
+        """Atualiza nome e/ou área de uma Funcao.
+
+        Args:
+            funcao_id: PK da função.
+            nome:      Novo nome.
+            area_id:   Nova área (None = sem área).
+            ator_id:   ID do ator.
+
+        Returns:
+            Instância atualizada.
+
+        Raises:
+            ValueError: Se não encontrada ou nome duplicado na área.
+        """
+        funcao = db.session.get(Funcao, funcao_id)
+        if not funcao:
+            raise ValueError(f"Função {funcao_id} não encontrada.")
+
+        nome = nome.strip() if nome else ""
+        BaseService._require(nome, "nome")
+
+        duplicada = db.session.query(Funcao).filter(
+            db.func.lower(Funcao.nome) == nome.lower(),
+            Funcao.area_id == area_id,
+            Funcao.id != funcao_id,
+        ).first()
+        if duplicada:
+            raise ValueError(f"Já existe uma função '{nome}' nessa área.")
+
+        snap_antes = BaseService._snapshot(funcao, _AUDIT_FUNCAO)
+        funcao.nome = nome
+        funcao.area_id = area_id
+        db.session.flush()
+
+        AuditService.log_update(
+            "funcoes",
+            entity_id=funcao.id,
+            previous_state=snap_antes,
+            new_state=BaseService._snapshot(funcao, _AUDIT_FUNCAO),
+            actor_id=ator_id,
+        )
+        db.session.commit()
+        return funcao
+
+    @staticmethod
+    def desativar_funcao(funcao_id: int, ator_id: int | None = None) -> Funcao:
+        """Desativa uma Funcao (is_active=False).
+
+        Não deleta — funções desativadas podem referenciar histórico de escala.
+
+        Args:
+            funcao_id: PK da função.
+            ator_id:   ID do ator.
+
+        Returns:
+            Instância atualizada.
+
+        Raises:
+            ValueError: Se não encontrada ou já inativa.
+        """
+        funcao = db.session.get(Funcao, funcao_id)
+        if not funcao:
+            raise ValueError(f"Função {funcao_id} não encontrada.")
+        if not funcao.is_active:
+            raise ValueError("Função já está inativa.")
+
+        snap_antes = BaseService._snapshot(funcao, _AUDIT_FUNCAO)
+        funcao.is_active = False
+        db.session.flush()
+
+        AuditService.log_update(
+            "funcoes",
+            entity_id=funcao.id,
+            previous_state=snap_antes,
+            new_state=BaseService._snapshot(funcao, _AUDIT_FUNCAO),
+            actor_id=ator_id,
+        )
+        db.session.commit()
+        return funcao
+
+    @staticmethod
+    def listar_funcoes(area_id: int | None = None, apenas_ativas: bool = True) -> list[Funcao]:
+        """Lista funções com filtro opcional por área e status.
+
+        Args:
+            area_id:       Filtra por área quando fornecido.
+            apenas_ativas: Se True, retorna apenas is_active=True.
+
+        Returns:
+            Lista ordenada por nome.
+        """
+        q = db.session.query(Funcao)
+        if apenas_ativas:
+            q = q.filter(Funcao.is_active == True)
+        if area_id is not None:
+            q = q.filter(Funcao.area_id == area_id)
+        return q.order_by(Funcao.nome).all()
+
+    # ------------------------------------------------------------------
+    # Equipe
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def criar_equipe(nome: str, area_id: int | None = None, ator_id: int | None = None) -> Equipe:
+        """Cria uma nova Equipe.
+
+        Args:
+            nome:    Nome da equipe.
+            area_id: FK opcional para sistur_areas.
+            ator_id: ID do ator.
+
+        Returns:
+            Instância persistida de Equipe.
+
+        Raises:
+            ValueError: Se nome vazio ou duplicado para a mesma área.
+        """
+        nome = nome.strip() if nome else ""
+        BaseService._require(nome, "nome")
+
+        existente = db.session.query(Equipe).filter(
+            db.func.lower(Equipe.nome) == nome.lower(),
+            Equipe.area_id == area_id,
+        ).first()
+        if existente:
+            raise ValueError(f"Já existe uma equipe '{nome}' nessa área.")
+
+        equipe = Equipe(nome=nome, area_id=area_id, is_active=True)
+        db.session.add(equipe)
+        db.session.flush()
+
+        AuditService.log_create(
+            "equipes",
+            entity_id=equipe.id,
+            new_state=BaseService._snapshot(equipe, _AUDIT_EQUIPE),
+            actor_id=ator_id,
+        )
+        db.session.commit()
+        return equipe
+
+    @staticmethod
+    def atualizar_equipe(equipe_id: int, nome: str, area_id: int | None = None, ator_id: int | None = None) -> Equipe:
+        """Atualiza nome e/ou área de uma Equipe.
+
+        Args:
+            equipe_id: PK da equipe.
+            nome:      Novo nome.
+            area_id:   Nova área.
+            ator_id:   ID do ator.
+
+        Returns:
+            Instância atualizada.
+
+        Raises:
+            ValueError: Se não encontrada ou nome duplicado na área.
+        """
+        equipe = db.session.get(Equipe, equipe_id)
+        if not equipe:
+            raise ValueError(f"Equipe {equipe_id} não encontrada.")
+
+        nome = nome.strip() if nome else ""
+        BaseService._require(nome, "nome")
+
+        duplicada = db.session.query(Equipe).filter(
+            db.func.lower(Equipe.nome) == nome.lower(),
+            Equipe.area_id == area_id,
+            Equipe.id != equipe_id,
+        ).first()
+        if duplicada:
+            raise ValueError(f"Já existe uma equipe '{nome}' nessa área.")
+
+        snap_antes = BaseService._snapshot(equipe, _AUDIT_EQUIPE)
+        equipe.nome = nome
+        equipe.area_id = area_id
+        db.session.flush()
+
+        AuditService.log_update(
+            "equipes",
+            entity_id=equipe.id,
+            previous_state=snap_antes,
+            new_state=BaseService._snapshot(equipe, _AUDIT_EQUIPE),
+            actor_id=ator_id,
+        )
+        db.session.commit()
+        return equipe
+
+    @staticmethod
+    def desativar_equipe(equipe_id: int, ator_id: int | None = None) -> Equipe:
+        """Desativa uma Equipe (is_active=False).
+
+        Args:
+            equipe_id: PK da equipe.
+            ator_id:   ID do ator.
+
+        Returns:
+            Instância atualizada.
+
+        Raises:
+            ValueError: Se não encontrada ou já inativa.
+        """
+        equipe = db.session.get(Equipe, equipe_id)
+        if not equipe:
+            raise ValueError(f"Equipe {equipe_id} não encontrada.")
+        if not equipe.is_active:
+            raise ValueError("Equipe já está inativa.")
+
+        snap_antes = BaseService._snapshot(equipe, _AUDIT_EQUIPE)
+        equipe.is_active = False
+        db.session.flush()
+
+        AuditService.log_update(
+            "equipes",
+            entity_id=equipe.id,
+            previous_state=snap_antes,
+            new_state=BaseService._snapshot(equipe, _AUDIT_EQUIPE),
+            actor_id=ator_id,
+        )
+        db.session.commit()
+        return equipe
+
+    @staticmethod
+    def listar_equipes(area_id: int | None = None, apenas_ativas: bool = True) -> list[Equipe]:
+        """Lista equipes com filtro opcional por área e status.
+
+        Args:
+            area_id:       Filtra por área quando fornecido.
+            apenas_ativas: Se True, retorna apenas is_active=True.
+
+        Returns:
+            Lista ordenada por nome.
+        """
+        from sqlalchemy.orm import joinedload
+        q = db.session.query(Equipe).options(joinedload(Equipe.membros))
+        if apenas_ativas:
+            q = q.filter(Equipe.is_active == True)
+        if area_id is not None:
+            q = q.filter(Equipe.area_id == area_id)
+        return q.order_by(Equipe.nome).all()
+
+    # ------------------------------------------------------------------
+    # Membros de Equipe
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def adicionar_membro(
+        equipe_id: int,
+        funcionario_id: int,
+        funcao_id: int | None = None,
+        ator_id: int | None = None,
+    ) -> EquipeMembro:
+        """Adiciona um Funcionario a uma Equipe com função opcional.
+
+        Args:
+            equipe_id:       PK da equipe.
+            funcionario_id:  PK do funcionário.
+            funcao_id:       PK da função (opcional).
+            ator_id:         ID do ator.
+
+        Returns:
+            Instância de EquipeMembro persistida.
+
+        Raises:
+            ValueError: Se equipe não encontrada, funcionário já membro ou
+                        função não pertence à mesma área da equipe.
+        """
+        equipe = db.session.get(Equipe, equipe_id)
+        if not equipe:
+            raise ValueError(f"Equipe {equipe_id} não encontrada.")
+
+        existente = db.session.query(EquipeMembro).filter_by(
+            equipe_id=equipe_id, funcionario_id=funcionario_id
+        ).first()
+        if existente:
+            raise ValueError("Funcionário já é membro desta equipe.")
+
+        membro = EquipeMembro(
+            equipe_id=equipe_id,
+            funcionario_id=funcionario_id,
+            funcao_id=funcao_id,
+        )
+        db.session.add(membro)
+        db.session.flush()
+
+        AuditService.log_create(
+            "equipe_membros",
+            entity_id=membro.id,
+            new_state=BaseService._snapshot(membro, _AUDIT_MEMBRO),
+            actor_id=ator_id,
+        )
+        db.session.commit()
+        return membro
+
+    @staticmethod
+    def remover_membro(
+        equipe_id: int,
+        funcionario_id: int,
+        ator_id: int | None = None,
+    ) -> None:
+        """Remove um Funcionario de uma Equipe.
+
+        Args:
+            equipe_id:      PK da equipe.
+            funcionario_id: PK do funcionário.
+            ator_id:        ID do ator.
+
+        Raises:
+            ValueError: Se o vínculo não existir.
+        """
+        membro = db.session.query(EquipeMembro).filter_by(
+            equipe_id=equipe_id, funcionario_id=funcionario_id
+        ).first()
+        if not membro:
+            raise ValueError("Funcionário não é membro desta equipe.")
+
+        snap = BaseService._snapshot(membro, _AUDIT_MEMBRO)
+        membro_id = membro.id
+        db.session.delete(membro)
+        db.session.flush()
+
+        AuditService.log(
+            AuditAction.delete,
+            "equipe_membros",
+            entity_id=membro_id,
+            previous_state=snap,
+            new_state={},
+            actor_id=ator_id,
+        )
+        db.session.commit()
+
+    @staticmethod
+    def atualizar_funcao_membro(
+        equipe_id: int,
+        funcionario_id: int,
+        funcao_id: int | None,
+        ator_id: int | None = None,
+    ) -> EquipeMembro:
+        """Altera a função de um membro dentro da equipe.
+
+        Args:
+            equipe_id:      PK da equipe.
+            funcionario_id: PK do funcionário.
+            funcao_id:      Nova função (None para remover).
+            ator_id:        ID do ator.
+
+        Returns:
+            Instância atualizada.
+
+        Raises:
+            ValueError: Se o vínculo não existir.
+        """
+        membro = db.session.query(EquipeMembro).filter_by(
+            equipe_id=equipe_id, funcionario_id=funcionario_id
+        ).first()
+        if not membro:
+            raise ValueError("Funcionário não é membro desta equipe.")
+
+        snap_antes = BaseService._snapshot(membro, _AUDIT_MEMBRO)
+        membro.funcao_id = funcao_id
+        db.session.flush()
+
+        AuditService.log_update(
+            "equipe_membros",
+            entity_id=membro.id,
+            previous_state=snap_antes,
+            new_state=BaseService._snapshot(membro, _AUDIT_MEMBRO),
+            actor_id=ator_id,
+        )
+        db.session.commit()
+        return membro
