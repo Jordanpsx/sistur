@@ -154,6 +154,11 @@ def test_buscar_reservas_filtra_por_venue_e_redige_campos(db):
     assert "customer_document" not in reserva
     assert "total_amount" not in reserva
     assert "payment_data" not in reserva
+    assert result["trace"]["filters"]["q"] is None
+    assert result["trace"]["limit"] == 20
+    assert result["trace"]["returned_count"] == 1
+    assert result["trace"]["total_count"] == 1
+    assert result["trace"]["redactions"] == ["contact", "financial", "payments"]
 
 
 def test_detalhar_reserva_bloqueia_venue_fora_do_escopo(db):
@@ -168,10 +173,9 @@ def test_detalhar_reserva_bloqueia_venue_fora_do_escopo(db):
 
     result = AIToolsService.detalhar_reserva(actor, reserva_id=bloqueada.id)
 
-    assert result == {
-        "status": "error",
-        "message": "Operador sem permissão para ver esta reserva.",
-    }
+    assert result["status"] == "error"
+    assert result["message"] == "Operador sem permissão para ver esta reserva."
+    assert result["trace"]["permission_blocks"] == ["reservas.view"]
 
 
 def test_listar_itens_reserva_respeita_escopo_e_permissao_financeira(db):
@@ -197,6 +201,9 @@ def test_listar_itens_reserva_respeita_escopo_e_permissao_financeira(db):
             "categories": [{"id": item_cachoeira.category_id, "name": "Day Use"}],
         }
     ]
+    assert result["trace"]["returned_count"] == 1
+    assert result["trace"]["source_count"] == 1
+    assert result["trace"]["redactions"] == ["price"]
 
 
 def test_listar_itens_reserva_exibe_precos_com_permissao_financeira(db):
@@ -245,10 +252,9 @@ def test_consultar_disponibilidade_respeita_escopo_de_venue(db):
     assert permitido["status"] == "success"
     assert permitido["data"]["items"][0]["item_id"] == item.id
     assert "price_on_date" not in permitido["data"]["items"][0]
-    assert bloqueado == {
-        "status": "error",
-        "message": "Operador sem permissão para consultar esta venue.",
-    }
+    assert bloqueado["status"] == "error"
+    assert bloqueado["message"] == "Operador sem permissão para consultar esta venue."
+    assert bloqueado["trace"]["permission_blocks"] == ["reservas.view"]
 
 
 def test_cotar_reserva_bloqueia_operador_sem_permissao_financeira(db):
@@ -266,10 +272,9 @@ def test_cotar_reserva_bloqueia_operador_sem_permissao_financeira(db):
         items=[{"item_id": item.id, "quantity": 2}],
     )
 
-    assert result == {
-        "status": "error",
-        "message": "Operador sem permissão para ver valores desta venue.",
-    }
+    assert result["status"] == "error"
+    assert result["message"] == "Operador sem permissão para ver valores desta venue."
+    assert result["trace"]["permission_blocks"] == ["reservas.view_financial"]
 
 
 def test_cotar_reserva_calcula_pricing_com_permissao_financeira(db):
@@ -298,3 +303,5 @@ def test_cotar_reserva_calcula_pricing_com_permissao_financeira(db):
     assert data["pricing"]["subtotal"] == 200.0
     assert data["pricing"]["total"] == 200.0
     assert data["pricing"]["items_breakdown"][0]["item_id"] == item.id
+    assert result["trace"]["filters"]["items_count"] == 1
+    assert result["trace"]["returned_count"] == 1

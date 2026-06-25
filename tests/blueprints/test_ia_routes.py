@@ -180,6 +180,14 @@ def test_perguntar_retorna_fontes_clicaveis_de_reservas(client_super):
                 "argumentos": {"q": "maria"},
                 "resultado": {
                     "status": "success",
+                    "trace": {
+                        "filters": {"q": "maria", "page": 1, "per_page": 10},
+                        "limit": 10,
+                        "returned_count": 1,
+                        "total_count": 1,
+                        "redactions": ["financial", "payments"],
+                        "permission_blocks": [],
+                    },
                     "data": {
                         "total": 1,
                         "reservas": [
@@ -213,6 +221,19 @@ def test_perguntar_retorna_fontes_clicaveis_de_reservas(client_super):
             "title": "Reserva #123",
             "subtitle": "Maria · PENDING · 2026-07-01",
             "url": "/reservas/123",
+        }
+    ]
+    assert data["tool_trace"] == [
+        {
+            "nome": "buscar_reservas",
+            "status": "success",
+            "filters": {"q": "maria", "page": 1, "per_page": 10},
+            "limit": 10,
+            "returned_count": 1,
+            "total_count": 1,
+            "source_count": None,
+            "redactions": ["financial", "payments"],
+            "permission_blocks": [],
         }
     ]
 

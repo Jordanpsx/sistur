@@ -136,6 +136,18 @@ Executa uma rodada do assistente com histórico enviado pelo cliente.
   "ok": true,
   "resposta": "Texto final do modelo",
   "tool_calls": [{"nome": "buscar_reservas", "argumentos": {"q": "joao"}}],
+  "tool_trace": [
+    {
+      "nome": "buscar_reservas",
+      "status": "success",
+      "filters": {"q": "joao", "page": 1, "per_page": 10},
+      "limit": 10,
+      "returned_count": 1,
+      "total_count": 1,
+      "redactions": ["financial", "payments"],
+      "permission_blocks": []
+    }
+  ],
   "fontes": [
     {
       "type": "reserva",
@@ -151,6 +163,10 @@ Executa uma rodada do assistente com histórico enviado pelo cliente.
 `fontes` contém referências estruturadas extraídas das tools. Para poucos
 registros, pode retornar links diretos para reservas; para consultas amplas,
 pode retornar link para a busca filtrada em Reservas.
+
+`tool_trace` contém apenas metadados operacionais não sensíveis das tools:
+filtros efetivos, limites, volume retornado/considerado, redações aplicadas e
+bloqueios por permissão.
 
 **Error responses:**
 

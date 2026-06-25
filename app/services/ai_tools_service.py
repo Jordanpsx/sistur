@@ -34,6 +34,19 @@ class AIToolsService:
 
     _RESERVAS_MAX_PER_PAGE = 20
 
+    @staticmethod
+    def _ok(data: dict[str, Any], trace: dict[str, Any]) -> dict[str, Any]:
+        """Monta resposta de sucesso com trace operacional não sensível."""
+        return {"status": "success", "data": data, "trace": trace}
+
+    @staticmethod
+    def _erro(message: str, trace: dict[str, Any] | None = None) -> dict[str, Any]:
+        """Monta resposta de erro com trace operacional não sensível."""
+        result = {"status": "error", "message": message}
+        if trace is not None:
+            result["trace"] = trace
+        return result
+
     @classmethod
     def reservas_tool_schemas(cls) -> list[dict[str, Any]]:
         """Retorna schemas OpenAI das tools read-only de Reservas.
@@ -250,21 +263,32 @@ class AIToolsService:
         """
         page = max(int(page or 1), 1)
         per_page = min(max(int(per_page or 10), 1), cls._RESERVAS_MAX_PER_PAGE)
+        filters = {
+            "q": (q or "").strip() or None,
+            "source_id": source_id,
+            "status": status,
+            "page": page,
+            "per_page": per_page,
+        }
         try:
             reservas, total = ReservaService.listar(
                 source_id=source_id,
                 status=status,
-                q=(q or "").strip() or None,
+                q=filters["q"],
                 page=page,
                 per_page=per_page,
                 actor=actor,
             )
         except ValueError as exc:
-            return {"status": "error", "message": str(exc)}
+            return cls._erro(str(exc), {"tool": "buscar_reservas", "filters": filters})
 
-        return {
-            "status": "success",
-            "data": {
+        redactions = sorted({
+            field
+            for reserva in reservas
+            for field in cls._reserva_redactions(actor, reserva.source_id)
+        })
+        return cls._ok(
+            {
                 "total": total,
                 "page": page,
                 "per_page": per_page,
@@ -273,7 +297,16 @@ class AIToolsService:
                     for reserva in reservas
                 ],
             },
-        }
+            {
+                "tool": "buscar_reservas",
+                "filters": filters,
+                "limit": per_page,
+                "returned_count": len(reservas),
+                "total_count": total,
+                "redactions": redactions,
+                "permission_blocks": [],
+            },
+        )
 
     @classmethod
     def detalhar_reserva(
@@ -293,15 +326,31 @@ class AIToolsService:
         """
         reserva = db.session.get(Reserva, int(reserva_id))
         if not reserva or reserva.deleted_at is not None:
-            return {"status": "error", "message": "Reserva não encontrada."}
+            return cls._erro(
+                "Reserva não encontrada.",
+                {"tool": "detalhar_reserva", "filters": {"reserva_id": reserva_id}},
+            )
         if not ReservaAccessPolicy.can_view(actor, reserva):
-            return {"status": "error", "message": "Operador sem permissão para ver esta reserva."}
-        return {
-            "status": "success",
-            "data": {
+            return cls._erro(
+                "Operador sem permissão para ver esta reserva.",
+                {
+                    "tool": "detalhar_reserva",
+                    "filters": {"reserva_id": reserva_id},
+                    "permission_blocks": ["reservas.view"],
+                },
+            )
+        return cls._ok(
+            {
                 "reserva": cls._serializar_reserva(reserva, actor=actor, include_items=True),
             },
-        }
+            {
+                "tool": "detalhar_reserva",
+                "filters": {"reserva_id": reserva_id},
+                "returned_count": 1,
+                "redactions": cls._reserva_redactions(actor, reserva.source_id),
+                "permission_blocks": [],
+            },
+        )
 
     @classmethod
     def listar_itens_reserva(
@@ -327,7 +376,21 @@ class AIToolsService:
         """
         visible_source_ids = ReservaAccessPolicy.visible_source_ids(actor)
         if visible_source_ids == []:
-            return {"status": "success", "data": {"sources": [], "items": []}}
+            return cls._ok(
+                {"sources": [], "items": []},
+                {
+                    "tool": "listar_itens_reserva",
+                    "filters": {
+                        "source_id": source_id,
+                        "source_name": source_name,
+                        "category_name": category_name,
+                        "include_hidden": include_hidden,
+                    },
+                    "returned_count": 0,
+                    "permission_blocks": ["reservas.view"],
+                    "redactions": [],
+                },
+            )
 
         query = (
             db.session.query(ReservaItem)
@@ -391,13 +454,30 @@ class AIToolsService:
                 })
             items_data.append(item_data)
 
-        return {
-            "status": "success",
-            "data": {
+        return cls._ok(
+            {
                 "sources": list(sources_by_id.values()),
                 "items": items_data,
             },
-        }
+            {
+                "tool": "listar_itens_reserva",
+                "filters": {
+                    "source_id": source_id,
+                    "source_name": source_name,
+                    "category_name": category_name,
+                    "include_hidden": include_hidden,
+                },
+                "returned_count": len(items_data),
+                "source_count": len(sources_by_id),
+                "redactions": (
+                    [] if any(
+                        actor.has("reservas", "view_financial", sid)
+                        for sid in sources_by_id
+                    ) else ["price"]
+                ),
+                "permission_blocks": [],
+            },
+        )
 
     @classmethod
     def consultar_disponibilidade(
@@ -423,21 +503,28 @@ class AIToolsService:
         try:
             category = db.session.get(ReservaCategory, int(category_id))
         except (TypeError, ValueError):
-            return {"status": "error", "message": "category_id deve ser um inteiro."}
+            return cls._erro("category_id deve ser um inteiro.", {"tool": "consultar_disponibilidade"})
         if not category or category.deleted_at is not None:
-            return {"status": "error", "message": "Categoria não encontrada."}
+            return cls._erro("Categoria não encontrada.", {"tool": "consultar_disponibilidade"})
 
         source = category.source
         if not source or source.deleted_at is not None or not source.is_active:
-            return {"status": "error", "message": "Venue da categoria não está ativa."}
+            return cls._erro("Venue da categoria não está ativa.", {"tool": "consultar_disponibilidade"})
         if not actor.has("reservas", "view", source.id):
-            return {"status": "error", "message": "Operador sem permissão para consultar esta venue."}
+            return cls._erro(
+                "Operador sem permissão para consultar esta venue.",
+                {
+                    "tool": "consultar_disponibilidade",
+                    "filters": {"category_id": category_id},
+                    "permission_blocks": ["reservas.view"],
+                },
+            )
 
         try:
             check_in_date = cls._parse_date(check_in, "check_in")
             check_out_date = cls._parse_date(check_out, "check_out")
         except ValueError as exc:
-            return {"status": "error", "message": str(exc)}
+            return cls._erro(str(exc), {"tool": "consultar_disponibilidade"})
 
         try:
             items = ReservaService.verificar_disponibilidade(
@@ -446,18 +533,28 @@ class AIToolsService:
                 check_out=check_out_date,
             )
         except ValueError as exc:
-            return {"status": "error", "message": str(exc)}
+            return cls._erro(str(exc), {"tool": "consultar_disponibilidade"})
 
-        return {
-            "status": "success",
-            "data": {
+        return cls._ok(
+            {
                 "source": {"id": source.id, "name": source.name},
                 "category": {"id": category.id, "name": category.name},
                 "check_in": check_in_date.isoformat(),
                 "check_out": check_out_date.isoformat(),
                 "items": items,
             },
-        }
+            {
+                "tool": "consultar_disponibilidade",
+                "filters": {
+                    "category_id": category.id,
+                    "check_in": check_in_date.isoformat(),
+                    "check_out": check_out_date.isoformat(),
+                },
+                "returned_count": len(items),
+                "redactions": ["price"],
+                "permission_blocks": [],
+            },
+        )
 
     @classmethod
     def cotar_reserva(
@@ -490,7 +587,7 @@ class AIToolsService:
             permissão financeira na venue.
         """
         if not isinstance(items, list) or not items:
-            return {"status": "error", "message": "Informe ao menos um item para cotar."}
+            return cls._erro("Informe ao menos um item para cotar.", {"tool": "cotar_reserva"})
 
         try:
             check_in = cls._parse_date(check_in_date, "check_in_date")
@@ -499,17 +596,31 @@ class AIToolsService:
                 if check_out_date else None
             )
         except ValueError as exc:
-            return {"status": "error", "message": str(exc)}
+            return cls._erro(str(exc), {"tool": "cotar_reserva"})
 
         source = cls._resolver_source(source_id=source_id, source_name=source_name)
         if not source:
             source = cls._resolver_source_from_items(items)
         if not source:
-            return {"status": "error", "message": "Venue não encontrada."}
+            return cls._erro("Venue não encontrada.", {"tool": "cotar_reserva"})
         if not actor.has("reservas", "view", source.id):
-            return {"status": "error", "message": "Operador sem permissão para consultar esta venue."}
+            return cls._erro(
+                "Operador sem permissão para consultar esta venue.",
+                {
+                    "tool": "cotar_reserva",
+                    "filters": {"source_id": source.id},
+                    "permission_blocks": ["reservas.view"],
+                },
+            )
         if not actor.has("reservas", "view_financial", source.id):
-            return {"status": "error", "message": "Operador sem permissão para ver valores desta venue."}
+            return cls._erro(
+                "Operador sem permissão para ver valores desta venue.",
+                {
+                    "tool": "cotar_reserva",
+                    "filters": {"source_id": source.id},
+                    "permission_blocks": ["reservas.view_financial"],
+                },
+            )
 
         category = cls._resolver_category(
             source_id=source.id,
@@ -517,38 +628,38 @@ class AIToolsService:
             category_name=category_name,
         )
         if (category_id is not None or category_name) and not category:
-            return {"status": "error", "message": "Categoria não encontrada nesta venue."}
+            return cls._erro("Categoria não encontrada nesta venue.", {"tool": "cotar_reserva"})
 
         items_list: list[dict[str, int]] = []
         for idx, item_spec in enumerate(items, start=1):
             if not isinstance(item_spec, dict):
-                return {"status": "error", "message": f"Item #{idx}: formato inválido."}
+                return cls._erro(f"Item #{idx}: formato inválido.", {"tool": "cotar_reserva"})
             try:
                 item_id = int(item_spec.get("item_id"))
                 quantity = int(item_spec.get("quantity", 1))
             except (TypeError, ValueError):
-                return {"status": "error", "message": f"Item #{idx}: item_id e quantity devem ser inteiros."}
+                return cls._erro(f"Item #{idx}: item_id e quantity devem ser inteiros.", {"tool": "cotar_reserva"})
             if quantity < 1:
-                return {"status": "error", "message": f"Item #{idx}: quantity deve ser >= 1."}
+                return cls._erro(f"Item #{idx}: quantity deve ser >= 1.", {"tool": "cotar_reserva"})
 
             item = db.session.get(ReservaItem, item_id)
             if not item or item.deleted_at is not None:
-                return {"status": "error", "message": f"Item {item_id} não encontrado."}
+                return cls._erro(f"Item {item_id} não encontrado.", {"tool": "cotar_reserva"})
             if item.category.source_id != source.id:
-                return {"status": "error", "message": f"Item {item_id} não pertence à venue informada."}
+                return cls._erro(f"Item {item_id} não pertence à venue informada.", {"tool": "cotar_reserva"})
             if category and item.category_id != category.id:
-                return {"status": "error", "message": f"Item {item_id} não pertence à categoria informada."}
+                return cls._erro(f"Item {item_id} não pertence à categoria informada.", {"tool": "cotar_reserva"})
 
             if category is None:
                 category = item.category
             items_list.append({"item_id": item_id, "quantity": quantity})
 
         if category is None:
-            return {"status": "error", "message": "Não foi possível resolver a categoria da cotação."}
+            return cls._erro("Não foi possível resolver a categoria da cotação.", {"tool": "cotar_reserva"})
 
         check_out, pricing_check_out = cls._effective_checkout(category, check_in, requested_check_out)
         if requested_check_out and requested_check_out < check_in:
-            return {"status": "error", "message": "check_out_date deve ser posterior ou igual ao check_in_date."}
+            return cls._erro("check_out_date deve ser posterior ou igual ao check_in_date.", {"tool": "cotar_reserva"})
 
         try:
             pricing = ReservaPricingService.calculate(
@@ -559,11 +670,10 @@ class AIToolsService:
                 category_id=category.id,
             )
         except ValueError as exc:
-            return {"status": "error", "message": str(exc)}
+            return cls._erro(str(exc), {"tool": "cotar_reserva"})
 
-        return {
-            "status": "success",
-            "data": {
+        return cls._ok(
+            {
                 "source": {"id": source.id, "name": source.name},
                 "category": {"id": category.id, "name": category.name},
                 "check_in_date": check_in.isoformat(),
@@ -571,7 +681,20 @@ class AIToolsService:
                 "day_type": cls._day_type(check_in),
                 "pricing": pricing,
             },
-        }
+            {
+                "tool": "cotar_reserva",
+                "filters": {
+                    "source_id": source.id,
+                    "category_id": category.id,
+                    "check_in_date": check_in.isoformat(),
+                    "check_out_date": check_out.isoformat() if check_out else None,
+                    "items_count": len(items_list),
+                },
+                "returned_count": len(pricing.get("items_breakdown") or []),
+                "redactions": [],
+                "permission_blocks": [],
+            },
+        )
 
     @classmethod
     def _serializar_reserva(
@@ -634,6 +757,18 @@ class AIToolsService:
     def _decimal(value: Decimal | None) -> str | None:
         """Serializa Decimal como string preservando precisão monetária."""
         return str(value) if value is not None else None
+
+    @staticmethod
+    def _reserva_redactions(actor: ActorContext, source_id: int | None) -> list[str]:
+        """Lista grupos de campos redigidos para uma reserva naquele escopo."""
+        redactions: list[str] = []
+        if not actor.has("reservas", "view_contact", source_id):
+            redactions.append("contact")
+        if not actor.has("reservas", "view_financial", source_id):
+            redactions.append("financial")
+        if not actor.has("reservas", "view_payments", source_id):
+            redactions.append("payments")
+        return redactions
 
     @staticmethod
     def _parse_date(value: str | None, field_name: str) -> date:

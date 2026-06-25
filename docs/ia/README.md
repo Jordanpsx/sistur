@@ -64,6 +64,18 @@ Resposta:
   "ok": true,
   "resposta": "Texto final do modelo",
   "tool_calls": [{"nome": "buscar_reservas", "argumentos": {"q": "joao"}}],
+  "tool_trace": [
+    {
+      "nome": "buscar_reservas",
+      "status": "success",
+      "filters": {"q": "joao", "page": 1, "per_page": 10},
+      "limit": 10,
+      "returned_count": 1,
+      "total_count": 1,
+      "redactions": ["financial", "payments"],
+      "permission_blocks": []
+    }
+  ],
   "fontes": [
     {
       "type": "reserva",
@@ -79,6 +91,10 @@ Resposta:
 `fontes` contém links ou referências estruturadas extraídas das tools. Para poucos
 registros, o backend retorna links diretos para as reservas; para consultas amplas,
 retorna um link para a busca filtrada em Reservas quando aplicável.
+
+`tool_trace` contém metadados operacionais não sensíveis das tools chamadas:
+filtros efetivos, limites, volume retornado/considerado, grupos de campos
+redigidos e bloqueios por permissão. Não inclui dados brutos de reserva.
 
 Erros esperados:
 

@@ -257,6 +257,30 @@ def _fontes_from_tool_calls(tool_calls: list[dict[str, Any]]) -> list[dict[str, 
     return fontes[:8]
 
 
+def _tool_trace_from_tool_calls(tool_calls: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Extrai trace operacional das tools sem incluir dados de negócio."""
+    traces: list[dict[str, Any]] = []
+    for call in tool_calls:
+        resultado = call.get("resultado") or {}
+        if not isinstance(resultado, dict):
+            continue
+        trace = resultado.get("trace") or {}
+        if not isinstance(trace, dict):
+            continue
+        traces.append({
+            "nome": call.get("nome"),
+            "status": resultado.get("status"),
+            "filters": trace.get("filters") or {},
+            "limit": trace.get("limit"),
+            "returned_count": trace.get("returned_count"),
+            "total_count": trace.get("total_count"),
+            "source_count": trace.get("source_count"),
+            "redactions": trace.get("redactions") or [],
+            "permission_blocks": trace.get("permission_blocks") or [],
+        })
+    return traces
+
+
 def _reserva_source_subtitle(reserva: dict[str, Any]) -> str:
     """Monta subtítulo curto para uma reserva usada como fonte."""
     parts = []
@@ -361,6 +385,7 @@ def perguntar():
 
     resposta = resultado.get("resposta") or "(sem resposta do modelo)"
     fontes = _fontes_from_tool_calls(resultado.get("tool_calls", []))
+    tool_trace = _tool_trace_from_tool_calls(resultado.get("tool_calls", []))
     ferramentas = [
         {"nome": tc.get("nome"), "argumentos": tc.get("argumentos")}
         for tc in resultado.get("tool_calls", [])
@@ -369,6 +394,7 @@ def perguntar():
         "ok": True,
         "resposta": resposta,
         "tool_calls": ferramentas,
+        "tool_trace": tool_trace,
         "fontes": fontes,
         "rounds": resultado.get("rounds", 0),
     })
