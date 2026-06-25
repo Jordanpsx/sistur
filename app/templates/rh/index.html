@@ -1235,6 +1235,43 @@
         ═══════════════════════════════════════════════════════ #}
         {% if aba == 'visao-geral' %}
 
+        {# ── Folgas do dia (2.4) ─────────────────────────────────────────── #}
+        {% set _dow = ['Seg','Ter','Qua','Qui','Sex','Sáb','Dom'] %}
+        <div class="section-card">
+          <div class="section-card__header">
+            <span class="section-card__title">🌴 Folgas de hoje</span>
+            <span class="result-count">
+              {{ folgas_hoje | length }} colaborador{{ 'es' if folgas_hoje | length != 1 else '' }}
+              · {{ _dow[hoje.weekday()] }} {{ '%02d/%02d' | format(hoje.day, hoje.month) }}
+            </span>
+          </div>
+          <div class="section-card__body">
+            {% if folgas_hoje %}
+            <div style="display:flex;flex-wrap:wrap;gap:.5rem;">
+              {% for item in folgas_hoje %}
+              {% set _cor = {
+                'ausencia': ['#fef2f2', '#b91c1c', '#fecaca'],
+                'escala':   ['#eff6ff', '#1d4ed8', '#bfdbfe'],
+                'jornada':  ['#f1f5f9', '#475569', '#e2e8f0']
+              }[item.fonte] %}
+              <span style="display:inline-flex;align-items:center;gap:.4rem;padding:.4rem .75rem;
+                           border-radius:999px;background:{{ _cor[0] }};border:1px solid {{ _cor[2] }};
+                           font-size:.8rem;min-height:36px;">
+                <strong style="color:var(--slate-700);font-weight:600;">
+                  {{ item.funcionario.nome.split()[0] }}{% if item.funcionario.nome.split()|length > 1 %} {{ item.funcionario.nome.split()[-1] }}{% endif %}
+                </strong>
+                <span style="color:{{ _cor[1] }};font-weight:600;font-size:.72rem;">{{ item.motivo }}</span>
+              </span>
+              {% endfor %}
+            </div>
+            {% else %}
+            <p style="color:var(--slate-400);font-size:.85rem;text-align:center;padding:1rem 0;">
+              Ninguém de folga hoje — todos os colaboradores ativos estão escalados ou em jornada normal.
+            </p>
+            {% endif %}
+          </div>
+        </div>
+
         {# ── Planilha Mensal de Batidas ──────────────────────────────────── #}
         {% set _meses_pt = ['', 'Janeiro','Fevereiro','Março','Abril','Maio','Junho',
         'Julho','Agosto','Setembro','Outubro','Novembro','Dezembro'] %}

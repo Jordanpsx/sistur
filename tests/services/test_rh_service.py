@@ -368,3 +368,118 @@ class TestMatrizBatidasMes:
         linha = res["linhas"][0]
         assert linha["batidas"].get(31) == 1
         assert res["dias_no_mes"] == 31
+
+
+# ---------------------------------------------------------------------------
+# funcionarios_de_folga (2.4)
+# ---------------------------------------------------------------------------
+
+from app.models.avisos import AusenciaJustificada, TipoAusencia  # noqa: E402
+from app.services.escala_service import EscalaService  # noqa: E402
+
+_SEG = date(2026, 6, 1)   # segunda-feira
+_SAB = date(2026, 6, 6)   # sábado
+
+
+def _func_clt(nome, cpf, ativos=("segunda", "terca", "quarta", "quinta", "sexta")):
+    todos = ("segunda", "terca", "quarta", "quinta", "sexta", "sabado", "domingo")
+    jornada = {d: {"ativo": d in ativos, "minutos": 480 if d in ativos else 0, "almoco": 60} for d in todos}
+    f = Funcionario(nome=nome, cpf=cpf, ativo=True, tipo_contrato="CLT", jornada_semanal=jornada)
+    _db.session.add(f)
+    _db.session.flush()
+    return f
+
+
+def _ausencia(fid, data, tipo, aprovado=True):
+    a = AusenciaJustificada(funcionario_id=fid, data=data, tipo=tipo, aprovado=aprovado)
+    _db.session.add(a)
+    _db.session.flush()
+    return a
+
+
+def _por_nome(res, nome):
+    return next((r for r in res if r["funcionario"].nome == nome), None)
+
+
+class TestFuncionariosDeFolga:
+
+    def test_escala_folga_aparece(self, app, db):
+        with app.app_context():
+            f = _func_clt("Ana", _CPF_BASE)
+            EscalaService.registrar(f.id, _SEG, "FOLGA", ator_id=None)
+            item = _por_nome(RHService.funcionarios_de_folga(_SEG), "Ana")
+        assert item is not None
+        assert item["fonte"] == "escala"
+        assert item["motivo"] == "Folga (escala)"
+
+    def test_escala_normal_nao_aparece(self, app, db):
+        with app.app_context():
+            f = _func_clt("Bruno", _CPF_BASE)
+            EscalaService.registrar(f.id, _SEG, "NORMAL", ator_id=None)
+            res = RHService.funcionarios_de_folga(_SEG)
+        assert _por_nome(res, "Bruno") is None
+
+    def test_ausencia_aprovada_aparece(self, app, db):
+        with app.app_context():
+            f = _func_clt("Carla", _CPF_BASE)
+            _ausencia(f.id, _SEG, TipoAusencia.ATESTADO, aprovado=True)
+            item = _por_nome(RHService.funcionarios_de_folga(_SEG), "Carla")
+        assert item is not None
+        assert item["fonte"] == "ausencia"
+        assert item["motivo"] == "Atestado"
+
+    def test_ausencia_nao_aprovada_nao_aparece(self, app, db):
+        with app.app_context():
+            # jornada ativa na segunda + ausência não aprovada → não está de folga
+            f = _func_clt("Dora", _CPF_BASE)
+            _ausencia(f.id, _SEG, TipoAusencia.ATESTADO, aprovado=False)
+            res = RHService.funcionarios_de_folga(_SEG)
+        assert _por_nome(res, "Dora") is None
+
+    def test_jornada_inativa_aparece(self, app, db):
+        with app.app_context():
+            f = _func_clt("Edu", _CPF_BASE)  # seg-sex → sábado inativo
+            item = _por_nome(RHService.funcionarios_de_folga(_SAB), "Edu")
+        assert item is not None
+        assert item["fonte"] == "jornada"
+        assert item["motivo"] == "Folga (jornada)"
+
+    def test_jornada_ativa_nao_aparece(self, app, db):
+        with app.app_context():
+            f = _func_clt("Fabi", _CPF_BASE)  # segunda ativa
+            res = RHService.funcionarios_de_folga(_SEG)
+        assert _por_nome(res, "Fabi") is None
+
+    def test_escala_normal_sobrepoe_jornada(self, app, db):
+        with app.app_context():
+            # jornada com segunda INATIVA, mas escalado NORMAL na segunda → trabalhando
+            f = _func_clt("Gal", _CPF_BASE, ativos=("terca", "quarta", "quinta", "sexta"))
+            EscalaService.registrar(f.id, _SEG, "NORMAL", ator_id=None)
+            res = RHService.funcionarios_de_folga(_SEG)
+        assert _por_nome(res, "Gal") is None
+
+    def test_ausencia_tem_prioridade_sobre_escala_folga(self, app, db):
+        with app.app_context():
+            f = _func_clt("Hugo", _CPF_BASE)
+            EscalaService.registrar(f.id, _SEG, "FOLGA", ator_id=None)
+            _ausencia(f.id, _SEG, TipoAusencia.FERIAS, aprovado=True)
+            item = _por_nome(RHService.funcionarios_de_folga(_SEG), "Hugo")
+        assert item["fonte"] == "ausencia"
+        assert item["motivo"] == "Férias"
+
+    def test_diarista_sem_escala_nao_aparece(self, app, db):
+        with app.app_context():
+            f = Funcionario(nome="Ivo", cpf=_CPF_BASE, ativo=True, tipo_contrato="DIARISTA")
+            _db.session.add(f)
+            _db.session.flush()
+            res = RHService.funcionarios_de_folga(_SAB)
+        assert _por_nome(res, "Ivo") is None
+
+    def test_inativo_nao_aparece(self, app, db):
+        with app.app_context():
+            f = _func_clt("Joana", _CPF_BASE)
+            f.ativo = False
+            _db.session.flush()
+            EscalaService.registrar(f.id, _SEG, "FOLGA", ator_id=None)
+            res = RHService.funcionarios_de_folga(_SEG)
+        assert _por_nome(res, "Joana") is None

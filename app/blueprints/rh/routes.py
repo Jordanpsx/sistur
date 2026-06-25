@@ -84,6 +84,7 @@ def dashboard():
 
     resumo = RHService.resumo_mensal(ano, mes)
     alertas = RHService.alertas_revisao(7)
+    folgas_hoje = RHService.funcionarios_de_folga(hoje)
     matriz = RHService.matriz_batidas_mes(ano, mes, page=pag_matriz)
 
     # Meses adjacentes para navegação ← →
@@ -115,6 +116,8 @@ def dashboard():
         "rh/index.html",
         resumo=resumo,
         alertas=alertas,
+        folgas_hoje=folgas_hoje,
+        hoje=hoje,
         matriz=matriz,
         dias_semana_labels=dias_semana_labels,
         funcionarios=funcionarios,

@@ -134,6 +134,90 @@ class RHService(BaseService):
         ]
 
     # ------------------------------------------------------------------
+    # Folgas do dia (2.4)
+    # ------------------------------------------------------------------
+
+    _DIAS_SEMANA = ("segunda", "terca", "quarta", "quinta", "sexta", "sabado", "domingo")
+
+    @staticmethod
+    def funcionarios_de_folga(data: date) -> list[dict]:
+        """Lista os colaboradores ativos que estão de folga em uma data.
+
+        Combina três fontes, em ordem de prioridade do motivo exibido:
+          1. **Ausência justificada aprovada** (atestado, férias, folga) na data;
+          2. **Escala** com tipo FOLGA registrada para a data;
+          3. **Jornada semanal** do CLT inativa naquele dia da semana.
+
+        Quem tem escala tipo NORMAL na data está trabalhando e nunca aparece —
+        a escala publicada sobrepõe a jornada. Diaristas só aparecem por ausência
+        justificada ou folga de escala (não têm jornada recorrente).
+
+        Args:
+            data: Data a consultar.
+
+        Returns:
+            Lista de dicts ordenada por nome, cada um com:
+            - funcionario (Funcionario)
+            - motivo (str): rótulo legível ("Atestado", "Férias",
+              "Folga justificada", "Folga (escala)", "Folga (jornada)").
+            - fonte (str): "ausencia" | "escala" | "jornada".
+        """
+        from app.models.avisos import AusenciaJustificada, TipoAusencia
+        from app.models.escala import EscalaEntrada
+
+        dia_key = RHService._DIAS_SEMANA[data.weekday()]
+
+        funcionarios = (
+            db.session.query(Funcionario)
+            .filter_by(ativo=True)
+            .order_by(Funcionario.nome)
+            .all()
+        )
+
+        escala_map = {
+            e.funcionario_id: e.tipo
+            for e in db.session.query(EscalaEntrada).filter(EscalaEntrada.data == data).all()
+        }
+        ausencia_map = {
+            a.funcionario_id: a.tipo
+            for a in db.session.query(AusenciaJustificada)
+            .filter(
+                AusenciaJustificada.data == data,
+                AusenciaJustificada.aprovado == True,
+            )
+            .all()
+        }
+
+        _AUSENCIA_LABEL = {
+            TipoAusencia.ATESTADO: "Atestado",
+            TipoAusencia.FERIAS: "Férias",
+            TipoAusencia.FOLGA: "Folga justificada",
+        }
+
+        resultado: list[dict] = []
+        for f in funcionarios:
+            escala_tipo = escala_map.get(f.id)
+            if escala_tipo == "NORMAL":
+                continue  # trabalhando — a escala sobrepõe a jornada
+
+            if f.id in ausencia_map:
+                tipo_aus = ausencia_map[f.id]
+                resultado.append({
+                    "funcionario": f,
+                    "motivo": _AUSENCIA_LABEL.get(tipo_aus, "Ausência justificada"),
+                    "fonte": "ausencia",
+                })
+            elif escala_tipo == "FOLGA":
+                resultado.append({"funcionario": f, "motivo": "Folga (escala)", "fonte": "escala"})
+            elif f.tipo_contrato == "CLT" and f.jornada_semanal:
+                dia_cfg = f.jornada_semanal.get(dia_key) or {}
+                if not dia_cfg.get("ativo", False):
+                    resultado.append({"funcionario": f, "motivo": "Folga (jornada)", "fonte": "jornada"})
+            # diarista sem escala/ausência → não está "de folga", apenas não escalado
+
+        return resultado
+
+    # ------------------------------------------------------------------
     # Listagem com Filtros
     # ------------------------------------------------------------------
 
