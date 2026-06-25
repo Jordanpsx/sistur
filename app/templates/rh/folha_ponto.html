@@ -843,7 +843,7 @@
                                 {{ (linha.clock_in.punch_time|to_brasilia_time)[:5] }}
                                 {% if pode_editar %}
                                 <button class="row-btn row-btn--edit" title="Editar"
-                                    onclick="openEditModal({{ linha.clock_in.id }}, '{{ linha.clock_in.punch_time.strftime('%Y-%m-%dT%H:%M') }}', {{ mes }}, {{ ano }})">✏</button>
+                                    onclick="openEditModal({{ linha.clock_in.id }}, '{{ linha.clock_in.punch_time|to_datetime_local_input }}', {{ mes }}, {{ ano }})">✏</button>
                                 <button class="row-btn row-btn--del" title="Deletar"
                                     onclick="openDeleteModal({{ linha.clock_in.id }}, '{{ linha.shift_date.strftime('%d/%m') }} entrada', {{ mes }}, {{ ano }})">✕</button>
                                 {% endif %}
@@ -855,7 +855,7 @@
                                 {{ (linha.lunch_start.punch_time|to_brasilia_time)[:5] }}
                                 {% if pode_editar %}
                                 <button class="row-btn row-btn--edit"
-                                    onclick="openEditModal({{ linha.lunch_start.id }}, '{{ linha.lunch_start.punch_time.strftime('%Y-%m-%dT%H:%M') }}', {{ mes }}, {{ ano }})">✏</button>
+                                    onclick="openEditModal({{ linha.lunch_start.id }}, '{{ linha.lunch_start.punch_time|to_datetime_local_input }}', {{ mes }}, {{ ano }})">✏</button>
                                 <button class="row-btn row-btn--del"
                                     onclick="openDeleteModal({{ linha.lunch_start.id }}, '{{ linha.shift_date.strftime('%d/%m') }} saída almoço', {{ mes }}, {{ ano }})">✕</button>
                                 {% endif %}
@@ -867,7 +867,7 @@
                                 {{ (linha.lunch_end.punch_time|to_brasilia_time)[:5] }}
                                 {% if pode_editar %}
                                 <button class="row-btn row-btn--edit"
-                                    onclick="openEditModal({{ linha.lunch_end.id }}, '{{ linha.lunch_end.punch_time.strftime('%Y-%m-%dT%H:%M') }}', {{ mes }}, {{ ano }})">✏</button>
+                                    onclick="openEditModal({{ linha.lunch_end.id }}, '{{ linha.lunch_end.punch_time|to_datetime_local_input }}', {{ mes }}, {{ ano }})">✏</button>
                                 <button class="row-btn row-btn--del"
                                     onclick="openDeleteModal({{ linha.lunch_end.id }}, '{{ linha.shift_date.strftime('%d/%m') }} volta almoço', {{ mes }}, {{ ano }})">✕</button>
                                 {% endif %}
@@ -879,7 +879,7 @@
                                 {{ (linha.clock_out.punch_time|to_brasilia_time)[:5] }}
                                 {% if pode_editar %}
                                 <button class="row-btn row-btn--edit"
-                                    onclick="openEditModal({{ linha.clock_out.id }}, '{{ linha.clock_out.punch_time.strftime('%Y-%m-%dT%H:%M') }}', {{ mes }}, {{ ano }})">✏</button>
+                                    onclick="openEditModal({{ linha.clock_out.id }}, '{{ linha.clock_out.punch_time|to_datetime_local_input }}', {{ mes }}, {{ ano }})">✏</button>
                                 <button class="row-btn row-btn--del"
                                     onclick="openDeleteModal({{ linha.clock_out.id }}, '{{ linha.shift_date.strftime('%d/%m') }} saída', {{ mes }}, {{ ano }})">✕</button>
                                 {% endif %}

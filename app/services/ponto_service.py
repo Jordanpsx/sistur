@@ -446,11 +446,11 @@ class PontoService(BaseService):
         if punch_time is None:
             punch_time = datetime.now(timezone.utc)
 
-        # Garante que o datetime seja timezone-aware
-        if punch_time.tzinfo is None:
-            punch_time = punch_time.replace(tzinfo=timezone.utc)
+        from app.services.timezone_service import TimezoneService
 
-        shift_date = punch_time.date()
+        # Normaliza para UTC e calcula a data operacional no fuso do sistema.
+        punch_time = TimezoneService.ensure_utc(punch_time)
+        shift_date = TimezoneService.local_date(punch_time)
 
         # Anti-duplicata: rejeita batidas em janela de 5 segundos
         janela_inicio = punch_time - timedelta(seconds=PontoService.DUPLICATE_WINDOW_SECONDS)
@@ -665,21 +665,30 @@ class PontoService(BaseService):
 
         BaseService._require(motivo, "motivo")
 
+        from app.services.timezone_service import TimezoneService
+
         entry = db.session.get(TimeEntry, time_entry_id)
         if not entry:
             raise ValueError(f"Batida {time_entry_id} não encontrada.")
 
+        novo_horario = TimezoneService.ensure_utc(novo_horario)
+        old_shift_date = entry.shift_date
+        new_shift_date = TimezoneService.local_date(novo_horario)
+
         snapshot_antes = {
             "punch_time": entry.punch_time.isoformat(),
+            "shift_date": entry.shift_date.isoformat(),
             "source": entry.source.value,
             "admin_change_reason": entry.admin_change_reason,
         }
 
         entry.punch_time           = novo_horario
+        entry.shift_date           = new_shift_date
         entry.source               = PunchSource.admin
         entry.admin_change_reason  = motivo.strip()
         entry.changed_by_user_id   = ator_id
         db.session.flush()
+        funcionario_id = entry.funcionario_id
 
         # Auditoria obrigatória
         AuditService.log_update(
@@ -688,6 +697,7 @@ class PontoService(BaseService):
             previous_state=snapshot_antes,
             new_state={
                 "punch_time": entry.punch_time.isoformat(),
+                "shift_date": entry.shift_date.isoformat(),
                 "source": entry.source.value,
                 "admin_change_reason": entry.admin_change_reason,
             },
@@ -695,14 +705,12 @@ class PontoService(BaseService):
         )
         db.session.commit()
 
-        # Recalcula o dia afetado
-        PontoService.processar_dia(entry.funcionario_id, entry.shift_date)
+        # Recalcula o dia afetado; se a edição mudou de data, recalcula ambos.
+        PontoService.processar_dia(funcionario_id, old_shift_date)
+        if new_shift_date != old_shift_date:
+            PontoService.processar_dia(funcionario_id, new_shift_date)
 
-        return {
-            "id": entry.id,
-            "punch_time": entry.punch_time,
-            "motivo": motivo,
-        }
+        return {"id": time_entry_id, "punch_time": novo_horario, "motivo": motivo}
 
     @staticmethod
     def deletar_batida_admin(

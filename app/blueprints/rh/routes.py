@@ -791,9 +791,9 @@ def folha_ponto_adicionar_batida(funcionario_id: int):
         if not motivo:
             raise ValueError("O motivo é obrigatório.")
 
-        punch_time = datetime.strptime(horario_str, "%Y-%m-%dT%H:%M").replace(
-            tzinfo=timezone.utc
-        )
+        from app.services.timezone_service import TimezoneService
+
+        punch_time = TimezoneService.parse_datetime_local(horario_str)
         entry = PontoService.registrar_batida(
             funcionario_id=funcionario_id,
             punch_time=punch_time,
@@ -843,9 +843,9 @@ def folha_ponto_editar_batida(funcionario_id: int, entry_id: int):
     try:
         if not horario_str:
             raise ValueError("O horário é obrigatório.")
-        novo_horario = datetime.strptime(horario_str, "%Y-%m-%dT%H:%M").replace(
-            tzinfo=timezone.utc
-        )
+        from app.services.timezone_service import TimezoneService
+
+        novo_horario = TimezoneService.parse_datetime_local(horario_str)
         PontoService.editar_batida_admin(
             time_entry_id=entry_id,
             novo_horario=novo_horario,

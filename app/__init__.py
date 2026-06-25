@@ -139,6 +139,15 @@ def create_app(config_name: str = "default") -> Flask:
         except Exception:
             return str(dt_value)
 
+    @app.template_filter("to_datetime_local_input")
+    def to_datetime_local_input(dt_value):
+        """Formata datetime UTC para inputs datetime-local no fuso do sistema."""
+        try:
+            from app.services.timezone_service import TimezoneService
+            return TimezoneService.datetime_local_input(dt_value)
+        except Exception:
+            return ""
+
     # Root route — serve the login page at /
     @app.route("/")
     def index():
