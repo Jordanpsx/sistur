@@ -36,7 +36,7 @@
 .filtros label { font-size: .75rem; font-weight: 600; color: var(--slate-500); display: block; margin-bottom: .2rem; }
 .filtros select {
   padding: .45rem .75rem; border: 1px solid var(--slate-200); border-radius: var(--radius-sm);
-  background: white; font-size: .83rem; color: var(--slate-700); outline: none; min-height: 40px;
+  background: var(--c-surface); font-size: .83rem; color: var(--slate-700); outline: none; min-height: 40px;
 }
 .filtros select:focus { border-color: var(--primary); box-shadow: 0 0 0 3px rgba(79,70,229,.15); }
 
@@ -56,7 +56,7 @@
 .brush-bar {
   display: flex; flex-wrap: wrap; align-items: center; gap: .4rem;
   padding: .65rem .75rem; margin-bottom: .5rem;
-  background: white; border: 1px solid var(--slate-100);
+  background: var(--c-surface); border: 1px solid var(--slate-100);
   border-radius: var(--radius-md); box-shadow: var(--shadow-sm);
 }
 .brush-bar__hint { font-size: .75rem; font-weight: 700; color: var(--slate-500); margin-right: .15rem; }
@@ -69,7 +69,7 @@
 .brush-swatch:hover { transform: translateY(-1px); }
 .brush-swatch.active { border-color: var(--slate-800); box-shadow: 0 0 0 3px rgba(15,23,42,.12); }
 .brush-eraser { background: var(--slate-100); color: var(--slate-600); }
-.brush-off { background: white; color: var(--slate-500); border: 2px solid var(--slate-200); }
+.brush-off { background: var(--c-surface); color: var(--slate-500); border: 2px solid var(--slate-200); }
 .brush-off.active { border-color: var(--slate-800); }
 .brush-help { font-size: .72rem; color: var(--slate-400); margin: 0 0 1rem .15rem; }
 
@@ -87,7 +87,7 @@
   padding: .4rem .2rem; text-align: center; font-size: .65rem; font-weight: 600;
   color: var(--slate-500); border-bottom: 1px solid var(--slate-200); border-left: 1px solid var(--slate-100);
 }
-.cal-th-day.wknd { color: #ef4444; background: #fef2f2; }
+.cal-th-day.wknd { color: var(--c-danger-fg); background: var(--c-danger-bg); }
 .cal-th-day div:last-child { font-weight: 400; font-size: .6rem; }
 .cal-th-day.is-today { color: var(--primary-dark); background: var(--primary-light); }
 .cal-th-day.is-today div:first-child { font-weight: 800; }
@@ -98,7 +98,7 @@
   color: var(--slate-500); border-bottom: 1px solid var(--slate-200); border-left: 2px solid var(--slate-200);
 }
 .cal-td-tot {
-  position: sticky; right: 0; z-index: 1; background: white; text-align: center; font-size: .72rem;
+  position: sticky; right: 0; z-index: 1; background: var(--c-surface); text-align: center; font-size: .72rem;
   border-bottom: 1px solid var(--slate-100); border-left: 2px solid var(--slate-200); white-space: nowrap;
 }
 .cal-td-tot .tot-work { font-weight: 800; color: var(--slate-700); }
@@ -106,7 +106,7 @@
 .cal-td-tot .tot-folga { color: var(--slate-400); }
 
 .cal-td-name {
-  position: sticky; left: 0; z-index: 1; background: white;
+  position: sticky; left: 0; z-index: 1; background: var(--c-surface);
   padding: .4rem .5rem; font-size: .75rem; font-weight: 500; color: var(--slate-700);
   border-bottom: 1px solid var(--slate-100);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 130px;
@@ -125,14 +125,14 @@
 .cal-td-day .cell-labels b {
   font-size: .52rem; font-weight: 800; line-height: 1; padding: 1px 2px; border-radius: 2px;
 }
-.cal-td-day .dot { color: #cbd5e1; font-size: .7rem; }
+.cal-td-day .dot { color: var(--c-border); font-size: .7rem; }
 .cal-td-day.is-today { box-shadow: inset 2px 0 0 var(--primary), inset -2px 0 0 var(--primary); }
 .cal-table.painting-mode .cal-td-day { cursor: crosshair; }
 .cal-table:not(.editable) .cal-td-day { cursor: default; }
 .cal-table:not(.editable) .cal-td-day:hover { opacity: 1; }
 
 .section-card {
-  background: white; border-radius: var(--radius-lg); box-shadow: var(--shadow-md);
+  background: var(--c-surface); border-radius: var(--radius-lg); box-shadow: var(--shadow-md);
   border: 1px solid var(--slate-100); overflow: hidden; margin-bottom: 1.5rem;
 }
 .section-card__header {
@@ -148,7 +148,7 @@
 .form-field input, .form-field select {
   width: 100%; padding: .55rem .75rem; border: 1px solid var(--slate-200);
   border-radius: var(--radius-sm); font-size: .85rem; color: var(--slate-700);
-  outline: none; min-height: 40px; background: white;
+  outline: none; min-height: 40px; background: var(--c-surface);
 }
 .form-field input:focus, .form-field select:focus { border-color: var(--primary); box-shadow: 0 0 0 3px rgba(79,70,229,.15); }
 
@@ -185,7 +185,7 @@
   background: rgba(0,0,0,.45); align-items: center; justify-content: center;
 }
 .modal-box {
-  background: white; border-radius: var(--radius-lg); padding: 1.5rem;
+  background: var(--c-surface); border-radius: var(--radius-lg); padding: 1.5rem;
   width: min(92vw, 360px); box-shadow: 0 20px 60px rgba(0,0,0,.25);
 }
 .modal-title { font-size: .95rem; font-weight: 700; color: var(--slate-800); margin-bottom: 1rem; }
@@ -198,11 +198,11 @@
 .modal-btn-cancel {
   display: block; width: 100%; padding: .55rem 1rem; border-radius: var(--radius-sm);
   font-size: .85rem; color: var(--slate-500); border: 1px solid var(--slate-200);
-  background: white; cursor: pointer; min-height: 44px; margin-top: .5rem;
+  background: var(--c-surface); cursor: pointer; min-height: 44px; margin-top: .5rem;
 }
 .modal-btn-remove {
   display: block; width: 100%; padding: .6rem 1rem; border-radius: var(--radius-sm);
-  font-size: .85rem; font-weight: 600; color: #dc2626; background: #fff1f2;
+  font-size: .85rem; font-weight: 600; color: var(--c-danger-fg); background: var(--c-danger-bg);
   border: none; cursor: pointer; min-height: 44px; margin-top: .5rem;
 }
 .modal-opt {
@@ -224,8 +224,8 @@
   transition: opacity .2s, transform .2s;
 }
 .toast.show { opacity: 1; transform: translateY(0); }
-.toast--sucesso { background: #16a34a; }
-.toast--erro    { background: #dc2626; }
+.toast--sucesso { background: var(--c-success-fg); }
+.toast--erro    { background: var(--c-danger-fg); }
 {% endblock %}
 
 {% block content %}
@@ -340,7 +340,7 @@
                 data-label="{{ '%02d' | format(d) }}/{{ _nm3[mes - 1] }} ({{ labels_dias[d] }})"
                 {% if is_wknd %}data-wknd="1"{% endif %}
                 {% if entrada %}data-tipo="{{ entrada.tipo }}" data-labels="{{ (entrada.labels or []) | join(',') }}"{% endif %}
-                style="background:{{ tipo_cores[entrada.tipo] if entrada else ('#fef2f2' if is_wknd else 'white') }}"
+                style="background:{{ tipo_cores[entrada.tipo] if entrada else ('var(--c-danger-bg)' if is_wknd else 'var(--c-surface)') }}"
                 title="{{ tipo_labels[entrada.tipo] if entrada else 'Clique para definir' }}">
               {% if entrada %}
               <span class="cell-tipo" style="color:{{ tipo_texto[entrada.tipo] }}">{{ tipo_labels[entrada.tipo] }}</span>
@@ -531,7 +531,7 @@ function _pintar(td, tipo, labels) {
 function _limpar(td) {
   delete td.dataset.tipo;
   td.dataset.labels = '';
-  td.style.background = td.dataset.wknd ? '#fef2f2' : 'white';
+  td.style.background = td.dataset.wknd ? 'var(--c-danger-bg)' : 'var(--c-surface)';
   td.title = 'Clique para definir';
   td.innerHTML = '<span class="dot">·</span>';
 }

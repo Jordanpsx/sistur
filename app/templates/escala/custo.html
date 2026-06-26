@@ -25,7 +25,7 @@
 .filtros label { font-size:.75rem;font-weight:600;color:var(--slate-500);display:block;margin-bottom:.2rem; }
 .filtros select {
   padding:.45rem .75rem;border:1px solid var(--slate-200);border-radius:var(--radius-sm);
-  background:white;font-size:.83rem;color:var(--slate-700);outline:none;min-height:40px;
+  background: var(--c-surface);font-size:.83rem;color:var(--slate-700);outline:none;min-height:40px;
 }
 
 /* ── Cards de resumo ── */
@@ -34,7 +34,7 @@
 }
 @media (min-width:560px) { .summary-grid { grid-template-columns:1fr 1fr 1.4fr; } }
 .summary-card {
-  background:white;border-radius:var(--radius-lg);border:1px solid var(--slate-100);
+  background: var(--c-surface);border-radius:var(--radius-lg);border:1px solid var(--slate-100);
   padding:1rem 1.1rem;box-shadow:var(--shadow-sm);
 }
 .summary-card__label { font-size:.72rem;font-weight:600;color:var(--slate-500);margin-bottom:.35rem; }
@@ -52,17 +52,17 @@
 
 /* ── Pendências (diaristas sem diária cadastrada) ── */
 .alert-pend {
-  background:#fffbeb;border:1px solid #fde68a;border-radius:var(--radius-lg);
+  background:var(--c-warning-bg);border:1px solid var(--c-warning-bd);border-radius:var(--radius-lg);
   padding:1rem 1.1rem;margin-bottom:1.5rem;
 }
 .alert-pend__head {
   display:flex;align-items:center;gap:.5rem;
-  font-size:.82rem;font-weight:700;color:#b45309;margin-bottom:.25rem;
+  font-size:.82rem;font-weight:700;color:var(--c-warning-fg);margin-bottom:.25rem;
 }
-.alert-pend__sub { font-size:.75rem;color:#a16207;margin-bottom:.6rem; }
+.alert-pend__sub { font-size:.75rem;color:var(--c-warning-fg);margin-bottom:.6rem; }
 .alert-pend__item {
   display:flex;align-items:center;justify-content:space-between;gap:.75rem;
-  padding:.55rem 0;border-top:1px solid #fde68a;flex-wrap:wrap;
+  padding:.55rem 0;border-top:1px solid var(--c-warning-bd);flex-wrap:wrap;
 }
 .alert-pend__name { font-size:.85rem;font-weight:600;color:var(--slate-700); }
 .alert-pend__name small { font-weight:400;color:var(--slate-400); }
@@ -74,7 +74,7 @@
 .alert-pend__cta:hover { background:var(--primary);color:white; }
 
 .report-card {
-  background:white;border-radius:var(--radius-lg);border:1px solid var(--slate-100);
+  background: var(--c-surface);border-radius:var(--radius-lg);border:1px solid var(--slate-100);
   box-shadow:var(--shadow-md);overflow:hidden;margin-bottom:1.5rem;
 }
 .report-table { width:100%;border-collapse:collapse;font-size:.85rem; }
