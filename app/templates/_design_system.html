@@ -83,6 +83,11 @@
      Trocar de tema = trocar estes valores. Componentes nunca usam hex cru.
      ============================================================ */
   :root {
+    /* Faz o navegador pintar controles nativos (select, option, input date,
+       scrollbar) no tema certo. Sem isto, <select>/<option> ficam brancos no
+       dark mode mesmo com bg-surface aplicado na caixa. */
+    color-scheme: light;
+
     /* Marca (teal) — mantida do branding atual */
     --c-primary:        #0d9488;
     --c-primary-dark:   #0f766e;
@@ -133,6 +138,8 @@
   }
 
   .dark {
+    color-scheme: dark;
+
     /* Marca — variantes mais claras/dessaturadas para fundo escuro (não inverter) */
     --c-primary:        #2dd4bf;
     --c-primary-dark:   #14b8a6;
