@@ -1,0 +1,247 @@
+{#
+  _design_system.html — Fundação visual única do SISTUR (Fase 0 da reforma UI/UX).
+
+  Inclua isto no <head> de QUALQUER página (antes de qualquer outro CSS/JS):
+    {% include '_design_system.html' %}
+
+  O que fornece:
+    1. Script "no-flash" que aplica o tema (claro/escuro) antes do primeiro paint.
+    2. Tailwind (CDN) já configurado com darkMode:'class' e cores semânticas.
+    3. Tokens semânticos em 2 conjuntos (:root = claro, .dark = escuro).
+    4. Fontes (Inter + DM Mono) e reset base.
+    5. Classes de componente token-driven (.ds-*) reutilizáveis.
+
+  Princípio: componentes referenciam TOKENS, nunca hex cru. As cores do Tailwind
+  (bg-surface, text-content, border-line, bg-primary...) apontam para variáveis CSS
+  que trocam sob .dark — então os utilitários viram dark mode automaticamente.
+
+  Regras do projeto respeitadas: mobile-first 375px, marca via var(--primary),
+  touch >= 44px, WCAG AA. Ver .claude/skills/{architecture,ui-review,ui-styling}.md
+#}
+
+{# ── 1. No-flash: aplica o tema salvo antes do paint ── #}
+<script>
+  (function () {
+    try {
+      var saved = localStorage.getItem('sistur-theme');
+      var prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
+      if (saved === 'dark' || (!saved && prefersDark)) {
+        document.documentElement.classList.add('dark');
+      }
+    } catch (e) { /* localStorage indisponível — segue no tema claro */ }
+  })();
+</script>
+
+{# ── 2. Tailwind config (precisa vir ANTES do script da CDN) ── #}
+<script>
+  tailwind.config = {
+    darkMode: 'class',
+    theme: {
+      extend: {
+        colors: {
+          primary: {
+            DEFAULT: 'var(--c-primary)',
+            dark:    'var(--c-primary-dark)',
+            light:   'var(--c-primary-light)',
+          },
+          bg:              'var(--c-bg)',
+          surface:         'var(--c-surface)',
+          'surface-2':     'var(--c-surface-2)',
+          content:         'var(--c-text)',
+          'content-muted': 'var(--c-text-muted)',
+          line:            'var(--c-border)',
+        },
+        fontFamily: {
+          sans: ['Inter', 'system-ui', '-apple-system', 'sans-serif'],
+          mono: ['DM Mono', 'Fira Code', 'monospace'],
+        },
+      },
+    },
+  };
+</script>
+<script src="https://cdn.tailwindcss.com"></script>
+
+{# ── 3. Fontes ── #}
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link
+  href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=DM+Mono:wght@400;500&display=swap"
+  rel="stylesheet" />
+
+{# ── 4. Tokens + reset + componentes ── #}
+<style>
+  /* ============================================================
+     TOKENS SEMÂNTICOS — Camada 2 (o que os templates usam)
+     Trocar de tema = trocar estes valores. Componentes nunca usam hex cru.
+     ============================================================ */
+  :root {
+    /* Marca (teal) — mantida do branding atual */
+    --c-primary:        #0d9488;
+    --c-primary-dark:   #0f766e;
+    --c-primary-light:  #ccfbf1;
+
+    /* Superfícies / texto / linha (tema CLARO) */
+    --c-bg:             #f1f5f9;   /* fundo da página */
+    --c-surface:        #ffffff;   /* fundo de card/topbar */
+    --c-surface-2:      #f8fafc;   /* elevado / hover / header de tabela */
+    --c-text:           #0f172a;   /* texto principal */
+    --c-text-muted:     #64748b;   /* texto secundário */
+    --c-border:         #e2e8f0;   /* bordas / divisores */
+
+    /* Estados (par bg/fg, tema CLARO) */
+    --c-success-bg: #f0fdf4; --c-success-fg: #15803d; --c-success-bd: #bbf7d0;
+    --c-warning-bg: #fffbeb; --c-warning-fg: #b45309; --c-warning-bd: #fde68a;
+    --c-danger-bg:  #fef2f2; --c-danger-fg:  #b91c1c; --c-danger-bd:  #fecaca;
+    --c-info-bg:    #eff6ff; --c-info-fg:    #1d4ed8; --c-info-bd:    #bfdbfe;
+
+    /* Elevação / raio / sombra */
+    --shadow-sm: 0 1px 2px rgba(15,23,42,.06);
+    --shadow-md: 0 4px 6px -1px rgba(15,23,42,.08), 0 2px 4px -1px rgba(15,23,42,.04);
+    --shadow-lg: 0 10px 25px -5px rgba(15,23,42,.10), 0 4px 6px -2px rgba(15,23,42,.05);
+    --radius-sm: 8px; --radius-md: 14px; --radius-lg: 20px; --radius-xl: 28px;
+
+    /* Aliases legados (compat com templates ainda não migrados) */
+    --primary: var(--c-primary);
+    --primary-dark: var(--c-primary-dark);
+    --primary-light: var(--c-primary-light);
+  }
+
+  .dark {
+    /* Marca — variantes mais claras/dessaturadas para fundo escuro (não inverter) */
+    --c-primary:        #2dd4bf;
+    --c-primary-dark:   #14b8a6;
+    --c-primary-light:  #134e4a;
+
+    --c-bg:             #020617;
+    --c-surface:        #0f172a;
+    --c-surface-2:      #1e293b;
+    --c-text:           #f1f5f9;
+    --c-text-muted:     #94a3b8;
+    --c-border:         #334155;
+
+    --c-success-bg: #052e1a; --c-success-fg: #4ade80; --c-success-bd: #166534;
+    --c-warning-bg: #2e2008; --c-warning-fg: #fbbf24; --c-warning-bd: #92400e;
+    --c-danger-bg:  #2e0d0d; --c-danger-fg:  #f87171; --c-danger-bd:  #991b1b;
+    --c-info-bg:    #0c1e3a; --c-info-fg:    #60a5fa; --c-info-bd:    #1e40af;
+
+    --shadow-sm: 0 1px 2px rgba(0,0,0,.4);
+    --shadow-md: 0 4px 6px -1px rgba(0,0,0,.5), 0 2px 4px -1px rgba(0,0,0,.3);
+    --shadow-lg: 0 10px 25px -5px rgba(0,0,0,.6), 0 4px 6px -2px rgba(0,0,0,.4);
+  }
+
+  /* ============================================================
+     RESET + BASE
+     ============================================================ */
+  *, *::before, *::after { box-sizing: border-box; }
+
+  body {
+    font-family: 'Inter', system-ui, -apple-system, sans-serif;
+    background: var(--c-bg);
+    color: var(--c-text);
+    -webkit-font-smoothing: antialiased;
+    transition: background-color .2s ease, color .2s ease;
+  }
+
+  /* Respeita usuários que pedem menos animação */
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+      animation-duration: .001ms !important;
+      transition-duration: .001ms !important;
+    }
+  }
+
+  /* Foco visível e consistente (a11y — prioridade 1) */
+  :focus-visible {
+    outline: 2px solid var(--c-primary);
+    outline-offset: 2px;
+    border-radius: 4px;
+  }
+
+  /* Numerais tabulares para dados (CPF, saldos, valores) */
+  .tabular-nums { font-variant-numeric: tabular-nums; }
+
+  /* ============================================================
+     COMPONENTES TOKEN-DRIVEN (.ds-*) — reutilizáveis e dark-ready
+     ============================================================ */
+
+  /* Card */
+  .ds-card {
+    background: var(--c-surface);
+    border: 1px solid var(--c-border);
+    border-radius: var(--radius-md);
+    box-shadow: var(--shadow-sm);
+  }
+
+  /* Botões */
+  .ds-btn {
+    display: inline-flex; align-items: center; justify-content: center; gap: .5rem;
+    min-height: 44px; padding: 0 1.1rem;
+    border-radius: var(--radius-sm);
+    font-size: .875rem; font-weight: 600; line-height: 1;
+    cursor: pointer; border: 1px solid transparent;
+    transition: background-color .15s ease, color .15s ease, border-color .15s ease, opacity .15s ease;
+  }
+  .ds-btn-primary { background: var(--c-primary); color: #fff; }
+  .ds-btn-primary:hover { background: var(--c-primary-dark); }
+  .ds-btn-secondary {
+    background: var(--c-surface); color: var(--c-text); border-color: var(--c-border);
+  }
+  .ds-btn-secondary:hover { background: var(--c-surface-2); }
+  .ds-btn:disabled { opacity: .5; cursor: not-allowed; }
+
+  /* Inputs / labels */
+  .ds-label {
+    display: block; font-size: .8125rem; font-weight: 600;
+    color: var(--c-text); margin-bottom: .375rem;
+  }
+  .ds-input, .ds-select, .ds-textarea {
+    width: 100%; min-height: 44px; padding: .625rem .875rem;
+    background: var(--c-surface); color: var(--c-text);
+    border: 1px solid var(--c-border); border-radius: var(--radius-sm);
+    font-size: .9375rem; font-family: inherit;
+    transition: border-color .15s ease, box-shadow .15s ease;
+  }
+  .ds-input::placeholder, .ds-textarea::placeholder { color: var(--c-text-muted); }
+  .ds-input:focus, .ds-select:focus, .ds-textarea:focus {
+    outline: none; border-color: var(--c-primary);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--c-primary) 18%, transparent);
+  }
+  .ds-hint { font-size: .75rem; color: var(--c-text-muted); margin-top: .3rem; }
+
+  /* Tabela */
+  .ds-table { width: 100%; border-collapse: collapse; }
+  .ds-table th {
+    padding: .75rem 1.25rem; text-align: left;
+    font-size: .6875rem; font-weight: 700; text-transform: uppercase;
+    letter-spacing: .06em; color: var(--c-text-muted);
+    background: var(--c-surface-2); border-bottom: 1px solid var(--c-border);
+  }
+  .ds-table td {
+    padding: .875rem 1.25rem; font-size: .875rem;
+    color: var(--c-text); border-bottom: 1px solid var(--c-border);
+  }
+  .ds-table tbody tr:last-child td { border-bottom: none; }
+  .ds-table tbody tr:hover { background: var(--c-surface-2); }
+
+  /* Badges de estado */
+  .ds-badge {
+    display: inline-flex; align-items: center; gap: .3rem;
+    padding: .2rem .6rem; border-radius: 999px;
+    font-size: .6875rem; font-weight: 700; letter-spacing: .03em;
+    border: 1px solid transparent;
+  }
+  .ds-badge-success { background: var(--c-success-bg); color: var(--c-success-fg); border-color: var(--c-success-bd); }
+  .ds-badge-warning { background: var(--c-warning-bg); color: var(--c-warning-fg); border-color: var(--c-warning-bd); }
+  .ds-badge-danger  { background: var(--c-danger-bg);  color: var(--c-danger-fg);  border-color: var(--c-danger-bd); }
+  .ds-badge-info    { background: var(--c-info-bg);    color: var(--c-info-fg);    border-color: var(--c-info-bd); }
+
+  /* Alert / flash */
+  .ds-alert {
+    display: flex; align-items: flex-start; gap: .6rem;
+    padding: .8rem 1rem; border-radius: var(--radius-md);
+    font-size: .875rem; font-weight: 500; border: 1px solid transparent;
+  }
+  .ds-alert-success { background: var(--c-success-bg); color: var(--c-success-fg); border-color: var(--c-success-bd); }
+  .ds-alert-warning { background: var(--c-warning-bg); color: var(--c-warning-fg); border-color: var(--c-warning-bd); }
+  .ds-alert-danger  { background: var(--c-danger-bg);  color: var(--c-danger-fg);  border-color: var(--c-danger-bd); }
+</style>

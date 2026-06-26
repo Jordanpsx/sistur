@@ -10,83 +10,72 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>{{ company_name }} | Recursos Humanos</title>
 
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link
-    href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=DM+Mono:wght@400;500&display=swap"
-    rel="stylesheet" />
+  {% include '_design_system.html' %}
 
   <style>
     /* =============================================
-       DESIGN TOKENS
+       BRIDGE — aliases legados → tokens semânticos
+       Os 122 usos de var(--slate-*)/--indigo-* abaixo passam a apontar
+       para os tokens do design system, que trocam sob .dark. Resultado:
+       dark mode automático + marca unificada (indigo → teal).
     ============================================= */
     :root {
-      --indigo-50: #eef2ff;
-      --indigo-100: #e0e7ff;
-      --indigo-500: #6366f1;
-      --indigo-600: #4f46e5;
-      --indigo-700: #4338ca;
-      --indigo-800: #3730a3;
+      /* Marca: indigo → teal (var(--c-primary)) */
+      --indigo-50:  var(--c-primary-light);
+      --indigo-100: var(--c-primary-light);
+      --indigo-500: var(--c-primary);
+      --indigo-600: var(--c-primary);
+      --indigo-700: var(--c-primary-dark);
+      --indigo-800: var(--c-primary-dark);
 
-      --slate-50: #f8fafc;
-      --slate-100: #f1f5f9;
-      --slate-200: #e2e8f0;
-      --slate-300: #cbd5e1;
-      --slate-400: #94a3b8;
-      --slate-500: #64748b;
-      --slate-600: #475569;
-      --slate-700: #334155;
-      --slate-800: #1e293b;
-      --slate-900: #0f172a;
+      /* Neutros: escala slate colapsada nos 5 tokens semânticos */
+      --slate-50:  var(--c-surface-2);
+      --slate-100: var(--c-bg);
+      --slate-200: var(--c-border);
+      --slate-300: var(--c-border);
+      --slate-400: var(--c-text-muted);
+      --slate-500: var(--c-text-muted);
+      --slate-600: var(--c-text-muted);
+      --slate-700: var(--c-text);
+      --slate-800: var(--c-text);
+      --slate-900: var(--c-text);
 
-      --green-50: #f0fdf4;
-      --green-500: #22c55e;
-      --green-600: #16a34a;
-      --amber-50: #fffbeb;
-      --amber-100: #fef3c7;
-      --amber-500: #f59e0b;
-      --amber-600: #d97706;
-      --amber-800: #92400e;
-      --red-50: #fef2f2;
-      --red-400: #f87171;
-      --red-500: #ef4444;
-      --red-600: #dc2626;
-      --violet-50: #f5f3ff;
-      --violet-500: #8b5cf6;
-      --violet-600: #7c3aed;
+      /* Estados → tokens de estado (flipam no dark) */
+      --green-50:  var(--c-success-bg);
+      --green-500: var(--c-success-fg);
+      --green-600: var(--c-success-fg);
+      --amber-50:  var(--c-warning-bg);
+      --amber-100: var(--c-warning-bg);
+      --amber-500: var(--c-warning-fg);
+      --amber-600: var(--c-warning-fg);
+      --amber-800: var(--c-warning-fg);
+      --red-50:  var(--c-danger-bg);
+      --red-400: var(--c-danger-fg);
+      --red-500: var(--c-danger-fg);
+      --red-600: var(--c-danger-fg);
+      --violet-50:  var(--c-info-bg);
+      --violet-500: var(--c-info-fg);
+      --violet-600: var(--c-info-fg);
 
-      --shadow-sm: 0 1px 2px rgba(0, 0, 0, .05);
-      --shadow-md: 0 4px 6px -1px rgba(0, 0, 0, .07), 0 2px 4px -1px rgba(0, 0, 0, .04);
-      --shadow-lg: 0 10px 25px -5px rgba(0, 0, 0, .08), 0 4px 6px -2px rgba(0, 0, 0, .04);
-      --shadow-xl: 0 20px 40px -10px rgba(0, 0, 0, .1);
-
-      --radius-sm: 8px;
-      --radius-md: 14px;
-      --radius-lg: 20px;
-      --radius-xl: 28px;
+      --shadow-xl: var(--shadow-lg);
       --radius-full: 9999px;
-
       --font: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
       --font-mono: 'DM Mono', 'Fira Code', monospace;
     }
 
     /* =============================================
-       RESET & BASE
+       RESET & BASE (margin/padding; tokens vêm do partial)
     ============================================= */
     *,
     *::before,
     *::after {
-      box-sizing: border-box;
       margin: 0;
       padding: 0;
     }
 
     body {
-      font-family: var(--font);
-      background: linear-gradient(145deg, var(--indigo-50) 0%, #f0f4ff 40%, var(--slate-50) 100%);
+      background: var(--c-bg);
       min-height: 100vh;
-      color: var(--slate-800);
-      -webkit-font-smoothing: antialiased;
     }
 
     /* =============================================
@@ -109,7 +98,7 @@
        TOP BAR
     ============================================= */
     .top-bar {
-      background: rgba(255, 255, 255, .88);
+      background: color-mix(in srgb, var(--c-surface) 88%, transparent);
       backdrop-filter: blur(16px);
       border-bottom: 1px solid var(--slate-100);
       position: sticky;
@@ -185,19 +174,19 @@
 
     .flash--sucesso {
       background: var(--green-50);
-      border-color: #bbf7d0;
+      border-color: var(--c-success-bd);
       color: var(--green-600);
     }
 
     .flash--erro {
       background: var(--red-50);
-      border-color: #fecaca;
+      border-color: var(--c-danger-bd);
       color: var(--red-600);
     }
 
     .flash--aviso {
       background: var(--amber-50);
-      border-color: #fde68a;
+      border-color: var(--c-warning-bd);
       color: var(--amber-600);
     }
 
@@ -205,7 +194,7 @@
        HERO BANNER
     ============================================= */
     .hero-banner {
-      background: linear-gradient(135deg, var(--indigo-700) 0%, #312e81 100%);
+      background: linear-gradient(135deg, var(--indigo-700) 0%, var(--c-primary) 100%);
       border-radius: var(--radius-xl);
       padding: 2rem 2rem 1.75rem;
       color: white;
@@ -254,7 +243,7 @@
     }
 
     .summary-card {
-      background: white;
+      background: var(--c-surface);
       border-radius: var(--radius-lg);
       padding: 1.25rem;
       box-shadow: var(--shadow-md);
@@ -377,11 +366,11 @@
 
     .tab-link:hover {
       color: var(--indigo-700);
-      background: rgba(255, 255, 255, .6);
+      background: color-mix(in srgb, var(--c-surface) 60%, transparent);
     }
 
     .tab-link--active {
-      background: white;
+      background: var(--c-surface);
       color: var(--indigo-700);
       box-shadow: var(--shadow-sm);
     }
@@ -390,7 +379,7 @@
        SECTION CARD
     ============================================= */
     .section-card {
-      background: white;
+      background: var(--c-surface);
       border-radius: var(--radius-lg);
       box-shadow: var(--shadow-md);
       border: 1px solid var(--slate-100);
@@ -435,7 +424,7 @@
 
     .alert-card {
       background: var(--amber-50);
-      border: 1px solid #fde68a;
+      border: 1px solid var(--c-warning-bd);
       border-radius: var(--radius-md);
       padding: 1rem 1.1rem;
       display: flex;
@@ -452,7 +441,7 @@
     .alert-card__icon {
       width: 2rem;
       height: 2rem;
-      background: #fef3c7;
+      background: var(--c-warning-bg);
       border-radius: var(--radius-sm);
       display: flex;
       align-items: center;
@@ -537,7 +526,7 @@
       padding: .55rem .85rem;
       border: 1px solid var(--slate-200);
       border-radius: var(--radius-sm);
-      background: white;
+      background: var(--c-surface);
       color: var(--slate-700);
       outline: none;
       transition: border-color .15s, box-shadow .15s;
@@ -581,7 +570,7 @@
     }
 
     .btn-filter--ghost:hover {
-      background: white;
+      background: var(--c-surface);
       color: var(--slate-700);
     }
 
@@ -697,7 +686,7 @@
     }
 
     .badge--inactive {
-      background: #fee2e2;
+      background: var(--c-danger-bg);
       color: var(--red-600);
     }
 
@@ -739,7 +728,7 @@
     }
 
     .btn-action--deactivate:hover {
-      background: #fee2e2;
+      background: var(--c-danger-bg);
     }
 
     .btn-action--banco {
@@ -748,7 +737,7 @@
     }
 
     .btn-action--banco:hover {
-      background: #dcfce7;
+      background: var(--c-success-bg);
     }
 
     /* Responsive hidden columns */
@@ -793,7 +782,7 @@
     }
 
     .modal-box {
-      background: white;
+      background: var(--c-surface);
       border-radius: var(--radius-xl);
       padding: 2rem;
       max-width: 400px;
@@ -954,7 +943,7 @@
       position: sticky;
       left: 0;
       z-index: 5;
-      background: #fff;
+      background: var(--c-surface);
       font-weight: 600;
       text-align: left;
       min-width: 160px;
@@ -973,11 +962,11 @@
     }
 
     .punch-matrix .matrix-weekend {
-      background: #f3e8ff !important;
+      background: var(--c-info-bg) !important;
     }
 
     .punch-matrix thead .matrix-weekend {
-      background: #ede9fe !important;
+      background: var(--c-info-bg) !important;
     }
 
     .punch-matrix thead .matrix-day-label {
@@ -993,7 +982,7 @@
 
     .punch-matrix thead .matrix-weekend .matrix-day-num,
     .punch-matrix thead .matrix-weekend .matrix-day-label {
-      color: #7c3aed;
+      color: var(--c-info-fg);
     }
 
     /* Linhas alternadas */
@@ -1011,26 +1000,26 @@
     }
 
     .matrix-cell--complete {
-      background: #dcfce7 !important;
-      color: #15803d;
+      background: var(--c-success-bg) !important;
+      color: var(--c-success-fg);
       font-weight: 700;
     }
 
     .matrix-cell--incomplete {
-      background: #ffedd5 !important;
-      color: #c2410c;
+      background: var(--c-warning-bg) !important;
+      color: var(--c-warning-fg);
       font-weight: 600;
     }
 
     .matrix-cell--odd {
-      background: #fee2e2 !important;
-      color: #dc2626;
+      background: var(--c-danger-bg) !important;
+      color: var(--c-danger-fg);
       font-weight: 700;
     }
 
     .matrix-cell--extra {
-      background: #dbeafe !important;
-      color: #1d4ed8;
+      background: var(--c-info-bg) !important;
+      color: var(--c-info-fg);
       font-weight: 600;
     }
 
@@ -1061,23 +1050,23 @@
     }
 
     .legend-dot--complete {
-      background: #dcfce7;
-      border: 1px solid #86efac;
+      background: var(--c-success-bg);
+      border: 1px solid var(--c-success-bd);
     }
 
     .legend-dot--incomplete {
-      background: #ffedd5;
-      border: 1px solid #fed7aa;
+      background: var(--c-warning-bg);
+      border: 1px solid var(--c-warning-bd);
     }
 
     .legend-dot--odd {
-      background: #fee2e2;
-      border: 1px solid #fca5a5;
+      background: var(--c-danger-bg);
+      border: 1px solid var(--c-danger-bd);
     }
 
     .legend-dot--weekend {
-      background: #f3e8ff;
-      border: 1px solid #d8b4fe;
+      background: var(--c-info-bg);
+      border: 1px solid var(--c-info-bd);
     }
 
     /* =============================================
@@ -1098,7 +1087,7 @@
       flex-direction: column;
       gap: .5rem;
       padding: 1rem 1.1rem 1.1rem;
-      background: white;
+      background: var(--c-surface);
       border: 1px solid var(--slate-100);
       border-radius: var(--radius-md);
       text-decoration: none;
@@ -1153,10 +1142,13 @@
           <span class="top-bar__sep">·</span>
           <span class="top-bar__title">Recursos Humanos</span>
         </div>
-        {% include '_avisos_bell.html' %}
-        <a href="{{ url_for('rh.novo_funcionario') }}" class="btn-new">
-          + Novo Colaborador
-        </a>
+        <div style="display:flex;align-items:center;gap:.5rem;">
+          {% include '_theme_toggle.html' %}
+          {% include '_avisos_bell.html' %}
+          <a href="{{ url_for('rh.novo_funcionario') }}" class="btn-new">
+            + Novo Colaborador
+          </a>
+        </div>
       </div>
     </header>
 
@@ -1250,9 +1242,9 @@
             <div style="display:flex;flex-wrap:wrap;gap:.5rem;">
               {% for item in folgas_hoje %}
               {% set _cor = {
-                'ausencia': ['#fef2f2', '#b91c1c', '#fecaca'],
-                'escala':   ['#eff6ff', '#1d4ed8', '#bfdbfe'],
-                'jornada':  ['#f1f5f9', '#475569', '#e2e8f0']
+                'ausencia': ['var(--c-danger-bg)', 'var(--c-danger-fg)', 'var(--c-danger-bd)'],
+                'escala':   ['var(--c-info-bg)', 'var(--c-info-fg)', 'var(--c-info-bd)'],
+                'jornada':  ['var(--c-surface-2)', 'var(--c-text-muted)', 'var(--c-border)']
               }[item.fonte] %}
               <span style="display:inline-flex;align-items:center;gap:.4rem;padding:.4rem .75rem;
                            border-radius:999px;background:{{ _cor[0] }};border:1px solid {{ _cor[2] }};
@@ -1345,14 +1337,14 @@
             <div style="display:flex;align-items:center;justify-content:center;gap:.5rem;padding:.75rem 0;flex-wrap:wrap;">
               {% if matriz.pagination.has_prev %}
               <a href="{{ url_for('rh.dashboard', aba='visao-geral', mes=mes, ano=ano, pag_matriz=matriz.pagination.prev_num) }}"
-                 style="padding:.4rem .9rem;border:1px solid #e2e8f0;border-radius:.5rem;font-size:.8rem;color:#374151;text-decoration:none;">← Anterior</a>
+                 style="padding:.4rem .9rem;border:1px solid var(--c-border);border-radius:.5rem;font-size:.8rem;color:var(--c-text);text-decoration:none;">← Anterior</a>
               {% endif %}
-              <span style="font-size:.8rem;color:#6b7280;">
+              <span style="font-size:.8rem;color:var(--c-text-muted);">
                 Colaboradores {{ (matriz.pagination.page - 1) * 30 + 1 }}–{{ [matriz.pagination.page * 30, matriz.pagination.total] | min }} de {{ matriz.pagination.total }}
               </span>
               {% if matriz.pagination.has_next %}
               <a href="{{ url_for('rh.dashboard', aba='visao-geral', mes=mes, ano=ano, pag_matriz=matriz.pagination.next_num) }}"
-                 style="padding:.4rem .9rem;border:1px solid #e2e8f0;border-radius:.5rem;font-size:.8rem;color:#374151;text-decoration:none;">Próxima →</a>
+                 style="padding:.4rem .9rem;border:1px solid var(--c-border);border-radius:.5rem;font-size:.8rem;color:var(--c-text);text-decoration:none;">Próxima →</a>
               {% endif %}
             </div>
             {% endif %}
@@ -1570,7 +1562,7 @@
                         ⏱ Banco de Horas
                       </a>
                       <a href="{{ url_for('rh.qrcode_png', funcionario_id=f.id) }}" target="_blank"
-                        class="btn-action" style="background:#eff6ff;color:#2563eb;">
+                        class="btn-action" style="background:var(--c-info-bg);color:var(--c-info-fg);">
                         📲 QR Code
                       </a>
                       <a href="{{ url_for('rh.editar_funcionario', funcionario_id=f.id) }}"
@@ -1596,14 +1588,14 @@
           <div style="display:flex;align-items:center;justify-content:center;gap:.5rem;padding:1rem 0;flex-wrap:wrap;">
             {% if funcionarios.has_prev %}
             <a href="{{ url_for('rh.dashboard', aba='colaboradores', q=q, area_id=area_id or '', status=status, mes=mes, ano=ano, page=funcionarios.prev_num) }}"
-               style="padding:.4rem .9rem;border:1px solid #e2e8f0;border-radius:.5rem;font-size:.8rem;color:#374151;text-decoration:none;">← Anterior</a>
+               style="padding:.4rem .9rem;border:1px solid var(--c-border);border-radius:.5rem;font-size:.8rem;color:var(--c-text);text-decoration:none;">← Anterior</a>
             {% endif %}
-            <span style="font-size:.8rem;color:#6b7280;">
+            <span style="font-size:.8rem;color:var(--c-text-muted);">
               Página {{ funcionarios.page }} de {{ funcionarios.pages }}
             </span>
             {% if funcionarios.has_next %}
             <a href="{{ url_for('rh.dashboard', aba='colaboradores', q=q, area_id=area_id or '', status=status, mes=mes, ano=ano, page=funcionarios.next_num) }}"
-               style="padding:.4rem .9rem;border:1px solid #e2e8f0;border-radius:.5rem;font-size:.8rem;color:#374151;text-decoration:none;">Próxima →</a>
+               style="padding:.4rem .9rem;border:1px solid var(--c-border);border-radius:.5rem;font-size:.8rem;color:var(--c-text);text-decoration:none;">Próxima →</a>
             {% endif %}
           </div>
           {% endif %}

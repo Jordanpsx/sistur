@@ -9,58 +9,13 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>{{ company_name }} | {% block title %}SISTUR{% endblock %}</title>
 
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=DM+Mono:wght@400;500&display=swap"
-        rel="stylesheet" />
-
-  <script>
-    tailwind.config = {
-      theme: {
-        extend: {
-          colors: { primary: '#4f46e5' },
-          fontFamily: { sans: ['Inter', 'system-ui', 'sans-serif'] }
-        }
-      }
-    }
-  </script>
-  <script src="https://cdn.tailwindcss.com"></script>
+  {% include '_design_system.html' %}
 
   <style>
-    /* ── TOKENS ── */
-    :root {
-      --primary:       #4f46e5;
-      --primary-dark:  #4338ca;
-      --primary-light: #e0e7ff;
-
-      --slate-50:  #f8fafc; --slate-100: #f1f5f9; --slate-200: #e2e8f0;
-      --slate-300: #cbd5e1; --slate-400: #94a3b8; --slate-500: #64748b;
-      --slate-600: #475569; --slate-700: #334155; --slate-800: #1e293b;
-      --slate-900: #0f172a;
-
-      --green-50: #f0fdf4; --green-600: #16a34a;
-      --amber-50: #fffbeb; --amber-600: #d97706;
-      --red-50:   #fef2f2; --red-600:   #dc2626;
-
-      --shadow-sm: 0 1px 2px rgba(0,0,0,.05);
-      --shadow-md: 0 4px 6px -1px rgba(0,0,0,.07), 0 2px 4px -1px rgba(0,0,0,.04);
-      --shadow-lg: 0 10px 25px -5px rgba(0,0,0,.08), 0 4px 6px -2px rgba(0,0,0,.04);
-
-      --radius-sm: 8px; --radius-md: 14px; --radius-lg: 20px; --radius-xl: 28px;
-      --font:      'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
-      --font-mono: 'DM Mono', 'Fira Code', monospace;
-    }
-
     /* ── RESET ── */
-    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    *, *::before, *::after { margin: 0; padding: 0; }
 
-    body {
-      font-family: var(--font);
-      background: linear-gradient(145deg, var(--primary-light) 0%, #f0f4ff 40%, var(--slate-50) 100%);
-      min-height: 100vh;
-      color: var(--slate-800);
-      -webkit-font-smoothing: antialiased;
-    }
+    body { min-height: 100vh; }
 
     /* ── LAYOUT ── */
     .page-shell { display: grid; grid-template-rows: auto 1fr; min-height: 100vh; }
@@ -68,9 +23,9 @@
 
     /* ── TOPBAR ── */
     .top-bar {
-      background: rgba(255,255,255,.88);
+      background: color-mix(in srgb, var(--c-surface) 88%, transparent);
       backdrop-filter: blur(16px);
-      border-bottom: 1px solid var(--slate-100);
+      border-bottom: 1px solid var(--c-border);
       position: sticky; top: 0; z-index: 100;
     }
     .top-bar__inner {
@@ -81,13 +36,13 @@
     .top-bar__left { display: flex; align-items: center; gap: .75rem; }
     .back-link {
       display: inline-flex; align-items: center; gap: .4rem;
-      font-size: .8rem; font-weight: 600; color: var(--slate-500);
+      font-size: .8rem; font-weight: 600; color: var(--c-text-muted);
       text-decoration: none; padding: .35rem .65rem;
       border-radius: var(--radius-sm); transition: all .15s; min-height: 44px;
     }
-    .back-link:hover { background: var(--primary-light); color: var(--primary-dark); }
-    .top-bar__sep { color: var(--slate-200); font-size: .75rem; }
-    .top-bar__title { font-size: .9rem; font-weight: 700; color: var(--slate-700); }
+    .back-link:hover { background: var(--c-primary-light); color: var(--c-primary-dark); }
+    .top-bar__sep { color: var(--c-border); font-size: .75rem; }
+    .top-bar__title { font-size: .9rem; font-weight: 700; color: var(--c-text); }
 
     /* ── FLASH ── */
     .flash-area { max-width: 1100px; margin: 0 auto; padding: .75rem 1.25rem 0; }
@@ -97,9 +52,9 @@
       font-size: .85rem; font-weight: 500; border: 1px solid transparent;
       margin-bottom: .5rem;
     }
-    .flash--sucesso { background: var(--green-50); border-color: #bbf7d0; color: var(--green-600); }
-    .flash--erro    { background: var(--red-50);   border-color: #fecaca; color: var(--red-600); }
-    .flash--aviso   { background: var(--amber-50); border-color: #fde68a; color: var(--amber-600); }
+    .flash--sucesso { background: var(--c-success-bg); border-color: var(--c-success-bd); color: var(--c-success-fg); }
+    .flash--erro    { background: var(--c-danger-bg);  border-color: var(--c-danger-bd);  color: var(--c-danger-fg); }
+    .flash--aviso   { background: var(--c-warning-bg); border-color: var(--c-warning-bd); color: var(--c-warning-fg); }
 
     /* ── per-page CSS ── */
     {% block styles %}{% endblock %}
@@ -125,6 +80,7 @@
       </div>
       <div style="display:flex;align-items:center;gap:.5rem;">
         {% block topbar_right %}{% endblock %}
+        {% include '_theme_toggle.html' %}
         {% include '_avisos_bell.html' %}
       </div>
     </div>
