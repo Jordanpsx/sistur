@@ -1,20 +1,22 @@
 {#
   _theme_toggle.html — Botão de alternância claro/escuro para a topbar.
 
-  Uso:
-    {% include '_theme_toggle.html' %}
+  Normalmente NÃO precisa ser incluído manualmente: já vem embutido em
+  _avisos_bell.html (ao lado do sino), então aparece em todos os módulos.
+  Inclua avulso apenas se quiser o toggle sem o sino.
 
   Depende de _design_system.html (que aplica o tema salvo antes do paint).
   Persiste a escolha em localStorage 'sistur-theme'. Touch >= 44px, aria-label.
+  Seguro para múltiplas instâncias na mesma página (usa classe, não id).
 #}
 <button type="button"
-        id="ds-theme-toggle"
+        class="ds-theme-toggle"
         onclick="dsToggleTheme()"
         aria-label="Alternar tema claro/escuro"
         title="Alternar tema"
         style="display:inline-flex;align-items:center;justify-content:center;
                width:44px;height:44px;border-radius:8px;border:none;
-               background:transparent;color:var(--c-text-muted);cursor:pointer;
+               background:transparent;color:var(--c-text-muted, #64748b);cursor:pointer;
                transition:background .15s,color .15s;
                -webkit-tap-highlight-color:transparent;">
   {# Ícone sol (visível no tema escuro = "clique para clarear") #}
@@ -32,20 +34,25 @@
   </svg>
 </button>
 
+{# Script definido apenas uma vez por página, mesmo com vários toggles #}
+{% if not _ds_theme_toggle_script_loaded %}
+{% set _ds_theme_toggle_script_loaded = true %}
 <script>
-  // Sincroniza qual ícone aparece conforme o tema atual.
-  function dsSyncThemeIcon() {
+  // Sincroniza o ícone de TODOS os toggles conforme o tema atual.
+  window.dsSyncThemeIcon = function () {
     var isDark = document.documentElement.classList.contains('dark');
-    var sun  = document.querySelector('#ds-theme-toggle .ds-icon-sun');
-    var moon = document.querySelector('#ds-theme-toggle .ds-icon-moon');
-    if (sun)  sun.style.display  = isDark ? 'block' : 'none';
-    if (moon) moon.style.display = isDark ? 'none'  : 'block';
-  }
-  function dsToggleTheme() {
-    var root = document.documentElement;
-    var isDark = root.classList.toggle('dark');
+    document.querySelectorAll('.ds-theme-toggle').forEach(function (btn) {
+      var sun  = btn.querySelector('.ds-icon-sun');
+      var moon = btn.querySelector('.ds-icon-moon');
+      if (sun)  sun.style.display  = isDark ? 'block' : 'none';
+      if (moon) moon.style.display = isDark ? 'none'  : 'block';
+    });
+  };
+  window.dsToggleTheme = function () {
+    var isDark = document.documentElement.classList.toggle('dark');
     try { localStorage.setItem('sistur-theme', isDark ? 'dark' : 'light'); } catch (e) {}
-    dsSyncThemeIcon();
-  }
-  dsSyncThemeIcon();
+    window.dsSyncThemeIcon();
+  };
+  window.dsSyncThemeIcon();
 </script>
+{% endif %}

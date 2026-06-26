@@ -12,6 +12,8 @@
     - aria-label descreve o botão e a contagem para leitores de tela.
     - role="status" no badge notifica assistivas quando o número muda.
 #}
+<span style="display:inline-flex;align-items:center;gap:.25rem;">
+{% include '_theme_toggle.html' %}
 <div style="position:relative;display:inline-flex;align-items:center;">
   <a href="{{ url_for('avisos.index') }}"
      aria-label="Notificações{% if avisos_nao_lidos > 0 %}: {{ avisos_nao_lidos }} não lida(s){% endif %}"
@@ -44,3 +46,4 @@
     {% endif %}
   </a>
 </div>
+</span>
