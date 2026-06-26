@@ -243,6 +243,38 @@ def minha_senha_submit():
 
 
 # ---------------------------------------------------------------------------
+# Preferência de tema (claro/escuro) — por conta
+# ---------------------------------------------------------------------------
+
+@bp.route("/tema", methods=["POST"])
+@login_required
+def definir_tema():
+    """Salva a preferência de tema do colaborador autenticado (JSON).
+
+    A preferência é por conta: isola usuários em terminais compartilhados e
+    acompanha o colaborador entre dispositivos.
+
+    JSON body:
+        tema (str|null): 'light', 'dark' ou null (seguir padrão do sistema).
+
+    Returns:
+        JSON {"ok": true, "tema": <tema>} em caso de sucesso;
+        {"ok": false, "error": <msg>} com status 400 se o tema for inválido.
+    """
+    dados = request.get_json(silent=True) or {}
+    tema = dados.get("tema")
+    if tema == "":
+        tema = None
+
+    try:
+        FuncionarioService.definir_tema(session["funcionario_id"], tema)
+    except ValueError as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 400
+
+    return jsonify({"ok": True, "tema": tema})
+
+
+# ---------------------------------------------------------------------------
 # Logout
 # ---------------------------------------------------------------------------
 

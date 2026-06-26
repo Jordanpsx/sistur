@@ -163,9 +163,17 @@ class Funcionario(db.Model):
     # State & timestamps
     # ------------------------------------------------------------------
     ativo = db.Column(db.Boolean, default=True, nullable=False)
-    
+
     # Saldo em cache do banco de horas global (minutos)
     banco_horas_acumulado = db.Column(db.Integer, nullable=False, default=0)
+
+    # Preferência de tema da interface ('light' | 'dark'). NULL = seguir o padrão
+    # do sistema (prefers-color-scheme). Por conta, isolada por usuário — sem
+    # conflito em terminais compartilhados; segue o colaborador entre dispositivos.
+    tema_preferido = db.Column(
+        db.Enum("light", "dark", native_enum=False),
+        nullable=True,
+    )
 
     criado_em = db.Column(
         db.DateTime,

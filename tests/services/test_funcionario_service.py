@@ -309,3 +309,48 @@ class TestRegenerarTokenQr:
         with app.app_context():
             with pytest.raises(ValueError, match="não encontrado"):
                 FuncionarioService.regenerar_token_qr(9999)
+
+
+class TestDefinirTema:
+
+    def test_define_dark(self, app, db):
+        with app.app_context():
+            f = FuncionarioService.criar(nome="Tema Dark", cpf=_CPF_VALIDO)
+            FuncionarioService.definir_tema(f.id, "dark")
+            assert db.session.get(type(f), f.id).tema_preferido == "dark"
+
+    def test_define_light(self, app, db):
+        with app.app_context():
+            f = FuncionarioService.criar(nome="Tema Light", cpf=_CPF_VALIDO)
+            FuncionarioService.definir_tema(f.id, "light")
+            assert db.session.get(type(f), f.id).tema_preferido == "light"
+
+    def test_define_none_volta_ao_padrao(self, app, db):
+        with app.app_context():
+            f = FuncionarioService.criar(nome="Tema Reset", cpf=_CPF_VALIDO)
+            FuncionarioService.definir_tema(f.id, "dark")
+            FuncionarioService.definir_tema(f.id, None)
+            assert db.session.get(type(f), f.id).tema_preferido is None
+
+    def test_nao_gera_audit_log(self, app, db):
+        """Preferência cosmética não deve poluir a trilha de auditoria."""
+        with app.app_context():
+            f = FuncionarioService.criar(nome="Tema SemAudit", cpf=_CPF_VALIDO)
+            FuncionarioService.definir_tema(f.id, "dark")
+            count = (
+                db.session.query(AuditLog)
+                .filter_by(action=AuditAction.update, entity_id=f.id)
+                .count()
+            )
+            assert count == 0
+
+    def test_falha_tema_invalido(self, app, db):
+        with app.app_context():
+            f = FuncionarioService.criar(nome="Tema Inv", cpf=_CPF_VALIDO)
+            with pytest.raises(ValueError, match="tema inválido"):
+                FuncionarioService.definir_tema(f.id, "roxo")
+
+    def test_falha_nao_encontrado(self, app, db):
+        with app.app_context():
+            with pytest.raises(ValueError, match="não encontrado"):
+                FuncionarioService.definir_tema(9999, "dark")

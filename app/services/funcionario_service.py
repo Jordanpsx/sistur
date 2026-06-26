@@ -359,3 +359,44 @@ class FuncionarioService(BaseService):
         )
         db.session.commit()
         return funcionario
+
+    # ------------------------------------------------------------------
+    # Preferências de interface
+    # ------------------------------------------------------------------
+
+    _TEMAS_VALIDOS = ("light", "dark")
+
+    @staticmethod
+    def definir_tema(funcionario_id: int, tema: str | None) -> Funcionario:
+        """Define a preferência de tema (claro/escuro) do colaborador.
+
+        Preferência pessoal e cosmética, armazenada por conta — isola usuários
+        em terminais compartilhados e segue o colaborador entre dispositivos.
+
+        Nota de auditoria: este método **não** gera AuditLog de propósito. A
+        regra de auditoria obrigatória visa mutações de negócio/compliance; uma
+        troca de tema é cosmética, de alta frequência e sem valor de trilha —
+        auditá-la apenas poluiria o histórico.
+
+        Args:
+            funcionario_id: PK do funcionário.
+            tema:           'light', 'dark' ou None (seguir padrão do sistema).
+
+        Returns:
+            Instância atualizada do Funcionario.
+
+        Raises:
+            ValueError: Se o funcionário não for encontrado ou o tema for inválido.
+        """
+        if tema is not None and tema not in FuncionarioService._TEMAS_VALIDOS:
+            raise ValueError(
+                f"tema inválido: '{tema}'. Use 'light', 'dark' ou None."
+            )
+
+        funcionario = db.session.get(Funcionario, funcionario_id)
+        if not funcionario:
+            raise ValueError(f"Funcionário {funcionario_id} não encontrado.")
+
+        funcionario.tema_preferido = tema
+        db.session.commit()
+        return funcionario

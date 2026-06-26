@@ -90,6 +90,27 @@ def create_app(config_name: str = "default") -> Flask:
         from app.core.permissions import has_permission
         return {"has_permission": has_permission}
 
+    @app.context_processor
+    def inject_tema():
+        """Injeta a preferência de tema (claro/escuro) do colaborador logado.
+
+        Por conta: o tema é resolvido no servidor a partir do usuário da sessão,
+        de modo que terminais compartilhados não vazem a escolha de um usuário
+        para outro. Retorna '' quando não há preferência ou ninguém logado —
+        nesse caso o front segue o prefers-color-scheme do dispositivo.
+        """
+        try:
+            from flask import session
+            fid = session.get("funcionario_id")
+            if fid:
+                from app.models.funcionario import Funcionario
+                f = db.session.get(Funcionario, fid)
+                if f and f.tema_preferido:
+                    return {"tema_preferido": f.tema_preferido}
+        except Exception:
+            pass
+        return {"tema_preferido": ""}
+
     def _get_system_tz():
         """Retorna o ZoneInfo do fuso configurado em system.timezone, ou America/Sao_Paulo."""
         from zoneinfo import ZoneInfo

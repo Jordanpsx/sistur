@@ -19,16 +19,24 @@
   touch >= 44px, WCAG AA. Ver .claude/skills/{architecture,ui-review,ui-styling}.md
 #}
 
-{# ── 1. No-flash: aplica o tema salvo antes do paint ── #}
+{# ── 1. No-flash: aplica o tema ANTES do paint ──
+   Fonte da verdade = preferência POR CONTA, resolvida no servidor
+   (context processor inject_tema). NÃO usamos localStorage, para que em
+   terminais compartilhados a escolha de um usuário não vaze para outro.
+   Sem preferência salva (ou anônimo) → segue o prefers-color-scheme. #}
 <script>
   (function () {
-    try {
-      var saved = localStorage.getItem('sistur-theme');
-      var prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
-      if (saved === 'dark' || (!saved && prefersDark)) {
-        document.documentElement.classList.add('dark');
-      }
-    } catch (e) { /* localStorage indisponível — segue no tema claro */ }
+    var serverTheme = "{{ tema_preferido }}";   // 'light' | 'dark' | ''
+    var root = document.documentElement;
+    if (serverTheme === 'dark') {
+      root.classList.add('dark');
+    } else if (serverTheme !== 'light') {
+      try {
+        if (window.matchMedia('(prefers-color-scheme: dark)').matches) {
+          root.classList.add('dark');
+        }
+      } catch (e) { /* matchMedia indisponível — segue no tema claro */ }
+    }
   })();
 </script>
 
