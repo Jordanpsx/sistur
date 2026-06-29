@@ -704,34 +704,26 @@
       }
     }
 
-    /* Active card hover */
+    /* Cor de acento por módulo — dirige hover/ícone de forma uniforme.
+       Cards genéricos definem --mod-accent inline no próprio style. */
+    .mod-card.mod-rh          { --mod-accent: var(--mod-rh); }
+    .mod-card.mod-ponto       { --mod-accent: var(--mod-ponto); }
+    .mod-card.mod-holerite    { --mod-accent: var(--mod-holerite); }
+    .mod-card.mod-estoque     { --mod-accent: var(--mod-estoque); }
+    .mod-card.mod-restaurante { --mod-accent: var(--mod-restaurante); }
+    .mod-card.mod-reservas    { --mod-accent: var(--mod-reservas); }
+    .mod-card.mod-audit       { --mod-accent: var(--mod-audit); }
+    .mod-card.mod-config      { --mod-accent: #7c3aed; }
+
+    /* Hover ÚNICO para TODOS os módulos ativos (consistência) */
     .mod-card.mod-active:hover {
       transform: translateY(-4px);
+      border-left-color: var(--mod-accent, var(--primary));
+      box-shadow: 0 12px 28px color-mix(in srgb, var(--mod-accent, var(--primary)) 20%, transparent);
     }
 
-    .mod-card.mod-active.mod-rh:hover {
-      box-shadow: 0 12px 28px rgba(99, 102, 241, 0.18);
-      border-left-color: var(--mod-rh);
-    }
-
-    .mod-card.mod-active.mod-ponto:hover {
-      box-shadow: 0 12px 28px rgba(13, 148, 136, 0.18);
-      border-left-color: var(--mod-ponto);
-    }
-
-    .mod-card.mod-active.mod-holerite:hover {
-      box-shadow: 0 12px 28px rgba(217, 119, 6, 0.18);
-      border-left-color: var(--mod-holerite);
-    }
-
-    .mod-card.mod-active.mod-estoque:hover {
-      box-shadow: 0 12px 28px rgba(234, 88, 12, 0.18);
-      border-left-color: var(--mod-estoque);
-    }
-
-    .mod-card.mod-active.mod-restaurante:hover {
-      box-shadow: 0 12px 28px rgba(5, 150, 105, 0.18);
-      border-left-color: var(--mod-restaurante);
+    .mod-card.mod-active:hover .mod-card-title {
+      color: var(--mod-accent, var(--primary));
     }
 
     /* Disabled card */
@@ -803,7 +795,20 @@
       align-items: center;
       justify-content: center;
       flex-shrink: 0;
-      transition: background 0.2s ease;
+      transition: background 0.2s ease, color 0.2s ease;
+    }
+
+    /* Ícone padrão tonalizado pela cor de acento — cobre módulos sem regra
+       própria (audit, e os cards genéricos com --mod-accent inline). As regras
+       específicas por módulo abaixo têm precedência (maior especificidade). */
+    .mod-card .mod-icon {
+      background: color-mix(in srgb, var(--mod-accent, var(--primary)) 14%, transparent);
+      color: var(--mod-accent, var(--primary));
+    }
+
+    .mod-card.mod-active:hover .mod-icon {
+      background: var(--mod-accent, var(--primary));
+      color: #fff;
     }
 
     .mod-card.mod-rh .mod-icon {
@@ -1303,7 +1308,7 @@
 
       <!-- Consumo de Itens — visível para quem tem reservas.view ou audit.view_all -->
       {% if perms.reservas.view or perms.audit.view_all or is_super_admin %}
-      <a href="{{ url_for('admin.items_consumption') }}" class="mod-card mod-active" style="border-left-color:#f59e0b;">
+      <a href="{{ url_for('admin.items_consumption') }}" class="mod-card mod-active" style="--mod-accent:#f59e0b;border-left-color:#f59e0b;">
         <div class="mod-card-header">
           <div class="mod-icon" style="background:#fef3c7;color:#d97706;">
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
@@ -1344,7 +1349,7 @@
 
       <!-- Logs de Integração — visível para super_admin / audit.view_all -->
       {% if is_super_admin or perms.audit.view_all %}
-      <a href="{{ url_for('admin.integration_logs') }}" class="mod-card mod-active" style="border-left-color:#0ea5e9;">
+      <a href="{{ url_for('admin.integration_logs') }}" class="mod-card mod-active" style="--mod-accent:#0ea5e9;border-left-color:#0ea5e9;">
         <div class="mod-card-header">
           <div class="mod-icon" style="background:#e0f2fe;color:#0284c7;">
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
@@ -1363,7 +1368,7 @@
 
       <!-- Avisos / Notificações — visível a quem tem avisos.view -->
       {% if perms.avisos.view %}
-      <a href="{{ url_for('avisos.index') }}" class="mod-card mod-active" style="border-left-color: #f59e0b;">
+      <a href="{{ url_for('avisos.index') }}" class="mod-card mod-active" style="--mod-accent:#f59e0b;border-left-color:#f59e0b;">
         <div class="mod-card-header">
           <div class="mod-icon" style="background:#fef3c7;color:#d97706;transition:background 0.2s,color 0.2s;">
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
@@ -1415,7 +1420,7 @@
 
       <!-- Bot Intelligence — visível apenas para super_admin -->
       {% if is_super_admin %}
-      <a href="{{ url_for('configuracoes.bot_index') }}" class="mod-card mod-active" style="border-left-color:#0891b2;">
+      <a href="{{ url_for('configuracoes.bot_index') }}" class="mod-card mod-active" style="--mod-accent:#0891b2;border-left-color:#0891b2;">
         <div class="mod-card-header">
           <div class="mod-icon" style="background:#cffafe;color:#0891b2;">
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
@@ -1436,7 +1441,7 @@
 
       <!-- Assistente IA (interno, in-process) — visível apenas para super_admin -->
       {% if is_super_admin %}
-      <a href="{{ url_for('ia.index') }}" class="mod-card mod-active" style="border-left-color:#7c3aed;">
+      <a href="{{ url_for('ia.index') }}" class="mod-card mod-active" style="--mod-accent:#7c3aed;border-left-color:#7c3aed;">
         <div class="mod-card-header">
           <div class="mod-icon" style="background:#ede9fe;color:#7c3aed;">
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
