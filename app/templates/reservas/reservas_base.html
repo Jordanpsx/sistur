@@ -15,6 +15,11 @@
   <style>
     /* ── Sidebar (sempre escura — fixa nos dois temas) transitions ── */
     #r-sidebar { transition: transform 0.25s ease; }
+    #r-overlay { display: none; }
+    #r-overlay.r-overlay-open { display: block; }
+    @media (min-width: 1024px) {
+      #r-overlay { display: none !important; }
+    }
 
     /* ── Nav items (na sidebar escura) ── */
     .r-nav-item {
@@ -187,7 +192,7 @@
     ════════════════════════════════════════
   -->
   <div id="r-overlay"
-       class="fixed inset-0 bg-black/40 z-30 hidden lg:hidden"
+       class="fixed inset-0 bg-black/40 z-30 lg:hidden"
        onclick="rCloseSidebar()">
   </div>
 
@@ -495,12 +500,12 @@
 
     function rOpenSidebar() {
       rSidebar.classList.remove('-translate-x-full');
-      rOverlay.classList.remove('hidden');
+      rOverlay.classList.add('r-overlay-open');
       document.body.style.overflow = 'hidden';
     }
     function rCloseSidebar() {
       rSidebar.classList.add('-translate-x-full');
-      rOverlay.classList.add('hidden');
+      rOverlay.classList.remove('r-overlay-open');
       document.body.style.overflow = '';
     }
   </script>
