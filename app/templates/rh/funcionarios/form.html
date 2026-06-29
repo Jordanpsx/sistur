@@ -76,13 +76,6 @@
       </div>
       {% endif %}
     </div>
-    {% if funcionario %}
-    Atualize os dados de <strong>{{ funcionario.nome | e }}</strong>.
-    {% else %}
-    Preencha os dados do novo colaborador.
-    {% endif %}
-    </p>
-    </div>
 
     <!-- Flash messages -->
     {% with messages = get_flashed_messages(with_categories=true) %}
