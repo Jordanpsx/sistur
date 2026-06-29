@@ -44,6 +44,14 @@
     /* ── Kanban ghost columns ── */
     .kanban-col { border: 2px dashed var(--c-border); border-radius: 10px; min-height: 160px; }
 
+    /* ── Light-mode compatibility ──
+       Reservas tinha uma hierarquia própria antes da tokenização. Mantemos esses
+       valores no claro para não alterar a percepção visual do módulo existente,
+       enquanto .dark continua herdando os tokens globais. */
+    html:not(.dark) body {
+      --c-text: #1e293b;
+    }
+
     /* ── Table ── */
     .r-table { width: 100%; border-collapse: collapse; }
     .r-table th {
@@ -126,6 +134,21 @@
       font-weight: 500;
       color: var(--c-primary-dark);
     }
+    html:not(.dark) .r-table td { border-bottom-color: #f1f5f9; }
+    html:not(.dark) .r-input,
+    html:not(.dark) .r-select { border-color: #cbd5e1; background: #ffffff; color: #1e293b; }
+    html:not(.dark) .r-input::placeholder { color: #94a3b8; }
+    html:not(.dark) .r-input:focus,
+    html:not(.dark) .r-select:focus {
+      border-color: #0d9488;
+      box-shadow: 0 0 0 3px rgba(13, 148, 136, 0.12);
+    }
+    html:not(.dark) .r-input:disabled { background: #f1f5f9; color: #94a3b8; }
+    html:not(.dark) .r-label { color: #374151; }
+    html:not(.dark) .r-label-req::after { color: #ef4444; }
+    html:not(.dark) .r-hint { color: #64748b; }
+    html:not(.dark) .r-check-wrap { background: #f0fdfa; border-color: #99f6e4; }
+    html:not(.dark) .r-check-wrap span { color: #0f766e; }
 
     /* ── Badges (token-driven) ── */
     .r-badge {
