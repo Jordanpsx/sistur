@@ -71,12 +71,12 @@
           </td>
           <td class="hidden sm:table-cell text-content-muted text-sm">
             {% if group.source %}
-              <span class="inline-flex items-center gap-1 px-2 py-0.5 bg-blue-50 dark:bg-blue-900/30 text-blue-700 dark:text-blue-300
+              <span class="r-scope-badge inline-flex items-center gap-1 px-2 py-0.5
                            text-xs font-semibold rounded-full">
                 <svg width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-.125em" aria-hidden="true"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg> {{ group.source.name }}
               </span>
             {% else %}
-              <span class="text-content-muted text-xs">Global</span>
+              <span class="r-scope-global text-xs">Global</span>
             {% endif %}
           </td>
           <td class="hidden md:table-cell text-content-muted text-sm max-w-xs truncate">
@@ -144,12 +144,12 @@
           </td>
           <td class="hidden sm:table-cell text-content-muted text-sm">
             {% if group.source %}
-              <span class="inline-flex items-center gap-1 px-2 py-0.5 bg-blue-50 dark:bg-blue-900/30 text-blue-700 dark:text-blue-300
+              <span class="r-scope-badge inline-flex items-center gap-1 px-2 py-0.5
                            text-xs font-semibold rounded-full">
                 <svg width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-.125em" aria-hidden="true"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg> {{ group.source.name }}
               </span>
             {% else %}
-              <span class="text-content-muted text-xs">Global</span>
+              <span class="r-scope-global text-xs">Global</span>
             {% endif %}
           </td>
           <td class="hidden md:table-cell text-content-muted text-sm max-w-xs truncate">
