@@ -25,13 +25,21 @@
     .r-nav-active   { background-color: var(--c-primary) !important; color: #ffffff !important; }
     .r-nav-active:hover { background-color: var(--c-primary-dark) !important; }
 
-    /* ── Metric card icon bubbles (token-driven, flipam no dark) ── */
-    .ico-teal   { background-color: var(--c-primary-light); color: var(--c-primary-dark); }
-    .ico-blue   { background-color: var(--c-info-bg);    color: var(--c-info-fg); }
-    .ico-purple { background-color: var(--c-info-bg);    color: var(--c-info-fg); }
-    .ico-amber  { background-color: var(--c-warning-bg); color: var(--c-warning-fg); }
-    .ico-green  { background-color: var(--c-success-bg); color: var(--c-success-fg); }
-    .ico-red    { background-color: var(--c-danger-bg);  color: var(--c-danger-fg); }
+    /* ── Metric card icon bubbles ──
+       Cores originais no claro; overrides .dark (tom dessaturado) p/ escuro.
+       Preserva a variedade de cor (teal/azul/roxo/âmbar/verde/vermelho). */
+    .ico-teal   { background-color: #ccfbf1; color: #0f766e; }
+    .ico-blue   { background-color: #dbeafe; color: #1d4ed8; }
+    .ico-purple { background-color: #ede9fe; color: #7c3aed; }
+    .ico-amber  { background-color: #fef3c7; color: #92400e; }
+    .ico-green  { background-color: #dcfce7; color: #166534; }
+    .ico-red    { background-color: #fee2e2; color: #991b1b; }
+    .dark .ico-teal   { background-color: rgba(45,212,191,.16);  color: #5eead4; }
+    .dark .ico-blue   { background-color: rgba(59,130,246,.18);  color: #93c5fd; }
+    .dark .ico-purple { background-color: rgba(139,92,246,.18);  color: #c4b5fd; }
+    .dark .ico-amber  { background-color: rgba(245,158,11,.16);  color: #fcd34d; }
+    .dark .ico-green  { background-color: rgba(34,197,94,.16);   color: #86efac; }
+    .dark .ico-red    { background-color: rgba(239,68,68,.16);   color: #fca5a5; }
 
     /* ── Kanban ghost columns ── */
     .kanban-col { border: 2px dashed var(--c-border); border-radius: 10px; min-height: 160px; }
@@ -129,15 +137,22 @@
       letter-spacing: 0.04em;
       text-transform: uppercase;
     }
-    .r-badge-fixed    { background: var(--c-warning-bg); color: var(--c-warning-fg); }
-    .r-badge-day      { background: var(--c-info-bg);    color: var(--c-info-fg); }
-    .r-badge-hour     { background: var(--c-info-bg);    color: var(--c-info-fg); }
-    .r-badge-unlim    { background: var(--c-warning-bg); color: var(--c-warning-fg); }
-    .r-badge-limited  { background: var(--c-info-bg);    color: var(--c-info-fg); }
-    .r-badge-pending  { background: var(--c-warning-bg); color: var(--c-warning-fg); }
-    .r-badge-paid     { background: var(--c-success-bg); color: var(--c-success-fg); }
-    .r-badge-canceled { background: var(--c-danger-bg);  color: var(--c-danger-fg); }
-    .r-badge-done     { background: var(--c-primary-light); color: var(--c-primary-dark); }
+    .r-badge-fixed    { background: #fef3c7; color: #92400e; }
+    .r-badge-day      { background: #dbeafe; color: #1e40af; }
+    .r-badge-hour     { background: #fce7f3; color: #831843; }
+    .r-badge-unlim    { background: #fef3c7; color: #92400e; }
+    .r-badge-limited  { background: #dbeafe; color: #1e40af; }
+    .r-badge-pending  { background: #fef3c7; color: #92400e; }
+    .r-badge-paid     { background: #dcfce7; color: #166534; }
+    .r-badge-canceled { background: #fee2e2; color: #991b1b; }
+    .r-badge-done     { background: #ccfbf1; color: #0f766e; }
+    /* Overrides .dark (preserva o claro idêntico ao original) */
+    .dark .r-badge-fixed, .dark .r-badge-unlim, .dark .r-badge-pending { background: rgba(245,158,11,.16); color: #fcd34d; }
+    .dark .r-badge-day, .dark .r-badge-limited { background: rgba(59,130,246,.18); color: #93c5fd; }
+    .dark .r-badge-hour     { background: rgba(236,72,153,.18); color: #f9a8d4; }
+    .dark .r-badge-paid     { background: rgba(34,197,94,.16);  color: #86efac; }
+    .dark .r-badge-canceled { background: rgba(239,68,68,.16);  color: #fca5a5; }
+    .dark .r-badge-done     { background: rgba(45,212,191,.16); color: #5eead4; }
   </style>
 </head>
 
