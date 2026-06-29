@@ -25,7 +25,7 @@
   {% if error %}
   <div class="flex items-start gap-3 px-4 py-3 bg-red-50 dark:bg-red-900/30 border border-red-200 dark:border-red-800
               rounded-lg mb-5 text-sm">
-    <span class="text-red-500 text-base shrink-0 mt-0.5">&#9888;&#65039;</span>
+    <span class="text-red-500 text-base shrink-0 mt-0.5" aria-hidden="true"><svg width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-.125em"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg></span>
     <span class="text-red-800 font-medium">{{ error }}</span>
   </div>
   {% endif %}
@@ -36,7 +36,7 @@
 
     {# ── Local e Categoria ── #}
     <div id="local-section" class="bg-surface rounded-xl border border-line shadow-sm p-6 mb-5">
-      <h2 class="text-sm font-bold text-content mb-4">&#128205; Local &amp; Categoria</h2>
+      <h2 class="text-sm font-bold text-content mb-4 inline-flex items-center gap-2"><svg width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 10c0 7-9 13-9 13S3 17 3 10a9 9 0 1 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg> Local &amp; Categoria</h2>
 
       <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
         <div>
@@ -69,7 +69,7 @@
       <div class="flex-1 min-w-0">
         <label for="chk-balcao"
                class="text-sm font-bold text-teal-800 cursor-pointer select-none">
-          &#127978; Reserva de Balcão
+          <span class="inline-flex items-center gap-2"><svg width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 21h18"/><path d="M5 21V7l7-4 7 4v14"/><path d="M9 21v-6h6v6"/><path d="M9 9h.01"/><path d="M15 9h.01"/></svg> Reserva de Balcão</span>
         </label>
         <p class="text-xs text-teal-600 dark:text-teal-300 mt-0.5">
           Dados pessoais ficam opcionais e o check-in é preenchido automaticamente com hoje.
@@ -97,7 +97,7 @@
     {# ── Dados do Cliente ── #}
     <div id="cliente-section" class="bg-surface rounded-xl border border-line shadow-sm p-6 mb-5">
       <h2 class="text-sm font-bold text-content mb-4 flex items-center gap-2" id="cliente-section-title">
-        &#128100; Dados do Cliente
+        <svg width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 21a8 8 0 0 0-16 0"/><circle cx="12" cy="7" r="4"/></svg> Dados do Cliente
         <span class="section-optional-badge items-center gap-1 text-xs font-semibold
                      text-teal-700 dark:text-teal-300 bg-teal-100 dark:bg-teal-800/40 px-2 py-0.5 rounded-full">
           opcional no modo balcão
@@ -154,7 +154,7 @@
 
     {# ── Datas ── #}
     <div id="datas-section" class="bg-surface rounded-xl border border-line shadow-sm p-6 mb-5">
-      <h2 class="text-sm font-bold text-content mb-4">&#128197; Datas</h2>
+      <h2 class="text-sm font-bold text-content mb-4 inline-flex items-center gap-2"><svg width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg> Datas</h2>
 
       <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
         <div>
@@ -185,7 +185,7 @@
     {# ── Itens / Tarifas ── #}
     <div id="itens-section"
          class="bg-surface rounded-xl border border-line shadow-sm p-6 mb-5 hidden">
-      <h2 class="text-sm font-bold text-content mb-1">&#128704; Itens da Reserva</h2>
+      <h2 class="text-sm font-bold text-content mb-1 inline-flex items-center gap-2"><svg width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="21" r="1"/><circle cx="19" cy="21" r="1"/><path d="M2.05 2.05h2l2.66 12.42a2 2 0 0 0 2 1.58h7.72a2 2 0 0 0 2-1.61L20 7H5.12"/></svg> Itens da Reserva</h2>
       <p class="text-xs text-content-muted mb-4">
         Defina a quantidade de cada item. Recurso físico é opcional — pode ser atribuído depois via Editar.
       </p>
@@ -203,7 +203,7 @@
     <div id="preview-section"
          class="bg-surface rounded-xl border border-line shadow-sm p-6 mb-5 hidden">
 
-      <h2 class="text-sm font-bold text-content mb-4">&#128176; Simulação de Preço</h2>
+      <h2 class="text-sm font-bold text-content mb-4 inline-flex items-center gap-2"><svg width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="2" x2="12" y2="22"/><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7H14a3.5 3.5 0 0 1 0 7H6"/></svg> Simulação de Preço</h2>
 
       {# Loading #}
       <div id="preview-loading" class="hidden py-6 flex items-center justify-center gap-2 text-content-muted text-sm">
@@ -250,7 +250,7 @@
                       border border-amber-200 dark:border-amber-800 rounded-lg mt-2">
             <label for="manual-discount-input"
                    class="text-sm font-semibold text-amber-800 shrink-0 cursor-pointer select-none">
-              &#9999;&#65039; Desconto Manual (%)
+              <span class="inline-flex items-center gap-2"><svg width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg> Desconto Manual (%)</span>
             </label>
             <div class="flex items-center gap-2">
               <span id="manual-discount-value"
@@ -288,7 +288,7 @@
         </div>
 
         <p class="text-xs text-content-muted mt-2">
-          &#8505;&#65039; Valores calculados em tempo real pelo servidor. O total é validado novamente no momento da criação.
+          <span class="inline-flex items-start gap-1.5"><svg class="shrink-0 mt-0.5" width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg> Valores calculados em tempo real pelo servidor. O total é validado novamente no momento da criação.</span>
         </p>
 
       </div>{# /preview-content #}
@@ -305,7 +305,7 @@
               class="inline-flex items-center gap-2 px-5 py-2.5
                      bg-teal-600 hover:bg-teal-700 disabled:bg-surface-2 disabled:cursor-not-allowed
                      text-white text-sm font-semibold rounded-lg transition-colors">
-        &#127915; Criar Reserva
+        <svg width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 9a3 3 0 0 1 0 6v2a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-2a3 3 0 0 1 0-6V7a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2Z"/><path d="M13 5v2"/><path d="M13 17v2"/><path d="M13 11v2"/></svg> Criar Reserva
       </button>
       <a href="{{ url_for('reservas.index') }}"
          class="inline-flex items-center px-4 py-2.5 text-sm font-semibold text-content-muted
@@ -324,7 +324,7 @@
   <div class="bg-surface rounded-xl shadow-2xl max-w-md w-full p-6">
 
     <div class="flex items-start gap-3 mb-4">
-      <span class="text-amber-500 text-2xl shrink-0">&#9888;&#65039;</span>
+      <span class="text-amber-500 text-2xl shrink-0" aria-hidden="true"><svg width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-.125em"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg></span>
       <div>
         <h2 class="text-base font-bold text-content">Recurso já reservado</h2>
         <p class="text-sm text-content-muted mt-1">
@@ -359,7 +359,7 @@
               class="flex-1 inline-flex justify-center items-center gap-2
                      px-4 py-2.5 bg-amber-600 hover:bg-amber-700
                      text-white text-sm font-semibold rounded-lg transition-colors">
-        &#10003; Criar mesmo assim
+        <svg width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> Criar mesmo assim
       </button>
       <button id="btn-cancelar-overbooking" type="button"
               class="flex-1 inline-flex justify-center items-center

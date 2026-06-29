@@ -24,7 +24,7 @@
   {# ── Introdução ── #}
   <div class="flex items-start gap-3 px-4 py-3.5 bg-blue-50 dark:bg-blue-900/30 border border-blue-200 dark:border-blue-800
               rounded-xl mb-6 text-sm">
-    <span class="text-blue-500 text-lg shrink-0 mt-0.5">ℹ️</span>
+    <span class="text-blue-500 text-lg shrink-0 mt-0.5" aria-hidden="true"><svg width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-.125em"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg></span>
     <div class="text-blue-800">
       <strong>Como funciona?</strong> Os valores abaixo serão pré-selecionados automaticamente
       ao abrir a tela <em>Nova Reserva (Balcão)</em>. Você pode alterar qualquer campo
@@ -94,7 +94,7 @@
               class="inline-flex items-center gap-2 px-5 py-2.5
                      bg-teal-600 hover:bg-teal-700 text-white text-sm font-semibold
                      rounded-lg transition-colors min-h-[44px]">
-        💾 Salvar Predefinições
+        <svg width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-.125em" aria-hidden="true"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg> Salvar Predefinições
       </button>
       {% if preferencia and (preferencia.default_source_id or preferencia.default_category_id or preferencia.default_balcao_status) %}
       <button type="button"

@@ -32,7 +32,7 @@
 
 {% if not categories %}
 <div class="bg-surface rounded-xl border border-line shadow-sm py-16 text-center">
-  <div class="text-5xl mb-4">📁</div>
+  <div class="text-5xl mb-4 text-amber-500" aria-hidden="true"><svg width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-.125em"><path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v2H3Z"/><path d="M3 11h18l-2 8H5Z"/></svg></div>
   <p class="text-content font-semibold">Nenhuma categoria em {{ source.name }}</p>
   <p class="text-content-muted text-sm mt-1 mb-6">Crie categorias para organizar os itens de reserva.</p>
   <a href="{{ url_for('reservas.admin_criar_categoria') }}"

@@ -31,7 +31,7 @@
   {# ── Aviso de versionamento ── #}
   <div class="flex items-start gap-3 px-4 py-3 bg-amber-50 dark:bg-amber-900/30 border border-amber-200 dark:border-amber-800
               rounded-lg mb-5 text-sm">
-    <span class="text-amber-500 shrink-0 mt-0.5 text-base">ℹ️</span>
+    <span class="text-amber-500 shrink-0 mt-0.5 text-base" aria-hidden="true"><svg width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-.125em"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg></span>
     <span class="text-amber-800">
       Salvar criará uma <strong>nova versão imutável</strong> (v{{ reserva.version + 1 }}).
       A versão atual (#{{ reserva.id }}) será arquivada e o histórico completo fica preservado.
@@ -145,7 +145,7 @@
 
     {# ── Itens / Tarifas ── #}
     <div class="bg-surface rounded-xl border border-line shadow-sm p-6 mb-5">
-      <h2 class="text-sm font-bold text-content mb-1">🛒 Itens da Reserva</h2>
+      <h2 class="text-sm font-bold text-content mb-1 inline-flex items-center gap-2"><svg width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="21" r="1"/><circle cx="19" cy="21" r="1"/><path d="M2.05 2.05h2l2.66 12.42a2 2 0 0 0 2 1.58h7.72a2 2 0 0 0 2-1.61L20 7H5.12"/></svg> Itens da Reserva</h2>
       <p class="text-xs text-content-muted mb-4">
         Defina a quantidade de cada item. Itens com quantidade 0 serão removidos.
         Para itens com recurso físico, selecione o ativo abaixo — apenas os recursos
@@ -336,7 +336,7 @@
     {# ── Informações de Pagamento (somente leitura) ── #}
     {% if reserva.payment_data %}
     <div class="bg-surface rounded-xl border border-emerald-200 shadow-sm p-6 mb-5">
-      <h2 class="text-sm font-bold text-content mb-1">💳 Informações de Pagamento</h2>
+      <h2 class="text-sm font-bold text-content mb-1 inline-flex items-center gap-2"><svg width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="2"/><line x1="2" y1="10" x2="22" y2="10"/></svg> Informações de Pagamento</h2>
       <p class="text-xs text-content-muted mb-4">
         Registro imutável gerado no momento da confirmação. Estes dados não podem ser editados.
       </p>
@@ -376,7 +376,7 @@
       <button type="submit"
               class="inline-flex items-center gap-2 px-5 py-2.5 bg-teal-600 hover:bg-teal-700
                      text-white text-sm font-semibold rounded-lg transition-colors">
-        💾 Salvar Nova Versão
+        <svg width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-.125em" aria-hidden="true"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg> Salvar Nova Versão
       </button>
       <a href="{{ url_for('reservas.detalhe', reserva_id=reserva.id) }}"
          class="inline-flex items-center px-4 py-2.5 text-sm font-semibold text-content-muted
@@ -390,7 +390,7 @@
   {# ── Geração Manual de PIX (fora do form principal, só para PENDING sem pagamento) ── #}
   {% if reserva.status.value == 'PENDING' %}
   <div class="mt-5 bg-surface rounded-xl border border-blue-200 dark:border-blue-800 shadow-sm p-6" id="pix-manual-section">
-    <h2 class="text-sm font-bold text-content mb-1">⚡ Gerar PIX Manual</h2>
+    <h2 class="text-sm font-bold text-content mb-1 inline-flex items-center gap-2"><svg width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 2 3 14h9l-1 8 10-12h-9Z"/></svg> Gerar PIX Manual</h2>
     <p class="text-xs text-content-muted mb-4">
       Gera um QR Code Mercado Pago para esta reserva. Use quando o cliente está no balcão
       e prefere pagar via PIX sem passar pelo fluxo online.
@@ -439,7 +439,7 @@
   {# ── Geração de Link de Pagamento por Cartão ── #}
   {% if reserva.status.value == 'PENDING' %}
   <div class="mt-5 bg-surface rounded-xl border border-purple-200 shadow-sm p-6" id="cartao-link-section">
-    <h2 class="text-sm font-bold text-content mb-1">💳 Gerar Link de Pagamento por Cartão</h2>
+    <h2 class="text-sm font-bold text-content mb-1 inline-flex items-center gap-2"><svg width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="2"/><line x1="2" y1="10" x2="22" y2="10"/></svg> Gerar Link de Pagamento por Cartão</h2>
     <p class="text-xs text-content-muted mb-4">
       Gera um link de checkout do Mercado Pago para pagamento com cartão de crédito.
       Envie o link ao cliente; quando ele pagar, a reserva é atualizada automaticamente.

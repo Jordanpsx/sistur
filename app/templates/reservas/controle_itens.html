@@ -173,7 +173,7 @@
           {% if it.total_pendente > 0 %}
           <span class="inline-flex items-center text-[11px] font-bold text-amber-700 dark:text-amber-300
                        bg-amber-50 dark:bg-amber-900/30 border border-amber-200 dark:border-amber-800 rounded-lg px-2 py-1">
-            ⏳ {{ it.total_pendente }}
+            <svg width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-.125em" aria-hidden="true"><path d="M5 22h14"/><path d="M5 2h14"/><path d="M17 22v-4.172a2 2 0 0 0-.586-1.414L12 12l-4.414 4.414A2 2 0 0 0 7 17.828V22"/><path d="M7 2v4.172a2 2 0 0 0 .586 1.414L12 12l4.414-4.414A2 2 0 0 0 17 6.172V2"/></svg> {{ it.total_pendente }}
           </span>
           {% endif %}
         </div>
@@ -375,7 +375,7 @@
       const cls   = STATUS_CLS[r.status] || 'bg-surface-2 text-content-muted';
       const entBadge = r.entregue_em
         ? '<span class="text-[10px] font-bold text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-900/30 border border-emerald-200 rounded px-1.5 py-0.5 ml-1"><svg width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-.125em" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg></span>'
-        : '<span class="text-[10px] font-bold text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-900/30 border border-amber-200 dark:border-amber-800 rounded px-1.5 py-0.5 ml-1">⏳</span>';
+        : '<span class="text-[10px] font-bold text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-900/30 border border-amber-200 dark:border-amber-800 rounded px-1.5 py-0.5 ml-1"><svg width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-.125em" aria-hidden="true"><path d="M5 22h14"/><path d="M5 2h14"/><path d="M17 22v-4.172a2 2 0 0 0-.586-1.414L12 12l-4.414 4.414A2 2 0 0 0 7 17.828V22"/><path d="M7 2v4.172a2 2 0 0 0 .586 1.414L12 12l4.414-4.414A2 2 0 0 0 17 6.172V2"/></svg></span>';
       return '<tr class="border-t border-line hover:bg-surface">'
         + '<td class="py-2 px-3"><a href="' + escHtml(r.detail_url) + '" target="_blank" class="text-teal-600 dark:text-teal-300 hover:underline font-semibold">#' + r.reserva_id + '</a></td>'
         + '<td class="py-2 px-3 text-sm text-content">' + escHtml(r.customer_name) + '</td>'
