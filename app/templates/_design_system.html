@@ -21,22 +21,29 @@
 
 {# ── 1. No-flash: aplica o tema ANTES do paint ──
    Fonte da verdade = preferência POR CONTA, resolvida no servidor
-   (context processor inject_tema). NÃO usamos localStorage, para que em
-   terminais compartilhados a escolha de um usuário não vaze para outro.
-   Sem preferência salva (ou anônimo) → segue o prefers-color-scheme. #}
+   (context processor inject_tema). A preferência POR CONTA do servidor SEMPRE
+   vence quando o usuário está logado — assim, em terminais compartilhados, a
+   escolha de um usuário não vaza para outro.
+   Quando anônimo/sem preferência (ex.: tela de login), usamos como fallback o
+   'sistur-theme' do localStorage (default do dispositivo) e, por fim, o
+   prefers-color-scheme do sistema. #}
 <script>
   (function () {
     var serverTheme = "{{ tema_preferido }}";   // 'light' | 'dark' | ''
     var root = document.documentElement;
-    if (serverTheme === 'dark') {
-      root.classList.add('dark');
-    } else if (serverTheme !== 'light') {
-      try {
-        if (window.matchMedia('(prefers-color-scheme: dark)').matches) {
-          root.classList.add('dark');
-        }
-      } catch (e) { /* matchMedia indisponível — segue no tema claro */ }
-    }
+    if (serverTheme === 'dark') { root.classList.add('dark'); return; }
+    if (serverTheme === 'light') { return; }
+    // anônimo ou sem preferência salva no servidor
+    try {
+      var dev = localStorage.getItem('sistur-theme');   // default do dispositivo
+      if (dev === 'dark') { root.classList.add('dark'); return; }
+      if (dev === 'light') { return; }
+    } catch (e) { /* localStorage indisponível */ }
+    try {
+      if (window.matchMedia('(prefers-color-scheme: dark)').matches) {
+        root.classList.add('dark');
+      }
+    } catch (e) { /* matchMedia indisponível — segue no tema claro */ }
   })();
 </script>
 

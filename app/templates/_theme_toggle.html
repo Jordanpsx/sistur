@@ -50,15 +50,18 @@
   };
   window.dsToggleTheme = function () {
     var isDark = document.documentElement.classList.toggle('dark');
+    var val = isDark ? 'dark' : 'light';
     window.dsSyncThemeIcon();
-    // Persiste a preferência POR CONTA no servidor (sem localStorage).
+    // Default do dispositivo (usado antes do login, quando não há conta).
+    try { localStorage.setItem('sistur-theme', val); } catch (e) {}
+    // Preferência POR CONTA no servidor (vence quando logado; 401 se anônimo).
     try {
       fetch("{{ url_for('portal.definir_tema') }}", {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'same-origin',
-        body: JSON.stringify({ tema: isDark ? 'dark' : 'light' })
-      }).catch(function () { /* offline: o tema visual já mudou nesta sessão */ });
+        body: JSON.stringify({ tema: val })
+      }).catch(function () { /* anônimo/offline: localStorage já guardou */ });
     } catch (e) {}
   };
   window.dsSyncThemeIcon();
