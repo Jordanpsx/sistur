@@ -201,6 +201,31 @@
   .tabular-nums { font-variant-numeric: tabular-nums; }
 
   /* ============================================================
+     FALLBACK DOS UTILITÁRIOS TOKEN-BACKED
+
+     Tailwind via CDN pode não materializar cores customizadas em alguns
+     renders/cache paths. Estes seletores garantem que bg-surface,
+     text-content, border-line etc. existam mesmo sem o JIT do CDN.
+     ============================================================ */
+  .bg-bg { background-color: var(--c-bg) !important; }
+  .bg-surface { background-color: var(--c-surface) !important; }
+  .bg-surface-2 { background-color: var(--c-surface-2) !important; }
+  .bg-primary { background-color: var(--c-primary) !important; }
+  .bg-primary-light { background-color: var(--c-primary-light) !important; }
+  .text-content { color: var(--c-text) !important; }
+  .text-content-muted { color: var(--c-text-muted) !important; }
+  .text-primary { color: var(--c-primary) !important; }
+  .text-primary-dark { color: var(--c-primary-dark) !important; }
+  .border-line { border-color: var(--c-border) !important; }
+  .border-primary { border-color: var(--c-primary) !important; }
+  .divide-line > :not([hidden]) ~ :not([hidden]) { border-color: var(--c-border) !important; }
+  .hover\:bg-surface:hover { background-color: var(--c-surface) !important; }
+  .hover\:bg-surface-2:hover { background-color: var(--c-surface-2) !important; }
+  .hover\:text-content:hover { color: var(--c-text) !important; }
+  .hover\:text-content-muted:hover { color: var(--c-text-muted) !important; }
+  .hover\:border-line:hover { border-color: var(--c-border) !important; }
+
+  /* ============================================================
      COMPONENTES TOKEN-DRIVEN (.ds-*) — reutilizáveis e dark-ready
      ============================================================ */
 
