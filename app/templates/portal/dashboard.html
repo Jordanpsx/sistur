@@ -756,10 +756,6 @@
     }
 
     /* Configurações card — super admin only */
-    .mod-card.mod-config {
-      border-left-color: #7c3aed;
-    }
-
     .mod-card.mod-config:hover {
       box-shadow: 0 12px 28px rgba(124, 58, 237, 0.18);
       border-left-color: #7c3aed;
@@ -1308,7 +1304,7 @@
 
       <!-- Consumo de Itens — visível para quem tem reservas.view ou audit.view_all -->
       {% if perms.reservas.view or perms.audit.view_all or is_super_admin %}
-      <a href="{{ url_for('admin.items_consumption') }}" class="mod-card mod-active" style="--mod-accent:#f59e0b;border-left-color:#f59e0b;">
+      <a href="{{ url_for('admin.items_consumption') }}" class="mod-card mod-active" style="--mod-accent:#f59e0b;">
         <div class="mod-card-header">
           <div class="mod-icon" style="background:#fef3c7;color:#d97706;">
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
@@ -1349,7 +1345,7 @@
 
       <!-- Logs de Integração — visível para super_admin / audit.view_all -->
       {% if is_super_admin or perms.audit.view_all %}
-      <a href="{{ url_for('admin.integration_logs') }}" class="mod-card mod-active" style="--mod-accent:#0ea5e9;border-left-color:#0ea5e9;">
+      <a href="{{ url_for('admin.integration_logs') }}" class="mod-card mod-active" style="--mod-accent:#0ea5e9;">
         <div class="mod-card-header">
           <div class="mod-icon" style="background:#e0f2fe;color:#0284c7;">
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
@@ -1368,7 +1364,7 @@
 
       <!-- Avisos / Notificações — visível a quem tem avisos.view -->
       {% if perms.avisos.view %}
-      <a href="{{ url_for('avisos.index') }}" class="mod-card mod-active" style="--mod-accent:#f59e0b;border-left-color:#f59e0b;">
+      <a href="{{ url_for('avisos.index') }}" class="mod-card mod-active" style="--mod-accent:#f59e0b;">
         <div class="mod-card-header">
           <div class="mod-icon" style="background:#fef3c7;color:#d97706;transition:background 0.2s,color 0.2s;">
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
@@ -1420,7 +1416,7 @@
 
       <!-- Bot Intelligence — visível apenas para super_admin -->
       {% if is_super_admin %}
-      <a href="{{ url_for('configuracoes.bot_index') }}" class="mod-card mod-active" style="--mod-accent:#0891b2;border-left-color:#0891b2;">
+      <a href="{{ url_for('configuracoes.bot_index') }}" class="mod-card mod-active" style="--mod-accent:#0891b2;">
         <div class="mod-card-header">
           <div class="mod-icon" style="background:#cffafe;color:#0891b2;">
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
@@ -1441,7 +1437,7 @@
 
       <!-- Assistente IA (interno, in-process) — visível apenas para super_admin -->
       {% if is_super_admin %}
-      <a href="{{ url_for('ia.index') }}" class="mod-card mod-active" style="--mod-accent:#7c3aed;border-left-color:#7c3aed;">
+      <a href="{{ url_for('ia.index') }}" class="mod-card mod-active" style="--mod-accent:#7c3aed;">
         <div class="mod-card-header">
           <div class="mod-icon" style="background:#ede9fe;color:#7c3aed;">
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
