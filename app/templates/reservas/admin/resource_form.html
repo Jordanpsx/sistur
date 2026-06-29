@@ -8,8 +8,8 @@
 
 {% block page_actions %}
 <a href="{{ url_for('reservas.admin_listar_recursos') }}"
-   class="inline-flex items-center gap-1.5 px-3.5 py-2 text-sm font-semibold text-slate-600
-          bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors">
+   class="inline-flex items-center gap-1.5 px-3.5 py-2 text-sm font-semibold text-content-muted
+          bg-surface-2 hover:bg-surface-2 rounded-lg transition-colors">
   ← Voltar
 </a>
 {% endblock %}
@@ -19,14 +19,14 @@
 <div class="max-w-lg">
 
   {% if error %}
-  <div class="flex items-start gap-3 px-4 py-3 bg-red-50 border border-red-200
+  <div class="flex items-start gap-3 px-4 py-3 bg-red-50 dark:bg-red-900/30 border border-red-200 dark:border-red-800
               rounded-lg mb-5 text-sm">
-    <span class="text-red-500 text-base shrink-0 mt-0.5">⚠️</span>
+    <span class="text-red-500 text-base shrink-0 mt-0.5"><svg width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-.125em" aria-hidden="true"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg></span>
     <span class="text-red-800 font-medium">{{ error }}</span>
   </div>
   {% endif %}
 
-  <div class="bg-white rounded-xl border border-slate-200 shadow-sm p-6">
+  <div class="bg-surface rounded-xl border border-line shadow-sm p-6">
     <form method="POST"
           action="{% if resource %}{{ url_for('reservas.admin_editar_recurso', resource_id=resource.id) }}{% else %}{{ url_for('reservas.admin_criar_recurso') }}{% endif %}">
 
@@ -49,7 +49,7 @@
       <!-- Group (optional) -->
       <div class="mb-5">
         <label class="r-label" for="group_id">
-          Grupo de Exibição <span class="text-slate-400 font-normal">(opcional)</span>
+          Grupo de Exibição <span class="text-content-muted font-normal">(opcional)</span>
         </label>
         <select id="group_id" name="group_id" class="r-select">
           <option value="">Nenhum — exibe sem grupo</option>
@@ -79,7 +79,7 @@
       <!-- Description (optional) -->
       <div class="mb-5">
         <label class="r-label" for="description">
-          Descrição <span class="text-slate-400 font-normal">(opcional)</span>
+          Descrição <span class="text-content-muted font-normal">(opcional)</span>
         </label>
         <textarea id="description"
                   name="description"
@@ -92,7 +92,7 @@
       <!-- Gallery (multiple images) -->
       <div class="mb-5">
         <label class="r-label">
-          Galeria de Imagens <span class="text-slate-400 font-normal">(opcional)</span>
+          Galeria de Imagens <span class="text-content-muted font-normal">(opcional)</span>
         </label>
         <p class="r-hint mb-3">
           Adicione uma ou mais URLs de imagem. A primeira (menor ordem) aparece como
@@ -115,9 +115,9 @@
                      value="{{ img.image_url }}"
                      placeholder="https://..." />
               <button type="button"
-                      class="gallery-remove shrink-0 px-2 py-1.5 text-red-500 hover:text-red-700
-                             bg-red-50 hover:bg-red-100 rounded-lg text-sm font-bold transition-colors"
-                      title="Remover imagem">✕</button>
+                      class="gallery-remove shrink-0 px-2 py-1.5 text-red-500 hover:text-red-700 dark:hover:text-red-300
+                             bg-red-50 dark:bg-red-900/30 hover:bg-red-100 dark:hover:bg-red-800/40 rounded-lg text-sm font-bold transition-colors"
+                      title="Remover imagem"><svg width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-.125em" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
             </div>
             {% endfor %}
           {% else %}
@@ -128,16 +128,16 @@
               <input type="url" name="image_urls[]"
                      class="r-input flex-1 font-mono text-xs" placeholder="https://..." />
               <button type="button"
-                      class="gallery-remove shrink-0 px-2 py-1.5 text-red-500 hover:text-red-700
-                             bg-red-50 hover:bg-red-100 rounded-lg text-sm font-bold transition-colors"
-                      title="Remover imagem">✕</button>
+                      class="gallery-remove shrink-0 px-2 py-1.5 text-red-500 hover:text-red-700 dark:hover:text-red-300
+                             bg-red-50 dark:bg-red-900/30 hover:bg-red-100 dark:hover:bg-red-800/40 rounded-lg text-sm font-bold transition-colors"
+                      title="Remover imagem"><svg width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-.125em" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
             </div>
           {% endif %}
         </div>
 
         <button type="button" id="gallery-add"
                 class="mt-3 inline-flex items-center gap-1.5 px-3 py-1.5 text-sm font-semibold
-                       text-teal-700 bg-teal-50 hover:bg-teal-100 rounded-lg transition-colors">
+                       text-teal-700 dark:text-teal-300 bg-teal-50 dark:bg-teal-900/30 hover:bg-teal-100 dark:hover:bg-teal-800/40 rounded-lg transition-colors">
           ＋ Adicionar imagem
         </button>
       </div>
@@ -165,7 +165,7 @@
                  placeholder="Ex: 100"
                  min="0"
                  {% if resource and resource.stock_quantity is none %}disabled{% endif %} />
-          <span class="text-sm text-slate-500 font-medium whitespace-nowrap">unidades</span>
+          <span class="text-sm text-content-muted font-medium whitespace-nowrap">unidades</span>
         </div>
         <p class="r-hint">Quantas vagas/spots estão disponíveis. Marque "Sem limite" para estoque infinito.</p>
       </div>
@@ -174,11 +174,11 @@
         <button type="submit"
                 class="inline-flex items-center gap-1.5 px-4 py-2.5 bg-teal-600 hover:bg-teal-700
                        text-white text-sm font-semibold rounded-lg transition-colors">
-          {% if resource %}💾 Salvar Alterações{% else %}➕ Criar Recurso{% endif %}
+          {% if resource %}💾 Salvar Alterações{% else %}<svg width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-.125em" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg> Criar Recurso{% endif %}
         </button>
         <a href="{{ url_for('reservas.admin_listar_recursos') }}"
-           class="inline-flex items-center px-4 py-2.5 text-sm font-semibold text-slate-600
-                  bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors">
+           class="inline-flex items-center px-4 py-2.5 text-sm font-semibold text-content-muted
+                  bg-surface-2 hover:bg-surface-2 rounded-lg transition-colors">
           Cancelar
         </a>
       </div>
@@ -227,9 +227,9 @@
              class="r-input flex-1 font-mono text-xs"
              value="${url}" placeholder="https://..." />
       <button type="button"
-              class="gallery-remove shrink-0 px-2 py-1.5 text-red-500 hover:text-red-700
-                     bg-red-50 hover:bg-red-100 rounded-lg text-sm font-bold transition-colors"
-              title="Remover imagem">✕</button>
+              class="gallery-remove shrink-0 px-2 py-1.5 text-red-500 hover:text-red-700 dark:hover:text-red-300
+                     bg-red-50 dark:bg-red-900/30 hover:bg-red-100 dark:hover:bg-red-800/40 rounded-lg text-sm font-bold transition-colors"
+              title="Remover imagem"><svg width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-.125em" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
     `;
     return div;
   }

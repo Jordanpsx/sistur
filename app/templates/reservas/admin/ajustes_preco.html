@@ -6,7 +6,7 @@
 {% block page_title %}Outros ajustes de preços{% endblock %}
 
 {% block page_subtitle %}
-<p class="text-xs text-slate-400 mt-0.5 hidden sm:block">
+<p class="text-xs text-content-muted mt-0.5 hidden sm:block">
   Early Bird e demais regras de desconto automático sobre reservas
 </p>
 {% endblock %}
@@ -18,9 +18,9 @@
   {% if messages %}
     {% for category, message in messages %}
     <div class="mb-4 px-4 py-3 rounded-lg text-sm font-medium
-                {{ 'bg-green-50 text-green-800 border border-green-200' if category == 'sucesso'
-                   else 'bg-amber-50 text-amber-800 border border-amber-200' if category == 'aviso'
-                   else 'bg-red-50 text-red-800 border border-red-200' }}">
+                {{ 'bg-green-50 dark:bg-green-900/30 text-green-800 border border-green-200 dark:border-green-800' if category == 'sucesso'
+                   else 'bg-amber-50 dark:bg-amber-900/30 text-amber-800 border border-amber-200 dark:border-amber-800' if category == 'aviso'
+                   else 'bg-red-50 dark:bg-red-900/30 text-red-800 border border-red-200 dark:border-red-800' }}">
       {{ message }}
     </div>
     {% endfor %}
@@ -32,12 +32,12 @@
 ══════════════════════════════════════════════════════════════════════ #}
 
 <div class="flex items-center gap-3 mb-4">
-  <h2 class="text-sm font-bold text-slate-700 whitespace-nowrap">Early Bird — Desconto por Antecedência</h2>
-  <div class="flex-1 h-px bg-slate-200"></div>
+  <h2 class="text-sm font-bold text-content whitespace-nowrap">Early Bird — Desconto por Antecedência</h2>
+  <div class="flex-1 h-px bg-surface-2"></div>
 </div>
 
 {# Info panel #}
-<div class="bg-teal-50 border border-teal-200 rounded-xl px-4 py-3 text-sm text-teal-800 mb-6 leading-relaxed">
+<div class="bg-teal-50 dark:bg-teal-900/30 border border-teal-200 dark:border-teal-800 rounded-xl px-4 py-3 text-sm text-teal-800 mb-6 leading-relaxed">
   <strong>Como funciona:</strong> O sistema verifica automaticamente se o cliente está reservando
   com antecedência mínima e aplica o maior desconto disponível. Regras específicas de
   <em>categoria</em> têm prioridade sobre regras de <em>fonte</em>. Dentro do mesmo nível,
@@ -47,10 +47,10 @@
 </div>
 
 {# ── Tabela de regras ── #}
-<div class="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden mb-8">
-  <div class="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
-    <h3 class="font-bold text-slate-800">Regras cadastradas</h3>
-    <span class="text-xs text-slate-400 font-medium">{{ regras|length }} regra(s)</span>
+<div class="bg-surface rounded-xl border border-line shadow-sm overflow-hidden mb-8">
+  <div class="px-5 py-4 border-b border-line flex items-center justify-between">
+    <h3 class="font-bold text-content">Regras cadastradas</h3>
+    <span class="text-xs text-content-muted font-medium">{{ regras|length }} regra(s)</span>
   </div>
 
   {% if regras %}
@@ -71,46 +71,46 @@
       <tbody>
         {% for regra in regras %}
         <tr>
-          <td><span class="font-mono text-xs text-slate-400">{{ regra.id }}</span></td>
-          <td><span class="font-semibold text-slate-700">{{ regra.source.name if regra.source else '—' }}</span></td>
+          <td><span class="font-mono text-xs text-content-muted">{{ regra.id }}</span></td>
+          <td><span class="font-semibold text-content">{{ regra.source.name if regra.source else '—' }}</span></td>
           <td>
             {% if regra.category %}
-              <span class="inline-block px-2 py-0.5 rounded-full text-xs font-semibold bg-teal-100 text-teal-700">
+              <span class="inline-block px-2 py-0.5 rounded-full text-xs font-semibold bg-teal-100 dark:bg-teal-800/40 text-teal-700 dark:text-teal-300">
                 {{ regra.category.name }}
               </span>
             {% else %}
-              <span class="inline-block px-2 py-0.5 rounded-full text-xs font-semibold bg-slate-100 text-slate-500">
+              <span class="inline-block px-2 py-0.5 rounded-full text-xs font-semibold bg-surface-2 text-content-muted">
                 Todas
               </span>
             {% endif %}
           </td>
           <td>
-            <strong class="text-slate-800">{{ regra.min_days_in_advance }}</strong>
-            <span class="text-slate-400 text-xs"> dias</span>
+            <strong class="text-content">{{ regra.min_days_in_advance }}</strong>
+            <span class="text-content-muted text-xs"> dias</span>
           </td>
           <td>
-            <strong class="text-green-600">{{ regra.discount_percentage }}%</strong>
+            <strong class="text-green-600 dark:text-green-300">{{ regra.discount_percentage }}%</strong>
           </td>
           <td>
             {% if regra.stay_tiers %}
-              <span class="inline-block px-2 py-0.5 rounded-full text-xs font-semibold bg-violet-100 text-violet-700">
+              <span class="inline-block px-2 py-0.5 rounded-full text-xs font-semibold bg-violet-100 text-violet-700 dark:text-violet-300">
                 {{ regra.stay_tiers|length }} tier(s)
               </span>
             {% else %}
-              <span class="text-xs text-slate-400">—</span>
+              <span class="text-xs text-content-muted">—</span>
             {% endif %}
           </td>
           <td>
             {% if regra.is_active %}
-              <span class="inline-block px-2 py-0.5 rounded-full text-xs font-semibold bg-green-100 text-green-700">Ativa</span>
+              <span class="inline-block px-2 py-0.5 rounded-full text-xs font-semibold bg-green-100 text-green-700 dark:text-green-300">Ativa</span>
             {% else %}
-              <span class="inline-block px-2 py-0.5 rounded-full text-xs font-semibold bg-red-100 text-red-600">Inativa</span>
+              <span class="inline-block px-2 py-0.5 rounded-full text-xs font-semibold bg-red-100 dark:bg-red-800/40 text-red-600 dark:text-red-400">Inativa</span>
             {% endif %}
           </td>
           <td>
             <div class="flex items-center gap-2">
               <button type="button"
-                class="px-3 py-1.5 bg-slate-50 hover:bg-slate-100 text-slate-600 text-xs font-semibold rounded-lg border border-slate-200 transition-colors"
+                class="px-3 py-1.5 bg-surface-2 hover:bg-surface-2 text-content-muted text-xs font-semibold rounded-lg border border-line transition-colors"
                 onclick="abrirEdicao(
                   {{ regra.id }},
                   {{ regra.min_days_in_advance }},
@@ -126,7 +126,7 @@
                 action="{{ url_for('reservas.admin_ajustes_preco_deletar', rule_id=regra.id) }}"
                 onsubmit="return confirm('Remover esta regra permanentemente?')">
                 <button type="submit"
-                  class="px-3 py-1.5 bg-red-50 hover:bg-red-100 text-red-600 text-xs font-semibold rounded-lg border border-red-200 transition-colors">
+                  class="px-3 py-1.5 bg-red-50 dark:bg-red-900/30 hover:bg-red-100 dark:hover:bg-red-800/40 text-red-600 dark:text-red-400 text-xs font-semibold rounded-lg border border-red-200 dark:border-red-800 transition-colors">
                   Remover
                 </button>
               </form>
@@ -138,7 +138,7 @@
     </table>
   </div>
   {% else %}
-  <div class="py-12 text-center text-slate-400">
+  <div class="py-12 text-center text-content-muted">
     <svg class="w-10 h-10 mx-auto mb-3 opacity-30" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5">
       <path stroke-linecap="round" stroke-linejoin="round"
         d="M9 14l6-6m-5.5.5h.01m4.99 5h.01M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16l3.5-2 3.5 2 3.5-2 3.5 2z" />
@@ -149,9 +149,9 @@
 </div>
 
 {# ── Formulário de criação ── #}
-<div class="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
-  <div class="px-5 py-4 border-b border-slate-100">
-    <h3 class="font-bold text-slate-800">Nova regra de desconto por antecedência</h3>
+<div class="bg-surface rounded-xl border border-line shadow-sm overflow-hidden">
+  <div class="px-5 py-4 border-b border-line">
+    <h3 class="font-bold text-content">Nova regra de desconto por antecedência</h3>
   </div>
   <form method="POST" action="{{ url_for('reservas.admin_ajustes_preco_criar') }}"
         class="px-5 py-5">
@@ -159,9 +159,9 @@
     <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
 
       <div>
-        <label class="block text-xs font-semibold text-slate-500 mb-1">Fonte (venue) *</label>
+        <label class="block text-xs font-semibold text-content-muted mb-1">Fonte (venue) *</label>
         <select name="source_id" required onchange="filtrarCategorias()"
-                class="w-full border border-slate-200 rounded-lg px-3 py-2 text-sm
+                class="w-full border border-line rounded-lg px-3 py-2 text-sm
                        focus:outline-none focus:ring-2 focus:ring-teal-400">
           <option value="">Selecione…</option>
           {% for s in sources %}
@@ -171,42 +171,42 @@
       </div>
 
       <div>
-        <label class="block text-xs font-semibold text-slate-500 mb-1">Categoria</label>
+        <label class="block text-xs font-semibold text-content-muted mb-1">Categoria</label>
         <select id="category_id" name="category_id"
-                class="w-full border border-slate-200 rounded-lg px-3 py-2 text-sm
+                class="w-full border border-line rounded-lg px-3 py-2 text-sm
                        focus:outline-none focus:ring-2 focus:ring-teal-400">
           <option value="">Todas as categorias</option>
           {% for c in categories %}
             <option value="{{ c.id }}" data-source="{{ c.source_id }}">{{ c.name }}</option>
           {% endfor %}
         </select>
-        <p class="text-xs text-slate-400 mt-1">Vazio = aplica a todas da fonte.</p>
+        <p class="text-xs text-content-muted mt-1">Vazio = aplica a todas da fonte.</p>
       </div>
 
       <div>
-        <label class="block text-xs font-semibold text-slate-500 mb-1">Antecedência mínima (dias) *</label>
+        <label class="block text-xs font-semibold text-content-muted mb-1">Antecedência mínima (dias) *</label>
         <input type="number" name="min_days_in_advance" min="1" max="365" required
                placeholder="Ex: 30"
-               class="w-full border border-slate-200 rounded-lg px-3 py-2 text-sm
+               class="w-full border border-line rounded-lg px-3 py-2 text-sm
                       focus:outline-none focus:ring-2 focus:ring-teal-400">
-        <p class="text-xs text-slate-400 mt-1">Reservas feitas com pelo menos este número de dias.</p>
+        <p class="text-xs text-content-muted mt-1">Reservas feitas com pelo menos este número de dias.</p>
       </div>
 
       <div>
-        <label class="block text-xs font-semibold text-slate-500 mb-1">Desconto base (%) *</label>
+        <label class="block text-xs font-semibold text-content-muted mb-1">Desconto base (%) *</label>
         <input type="number" name="discount_percentage" min="0.01" max="100" step="0.01" required
                placeholder="Ex: 10.00"
-               class="w-full border border-slate-200 rounded-lg px-3 py-2 text-sm
+               class="w-full border border-line rounded-lg px-3 py-2 text-sm
                       focus:outline-none focus:ring-2 focus:ring-teal-400">
-        <p class="text-xs text-slate-400 mt-1">Aplicado quando nenhum tier de estadia qualifica.</p>
+        <p class="text-xs text-content-muted mt-1">Aplicado quando nenhum tier de estadia qualifica.</p>
       </div>
 
     </div>
 
     <div class="flex items-center gap-2 mt-4">
       <input type="checkbox" id="is_active_new" name="is_active" value="1" checked
-             class="w-4 h-4 rounded text-teal-600 focus:ring-teal-400">
-      <label for="is_active_new" class="text-sm text-slate-600">Regra ativa imediatamente</label>
+             class="w-4 h-4 rounded text-teal-600 dark:text-teal-300 focus:ring-teal-400">
+      <label for="is_active_new" class="text-sm text-content-muted">Regra ativa imediatamente</label>
     </div>
 
     <div class="mt-4">
@@ -224,23 +224,23 @@
 ══════════════════════════════════════════════════════════════════════ #}
 
 <div class="flex items-center gap-3 mb-4 mt-10">
-  <h2 class="text-sm font-bold text-slate-700 whitespace-nowrap">Descontos por Data Específica</h2>
-  <div class="flex-1 h-px bg-slate-200"></div>
+  <h2 class="text-sm font-bold text-content whitespace-nowrap">Descontos por Data Específica</h2>
+  <div class="flex-1 h-px bg-surface-2"></div>
 </div>
 
-<div class="bg-amber-50 border border-amber-200 rounded-xl px-4 py-3 text-sm text-amber-800 mb-6 leading-relaxed">
+<div class="bg-amber-50 dark:bg-amber-900/30 border border-amber-200 dark:border-amber-800 rounded-xl px-4 py-3 text-sm text-amber-800 mb-6 leading-relaxed">
   <strong>Prioridade máxima:</strong> descontos cadastrados aqui substituem o Early Bird para
   a data específica de check-in. Suportam tiers de estadia com a mesma lógica.
   Selecione uma fonte para visualizar e editar o calendário.
 </div>
 
 {# Seletor de fonte + navegação de mês #}
-<div class="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden mb-4">
+<div class="bg-surface rounded-xl border border-line shadow-sm overflow-hidden mb-4">
   <div class="px-5 py-4 flex flex-col sm:flex-row items-start sm:items-center gap-3">
     <div class="flex items-center gap-2 flex-1">
-      <label class="text-xs font-semibold text-slate-500 whitespace-nowrap">Fonte:</label>
+      <label class="text-xs font-semibold text-content-muted whitespace-nowrap">Fonte:</label>
       <select id="calSourceSelect"
-              class="border border-slate-200 rounded-lg px-3 py-1.5 text-sm
+              class="border border-line rounded-lg px-3 py-1.5 text-sm
                      focus:outline-none focus:ring-2 focus:ring-amber-400">
         <option value="">Selecione uma fonte…</option>
         {% for s in sources %}
@@ -250,15 +250,15 @@
     </div>
     <div class="flex items-center gap-2">
       <button id="calPrev" type="button"
-              class="p-2 rounded-lg hover:bg-slate-100 text-slate-500 transition-colors"
+              class="p-2 rounded-lg hover:bg-surface-2 text-content-muted transition-colors"
               title="Mês anterior">
         <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
           <path stroke-linecap="round" stroke-linejoin="round" d="M15 19l-7-7 7-7"/>
         </svg>
       </button>
-      <span id="calMonthLabel" class="text-sm font-semibold text-slate-700 min-w-[140px] text-center"></span>
+      <span id="calMonthLabel" class="text-sm font-semibold text-content min-w-[140px] text-center"></span>
       <button id="calNext" type="button"
-              class="p-2 rounded-lg hover:bg-slate-100 text-slate-500 transition-colors"
+              class="p-2 rounded-lg hover:bg-surface-2 text-content-muted transition-colors"
               title="Próximo mês">
         <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
           <path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7"/>
@@ -269,7 +269,7 @@
 
   {# Grade do calendário #}
   <div id="calGrid" class="px-4 pb-5">
-    <div class="text-center text-slate-400 text-sm py-8">
+    <div class="text-center text-content-muted text-sm py-8">
       Selecione uma fonte para ver o calendário.
     </div>
   </div>
@@ -279,13 +279,13 @@
 <div id="editModal"
      class="hidden fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4"
      onclick="fecharEdicaoFora(event)">
-  <div class="bg-white rounded-2xl shadow-2xl w-full max-w-lg mx-auto overflow-hidden">
+  <div class="bg-surface rounded-2xl shadow-2xl w-full max-w-lg mx-auto overflow-hidden">
 
     {# Cabeçalho do modal #}
-    <div class="px-6 py-4 border-b border-slate-100 flex items-center justify-between">
-      <h3 class="font-bold text-slate-800">Editar regra</h3>
+    <div class="px-6 py-4 border-b border-line flex items-center justify-between">
+      <h3 class="font-bold text-content">Editar regra</h3>
       <button type="button" onclick="fecharEdicao()"
-              class="text-slate-400 hover:text-slate-600 transition-colors p-1">
+              class="text-content-muted hover:text-content-muted transition-colors p-1">
         <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
           <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/>
         </svg>
@@ -299,25 +299,25 @@
 
         <div class="grid grid-cols-2 gap-4">
           <div>
-            <label class="block text-xs font-semibold text-slate-500 mb-1">Antecedência mínima (dias) *</label>
+            <label class="block text-xs font-semibold text-content-muted mb-1">Antecedência mínima (dias) *</label>
             <input type="number" id="edit_min_days" name="min_days_in_advance"
                    min="1" max="365" required
-                   class="w-full border border-slate-200 rounded-lg px-3 py-2 text-sm
+                   class="w-full border border-line rounded-lg px-3 py-2 text-sm
                           focus:outline-none focus:ring-2 focus:ring-teal-400">
           </div>
           <div>
-            <label class="block text-xs font-semibold text-slate-500 mb-1">Desconto base (%) *</label>
+            <label class="block text-xs font-semibold text-content-muted mb-1">Desconto base (%) *</label>
             <input type="number" id="edit_pct" name="discount_percentage"
                    min="0.01" max="100" step="0.01" required
-                   class="w-full border border-slate-200 rounded-lg px-3 py-2 text-sm
+                   class="w-full border border-line rounded-lg px-3 py-2 text-sm
                           focus:outline-none focus:ring-2 focus:ring-teal-400">
           </div>
         </div>
 
         <div class="flex items-center gap-2 mt-4">
           <input type="checkbox" id="edit_is_active" name="is_active" value="1"
-                 class="w-4 h-4 rounded text-teal-600 focus:ring-teal-400">
-          <label for="edit_is_active" class="text-sm text-slate-600">Regra ativa</label>
+                 class="w-4 h-4 rounded text-teal-600 dark:text-teal-300 focus:ring-teal-400">
+          <label for="edit_is_active" class="text-sm text-content-muted">Regra ativa</label>
         </div>
 
         <div class="flex gap-3 mt-4">
@@ -326,7 +326,7 @@
             Salvar alterações
           </button>
           <button type="button" onclick="fecharEdicao()"
-                  class="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-600 text-sm font-semibold rounded-lg transition-colors">
+                  class="px-4 py-2 bg-surface-2 hover:bg-surface-2 text-content-muted text-sm font-semibold rounded-lg transition-colors">
             Cancelar
           </button>
         </div>
@@ -334,12 +334,12 @@
       </form>
 
       {# ── Seção de tiers de estadia ── #}
-      <div class="mt-6 pt-5 border-t border-slate-100">
+      <div class="mt-6 pt-5 border-t border-line">
         <div class="flex items-center gap-2 mb-3">
-          <h4 class="text-sm font-bold text-slate-700">Tiers por dias de estadia</h4>
-          <span class="text-xs text-slate-400">(opcional)</span>
+          <h4 class="text-sm font-bold text-content">Tiers por dias de estadia</h4>
+          <span class="text-xs text-content-muted">(opcional)</span>
         </div>
-        <p class="text-xs text-slate-500 mb-4 leading-relaxed">
+        <p class="text-xs text-content-muted mb-4 leading-relaxed">
           Defina percentuais diferentes conforme o número de dias no camping.
           O tier com o maior mínimo que a estadia qualifica substitui o desconto base.
         </p>
@@ -348,22 +348,22 @@
         <div id="tiersList" class="space-y-2 mb-4"></div>
 
         {# Formulário para adicionar novo tier #}
-        <form method="POST" id="addTierForm" class="bg-slate-50 rounded-xl p-4 border border-slate-200">
-          <p class="text-xs font-semibold text-slate-500 mb-3">Adicionar tier</p>
+        <form method="POST" id="addTierForm" class="bg-surface-2 rounded-xl p-4 border border-line">
+          <p class="text-xs font-semibold text-content-muted mb-3">Adicionar tier</p>
           <div class="grid grid-cols-2 gap-3">
             <div>
-              <label class="block text-xs text-slate-500 mb-1">Mínimo de dias de estadia *</label>
+              <label class="block text-xs text-content-muted mb-1">Mínimo de dias de estadia *</label>
               <input type="number" name="min_stay_days" min="1" max="365" required
                      placeholder="Ex: 3"
-                     class="w-full border border-slate-200 rounded-lg px-3 py-2 text-sm
-                            focus:outline-none focus:ring-2 focus:ring-violet-400 bg-white">
+                     class="w-full border border-line rounded-lg px-3 py-2 text-sm
+                            focus:outline-none focus:ring-2 focus:ring-violet-400 bg-surface">
             </div>
             <div>
-              <label class="block text-xs text-slate-500 mb-1">Desconto (%) *</label>
+              <label class="block text-xs text-content-muted mb-1">Desconto (%) *</label>
               <input type="number" name="discount_percentage" min="0.01" max="100" step="0.01" required
                      placeholder="Ex: 15.00"
-                     class="w-full border border-slate-200 rounded-lg px-3 py-2 text-sm
-                            focus:outline-none focus:ring-2 focus:ring-violet-400 bg-white">
+                     class="w-full border border-line rounded-lg px-3 py-2 text-sm
+                            focus:outline-none focus:ring-2 focus:ring-violet-400 bg-surface">
             </div>
           </div>
           <button type="submit"
@@ -416,25 +416,25 @@
 
     if (!ids || ids.length === 0) {
       list.innerHTML =
-        '<p class="text-xs text-slate-400 italic">Nenhum tier cadastrado — o desconto base da regra sempre é aplicado.</p>';
+        '<p class="text-xs text-content-muted italic">Nenhum tier cadastrado — o desconto base da regra sempre é aplicado.</p>';
       return;
     }
 
     ids.forEach((id, i) => {
       const row = document.createElement('div');
-      row.className = 'flex items-center justify-between bg-white border border-slate-200 rounded-lg px-3 py-2';
+      row.className = 'flex items-center justify-between bg-surface border border-line rounded-lg px-3 py-2';
       row.innerHTML = `
         <div class="flex items-center gap-3">
-          <span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold bg-violet-100 text-violet-700">
+          <span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold bg-violet-100 text-violet-700 dark:text-violet-300">
             ≥ ${days[i]} dia${days[i] !== 1 ? 's' : ''}
           </span>
-          <span class="text-sm font-semibold text-green-600">${pcts[i]}%</span>
+          <span class="text-sm font-semibold text-green-600 dark:text-green-300">${pcts[i]}%</span>
         </div>
         <form method="POST"
               action="/reservas/admin/config/ajustes-preco/${ruleId}/tiers/${id}/deletar"
               onsubmit="return confirm('Remover este tier?')">
           <button type="submit"
-                  class="text-xs text-red-500 hover:text-red-700 font-semibold px-2 py-1 rounded hover:bg-red-50 transition-colors">
+                  class="text-xs text-red-500 hover:text-red-700 dark:hover:text-red-300 font-semibold px-2 py-1 rounded hover:bg-red-50 dark:hover:bg-red-900/30 transition-colors">
             Remover
           </button>
         </form>`;
@@ -489,7 +489,7 @@
     async function loadMonth() {
       const grid = document.getElementById('calGrid');
       if (!calSourceId) {
-        grid.innerHTML = '<div class="text-center text-slate-400 text-sm py-8">Selecione uma fonte para ver o calendário.</div>';
+        grid.innerHTML = '<div class="text-center text-content-muted text-sm py-8">Selecione uma fonte para ver o calendário.</div>';
         document.getElementById('calMonthLabel').textContent = '';
         return;
       }
@@ -498,7 +498,7 @@
     document.getElementById('calMonthLabel').textContent =
         `${MONTHS_PT[calMonth - 1]} ${calYear}`;
 
-      grid.innerHTML = '<div class="text-center text-slate-300 text-sm py-8">Carregando…</div>';
+      grid.innerHTML = '<div class="text-center text-content-muted text-sm py-8">Carregando…</div>';
       try {
         const r = await fetch(
           `/reservas/admin/config/ajustes-preco/calendar/api?source_id=${calSourceId}&year=${calYear}&month=${calMonth}`
@@ -525,16 +525,16 @@
       const daysInMonth = new Date(calYear, calMonth, 0).getDate();
       const todayStr = `${today.getFullYear()}-${String(today.getMonth()+1).padStart(2,'0')}-${String(today.getDate()).padStart(2,'0')}`;
 
-      let html = `<div class="grid grid-cols-7 gap-px bg-slate-100 rounded-lg overflow-hidden text-center">`;
+      let html = `<div class="grid grid-cols-7 gap-px bg-surface-2 rounded-lg overflow-hidden text-center">`;
 
       // Cabeçalho dias da semana
       ['Seg','Ter','Qua','Qui','Sex','Sáb','Dom'].forEach(d => {
-        html += `<div class="bg-slate-50 text-xs font-semibold text-slate-400 py-2">${d}</div>`;
+        html += `<div class="bg-surface-2 text-xs font-semibold text-content-muted py-2">${d}</div>`;
       });
 
       // Células vazias antes do dia 1
       for (let i = 0; i < startOffset; i++) {
-        html += `<div class="bg-white min-h-[72px]"></div>`;
+        html += `<div class="bg-surface min-h-[72px]"></div>`;
       }
 
       // Dias do mês
@@ -546,17 +546,17 @@
         const hasActive   = discounts.some(d => d.is_active);
         const hasInactive = discounts.some(d => !d.is_active);
 
-        let cellBg = 'bg-white hover:bg-amber-50';
-        if (hasActive)   cellBg = 'bg-amber-50 hover:bg-amber-100';
-        if (hasInactive && !hasActive) cellBg = 'bg-slate-50 hover:bg-slate-100';
+        let cellBg = 'bg-surface hover:bg-amber-50 dark:hover:bg-amber-900/30';
+        if (hasActive)   cellBg = 'bg-amber-50 dark:bg-amber-900/30 hover:bg-amber-100';
+        if (hasInactive && !hasActive) cellBg = 'bg-surface-2 hover:bg-surface-2';
 
-        let dayLabel = `<span class="text-xs font-semibold ${isToday ? 'inline-flex items-center justify-center w-5 h-5 rounded-full bg-teal-600 text-white' : 'text-slate-600'}">${day}</span>`;
+        let dayLabel = `<span class="text-xs font-semibold ${isToday ? 'inline-flex items-center justify-center w-5 h-5 rounded-full bg-teal-600 text-white' : 'text-content-muted'}">${day}</span>`;
 
         let badges = '';
         discounts.forEach(d => {
           const opacity  = d.is_active ? '' : 'opacity-50';
           const catTag   = d.category_name
-            ? `<span class="block text-[9px] truncate text-amber-600">${d.category_name}</span>`
+            ? `<span class="block text-[9px] truncate text-amber-600 dark:text-amber-300">${d.category_name}</span>`
             : '';
           // Mostra o maior tier de antecedência disponível, ou o rótulo da data
           const tierLabel = d.tiers && d.tiers.length > 0
@@ -571,7 +571,7 @@
                      </div>`;
         });
 
-        html += `<div class="bg-white ${cellBg} min-h-[72px] p-1.5 cursor-pointer transition-colors"
+        html += `<div class="bg-surface ${cellBg} min-h-[72px] p-1.5 cursor-pointer transition-colors"
                       onclick="abrirCalendarNovo('${dateStr}')"
                       data-date="${dateStr}">
                    <div class="flex justify-between items-start">
@@ -587,7 +587,7 @@
       const remainder = totalCells % 7;
       if (remainder > 0) {
         for (let i = remainder; i < 7; i++) {
-          html += `<div class="bg-white min-h-[72px]"></div>`;
+          html += `<div class="bg-surface min-h-[72px]"></div>`;
         }
       }
 
@@ -664,8 +664,8 @@
     // Remove marcações visuais
     document.querySelectorAll('.cal-replica-selected, .cal-replica-source').forEach(el => {
       el.classList.remove('cal-replica-selected', 'cal-replica-source',
-        'ring-2', 'ring-inset', 'ring-blue-500', 'bg-blue-50',
-        'ring-amber-500', 'bg-amber-50', 'cursor-not-allowed');
+        'ring-2', 'ring-inset', 'ring-blue-500', 'bg-blue-50 dark:bg-blue-900/30',
+        'ring-amber-500', 'bg-amber-50 dark:bg-amber-900/30', 'cursor-not-allowed');
     });
   }
 
@@ -685,14 +685,14 @@
     const cell = document.querySelector(`#calGrid [data-date="${dateStr}"]`);
     if (!cell) return;
     if (dateStr === _replicaSourceDate) {
-      cell.classList.add('cal-replica-source', 'ring-2', 'ring-inset', 'ring-amber-500', 'bg-amber-50', 'cursor-not-allowed');
+      cell.classList.add('cal-replica-source', 'ring-2', 'ring-inset', 'ring-amber-500', 'bg-amber-50 dark:bg-amber-900/30', 'cursor-not-allowed');
       return;
     }
     if (_replicaSelectedDates.has(dateStr)) {
-      cell.classList.add('cal-replica-selected', 'ring-2', 'ring-inset', 'ring-blue-500', 'bg-blue-50');
-      cell.classList.remove('ring-amber-500', 'bg-amber-50');
+      cell.classList.add('cal-replica-selected', 'ring-2', 'ring-inset', 'ring-blue-500', 'bg-blue-50 dark:bg-blue-900/30');
+      cell.classList.remove('ring-amber-500', 'bg-amber-50 dark:bg-amber-900/30');
     } else {
-      cell.classList.remove('cal-replica-selected', 'ring-2', 'ring-inset', 'ring-blue-500', 'bg-blue-50');
+      cell.classList.remove('cal-replica-selected', 'ring-2', 'ring-inset', 'ring-blue-500', 'bg-blue-50 dark:bg-blue-900/30');
     }
   }
 
@@ -860,7 +860,7 @@
     const list = document.getElementById('calTiersList');
     list.innerHTML = '';
     if (_calCurrentTiers.length === 0) {
-      list.innerHTML = '<p class="text-xs text-slate-400 italic">Nenhum tier cadastrado. Sem tiers, esta data não produz desconto.</p>';
+      list.innerHTML = '<p class="text-xs text-content-muted italic">Nenhum tier cadastrado. Sem tiers, esta data não produz desconto.</p>';
       return;
     }
     // Ordena: maior antecedência primeiro; dentro do mesmo nível, maior estadia primeiro (null por último)
@@ -876,21 +876,21 @@
         : 'qualquer estadia';
       const row = document.createElement('div');
       row.dataset.tierId = t.id;
-      row.className = 'flex items-center justify-between bg-white border border-slate-200 rounded-lg px-3 py-2';
+      row.className = 'flex items-center justify-between bg-surface border border-line rounded-lg px-3 py-2';
       row.innerHTML = `
         <div class="flex items-center gap-2 flex-wrap">
-          <span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold bg-violet-100 text-violet-700">
+          <span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold bg-violet-100 text-violet-700 dark:text-violet-300">
             ${advLabel}
           </span>
           <span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold bg-sky-100 text-sky-700">
             ${stayLabel}
           </span>
-          <span class="text-sm font-semibold text-green-600">${t.pct}%</span>
+          <span class="text-sm font-semibold text-green-600 dark:text-green-300">${t.pct}%</span>
         </div>
         <button type="button"
                 data-tier-id="${t.id}"
                 data-cd-id="${cdId}"
-                class="cal-tier-remove-btn text-xs text-red-500 hover:text-red-700 font-semibold px-2 py-1 rounded hover:bg-red-50 transition-colors">
+                class="cal-tier-remove-btn text-xs text-red-500 hover:text-red-700 dark:hover:text-red-300 font-semibold px-2 py-1 rounded hover:bg-red-50 dark:hover:bg-red-900/30 transition-colors">
           Remover
         </button>`;
       list.appendChild(row);
@@ -1020,12 +1020,12 @@
 <div id="calModal"
      class="hidden fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4"
      onclick="if(event.target===this) fecharCalendarModal()">
-  <div class="bg-white rounded-2xl shadow-2xl w-full max-w-lg mx-auto overflow-hidden">
+  <div class="bg-surface rounded-2xl shadow-2xl w-full max-w-lg mx-auto overflow-hidden">
 
-    <div class="px-6 py-4 border-b border-slate-100 flex items-center justify-between">
-      <h3 id="calModalTitle" class="font-bold text-slate-800"></h3>
+    <div class="px-6 py-4 border-b border-line flex items-center justify-between">
+      <h3 id="calModalTitle" class="font-bold text-content"></h3>
       <button type="button" onclick="fecharCalendarModal()"
-              class="text-slate-400 hover:text-slate-600 transition-colors p-1">
+              class="text-content-muted hover:text-content-muted transition-colors p-1">
         <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
           <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/>
         </svg>
@@ -1036,7 +1036,7 @@
 
       {# Seção: criar nova data especial (célula vazia clicada) #}
       <div id="calModalFormSection">
-        <p class="text-xs text-slate-500 mb-4 leading-relaxed">
+        <p class="text-xs text-content-muted mb-4 leading-relaxed">
           Marque esta data como especial e, em seguida, adicione os tiers de antecedência
           que definem o percentual de desconto conforme o quão cedo o cliente reservar.
         </p>
@@ -1047,10 +1047,10 @@
 
           <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
-              <label class="block text-xs font-semibold text-slate-500 mb-1">Fonte *</label>
+              <label class="block text-xs font-semibold text-content-muted mb-1">Fonte *</label>
               <select name="source_id" id="calModalSource" required
                       onchange="filtrarCalModalCategorias()"
-                      class="w-full border border-slate-200 rounded-lg px-3 py-2 text-sm
+                      class="w-full border border-line rounded-lg px-3 py-2 text-sm
                              focus:outline-none focus:ring-2 focus:ring-amber-400">
                 <option value="">Selecione…</option>
                 {% for s in sources %}
@@ -1059,9 +1059,9 @@
               </select>
             </div>
             <div>
-              <label class="block text-xs font-semibold text-slate-500 mb-1">Categoria</label>
+              <label class="block text-xs font-semibold text-content-muted mb-1">Categoria</label>
               <select name="category_id" id="calModalCategory"
-                      class="w-full border border-slate-200 rounded-lg px-3 py-2 text-sm
+                      class="w-full border border-line rounded-lg px-3 py-2 text-sm
                              focus:outline-none focus:ring-2 focus:ring-amber-400">
                 <option value="">Todas as categorias</option>
                 {% for c in categories %}
@@ -1072,17 +1072,17 @@
           </div>
 
           <div class="mt-4">
-            <label class="block text-xs font-semibold text-slate-500 mb-1">Rótulo</label>
+            <label class="block text-xs font-semibold text-content-muted mb-1">Rótulo</label>
             <input type="text" name="label" id="calModalLabel"
                    maxlength="100" placeholder="Ex: Black Friday"
-                   class="w-full border border-slate-200 rounded-lg px-3 py-2 text-sm
+                   class="w-full border border-line rounded-lg px-3 py-2 text-sm
                           focus:outline-none focus:ring-2 focus:ring-amber-400">
           </div>
 
           <div class="flex items-center gap-2 mt-4">
             <input type="checkbox" id="calModalActive" name="is_active" value="1" checked
-                   class="w-4 h-4 rounded text-amber-600 focus:ring-amber-400">
-            <label for="calModalActive" class="text-sm text-slate-600">Ativo imediatamente</label>
+                   class="w-4 h-4 rounded text-amber-600 dark:text-amber-300 focus:ring-amber-400">
+            <label for="calModalActive" class="text-sm text-content-muted">Ativo imediatamente</label>
           </div>
 
           <div class="flex gap-3 mt-5">
@@ -1091,7 +1091,7 @@
               Criar data especial
             </button>
             <button type="button" onclick="fecharCalendarModal()"
-                    class="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-600 text-sm font-semibold rounded-lg transition-colors">
+                    class="px-4 py-2 bg-surface-2 hover:bg-surface-2 text-content-muted text-sm font-semibold rounded-lg transition-colors">
               Cancelar
             </button>
           </div>
@@ -1105,16 +1105,16 @@
           <input type="hidden" name="open_month" id="edit_cal_open_month">
 
           <div>
-            <label class="block text-xs font-semibold text-slate-500 mb-1">Rótulo</label>
+            <label class="block text-xs font-semibold text-content-muted mb-1">Rótulo</label>
             <input type="text" id="edit_cal_label" name="label" maxlength="100"
-                   class="w-full border border-slate-200 rounded-lg px-3 py-2 text-sm
+                   class="w-full border border-line rounded-lg px-3 py-2 text-sm
                           focus:outline-none focus:ring-2 focus:ring-amber-400">
           </div>
 
           <div class="flex items-center gap-2 mt-4">
             <input type="checkbox" id="edit_cal_active" name="is_active" value="1"
-                   class="w-4 h-4 rounded text-amber-600 focus:ring-amber-400">
-            <label for="edit_cal_active" class="text-sm text-slate-600">Ativo</label>
+                   class="w-4 h-4 rounded text-amber-600 dark:text-amber-300 focus:ring-amber-400">
+            <label for="edit_cal_active" class="text-sm text-content-muted">Ativo</label>
           </div>
 
           <div class="flex gap-3 mt-4">
@@ -1123,7 +1123,7 @@
               Salvar alterações
             </button>
             <button type="button" onclick="fecharCalendarModal()"
-                    class="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-600 text-sm font-semibold rounded-lg transition-colors">
+                    class="px-4 py-2 bg-surface-2 hover:bg-surface-2 text-content-muted text-sm font-semibold rounded-lg transition-colors">
               Cancelar
             </button>
           </div>
@@ -1134,17 +1134,17 @@
               onsubmit="return confirm('Remover este desconto e todos os seus tiers?')"
               class="mt-2">
           <button id="calModalDeleteBtn" type="submit"
-                  class="w-full px-4 py-2 bg-red-50 hover:bg-red-100 text-red-600 text-sm font-semibold rounded-lg border border-red-200 transition-colors">
+                  class="w-full px-4 py-2 bg-red-50 dark:bg-red-900/30 hover:bg-red-100 dark:hover:bg-red-800/40 text-red-600 dark:text-red-400 text-sm font-semibold rounded-lg border border-red-200 dark:border-red-800 transition-colors">
             Remover desconto
           </button>
         </form>
 
         {# Replicar para outros dias #}
-        <div class="mt-4 pt-4 border-t border-slate-100">
+        <div class="mt-4 pt-4 border-t border-line">
           <button type="button" onclick="entrarModoReplica()"
                   class="w-full flex items-center justify-center gap-2 px-4 py-2.5
-                         bg-blue-50 hover:bg-blue-100 text-blue-700 text-sm font-semibold
-                         rounded-lg border border-blue-200 transition-colors">
+                         bg-blue-50 dark:bg-blue-900/30 hover:bg-blue-100 text-blue-700 dark:text-blue-300 text-sm font-semibold
+                         rounded-lg border border-blue-200 dark:border-blue-800 transition-colors">
             <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
               <path stroke-linecap="round" stroke-linejoin="round"
                     d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z"/>
@@ -1154,44 +1154,44 @@
         </div>
 
         {# Tiers de antecedência do desconto de calendário #}
-        <div class="mt-6 pt-5 border-t border-slate-100">
+        <div class="mt-6 pt-5 border-t border-line">
           <div class="flex items-center gap-2 mb-2">
-            <h4 class="text-sm font-bold text-slate-700">Tiers por antecedência</h4>
+            <h4 class="text-sm font-bold text-content">Tiers por antecedência</h4>
           </div>
-          <p class="text-xs text-slate-500 mb-4 leading-relaxed">
+          <p class="text-xs text-content-muted mb-4 leading-relaxed">
             Defina percentuais para cada nível de antecedência. O tier com maior antecedência
             mínima que o cliente ainda qualifica é aplicado. Se nenhum qualificar, esta data
             não produz desconto.
           </p>
           <div id="calTiersList" class="space-y-2 mb-4"></div>
           <form method="POST" id="calAddTierForm"
-                class="bg-slate-50 rounded-xl p-4 border border-slate-200">
-            <p class="text-xs font-semibold text-slate-500 mb-3">Adicionar tier</p>
+                class="bg-surface-2 rounded-xl p-4 border border-line">
+            <p class="text-xs font-semibold text-content-muted mb-3">Adicionar tier</p>
             <div class="grid grid-cols-3 gap-3">
               <div>
-                <label class="block text-xs text-slate-500 mb-1">Antecedência mínima (dias) *</label>
+                <label class="block text-xs text-content-muted mb-1">Antecedência mínima (dias) *</label>
                 <input type="number" name="min_days_in_advance" min="1" max="365" required
                        placeholder="Ex: 30"
-                       class="w-full border border-slate-200 rounded-lg px-3 py-2 text-sm
-                              focus:outline-none focus:ring-2 focus:ring-violet-400 bg-white">
+                       class="w-full border border-line rounded-lg px-3 py-2 text-sm
+                              focus:outline-none focus:ring-2 focus:ring-violet-400 bg-surface">
               </div>
               <div>
-                <label class="block text-xs text-slate-500 mb-1">Estadia mínima (noites)</label>
+                <label class="block text-xs text-content-muted mb-1">Estadia mínima (noites)</label>
                 <input type="number" name="min_stay_days" min="1" max="365"
                        placeholder="Opcional"
-                       class="w-full border border-slate-200 rounded-lg px-3 py-2 text-sm
-                              focus:outline-none focus:ring-2 focus:ring-sky-400 bg-white">
+                       class="w-full border border-line rounded-lg px-3 py-2 text-sm
+                              focus:outline-none focus:ring-2 focus:ring-sky-400 bg-surface">
               </div>
               <div>
-                <label class="block text-xs text-slate-500 mb-1">Desconto (%) *</label>
+                <label class="block text-xs text-content-muted mb-1">Desconto (%) *</label>
                 <input type="number" name="discount_percentage" min="0.01" max="100" step="0.01" required
                        placeholder="Ex: 25.00"
-                       class="w-full border border-slate-200 rounded-lg px-3 py-2 text-sm
-                              focus:outline-none focus:ring-2 focus:ring-violet-400 bg-white">
+                       class="w-full border border-line rounded-lg px-3 py-2 text-sm
+                              focus:outline-none focus:ring-2 focus:ring-violet-400 bg-surface">
               </div>
             </div>
-            <p class="text-xs text-slate-400 mt-2">Estadia mínima é opcional. Deixe em branco para aplicar a qualquer duração de estadia.</p>
-            <div id="calTierError" class="hidden mt-2 text-xs text-red-600 font-semibold bg-red-50 border border-red-200 rounded-lg px-3 py-2"></div>
+            <p class="text-xs text-content-muted mt-2">Estadia mínima é opcional. Deixe em branco para aplicar a qualquer duração de estadia.</p>
+            <div id="calTierError" class="hidden mt-2 text-xs text-red-600 dark:text-red-400 font-semibold bg-red-50 dark:bg-red-900/30 border border-red-200 dark:border-red-800 rounded-lg px-3 py-2"></div>
             <button type="submit"
                     class="mt-3 w-full px-4 py-2 bg-violet-600 hover:bg-violet-700 text-white text-xs font-semibold rounded-lg transition-colors">
               + Adicionar tier
@@ -1206,15 +1206,15 @@
 
 {# ── Barra flutuante do modo replicação ── #}
 <div id="replicaBar"
-     class="hidden fixed bottom-0 left-0 right-0 z-50 bg-white border-t border-slate-200 shadow-2xl">
+     class="hidden fixed bottom-0 left-0 right-0 z-50 bg-surface border-t border-line shadow-2xl">
   <div class="max-w-3xl mx-auto px-4 py-3 flex items-center justify-between gap-4">
-    <div class="text-sm text-slate-600 leading-tight">
-      <span class="font-semibold text-blue-700"><span id="replicaCount">0</span> dia(s) selecionado(s)</span>
-      <span class="text-xs text-slate-400 ml-2">Clique nas datas destino no calendário</span>
+    <div class="text-sm text-content-muted leading-tight">
+      <span class="font-semibold text-blue-700 dark:text-blue-300"><span id="replicaCount">0</span> dia(s) selecionado(s)</span>
+      <span class="text-xs text-content-muted ml-2">Clique nas datas destino no calendário</span>
     </div>
     <div class="flex gap-2 shrink-0">
       <button type="button" onclick="sairModoReplica()"
-              class="px-4 py-2 text-sm font-semibold text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors">
+              class="px-4 py-2 text-sm font-semibold text-content-muted bg-surface-2 hover:bg-surface-2 rounded-lg transition-colors">
         Cancelar
       </button>
       <button type="button" id="replicaConfirmBtn" onclick="confirmarReplicacao()" disabled
@@ -1228,17 +1228,17 @@
 {# ── Modal de resolução de conflito ── #}
 <div id="replicaConflictModal"
      class="hidden fixed inset-0 z-[60] bg-black/50 flex items-center justify-center p-4">
-  <div class="bg-white rounded-2xl shadow-2xl w-full max-w-md p-6">
+  <div class="bg-surface rounded-2xl shadow-2xl w-full max-w-md p-6">
     <div class="flex items-start gap-3 mb-4">
       <div class="shrink-0 w-9 h-9 rounded-full bg-amber-100 flex items-center justify-center">
-        <svg class="w-5 h-5 text-amber-600" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+        <svg class="w-5 h-5 text-amber-600 dark:text-amber-300" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
           <path stroke-linecap="round" stroke-linejoin="round"
                 d="M12 9v2m0 4h.01M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z"/>
         </svg>
       </div>
       <div>
-        <h3 class="font-bold text-slate-800 text-sm mb-1">Conflito detectado</h3>
-        <p id="replicaConflictMsg" class="text-sm text-slate-600 leading-relaxed"></p>
+        <h3 class="font-bold text-content text-sm mb-1">Conflito detectado</h3>
+        <p id="replicaConflictMsg" class="text-sm text-content-muted leading-relaxed"></p>
       </div>
     </div>
     <div class="flex flex-col gap-2">
@@ -1247,11 +1247,11 @@
         Substituir todos (sobrescreve os dias conflitantes)
       </button>
       <button type="button" onclick="resolverConflito('skip')"
-              class="w-full px-4 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-sm font-semibold rounded-lg transition-colors">
+              class="w-full px-4 py-2.5 bg-surface-2 hover:bg-surface-2 text-content text-sm font-semibold rounded-lg transition-colors">
         Pular os conflitantes (replica só os dias livres)
       </button>
       <button type="button" onclick="document.getElementById('replicaConflictModal').classList.add('hidden')"
-              class="w-full px-4 py-2 text-slate-400 hover:text-slate-600 text-sm rounded-lg transition-colors">
+              class="w-full px-4 py-2 text-content-muted hover:text-content-muted text-sm rounded-lg transition-colors">
         Voltar (rever seleção)
       </button>
     </div>

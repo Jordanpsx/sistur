@@ -6,14 +6,14 @@
 {% block page_title %}Predefinições do Operador{% endblock %}
 
 {% block page_subtitle %}
-<p class="text-xs text-slate-400 mt-0.5 hidden sm:block">Valores padrão para Nova Reserva (Balcão)</p>
+<p class="text-xs text-content-muted mt-0.5 hidden sm:block">Valores padrão para Nova Reserva (Balcão)</p>
 {% endblock %}
 
 {% block page_actions %}
 <a href="{{ url_for('reservas.admin_nova_reserva_form') }}"
-   class="inline-flex items-center gap-1.5 px-3.5 py-2 text-sm font-semibold text-teal-700
-          bg-teal-50 hover:bg-teal-100 border border-teal-200 rounded-lg transition-colors">
-  🎫 Nova Reserva
+   class="inline-flex items-center gap-1.5 px-3.5 py-2 text-sm font-semibold text-teal-700 dark:text-teal-300
+          bg-teal-50 dark:bg-teal-900/30 hover:bg-teal-100 dark:hover:bg-teal-800/40 border border-teal-200 dark:border-teal-800 rounded-lg transition-colors">
+  <svg width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-.125em" aria-hidden="true"><path d="M3 9a3 3 0 0 1 0 6v2a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-2a3 3 0 0 1 0-6V7a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2z"/></svg> Nova Reserva
 </a>
 {% endblock %}
 
@@ -22,7 +22,7 @@
 <div class="max-w-xl">
 
   {# ── Introdução ── #}
-  <div class="flex items-start gap-3 px-4 py-3.5 bg-blue-50 border border-blue-200
+  <div class="flex items-start gap-3 px-4 py-3.5 bg-blue-50 dark:bg-blue-900/30 border border-blue-200 dark:border-blue-800
               rounded-xl mb-6 text-sm">
     <span class="text-blue-500 text-lg shrink-0 mt-0.5">ℹ️</span>
     <div class="text-blue-800">
@@ -37,8 +37,8 @@
         id="pref-form">
 
     {# ── Local & Categoria ── #}
-    <div class="bg-white rounded-xl border border-slate-200 shadow-sm p-6 mb-5">
-      <h2 class="text-sm font-bold text-slate-700 mb-4">📍 Local &amp; Categoria Padrão</h2>
+    <div class="bg-surface rounded-xl border border-line shadow-sm p-6 mb-5">
+      <h2 class="text-sm font-bold text-content mb-4"><svg width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-.125em" aria-hidden="true"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg> Local &amp; Categoria Padrão</h2>
 
       <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
         <div>
@@ -66,9 +66,9 @@
     </div>
 
     {# ── Status inicial (Balcão) ── #}
-    <div class="bg-white rounded-xl border border-slate-200 shadow-sm p-6 mb-5">
-      <h2 class="text-sm font-bold text-slate-700 mb-4">🏷️ Status Inicial do Balcão</h2>
-      <p class="text-xs text-slate-500 mb-4">
+    <div class="bg-surface rounded-xl border border-line shadow-sm p-6 mb-5">
+      <h2 class="text-sm font-bold text-content mb-4"><svg width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-.125em" aria-hidden="true"><path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"/><line x1="7" y1="7" x2="7.01" y2="7"/></svg> Status Inicial do Balcão</h2>
+      <p class="text-xs text-content-muted mb-4">
         Status aplicado automaticamente ao criar uma reserva em modo Balcão.
         Deixe em branco para usar o padrão (<strong>PAGO</strong>).
       </p>
@@ -99,15 +99,15 @@
       {% if preferencia and (preferencia.default_source_id or preferencia.default_category_id or preferencia.default_balcao_status) %}
       <button type="button"
               id="btn-limpar"
-              class="inline-flex items-center px-4 py-2.5 text-sm font-semibold text-red-600
-                     bg-red-50 hover:bg-red-100 border border-red-200 rounded-lg transition-colors
+              class="inline-flex items-center px-4 py-2.5 text-sm font-semibold text-red-600 dark:text-red-400
+                     bg-red-50 dark:bg-red-900/30 hover:bg-red-100 dark:hover:bg-red-800/40 border border-red-200 dark:border-red-800 rounded-lg transition-colors
                      min-h-[44px]">
-        🗑️ Limpar tudo
+        <svg width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-.125em" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg> Limpar tudo
       </button>
       {% endif %}
       <a href="{{ url_for('reservas.admin_nova_reserva_form') }}"
-         class="inline-flex items-center px-4 py-2.5 text-sm font-semibold text-slate-600
-                bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors min-h-[44px]">
+         class="inline-flex items-center px-4 py-2.5 text-sm font-semibold text-content-muted
+                bg-surface-2 hover:bg-surface-2 rounded-lg transition-colors min-h-[44px]">
         Cancelar
       </a>
     </div>
@@ -116,40 +116,40 @@
 
   {# ── Preview das configurações atuais ── #}
   {% if preferencia and (preferencia.default_source_id or preferencia.default_category_id or preferencia.default_balcao_status) %}
-  <div class="mt-8 p-5 bg-slate-50 border border-slate-200 rounded-xl">
-    <h3 class="text-xs font-bold text-slate-500 uppercase tracking-wider mb-3">
+  <div class="mt-8 p-5 bg-surface-2 border border-line rounded-xl">
+    <h3 class="text-xs font-bold text-content-muted uppercase tracking-wider mb-3">
       Configuração Atual
     </h3>
     <dl class="space-y-2 text-sm">
       <div class="flex gap-2">
-        <dt class="text-slate-500 font-medium w-28 shrink-0">Local:</dt>
-        <dd class="text-slate-800">
+        <dt class="text-content-muted font-medium w-28 shrink-0">Local:</dt>
+        <dd class="text-content">
           {% if preferencia.default_source %}
             {{ preferencia.default_source.name }}
           {% else %}
-            <span class="text-slate-400 italic">Nenhum</span>
+            <span class="text-content-muted italic">Nenhum</span>
           {% endif %}
         </dd>
       </div>
       <div class="flex gap-2">
-        <dt class="text-slate-500 font-medium w-28 shrink-0">Categoria:</dt>
-        <dd class="text-slate-800">
+        <dt class="text-content-muted font-medium w-28 shrink-0">Categoria:</dt>
+        <dd class="text-content">
           {% if preferencia.default_category %}
             {{ preferencia.default_category.name }}
           {% else %}
-            <span class="text-slate-400 italic">Nenhuma</span>
+            <span class="text-content-muted italic">Nenhuma</span>
           {% endif %}
         </dd>
       </div>
       <div class="flex gap-2">
-        <dt class="text-slate-500 font-medium w-28 shrink-0">Status Balcão:</dt>
-        <dd class="text-slate-800">
+        <dt class="text-content-muted font-medium w-28 shrink-0">Status Balcão:</dt>
+        <dd class="text-content">
           {% if preferencia.default_balcao_status %}
-            <code class="text-xs bg-slate-200 px-1.5 py-0.5 rounded font-mono">
+            <code class="text-xs bg-surface-2 px-1.5 py-0.5 rounded font-mono">
               {{ preferencia.default_balcao_status }}
             </code>
           {% else %}
-            <span class="text-slate-400 italic">Padrão (Pago)</span>
+            <span class="text-content-muted italic">Padrão (Pago)</span>
           {% endif %}
         </dd>
       </div>

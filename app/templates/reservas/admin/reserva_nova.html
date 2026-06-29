@@ -6,13 +6,13 @@
 {% block page_title %}Nova Reserva{% endblock %}
 
 {% block page_subtitle %}
-<p class="text-xs text-slate-400 mt-0.5 hidden sm:block">Atendimento no Balcão (PDV)</p>
+<p class="text-xs text-content-muted mt-0.5 hidden sm:block">Atendimento no Balcão (PDV)</p>
 {% endblock %}
 
 {% block page_actions %}
 <a href="{{ url_for('reservas.index') }}"
-   class="inline-flex items-center px-3.5 py-2 text-sm font-semibold text-slate-600
-          bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors">
+   class="inline-flex items-center px-3.5 py-2 text-sm font-semibold text-content-muted
+          bg-surface-2 hover:bg-surface-2 rounded-lg transition-colors">
   &#8592; Voltar ao Dashboard
 </a>
 {% endblock %}
@@ -23,7 +23,7 @@
 
   {# ── Erro ── #}
   {% if error %}
-  <div class="flex items-start gap-3 px-4 py-3 bg-red-50 border border-red-200
+  <div class="flex items-start gap-3 px-4 py-3 bg-red-50 dark:bg-red-900/30 border border-red-200 dark:border-red-800
               rounded-lg mb-5 text-sm">
     <span class="text-red-500 text-base shrink-0 mt-0.5">&#9888;&#65039;</span>
     <span class="text-red-800 font-medium">{{ error }}</span>
@@ -35,8 +35,8 @@
         id="nova-form">
 
     {# ── Local e Categoria ── #}
-    <div id="local-section" class="bg-white rounded-xl border border-slate-200 shadow-sm p-6 mb-5">
-      <h2 class="text-sm font-bold text-slate-700 mb-4">&#128205; Local &amp; Categoria</h2>
+    <div id="local-section" class="bg-surface rounded-xl border border-line shadow-sm p-6 mb-5">
+      <h2 class="text-sm font-bold text-content mb-4">&#128205; Local &amp; Categoria</h2>
 
       <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
         <div>
@@ -62,7 +62,7 @@
     </div>
 
     {# ── Reserva de Balcão — toggle ── #}
-    <div class="flex items-center gap-4 px-5 py-4 bg-teal-50 border border-teal-200
+    <div class="flex items-center gap-4 px-5 py-4 bg-teal-50 dark:bg-teal-900/30 border border-teal-200 dark:border-teal-800
                 rounded-xl mb-5" id="balcao-toggle-card">
       <input type="checkbox" id="chk-balcao"
              class="w-5 h-5 accent-teal-600 cursor-pointer shrink-0 mt-0.5" />
@@ -71,7 +71,7 @@
                class="text-sm font-bold text-teal-800 cursor-pointer select-none">
           &#127978; Reserva de Balcão
         </label>
-        <p class="text-xs text-teal-600 mt-0.5">
+        <p class="text-xs text-teal-600 dark:text-teal-300 mt-0.5">
           Dados pessoais ficam opcionais e o check-in é preenchido automaticamente com hoje.
         </p>
       </div>
@@ -80,8 +80,8 @@
 
     {# ── Status inicial (apenas no modo Balcão) ── #}
     <div id="balcao-status-section"
-         class="hidden bg-white rounded-xl border border-slate-200 shadow-sm p-5 mb-5">
-      <h2 class="text-sm font-bold text-slate-700 mb-3">🏷️ Status Inicial da Reserva</h2>
+         class="hidden bg-surface rounded-xl border border-line shadow-sm p-5 mb-5">
+      <h2 class="text-sm font-bold text-content mb-3"><svg width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-.125em" aria-hidden="true"><path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"/><line x1="7" y1="7" x2="7.01" y2="7"/></svg> Status Inicial da Reserva</h2>
       <select id="balcao_status" name="balcao_status" class="r-select">
         <option value="">— Padrão (Pago) —</option>
         {% for sc in status_configs %}
@@ -95,11 +95,11 @@
     </div>
 
     {# ── Dados do Cliente ── #}
-    <div id="cliente-section" class="bg-white rounded-xl border border-slate-200 shadow-sm p-6 mb-5">
-      <h2 class="text-sm font-bold text-slate-700 mb-4 flex items-center gap-2" id="cliente-section-title">
+    <div id="cliente-section" class="bg-surface rounded-xl border border-line shadow-sm p-6 mb-5">
+      <h2 class="text-sm font-bold text-content mb-4 flex items-center gap-2" id="cliente-section-title">
         &#128100; Dados do Cliente
         <span class="section-optional-badge items-center gap-1 text-xs font-semibold
-                     text-teal-700 bg-teal-100 px-2 py-0.5 rounded-full">
+                     text-teal-700 dark:text-teal-300 bg-teal-100 dark:bg-teal-800/40 px-2 py-0.5 rounded-full">
           opcional no modo balcão
         </span>
       </h2>
@@ -117,7 +117,7 @@
       <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-4">
         <div>
           <label class="r-label" for="customer_document">
-            CPF / CNPJ <span class="text-slate-400 font-normal">(opcional)</span>
+            CPF / CNPJ <span class="text-content-muted font-normal">(opcional)</span>
           </label>
           <input type="text"
                  id="customer_document"
@@ -128,7 +128,7 @@
         </div>
         <div>
           <label class="r-label" for="telefone">
-            Telefone <span class="text-slate-400 font-normal">(opcional)</span>
+            Telefone <span class="text-content-muted font-normal">(opcional)</span>
           </label>
           <input type="tel"
                  id="telefone"
@@ -141,7 +141,7 @@
 
       <div>
         <label class="r-label" for="email">
-          E-mail <span class="text-slate-400 font-normal">(opcional)</span>
+          E-mail <span class="text-content-muted font-normal">(opcional)</span>
         </label>
         <input type="email"
                id="email"
@@ -153,8 +153,8 @@
     </div>
 
     {# ── Datas ── #}
-    <div id="datas-section" class="bg-white rounded-xl border border-slate-200 shadow-sm p-6 mb-5">
-      <h2 class="text-sm font-bold text-slate-700 mb-4">&#128197; Datas</h2>
+    <div id="datas-section" class="bg-surface rounded-xl border border-line shadow-sm p-6 mb-5">
+      <h2 class="text-sm font-bold text-content mb-4">&#128197; Datas</h2>
 
       <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
         <div>
@@ -169,7 +169,7 @@
         </div>
         <div>
           <label class="r-label" for="check_out_date">
-            Check-out <span class="text-slate-400 font-normal">(opcional)</span>
+            Check-out <span class="text-content-muted font-normal">(opcional)</span>
           </label>
           <input type="datetime-local"
                  id="check_out_date"
@@ -184,29 +184,29 @@
 
     {# ── Itens / Tarifas ── #}
     <div id="itens-section"
-         class="bg-white rounded-xl border border-slate-200 shadow-sm p-6 mb-5 hidden">
-      <h2 class="text-sm font-bold text-slate-700 mb-1">&#128704; Itens da Reserva</h2>
-      <p class="text-xs text-slate-500 mb-4">
+         class="bg-surface rounded-xl border border-line shadow-sm p-6 mb-5 hidden">
+      <h2 class="text-sm font-bold text-content mb-1">&#128704; Itens da Reserva</h2>
+      <p class="text-xs text-content-muted mb-4">
         Defina a quantidade de cada item. Recurso físico é opcional — pode ser atribuído depois via Editar.
       </p>
 
-      <div id="itens-lista" class="divide-y divide-slate-100"></div>
+      <div id="itens-lista" class="divide-y divide-line"></div>
 
       {# placeholder — previsão agora em painel dedicado abaixo #}
 
-      <div id="itens-vazio" class="py-6 text-center text-sm text-slate-400 hidden">
+      <div id="itens-vazio" class="py-6 text-center text-sm text-content-muted hidden">
         Nenhum item disponível para esta categoria.
       </div>
     </div>
 
     {# ── Simulação de Preço ── #}
     <div id="preview-section"
-         class="bg-white rounded-xl border border-slate-200 shadow-sm p-6 mb-5 hidden">
+         class="bg-surface rounded-xl border border-line shadow-sm p-6 mb-5 hidden">
 
-      <h2 class="text-sm font-bold text-slate-700 mb-4">&#128176; Simulação de Preço</h2>
+      <h2 class="text-sm font-bold text-content mb-4">&#128176; Simulação de Preço</h2>
 
       {# Loading #}
-      <div id="preview-loading" class="hidden py-6 flex items-center justify-center gap-2 text-slate-400 text-sm">
+      <div id="preview-loading" class="hidden py-6 flex items-center justify-center gap-2 text-content-muted text-sm">
         <svg class="animate-spin w-4 h-4 text-teal-500" fill="none" viewBox="0 0 24 24">
           <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
           <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z"></path>
@@ -215,7 +215,7 @@
       </div>
 
       {# Error #}
-      <div id="preview-error" class="hidden text-sm text-red-600 py-2"></div>
+      <div id="preview-error" class="hidden text-sm text-red-600 dark:text-red-400 py-2"></div>
 
       {# Content #}
       <div id="preview-content" class="hidden">
@@ -223,21 +223,21 @@
         {# Item rows #}
         <table class="w-full text-sm mb-4" id="preview-items-table">
           <thead>
-            <tr class="text-xs text-slate-400 uppercase tracking-wide border-b border-slate-100">
+            <tr class="text-xs text-content-muted uppercase tracking-wide border-b border-line">
               <th class="text-left pb-1.5 font-medium">Item</th>
               <th class="text-center pb-1.5 font-medium w-12">Qtd</th>
               <th class="text-right pb-1.5 font-medium">Unitário</th>
               <th class="text-right pb-1.5 font-medium">Total</th>
             </tr>
           </thead>
-          <tbody id="preview-items-body" class="divide-y divide-slate-50"></tbody>
+          <tbody id="preview-items-body" class="divide-y divide-line"></tbody>
         </table>
 
         {# Subtotals block #}
-        <div class="space-y-1.5 text-sm border-t border-slate-100 pt-3">
+        <div class="space-y-1.5 text-sm border-t border-line pt-3">
 
           {# Subtotal #}
-          <div class="flex justify-between text-slate-600">
+          <div class="flex justify-between text-content-muted">
             <span>Subtotal</span>
             <span id="preview-subtotal" class="font-medium tabular-nums">—</span>
           </div>
@@ -246,15 +246,15 @@
           <div id="preview-auto-discounts"></div>
 
           {# Manual discount row — percentage input #}
-          <div class="flex items-center justify-between gap-3 py-1 px-3 bg-amber-50
-                      border border-amber-200 rounded-lg mt-2">
+          <div class="flex items-center justify-between gap-3 py-1 px-3 bg-amber-50 dark:bg-amber-900/30
+                      border border-amber-200 dark:border-amber-800 rounded-lg mt-2">
             <label for="manual-discount-input"
                    class="text-sm font-semibold text-amber-800 shrink-0 cursor-pointer select-none">
               &#9999;&#65039; Desconto Manual (%)
             </label>
             <div class="flex items-center gap-2">
               <span id="manual-discount-value"
-                    class="text-xs text-amber-600 font-medium tabular-nums hidden"></span>
+                    class="text-xs text-amber-600 dark:text-amber-300 font-medium tabular-nums hidden"></span>
               <div class="relative">
                 <input type="number"
                        id="manual-discount-input"
@@ -262,8 +262,8 @@
                        value="{{ form_values.get('manual_discount_percent', '0') }}"
                        class="pl-2 pr-7 py-1.5 text-right text-sm font-mono font-semibold
                               border border-amber-300 rounded-lg w-24 focus:outline-none
-                              focus:ring-2 focus:ring-amber-400 bg-white text-amber-900" />
-                <span class="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 text-xs
+                              focus:ring-2 focus:ring-amber-400 bg-surface text-amber-900" />
+                <span class="absolute right-2.5 top-1/2 -translate-y-1/2 text-content-muted text-xs
                              pointer-events-none select-none">%</span>
               </div>
               <input type="hidden" name="manual_discount_percent" id="manual_discount_percent"
@@ -273,7 +273,7 @@
 
           {# Service fee #}
           <div id="preview-fee-row"
-               class="flex justify-between text-slate-500 hidden">
+               class="flex justify-between text-content-muted hidden">
             <span id="preview-fee-label">Taxa de Serviço</span>
             <span id="preview-fee" class="tabular-nums">—</span>
           </div>
@@ -281,13 +281,13 @@
         </div>
 
         {# Total final #}
-        <div class="flex justify-between items-center mt-4 pt-3 border-t-2 border-slate-200">
-          <span class="text-base font-bold text-slate-800">Total Estimado</span>
+        <div class="flex justify-between items-center mt-4 pt-3 border-t-2 border-line">
+          <span class="text-base font-bold text-content">Total Estimado</span>
           <span id="preview-total"
-                class="text-2xl font-extrabold text-teal-700 tabular-nums">—</span>
+                class="text-2xl font-extrabold text-teal-700 dark:text-teal-300 tabular-nums">—</span>
         </div>
 
-        <p class="text-xs text-slate-400 mt-2">
+        <p class="text-xs text-content-muted mt-2">
           &#8505;&#65039; Valores calculados em tempo real pelo servidor. O total é validado novamente no momento da criação.
         </p>
 
@@ -303,13 +303,13 @@
               id="btn-submit"
               disabled
               class="inline-flex items-center gap-2 px-5 py-2.5
-                     bg-teal-600 hover:bg-teal-700 disabled:bg-slate-300 disabled:cursor-not-allowed
+                     bg-teal-600 hover:bg-teal-700 disabled:bg-surface-2 disabled:cursor-not-allowed
                      text-white text-sm font-semibold rounded-lg transition-colors">
         &#127915; Criar Reserva
       </button>
       <a href="{{ url_for('reservas.index') }}"
-         class="inline-flex items-center px-4 py-2.5 text-sm font-semibold text-slate-600
-                bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors">
+         class="inline-flex items-center px-4 py-2.5 text-sm font-semibold text-content-muted
+                bg-surface-2 hover:bg-surface-2 rounded-lg transition-colors">
         Cancelar
       </a>
     </div>
@@ -321,13 +321,13 @@
 {% if conflito %}
 <div id="overbooking-modal"
      class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-  <div class="bg-white rounded-xl shadow-2xl max-w-md w-full p-6">
+  <div class="bg-surface rounded-xl shadow-2xl max-w-md w-full p-6">
 
     <div class="flex items-start gap-3 mb-4">
       <span class="text-amber-500 text-2xl shrink-0">&#9888;&#65039;</span>
       <div>
-        <h2 class="text-base font-bold text-slate-800">Recurso já reservado</h2>
-        <p class="text-sm text-slate-600 mt-1">
+        <h2 class="text-base font-bold text-content">Recurso já reservado</h2>
+        <p class="text-sm text-content-muted mt-1">
           O recurso <strong>{{ conflito.resource_name }}</strong> está ocupado
           no período selecionado pelas reservas abaixo:
         </p>
@@ -336,20 +336,20 @@
 
     <div class="space-y-2 mb-5">
       {% for c in conflito.conflitos %}
-      <div class="bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 text-sm">
-        <div class="font-semibold text-slate-800">{{ c.customer_name }}</div>
-        <div class="text-slate-600 text-xs mt-0.5">
+      <div class="bg-amber-50 dark:bg-amber-900/30 border border-amber-200 dark:border-amber-800 rounded-lg px-3 py-2 text-sm">
+        <div class="font-semibold text-content">{{ c.customer_name }}</div>
+        <div class="text-content-muted text-xs mt-0.5">
           Check-in: <span class="font-medium">{{ c.check_in }}</span>
           {% if c.check_out and c.check_out != '-' %}
           &mdash; Check-out: <span class="font-medium">{{ c.check_out }}</span>
           {% endif %}
         </div>
-        <div class="text-slate-500 text-xs">Status: {{ c.status }}</div>
+        <div class="text-content-muted text-xs">Status: {{ c.status }}</div>
       </div>
       {% endfor %}
     </div>
 
-    <p class="text-sm text-slate-600 mb-5">
+    <p class="text-sm text-content-muted mb-5">
       Deseja criar a reserva mesmo assim? Esta ação gera overbooking intencional
       e ficará registrada no log de auditoria.
     </p>
@@ -363,8 +363,8 @@
       </button>
       <button id="btn-cancelar-overbooking" type="button"
               class="flex-1 inline-flex justify-center items-center
-                     px-4 py-2.5 bg-slate-100 hover:bg-slate-200
-                     text-slate-700 text-sm font-semibold rounded-lg transition-colors">
+                     px-4 py-2.5 bg-surface-2 hover:bg-surface-2
+                     text-content text-sm font-semibold rounded-lg transition-colors">
         Cancelar
       </button>
     </div>
@@ -483,25 +483,25 @@
     var stepperHtml =
       '<div class="flex items-center gap-4">' +
         '<div class="flex-1 min-w-0">' +
-          '<div class="text-sm font-semibold text-slate-800">' + escHtml(item.name) + '</div>' +
-          '<div class="text-xs text-slate-500 mt-0.5">' +
+          '<div class="text-sm font-semibold text-content">' + escHtml(item.name) + '</div>' +
+          '<div class="text-xs text-content-muted mt-0.5">' +
             'R\u00a0' + item.price.toFixed(2).replace('.', ',') + '\u00a0' + billingLabel +
           '</div>' +
         '</div>' +
         '<div class="flex items-center gap-2 shrink-0">' +
           '<button type="button" data-action="dec" data-target="qty_' + item.id + '" ' +
-                  'class="qty-btn w-8 h-8 rounded-lg border border-slate-200 bg-slate-50 ' +
-                         'hover:bg-slate-100 text-slate-600 font-bold text-lg ' +
+                  'class="qty-btn w-8 h-8 rounded-lg border border-line bg-surface-2 ' +
+                         'hover:bg-surface-2 text-content-muted font-bold text-lg ' +
                          'flex items-center justify-center transition-colors">&#8722;</button>' +
           '<input type="number" id="qty_' + item.id + '" name="items_' + item.id + '" ' +
                  'value="' + savedQty + '" min="0" max="999" ' +
-                 'class="w-16 text-center text-sm font-semibold border border-slate-200 ' +
+                 'class="w-16 text-center text-sm font-semibold border border-line ' +
                         'rounded-lg px-2 py-1.5 focus:outline-none focus:ring-2 ' +
                         'focus:ring-teal-400 qty-input" ' +
                  'data-price="' + item.price + '" data-billing="' + item.billing_type + '" />' +
           '<button type="button" data-action="inc" data-target="qty_' + item.id + '" ' +
-                  'class="qty-btn w-8 h-8 rounded-lg border border-slate-200 bg-slate-50 ' +
-                         'hover:bg-slate-100 text-slate-600 font-bold text-lg ' +
+                  'class="qty-btn w-8 h-8 rounded-lg border border-line bg-surface-2 ' +
+                         'hover:bg-surface-2 text-content-muted font-bold text-lg ' +
                          'flex items-center justify-center transition-colors">+</button>' +
         '</div>' +
       '</div>';
@@ -565,19 +565,19 @@
       var paddingLeft = depth > 0 ? ' style="padding-left: ' + (16 + depth * 16) + 'px;"' : '';
 
       return (
-        '<details class="rounded-lg border border-slate-200 overflow-hidden">' +
+        '<details class="rounded-lg border border-line overflow-hidden">' +
           '<summary class="flex items-center gap-2 px-4 py-2.5 cursor-pointer select-none ' +
-                          'bg-slate-50 hover:bg-slate-100 transition-colors list-none"' + paddingLeft + '>' +
-            '<svg class="w-4 h-4 shrink-0 transition-transform details-chevron text-slate-400" ' +
+                          'bg-surface-2 hover:bg-surface-2 transition-colors list-none"' + paddingLeft + '>' +
+            '<svg class="w-4 h-4 shrink-0 transition-transform details-chevron text-content-muted" ' +
                  'fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24">' +
               '<path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7" />' +
             '</svg>' +
-            '<span class="text-sm font-semibold text-slate-700">' + escHtml(g.name) + '</span>' +
-            '<span class="ml-auto text-xs text-slate-400 font-normal">' +
+            '<span class="text-sm font-semibold text-content">' + escHtml(g.name) + '</span>' +
+            '<span class="ml-auto text-xs text-content-muted font-normal">' +
               cnt + ' item' + (cnt !== 1 ? 's' : '') +
             '</span>' +
           '</summary>' +
-          '<div class="px-2 divide-y divide-slate-100">' + childrenHtml + directItemsHtml + '</div>' +
+          '<div class="px-2 divide-y divide-line">' + childrenHtml + directItemsHtml + '</div>' +
         '</details>'
       );
     }
@@ -599,16 +599,16 @@
       if (rootIds.length > 0) {
         var cnt2 = ungrouped.length;
         html +=
-          '<div class="rounded-lg border border-slate-200 overflow-hidden">' +
-            '<div class="px-4 py-2.5 bg-slate-50 border-b border-slate-200 flex items-center gap-2">' +
-              '<span class="text-sm font-semibold text-slate-700">Outros</span>' +
-              '<span class="ml-auto text-xs text-slate-400 font-normal">' + cnt2 + ' item' + (cnt2 !== 1 ? 's' : '') + '</span>' +
+          '<div class="rounded-lg border border-line overflow-hidden">' +
+            '<div class="px-4 py-2.5 bg-surface-2 border-b border-line flex items-center gap-2">' +
+              '<span class="text-sm font-semibold text-content">Outros</span>' +
+              '<span class="ml-auto text-xs text-content-muted font-normal">' + cnt2 + ' item' + (cnt2 !== 1 ? 's' : '') + '</span>' +
             '</div>' +
-            '<div class="px-2 divide-y divide-slate-100">' + ungroupedHtml + '</div>' +
+            '<div class="px-2 divide-y divide-line">' + ungroupedHtml + '</div>' +
           '</div>';
       } else {
-        html += '<div class="rounded-lg border border-slate-200 overflow-hidden">' +
-                  '<div class="px-2 divide-y divide-slate-100">' + ungroupedHtml + '</div>' +
+        html += '<div class="rounded-lg border border-line overflow-hidden">' +
+                  '<div class="px-2 divide-y divide-line">' + ungroupedHtml + '</div>' +
                 '</div>';
       }
     }
@@ -657,11 +657,11 @@
         var accordion = radio.closest('.resource-accordion-wrap');
         if (!accordion) return;
         accordion.querySelectorAll('.resource-option').forEach(function (opt) {
-          opt.classList.remove('border-teal-300', 'bg-teal-50');
+          opt.classList.remove('border-teal-300', 'bg-teal-50 dark:bg-teal-900/30');
           opt.classList.add('border-transparent');
         });
         var lbl = radio.closest('.resource-option');
-        if (lbl) { lbl.classList.remove('border-transparent'); lbl.classList.add('border-teal-300', 'bg-teal-50'); }
+        if (lbl) { lbl.classList.remove('border-transparent'); lbl.classList.add('border-teal-300', 'bg-teal-50 dark:bg-teal-900/30'); }
         updateResourceSummaryLabel(accordion, radio);
       });
     });
@@ -700,8 +700,8 @@
 
     return (
       '<details class="mt-2 resource-item-details" data-item-id="' + itemId + '">' +
-        '<summary class="flex items-center gap-1.5 text-xs font-semibold text-teal-600 ' +
-                         'cursor-pointer list-none hover:text-teal-700 select-none">' +
+        '<summary class="flex items-center gap-1.5 text-xs font-semibold text-teal-600 dark:text-teal-300 ' +
+                         'cursor-pointer list-none hover:text-teal-700 dark:hover:text-teal-300 select-none">' +
           '<svg class="w-3.5 h-3.5 shrink-0 transition-transform details-chevron" ' +
                'fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24">' +
             '<path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7" />' +
@@ -717,7 +717,7 @@
 
   function renderResourceOption(r, itemId, savedResId) {
     var isSelected = savedResId && r.id === savedResId;
-    var borderClass = isSelected ? 'border-teal-300 bg-teal-50' : 'border-transparent hover:border-slate-200 hover:bg-slate-50';
+    var borderClass = isSelected ? 'border-teal-300 bg-teal-50 dark:bg-teal-900/30' : 'border-transparent hover:border-line hover:bg-surface-2';
     return (
       '<label class="flex items-center gap-3 px-3 py-2.5 rounded-lg cursor-pointer ' +
               'border transition-colors resource-option ' + borderClass + '" ' +
@@ -726,9 +726,9 @@
                'class="accent-teal-600 shrink-0" ' + (isSelected ? 'checked' : '') + ' />' +
         '<div class="flex-1 min-w-0">' +
           '<div class="flex items-center gap-2 flex-wrap">' +
-            '<span class="text-sm font-semibold text-slate-800">' + escHtml(r.name) + '</span>' +
+            '<span class="text-sm font-semibold text-content">' + escHtml(r.name) + '</span>' +
             '<span class="availability-badge text-xs font-medium px-1.5 py-0.5 rounded-full ' +
-                         'bg-slate-100 text-slate-400" data-resource-id="' + r.id + '">...</span>' +
+                         'bg-surface-2 text-content-muted" data-resource-id="' + r.id + '">...</span>' +
           '</div>' +
         '</div>' +
       '</label>'
@@ -817,15 +817,15 @@
     previewItemsBody.innerHTML = '';
     (data.items_breakdown || []).forEach(function (row) {
       var billingNote = '';
-      if (row.num_days) billingNote = ' <span class="text-slate-400">× ' + row.num_days + 'd</span>';
+      if (row.num_days) billingNote = ' <span class="text-content-muted">× ' + row.num_days + 'd</span>';
       var unitCell = row.unit_price != null
         ? fmtBRL(row.unit_price) + billingNote
-        : '<span class="text-slate-400 text-xs">ver dias</span>';
+        : '<span class="text-content-muted text-xs">ver dias</span>';
       var tr = '<tr>' +
-        '<td class="py-1.5 pr-2 text-slate-700">' + escHtml(row.item_name) + '</td>' +
-        '<td class="py-1.5 text-center text-slate-500">' + row.quantity + '</td>' +
-        '<td class="py-1.5 text-right text-slate-500 tabular-nums">' + unitCell + '</td>' +
-        '<td class="py-1.5 text-right font-medium text-slate-700 tabular-nums pl-3">' + fmtBRL(row.item_total) + '</td>' +
+        '<td class="py-1.5 pr-2 text-content">' + escHtml(row.item_name) + '</td>' +
+        '<td class="py-1.5 text-center text-content-muted">' + row.quantity + '</td>' +
+        '<td class="py-1.5 text-right text-content-muted tabular-nums">' + unitCell + '</td>' +
+        '<td class="py-1.5 text-right font-medium text-content tabular-nums pl-3">' + fmtBRL(row.item_total) + '</td>' +
         '</tr>';
       previewItemsBody.insertAdjacentHTML('beforeend', tr);
     });
@@ -839,7 +839,7 @@
     if (details.advance_booking) {
       var ab = details.advance_booking;
       previewAutoDisc.insertAdjacentHTML('beforeend',
-        '<div class="flex justify-between text-green-700">' +
+        '<div class="flex justify-between text-green-700 dark:text-green-300">' +
           '<span>&#127881; Reserva Antecipada (' + ab.percent + '%) — ' +
             ab.days_in_advance + 'd antecedência</span>' +
           '<span class="font-medium tabular-nums">− ' + fmtBRL(ab.amount) + '</span>' +
@@ -848,7 +848,7 @@
     }
     if (details.flat_discount) {
       previewAutoDisc.insertAdjacentHTML('beforeend',
-        '<div class="flex justify-between text-green-700">' +
+        '<div class="flex justify-between text-green-700 dark:text-green-300">' +
           '<span>Desconto (' + details.flat_discount.percent + '%)</span>' +
           '<span class="font-medium tabular-nums">− ' + fmtBRL(details.flat_discount.amount) + '</span>' +
         '</div>'
@@ -856,7 +856,7 @@
     }
     if (details.manual_discount && details.manual_discount.amount > 0) {
       previewAutoDisc.insertAdjacentHTML('beforeend',
-        '<div class="flex justify-between text-amber-700">' +
+        '<div class="flex justify-between text-amber-700 dark:text-amber-300">' +
           '<span>&#9999;&#65039; Desconto Manual (' + details.manual_discount.percent + '%)</span>' +
           '<span class="font-medium tabular-nums">− ' + fmtBRL(details.manual_discount.amount) + '</span>' +
         '</div>'
@@ -963,7 +963,7 @@
 
       document.querySelectorAll('.availability-badge').forEach(function (badge) {
         badge.textContent = '...';
-        badge.className = 'availability-badge text-xs font-medium px-1.5 py-0.5 rounded-full bg-slate-100 text-slate-400';
+        badge.className = 'availability-badge text-xs font-medium px-1.5 py-0.5 rounded-full bg-surface-2 text-content-muted';
       });
 
       fetch('/reservas/api/recursos/disponibilidade?' + params.toString(), {
@@ -989,10 +989,10 @@
       if (!info) return;
       if (info.is_available) {
         badge.textContent = info.stock_quantity !== null ? 'Disponivel (' + info.available + ')' : 'Disponivel';
-        badge.className = 'availability-badge text-xs font-medium px-1.5 py-0.5 rounded-full bg-green-100 text-green-700';
+        badge.className = 'availability-badge text-xs font-medium px-1.5 py-0.5 rounded-full bg-green-100 text-green-700 dark:text-green-300';
       } else {
         badge.textContent = 'Indisponivel';
-        badge.className = 'availability-badge text-xs font-medium px-1.5 py-0.5 rounded-full bg-red-100 text-red-600';
+        badge.className = 'availability-badge text-xs font-medium px-1.5 py-0.5 rounded-full bg-red-100 dark:bg-red-800/40 text-red-600 dark:text-red-400';
       }
     });
   }

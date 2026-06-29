@@ -6,20 +6,20 @@
 {% block page_title %}Editar Reserva{% endblock %}
 
 {% block page_subtitle %}
-<p class="text-xs text-slate-400 mt-0.5 hidden sm:block">
+<p class="text-xs text-content-muted mt-0.5 hidden sm:block">
   #{{ reserva.id }} · v{{ reserva.version }} · {{ reserva.group_id[:8] }}…
 </p>
 {% endblock %}
 
 {% block page_actions %}
 <a href="{{ url_for('reservas.admin_historico_reserva', reserva_id=reserva.id) }}"
-   class="inline-flex items-center gap-1.5 px-3.5 py-2 text-sm font-semibold text-slate-500
-          bg-white border border-slate-200 hover:bg-slate-50 rounded-lg transition-colors">
-  🕐 Histórico
+   class="inline-flex items-center gap-1.5 px-3.5 py-2 text-sm font-semibold text-content-muted
+          bg-surface border border-line hover:bg-surface-2 rounded-lg transition-colors">
+  <svg width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-.125em" aria-hidden="true"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg> Histórico
 </a>
 <a href="{{ url_for('reservas.detalhe', reserva_id=reserva.id) }}"
-   class="inline-flex items-center gap-1.5 px-3.5 py-2 text-sm font-semibold text-slate-600
-          bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors">
+   class="inline-flex items-center gap-1.5 px-3.5 py-2 text-sm font-semibold text-content-muted
+          bg-surface-2 hover:bg-surface-2 rounded-lg transition-colors">
   ← Voltar ao Detalhe
 </a>
 {% endblock %}
@@ -29,7 +29,7 @@
 <div class="max-w-2xl">
 
   {# ── Aviso de versionamento ── #}
-  <div class="flex items-start gap-3 px-4 py-3 bg-amber-50 border border-amber-200
+  <div class="flex items-start gap-3 px-4 py-3 bg-amber-50 dark:bg-amber-900/30 border border-amber-200 dark:border-amber-800
               rounded-lg mb-5 text-sm">
     <span class="text-amber-500 shrink-0 mt-0.5 text-base">ℹ️</span>
     <span class="text-amber-800">
@@ -40,9 +40,9 @@
 
   {# ── Erro ── #}
   {% if error %}
-  <div class="flex items-start gap-3 px-4 py-3 bg-red-50 border border-red-200
+  <div class="flex items-start gap-3 px-4 py-3 bg-red-50 dark:bg-red-900/30 border border-red-200 dark:border-red-800
               rounded-lg mb-5 text-sm">
-    <span class="text-red-500 text-base shrink-0 mt-0.5">⚠️</span>
+    <span class="text-red-500 text-base shrink-0 mt-0.5"><svg width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-.125em" aria-hidden="true"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg></span>
     <span class="text-red-800 font-medium">{{ error }}</span>
   </div>
   {% endif %}
@@ -52,8 +52,8 @@
         id="edit-form">
 
     {# ── Status Editável ── #}
-    <div class="bg-white rounded-xl border border-slate-200 shadow-sm p-6 mb-5">
-      <h2 class="text-sm font-bold text-slate-700 mb-4">🔄 Status da Reserva</h2>
+    <div class="bg-surface rounded-xl border border-line shadow-sm p-6 mb-5">
+      <h2 class="text-sm font-bold text-content mb-4"><svg width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-.125em" aria-hidden="true"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg> Status da Reserva</h2>
 
       <label class="r-label" for="status">Status</label>
       <select id="status" name="status" class="r-input mb-3">
@@ -67,14 +67,14 @@
 
       <p class="r-hint">
         {% if reserva.status.value == 'PAID' %}
-        ⚠️ Se o total aumentar, o status mudará automaticamente para PENDING ao salvar.
+        <svg width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-.125em" aria-hidden="true"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg> Se o total aumentar, o status mudará automaticamente para PENDING ao salvar.
         {% endif %}
       </p>
     </div>
 
     {# ── Dados do Cliente ── #}
-    <div class="bg-white rounded-xl border border-slate-200 shadow-sm p-6 mb-5">
-      <h2 class="text-sm font-bold text-slate-700 mb-4">👤 Dados do Cliente</h2>
+    <div class="bg-surface rounded-xl border border-line shadow-sm p-6 mb-5">
+      <h2 class="text-sm font-bold text-content mb-4"><svg width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-.125em" aria-hidden="true"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg> Dados do Cliente</h2>
 
       <div class="mb-5">
         <label class="r-label r-label-req" for="customer_name">Nome Completo</label>
@@ -89,7 +89,7 @@
       <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-5">
         <div>
           <label class="r-label" for="customer_document">
-            CPF / CNPJ <span class="text-slate-400 font-normal">(opcional)</span>
+            CPF / CNPJ <span class="text-content-muted font-normal">(opcional)</span>
           </label>
           <input type="text"
                  id="customer_document"
@@ -100,7 +100,7 @@
         </div>
         <div>
           <label class="r-label" for="telefone">
-            Telefone <span class="text-slate-400 font-normal">(metadata)</span>
+            Telefone <span class="text-content-muted font-normal">(metadata)</span>
           </label>
           <input type="tel"
                  id="telefone"
@@ -114,8 +114,8 @@
     </div>
 
     {# ── Datas ── #}
-    <div class="bg-white rounded-xl border border-slate-200 shadow-sm p-6 mb-5">
-      <h2 class="text-sm font-bold text-slate-700 mb-4">📅 Datas</h2>
+    <div class="bg-surface rounded-xl border border-line shadow-sm p-6 mb-5">
+      <h2 class="text-sm font-bold text-content mb-4"><svg width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-.125em" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg> Datas</h2>
 
       <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
         <div>
@@ -130,7 +130,7 @@
         </div>
         <div>
           <label class="r-label" for="check_out_date">
-            Check-out <span class="text-slate-400 font-normal">(opcional)</span>
+            Check-out <span class="text-content-muted font-normal">(opcional)</span>
           </label>
           <input type="datetime-local"
                  id="check_out_date"
@@ -144,9 +144,9 @@
     </div>
 
     {# ── Itens / Tarifas ── #}
-    <div class="bg-white rounded-xl border border-slate-200 shadow-sm p-6 mb-5">
-      <h2 class="text-sm font-bold text-slate-700 mb-1">🛒 Itens da Reserva</h2>
-      <p class="text-xs text-slate-500 mb-4">
+    <div class="bg-surface rounded-xl border border-line shadow-sm p-6 mb-5">
+      <h2 class="text-sm font-bold text-content mb-1">🛒 Itens da Reserva</h2>
+      <p class="text-xs text-content-muted mb-4">
         Defina a quantidade de cada item. Itens com quantidade 0 serão removidos.
         Para itens com recurso físico, selecione o ativo abaixo — apenas os recursos
         da mesma categoria do item são exibidos.
@@ -158,7 +158,7 @@
       {% set is_sel = resource_atual.get(item_id) == r.id %}
       <label class="flex items-start gap-3 px-3 py-2.5 rounded-lg cursor-pointer border
                     transition-colors resource-option
-                    {{ 'border-teal-300 bg-teal-50' if is_sel else 'border-transparent hover:border-slate-200 hover:bg-slate-50' }}"
+                    {{ 'border-teal-300 bg-teal-50 dark:bg-teal-900/30' if is_sel else 'border-transparent hover:border-line hover:bg-surface-2' }}"
              data-resource-id="{{ r.id }}">
         <input type="radio"
                name="resource_{{ item_id }}"
@@ -167,13 +167,13 @@
                {% if is_sel %}checked{% endif %} />
         <div class="flex-1 min-w-0">
           <div class="flex items-center gap-2 flex-wrap">
-            <span class="text-sm font-semibold text-slate-800">{{ r.name }}</span>
+            <span class="text-sm font-semibold text-content">{{ r.name }}</span>
             <span class="availability-badge text-xs font-medium px-1.5 py-0.5 rounded-full
-                         bg-slate-100 text-slate-400"
+                         bg-surface-2 text-content-muted"
                   data-resource-id="{{ r.id }}">...</span>
           </div>
           {% if r.stock_quantity is not none %}
-          <p class="text-xs text-slate-400 mt-0.5">Capacidade: {{ r.stock_quantity }}</p>
+          <p class="text-xs text-content-muted mt-0.5">Capacidade: {{ r.stock_quantity }}</p>
           {% endif %}
         </div>
       </label>
@@ -186,8 +186,8 @@
       <div class="py-3">
         <div class="flex items-center gap-4">
           <div class="flex-1 min-w-0">
-            <div class="text-sm font-semibold text-slate-800">{{ item.name }}</div>
-            <div class="text-xs text-slate-500 mt-0.5">
+            <div class="text-sm font-semibold text-content">{{ item.name }}</div>
+            <div class="text-xs text-content-muted mt-0.5">
               R$ {{ "%.2f"|format(item.price|float) }}
               {% if item.billing_type.value == 'PER_DAY' %}/ dia
               {% elif item.billing_type.value == 'PER_HOUR' %}/ hora
@@ -197,8 +197,8 @@
           </div>
           <div class="flex items-center gap-2 shrink-0">
             <button type="button"
-                    class="qty-btn w-8 h-8 rounded-lg border border-slate-200 bg-slate-50
-                           hover:bg-slate-100 text-slate-600 font-bold text-lg
+                    class="qty-btn w-8 h-8 rounded-lg border border-line bg-surface-2
+                           hover:bg-surface-2 text-content-muted font-bold text-lg
                            flex items-center justify-center transition-colors"
                     data-action="dec" data-target="qty_{{ item.id }}">−</button>
             <input type="number"
@@ -206,12 +206,12 @@
                    name="items_{{ item.id }}"
                    value="{{ qty_item }}"
                    min="0" max="999"
-                   class="w-16 text-center text-sm font-semibold border border-slate-200
+                   class="w-16 text-center text-sm font-semibold border border-line
                           rounded-lg px-2 py-1.5 focus:outline-none focus:ring-2
                           focus:ring-teal-400 qty-input" />
             <button type="button"
-                    class="qty-btn w-8 h-8 rounded-lg border border-slate-200 bg-slate-50
-                           hover:bg-slate-100 text-slate-600 font-bold text-lg
+                    class="qty-btn w-8 h-8 rounded-lg border border-line bg-surface-2
+                           hover:bg-surface-2 text-content-muted font-bold text-lg
                            flex items-center justify-center transition-colors"
                     data-action="inc" data-target="qty_{{ item.id }}">+</button>
           </div>
@@ -220,8 +220,8 @@
         {% if item_resources %}
         <details class="mt-2 resource-item-details" data-item-id="{{ item.id }}"
                  {% if resource_atual.get(item.id) is not none %}open{% endif %}>
-          <summary class="flex items-center gap-1.5 text-xs font-semibold text-teal-600
-                          cursor-pointer list-none hover:text-teal-700 select-none">
+          <summary class="flex items-center gap-1.5 text-xs font-semibold text-teal-600 dark:text-teal-300
+                          cursor-pointer list-none hover:text-teal-700 dark:hover:text-teal-300 select-none">
             <svg class="w-3.5 h-3.5 shrink-0 transition-transform details-chevron"
                  fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24">
               <path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7" />
@@ -233,12 +233,12 @@
           </summary>
           <div class="mt-2 space-y-0.5 resource-accordion" data-item-id="{{ item.id }}">
             <label class="flex items-center gap-2 px-3 py-2 rounded-lg cursor-pointer
-                          border border-transparent hover:border-slate-200 hover:bg-slate-50
+                          border border-transparent hover:border-line hover:bg-surface-2
                           transition-colors resource-option" data-resource-id="">
               <input type="radio" name="resource_{{ item.id }}" value=""
                      class="accent-teal-600"
                      {% if not resource_atual.get(item.id) %}checked{% endif %} />
-              <span class="text-sm text-slate-500 italic">Sem recurso físico</span>
+              <span class="text-sm text-content-muted italic">Sem recurso físico</span>
             </label>
             {% for r in item_resources %}
               {{ render_resource_option(r, item.id) }}
@@ -251,22 +251,22 @@
 
       {# ── Macro recursivo: accordion de grupo com seus itens ─────────────── #}
       {% macro render_group_accordion(node, depth=0) %}
-      <details class="rounded-lg border border-slate-200 overflow-hidden"
+      <details class="rounded-lg border border-line overflow-hidden"
                {% if node.group.id in open_group_ids %}open{% endif %}>
         <summary class="flex items-center gap-2 px-4 py-2.5 cursor-pointer select-none
-                        bg-slate-50 hover:bg-slate-100 transition-colors list-none"
+                        bg-surface-2 hover:bg-surface-2 transition-colors list-none"
                  {% if depth > 0 %}style="padding-left: {{ 16 + depth * 16 }}px;"{% endif %}>
-          <svg class="w-4 h-4 shrink-0 transition-transform details-chevron text-slate-400"
+          <svg class="w-4 h-4 shrink-0 transition-transform details-chevron text-content-muted"
                fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24">
             <path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7" />
           </svg>
-          <span class="text-sm font-semibold text-slate-700">{{ node.group.name }}</span>
+          <span class="text-sm font-semibold text-content">{{ node.group.name }}</span>
           {% set cnt = node.itens | length %}
-          <span class="ml-auto text-xs text-slate-400 font-normal">
+          <span class="ml-auto text-xs text-content-muted font-normal">
             {{ cnt }} item{% if cnt != 1 %}s{% endif %}
           </span>
         </summary>
-        <div class="px-2 divide-y divide-slate-100">
+        <div class="px-2 divide-y divide-line">
           {% for child in node.children %}
             <div class="py-2">{{ render_group_accordion(child, depth + 1) }}</div>
           {% endfor %}
@@ -285,14 +285,14 @@
         {% endfor %}
 
         {% if itens_sem_grupo %}
-        <div class="rounded-lg border border-slate-200 overflow-hidden">
+        <div class="rounded-lg border border-line overflow-hidden">
           {% if grupos_com_itens %}
-          <div class="px-4 py-2.5 bg-slate-50 border-b border-slate-200 flex items-center gap-2">
-            <span class="text-sm font-semibold text-slate-700">Outros</span>
-            <span class="ml-auto text-xs text-slate-400 font-normal">{{ itens_sem_grupo | length }} item{% if itens_sem_grupo | length != 1 %}s{% endif %}</span>
+          <div class="px-4 py-2.5 bg-surface-2 border-b border-line flex items-center gap-2">
+            <span class="text-sm font-semibold text-content">Outros</span>
+            <span class="ml-auto text-xs text-content-muted font-normal">{{ itens_sem_grupo | length }} item{% if itens_sem_grupo | length != 1 %}s{% endif %}</span>
           </div>
           {% endif %}
-          <div class="px-2 divide-y divide-slate-100">
+          <div class="px-2 divide-y divide-line">
             {% for item in itens_sem_grupo %}
               {{ render_item_row(item, recursos_sem_grupo) }}
             {% endfor %}
@@ -303,31 +303,31 @@
 
       {# Resumo de preços (readonly, calculado via API simulate) #}
       <div id="price-preview"
-           class="mt-4 px-4 py-3 bg-slate-50 rounded-lg border border-slate-200 hidden">
-        <div class="text-xs font-semibold text-slate-500 mb-2">Previsão de total</div>
+           class="mt-4 px-4 py-3 bg-surface-2 rounded-lg border border-line hidden">
+        <div class="text-xs font-semibold text-content-muted mb-2">Previsão de total</div>
 
         {# Subtotal (antes do desconto) — exibido apenas quando há desconto #}
-        <div id="price-preview-subtotal-row" class="hidden flex justify-between text-sm text-slate-500 mb-0.5">
+        <div id="price-preview-subtotal-row" class="hidden flex justify-between text-sm text-content-muted mb-0.5">
           <span>Subtotal</span>
           <span id="price-preview-subtotal" class="tabular-nums"></span>
         </div>
 
         {# Linha de desconto — exibida apenas quando há desconto #}
-        <div id="price-preview-discount-row" class="hidden flex justify-between text-sm text-green-700 mb-1">
+        <div id="price-preview-discount-row" class="hidden flex justify-between text-sm text-green-700 dark:text-green-300 mb-1">
           <span id="price-preview-discount-label">Desconto antecipado</span>
           <span id="price-preview-discount" class="tabular-nums font-medium"></span>
         </div>
 
         {# Total final #}
-        <div id="price-preview-total" class="text-lg font-extrabold text-teal-700">—</div>
+        <div id="price-preview-total" class="text-lg font-extrabold text-teal-700 dark:text-teal-300">—</div>
 
-        <div class="text-xs text-slate-400 mt-1">
+        <div class="text-xs text-content-muted mt-1">
           O valor final é validado e recalculado pelo servidor.
         </div>
       </div>
 
       {% else %}
-      <div class="py-8 text-center text-sm text-slate-400">
+      <div class="py-8 text-center text-sm text-content-muted">
         Nenhum item disponível para esta categoria.
       </div>
       {% endif %}
@@ -335,35 +335,35 @@
 
     {# ── Informações de Pagamento (somente leitura) ── #}
     {% if reserva.payment_data %}
-    <div class="bg-white rounded-xl border border-emerald-200 shadow-sm p-6 mb-5">
-      <h2 class="text-sm font-bold text-slate-700 mb-1">💳 Informações de Pagamento</h2>
-      <p class="text-xs text-slate-400 mb-4">
+    <div class="bg-surface rounded-xl border border-emerald-200 shadow-sm p-6 mb-5">
+      <h2 class="text-sm font-bold text-content mb-1">💳 Informações de Pagamento</h2>
+      <p class="text-xs text-content-muted mb-4">
         Registro imutável gerado no momento da confirmação. Estes dados não podem ser editados.
       </p>
       <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
         <div>
-          <p class="text-xs font-semibold text-slate-500 mb-1">ID da Transação</p>
-          <p class="text-sm font-mono bg-slate-50 border border-slate-200 rounded-lg px-3 py-2
-                     text-slate-700 select-all break-all">
+          <p class="text-xs font-semibold text-content-muted mb-1">ID da Transação</p>
+          <p class="text-sm font-mono bg-surface-2 border border-line rounded-lg px-3 py-2
+                     text-content select-all break-all">
             {{ reserva.payment_data.transaction_id or '—' }}
           </p>
         </div>
         <div>
-          <p class="text-xs font-semibold text-slate-500 mb-1">Valor Pago</p>
-          <p class="text-sm font-semibold bg-slate-50 border border-slate-200 rounded-lg px-3 py-2
-                     text-emerald-700">
+          <p class="text-xs font-semibold text-content-muted mb-1">Valor Pago</p>
+          <p class="text-sm font-semibold bg-surface-2 border border-line rounded-lg px-3 py-2
+                     text-emerald-700 dark:text-emerald-300">
             R$ {{ "%.2f"|format(reserva.payment_data.amount_paid|float) }}
           </p>
         </div>
         <div>
-          <p class="text-xs font-semibold text-slate-500 mb-1">Método de Pagamento</p>
-          <p class="text-sm bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 text-slate-700 uppercase">
+          <p class="text-xs font-semibold text-content-muted mb-1">Método de Pagamento</p>
+          <p class="text-sm bg-surface-2 border border-line rounded-lg px-3 py-2 text-content uppercase">
             {{ reserva.payment_data.payment_type or '—' }}
           </p>
         </div>
         <div>
-          <p class="text-xs font-semibold text-slate-500 mb-1">Data de Aprovação</p>
-          <p class="text-sm bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 text-slate-700">
+          <p class="text-xs font-semibold text-content-muted mb-1">Data de Aprovação</p>
+          <p class="text-sm bg-surface-2 border border-line rounded-lg px-3 py-2 text-content">
             {{ reserva.payment_data.approval_date[:19].replace('T', ' ') if reserva.payment_data.approval_date else '—' }}
           </p>
         </div>
@@ -379,8 +379,8 @@
         💾 Salvar Nova Versão
       </button>
       <a href="{{ url_for('reservas.detalhe', reserva_id=reserva.id) }}"
-         class="inline-flex items-center px-4 py-2.5 text-sm font-semibold text-slate-600
-                bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors">
+         class="inline-flex items-center px-4 py-2.5 text-sm font-semibold text-content-muted
+                bg-surface-2 hover:bg-surface-2 rounded-lg transition-colors">
         Cancelar
       </a>
     </div>
@@ -389,16 +389,16 @@
 
   {# ── Geração Manual de PIX (fora do form principal, só para PENDING sem pagamento) ── #}
   {% if reserva.status.value == 'PENDING' %}
-  <div class="mt-5 bg-white rounded-xl border border-blue-200 shadow-sm p-6" id="pix-manual-section">
-    <h2 class="text-sm font-bold text-slate-700 mb-1">⚡ Gerar PIX Manual</h2>
-    <p class="text-xs text-slate-400 mb-4">
+  <div class="mt-5 bg-surface rounded-xl border border-blue-200 dark:border-blue-800 shadow-sm p-6" id="pix-manual-section">
+    <h2 class="text-sm font-bold text-content mb-1">⚡ Gerar PIX Manual</h2>
+    <p class="text-xs text-content-muted mb-4">
       Gera um QR Code Mercado Pago para esta reserva. Use quando o cliente está no balcão
       e prefere pagar via PIX sem passar pelo fluxo online.
     </p>
 
     <div class="mb-4">
       <label class="r-label" for="pix-payer-email">
-        E-mail do Pagador <span class="text-slate-400 font-normal">(opcional)</span>
+        E-mail do Pagador <span class="text-content-muted font-normal">(opcional)</span>
       </label>
       <input type="email"
              id="pix-payer-email"
@@ -416,38 +416,38 @@
       <div class="flex flex-col sm:flex-row gap-5 items-start">
         <div class="shrink-0">
           <img id="pix-qr-img" src="" alt="QR Code PIX"
-               class="w-40 h-40 border border-slate-200 rounded-lg" />
+               class="w-40 h-40 border border-line rounded-lg" />
         </div>
         <div class="flex-1 min-w-0">
-          <p class="text-xs font-semibold text-slate-500 mb-1">Código Copia e Cola</p>
+          <p class="text-xs font-semibold text-content-muted mb-1">Código Copia e Cola</p>
           <textarea id="pix-qr-code" readonly rows="4"
                     class="r-input font-mono text-xs resize-none select-all"></textarea>
           <button id="btn-copiar-pix" type="button"
                   class="mt-2 text-xs text-blue-600 hover:underline font-semibold">
             Copiar código
           </button>
-          <p id="pix-payment-id" class="text-xs text-slate-400 mt-2"></p>
+          <p id="pix-payment-id" class="text-xs text-content-muted mt-2"></p>
         </div>
       </div>
     </div>
 
-    <div id="pix-erro" class="mt-3 hidden px-4 py-3 bg-red-50 border border-red-200 rounded-lg
-                              text-sm text-red-700"></div>
+    <div id="pix-erro" class="mt-3 hidden px-4 py-3 bg-red-50 dark:bg-red-900/30 border border-red-200 dark:border-red-800 rounded-lg
+                              text-sm text-red-700 dark:text-red-300"></div>
   </div>
   {% endif %}
 
   {# ── Geração de Link de Pagamento por Cartão ── #}
   {% if reserva.status.value == 'PENDING' %}
-  <div class="mt-5 bg-white rounded-xl border border-purple-200 shadow-sm p-6" id="cartao-link-section">
-    <h2 class="text-sm font-bold text-slate-700 mb-1">💳 Gerar Link de Pagamento por Cartão</h2>
-    <p class="text-xs text-slate-400 mb-4">
+  <div class="mt-5 bg-surface rounded-xl border border-purple-200 shadow-sm p-6" id="cartao-link-section">
+    <h2 class="text-sm font-bold text-content mb-1">💳 Gerar Link de Pagamento por Cartão</h2>
+    <p class="text-xs text-content-muted mb-4">
       Gera um link de checkout do Mercado Pago para pagamento com cartão de crédito.
       Envie o link ao cliente; quando ele pagar, a reserva é atualizada automaticamente.
     </p>
 
     <div class="mb-4">
       <label class="r-label" for="cartao-payer-email">
-        E-mail do Pagador <span class="text-slate-400 font-normal">(opcional)</span>
+        E-mail do Pagador <span class="text-content-muted font-normal">(opcional)</span>
       </label>
       <input type="email"
              id="cartao-payer-email"
@@ -462,14 +462,14 @@
     </button>
 
     <div id="cartao-resultado" class="mt-5 hidden">
-      <div class="bg-purple-50 border border-purple-200 rounded-lg p-4">
-        <p class="text-xs font-semibold text-slate-600 mb-2">Link de Pagamento por Cartão</p>
+      <div class="bg-purple-50 dark:bg-purple-900/30 border border-purple-200 rounded-lg p-4">
+        <p class="text-xs font-semibold text-content-muted mb-2">Link de Pagamento por Cartão</p>
         <div class="flex flex-col sm:flex-row gap-2 items-start sm:items-center">
           <input id="cartao-checkout-url" type="text" readonly
-                 class="r-input font-mono text-xs flex-1 select-all bg-white" />
+                 class="r-input font-mono text-xs flex-1 select-all bg-surface" />
           <div class="flex gap-2 shrink-0">
             <button id="btn-copiar-cartao" type="button"
-                    class="px-3 py-2 text-xs font-semibold text-purple-700 border border-purple-300
+                    class="px-3 py-2 text-xs font-semibold text-purple-700 dark:text-purple-300 border border-purple-300
                            rounded-lg hover:bg-purple-100 transition-colors whitespace-nowrap">
               Copiar
             </button>
@@ -480,12 +480,12 @@
             </a>
           </div>
         </div>
-        <p id="cartao-info" class="text-xs text-slate-400 mt-2"></p>
+        <p id="cartao-info" class="text-xs text-content-muted mt-2"></p>
       </div>
     </div>
 
-    <div id="cartao-erro" class="mt-3 hidden px-4 py-3 bg-red-50 border border-red-200 rounded-lg
-                                 text-sm text-red-700"></div>
+    <div id="cartao-erro" class="mt-3 hidden px-4 py-3 bg-red-50 dark:bg-red-900/30 border border-red-200 dark:border-red-800 rounded-lg
+                                 text-sm text-red-700 dark:text-red-300"></div>
   </div>
   {% endif %}
 
@@ -644,14 +644,14 @@
         const itemId = accordion.dataset.itemId;
         // Reset all options in this accordion
         accordion.querySelectorAll('.resource-option').forEach(function (opt) {
-          opt.classList.remove('border-teal-300', 'bg-teal-50');
+          opt.classList.remove('border-teal-300', 'bg-teal-50 dark:bg-teal-900/30');
           opt.classList.add('border-transparent');
         });
         // Highlight selected
         const label = radio.closest('.resource-option');
         if (label) {
           label.classList.remove('border-transparent');
-          label.classList.add('border-teal-300', 'bg-teal-50');
+          label.classList.add('border-teal-300', 'bg-teal-50 dark:bg-teal-900/30');
         }
         // Update summary label
         updateResourceSummaryLabel(itemId, radio.value);
@@ -696,7 +696,7 @@
       // Set all badges to loading
       document.querySelectorAll('.availability-badge').forEach(function (badge) {
         badge.textContent = '...';
-        badge.className = 'availability-badge text-xs font-medium px-1.5 py-0.5 rounded-full bg-slate-100 text-slate-400';
+        badge.className = 'availability-badge text-xs font-medium px-1.5 py-0.5 rounded-full bg-surface-2 text-content-muted';
       });
 
       fetch('/reservas/api/recursos/disponibilidade?' + params.toString(), {
@@ -728,10 +728,10 @@
         badge.textContent = info.stock_quantity !== null
           ? 'Disponível (' + info.available + ')'
           : 'Disponível';
-        badge.className = 'availability-badge text-xs font-medium px-1.5 py-0.5 rounded-full bg-green-100 text-green-700';
+        badge.className = 'availability-badge text-xs font-medium px-1.5 py-0.5 rounded-full bg-green-100 text-green-700 dark:text-green-300';
       } else {
         badge.textContent = 'Indisponível';
-        badge.className = 'availability-badge text-xs font-medium px-1.5 py-0.5 rounded-full bg-red-100 text-red-600';
+        badge.className = 'availability-badge text-xs font-medium px-1.5 py-0.5 rounded-full bg-red-100 dark:bg-red-800/40 text-red-600 dark:text-red-400';
       }
     });
   }

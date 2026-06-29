@@ -7,7 +7,7 @@
 {% block html_title %}Análise de Dados{% endblock %}
 {% block page_title %}Análise de Dados{% endblock %}
 {% block page_subtitle %}
-  <p class="text-xs text-slate-400 leading-tight mt-0.5 hidden sm:block">
+  <p class="text-xs text-content-muted leading-tight mt-0.5 hidden sm:block">
     {{ data_inicio }} → {{ data_fim }}
     {% if selected_statuses %}
       · {{ selected_statuses | length }} status filtrado{{ 's' if selected_statuses | length > 1 else '' }}
@@ -30,22 +30,22 @@
   ] %}
   {% for _, label, fn in quick_btns %}
   <button type="button" onclick="{{ fn }};document.getElementById('analyticsForm').submit()"
-          class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-100 text-slate-600
-                 hover:bg-teal-50 hover:text-teal-700 border border-transparent
-                 hover:border-teal-200 transition-all">
+          class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-surface-2 text-content-muted
+                 hover:bg-teal-50 dark:hover:bg-teal-900/30 hover:text-teal-700 dark:hover:text-teal-300 border border-transparent
+                 hover:border-teal-200 dark:hover:border-teal-800 transition-all">
     {{ label }}
   </button>
   {% endfor %}
   <button type="button" onclick="setPeriodThisMonth();document.getElementById('analyticsForm').submit()"
-          class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-100 text-slate-600
-                 hover:bg-teal-50 hover:text-teal-700 border border-transparent
-                 hover:border-teal-200 transition-all">
+          class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-surface-2 text-content-muted
+                 hover:bg-teal-50 dark:hover:bg-teal-900/30 hover:text-teal-700 dark:hover:text-teal-300 border border-transparent
+                 hover:border-teal-200 dark:hover:border-teal-800 transition-all">
     Este mês
   </button>
   <button type="button" onclick="setPeriodThisYear();document.getElementById('analyticsForm').submit()"
-          class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-100 text-slate-600
-                 hover:bg-teal-50 hover:text-teal-700 border border-transparent
-                 hover:border-teal-200 transition-all">
+          class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-surface-2 text-content-muted
+                 hover:bg-teal-50 dark:hover:bg-teal-900/30 hover:text-teal-700 dark:hover:text-teal-300 border border-transparent
+                 hover:border-teal-200 dark:hover:border-teal-800 transition-all">
     Este ano
   </button>
 
@@ -57,7 +57,7 @@
                        data_inicio=data_inicio, data_fim=data_fim,
                        source_id=source_id if source_id else '') }}"
      class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold
-            bg-emerald-50 text-emerald-700 border border-emerald-200
+            bg-emerald-50 dark:bg-emerald-900/30 text-emerald-700 dark:text-emerald-300 border border-emerald-200
             hover:bg-emerald-100 hover:border-emerald-300 transition-all min-h-[32px]"
      title="Baixa CSV com entradas, saídas e saldo diário do período.">
     <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
@@ -70,7 +70,7 @@
 
 {# Formulário de filtros #}
 <form id="analyticsForm" method="get" action="{{ url_for('reservas.analytics_dashboard') }}"
-      class="bg-white rounded-xl border border-slate-200 p-4 mb-6 shadow-sm">
+      class="bg-surface rounded-xl border border-line p-4 mb-6 shadow-sm">
 
   {# Linha 1 — datas + venue + botão #}
   <div class="flex flex-col sm:flex-row gap-3 items-end">
@@ -115,8 +115,8 @@
 
   {# Linha 2 — chips de status #}
   {% if all_status_configs %}
-  <div class="mt-4 pt-4 border-t border-slate-100">
-    <p class="text-xs font-bold text-slate-400 uppercase tracking-widest mb-2.5">
+  <div class="mt-4 pt-4 border-t border-line">
+    <p class="text-xs font-bold text-content-muted uppercase tracking-widest mb-2.5">
       Filtrar por status
     </p>
     <div class="flex flex-wrap gap-2" id="chipsContainer">
@@ -151,7 +151,7 @@
                           data_inicio=data_inicio, data_fim=data_fim,
                           source_id=source_id if source_id else '') }}"
          class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full border
-                border-dashed border-slate-300 text-xs font-medium text-slate-400
+                border-dashed border-line text-xs font-medium text-content-muted
                 hover:text-red-500 hover:border-red-300 transition-colors">
         <svg class="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5">
           <path stroke-linecap="round" d="M6 18L18 6M6 6l12 12"/>
@@ -171,39 +171,39 @@
 <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 mb-6">
 
   {# ── 1. Total de Reservas ── #}
-  <div class="bg-white rounded-xl border border-slate-200 p-4 shadow-sm flex flex-col gap-1 col-span-1">
+  <div class="bg-surface rounded-xl border border-line p-4 shadow-sm flex flex-col gap-1 col-span-1">
     <div class="flex items-center justify-between">
-      <p class="text-xs font-bold text-slate-400 uppercase tracking-wide leading-tight">Total</p>
-      <div class="ico-teal w-8 h-8 rounded-lg flex items-center justify-center text-base shrink-0">🎫</div>
+      <p class="text-xs font-bold text-content-muted uppercase tracking-wide leading-tight">Total</p>
+      <div class="ico-teal w-8 h-8 rounded-lg flex items-center justify-center text-base shrink-0"><svg width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-.125em" aria-hidden="true"><path d="M3 9a3 3 0 0 1 0 6v2a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-2a3 3 0 0 1 0-6V7a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2z"/></svg></div>
     </div>
-    <p class="text-2xl font-extrabold text-slate-800 leading-none mt-1">
+    <p class="text-2xl font-extrabold text-content leading-none mt-1">
       {{ resumo.total_reservas }}
     </p>
-    <p class="text-xs text-slate-400 leading-tight">Reservas</p>
+    <p class="text-xs text-content-muted leading-tight">Reservas</p>
     {% if resumo.growth_reservas is not none %}
       {% set g = resumo.growth_reservas %}
-      <div class="flex items-center gap-1 mt-1 pt-1 border-t border-slate-100">
-        <span class="text-xs font-bold {{ 'text-emerald-600' if g > 0 else ('text-red-500' if g < 0 else 'text-slate-400') }}">
+      <div class="flex items-center gap-1 mt-1 pt-1 border-t border-line">
+        <span class="text-xs font-bold {{ 'text-emerald-600' if g > 0 else ('text-red-500' if g < 0 else 'text-content-muted') }}">
           {{ '+' if g > 0 else '' }}{{ g }}%
         </span>
-        <span class="text-xs text-slate-400">vs anterior</span>
+        <span class="text-xs text-content-muted">vs anterior</span>
       </div>
     {% else %}
-      <p class="text-xs text-slate-300 mt-1 pt-1 border-t border-slate-100">sem período anterior</p>
+      <p class="text-xs text-content-muted mt-1 pt-1 border-t border-line">sem período anterior</p>
     {% endif %}
   </div>
 
   {# ── 2. Receita Recebida Líquida (ledger de pagamentos) ── #}
-  <div class="bg-white rounded-xl border border-slate-200 p-4 shadow-sm flex flex-col gap-1 col-span-1"
+  <div class="bg-surface rounded-xl border border-line p-4 shadow-sm flex flex-col gap-1 col-span-1"
        title="Pagamentos aprovados menos reembolsos efetivados. Fonte: PaymentTransaction (ledger).">
     <div class="flex items-center justify-between">
-      <p class="text-xs font-bold text-slate-400 uppercase tracking-wide leading-tight">Receita</p>
-      <div class="ico-green w-8 h-8 rounded-lg flex items-center justify-center text-base shrink-0">💰</div>
+      <p class="text-xs font-bold text-content-muted uppercase tracking-wide leading-tight">Receita</p>
+      <div class="ico-green w-8 h-8 rounded-lg flex items-center justify-center text-base shrink-0"><svg width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-.125em" aria-hidden="true"><line x1="12" y1="1" x2="12" y2="23"/><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg></div>
     </div>
-    <p class="text-xl font-extrabold text-slate-800 leading-none mt-1 truncate">
+    <p class="text-xl font-extrabold text-content leading-none mt-1 truncate">
       R$ {{ "%.0f"|format(resumo.receita_recebida) | replace(".", ",") }}
     </p>
-    <p class="text-xs text-slate-400 leading-tight">Recebido líquido</p>
+    <p class="text-xs text-content-muted leading-tight">Recebido líquido</p>
     {% if resumo.receita_reembolsada and resumo.receita_reembolsada > 0 %}
       <p class="text-[11px] text-red-500 leading-tight font-semibold">
         − R$ {{ "%.0f"|format(resumo.receita_reembolsada) | replace(".", ",") }} reembolsado
@@ -211,57 +211,57 @@
     {% endif %}
     {% if resumo.growth_receita is not none %}
       {% set g = resumo.growth_receita %}
-      <div class="flex items-center gap-1 mt-1 pt-1 border-t border-slate-100">
-        <span class="text-xs font-bold {{ 'text-emerald-600' if g > 0 else ('text-red-500' if g < 0 else 'text-slate-400') }}">
+      <div class="flex items-center gap-1 mt-1 pt-1 border-t border-line">
+        <span class="text-xs font-bold {{ 'text-emerald-600' if g > 0 else ('text-red-500' if g < 0 else 'text-content-muted') }}">
           {{ '+' if g > 0 else '' }}{{ g }}%
         </span>
-        <span class="text-xs text-slate-400">vs anterior</span>
+        <span class="text-xs text-content-muted">vs anterior</span>
       </div>
     {% else %}
-      <p class="text-xs text-slate-300 mt-1 pt-1 border-t border-slate-100">sem período anterior</p>
+      <p class="text-xs text-content-muted mt-1 pt-1 border-t border-line">sem período anterior</p>
     {% endif %}
   </div>
 
   {# ── 3. Ticket Médio ── #}
-  <div class="bg-white rounded-xl border border-slate-200 p-4 shadow-sm flex flex-col gap-1 col-span-1"
+  <div class="bg-surface rounded-xl border border-line p-4 shadow-sm flex flex-col gap-1 col-span-1"
        title="Receita contratada ÷ total de reservas do período (ticket de venda).">
     <div class="flex items-center justify-between">
-      <p class="text-xs font-bold text-slate-400 uppercase tracking-wide leading-tight">Ticket</p>
-      <div class="ico-blue w-8 h-8 rounded-lg flex items-center justify-center text-base shrink-0">📊</div>
+      <p class="text-xs font-bold text-content-muted uppercase tracking-wide leading-tight">Ticket</p>
+      <div class="ico-blue w-8 h-8 rounded-lg flex items-center justify-center text-base shrink-0"><svg width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-.125em" aria-hidden="true"><line x1="12" y1="20" x2="12" y2="10"/><line x1="18" y1="20" x2="18" y2="4"/><line x1="6" y1="20" x2="6" y2="16"/></svg></div>
     </div>
-    <p class="text-xl font-extrabold text-slate-800 leading-none mt-1 truncate">
+    <p class="text-xl font-extrabold text-content leading-none mt-1 truncate">
       R$ {{ "%.0f"|format(resumo.ticket_medio) | replace(".", ",") }}
     </p>
-    <p class="text-xs text-slate-400 leading-tight">Ticket médio contratado</p>
+    <p class="text-xs text-content-muted leading-tight">Ticket médio contratado</p>
     {% if resumo.growth_ticket is not none %}
       {% set g = resumo.growth_ticket %}
-      <div class="flex items-center gap-1 mt-1 pt-1 border-t border-slate-100">
-        <span class="text-xs font-bold {{ 'text-emerald-600' if g > 0 else ('text-red-500' if g < 0 else 'text-slate-400') }}">
+      <div class="flex items-center gap-1 mt-1 pt-1 border-t border-line">
+        <span class="text-xs font-bold {{ 'text-emerald-600' if g > 0 else ('text-red-500' if g < 0 else 'text-content-muted') }}">
           {{ '+' if g > 0 else '' }}{{ g }}%
         </span>
-        <span class="text-xs text-slate-400">vs anterior</span>
+        <span class="text-xs text-content-muted">vs anterior</span>
       </div>
     {% else %}
-      <p class="text-xs text-slate-300 mt-1 pt-1 border-t border-slate-100">sem período anterior</p>
+      <p class="text-xs text-content-muted mt-1 pt-1 border-t border-line">sem período anterior</p>
     {% endif %}
   </div>
 
   {# ── 4. Antecedência Média ── #}
-  <div class="bg-white rounded-xl border border-slate-200 p-4 shadow-sm flex flex-col gap-1 col-span-1">
+  <div class="bg-surface rounded-xl border border-line p-4 shadow-sm flex flex-col gap-1 col-span-1">
     <div class="flex items-center justify-between">
-      <p class="text-xs font-bold text-slate-400 uppercase tracking-wide leading-tight">Antecedência</p>
-      <div class="ico-purple w-8 h-8 rounded-lg flex items-center justify-center text-base shrink-0">📅</div>
+      <p class="text-xs font-bold text-content-muted uppercase tracking-wide leading-tight">Antecedência</p>
+      <div class="ico-purple w-8 h-8 rounded-lg flex items-center justify-center text-base shrink-0"><svg width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-.125em" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg></div>
     </div>
     {% if antecedencia_stats.mediana is not none %}
-      <p class="text-2xl font-extrabold text-slate-800 leading-none mt-1">
+      <p class="text-2xl font-extrabold text-content leading-none mt-1">
         {{ antecedencia_stats.mediana | int }}
-        <span class="text-base font-semibold text-slate-500">dias</span>
+        <span class="text-base font-semibold text-content-muted">dias</span>
       </p>
     {% else %}
-      <p class="text-2xl font-extrabold text-slate-300 leading-none mt-1">—</p>
+      <p class="text-2xl font-extrabold text-content-muted leading-none mt-1">—</p>
     {% endif %}
-    <p class="text-xs text-slate-400 leading-tight">Mediana criação → check-in</p>
-    <p class="text-xs text-slate-300 mt-1 pt-1 border-t border-slate-100">
+    <p class="text-xs text-content-muted leading-tight">Mediana criação → check-in</p>
+    <p class="text-xs text-content-muted mt-1 pt-1 border-t border-line">
       {% if antecedencia_stats.media is not none %}
         média {{ antecedencia_stats.media | int }}d · p90 {{ antecedencia_stats.p90 | int }}d
       {% else %}
@@ -271,17 +271,17 @@
   </div>
 
   {# ── 5. Taxa de Conversão ── #}
-  <div class="bg-white rounded-xl border border-slate-200 p-4 shadow-sm flex flex-col gap-1 col-span-1">
+  <div class="bg-surface rounded-xl border border-line p-4 shadow-sm flex flex-col gap-1 col-span-1">
     <div class="flex items-center justify-between">
-      <p class="text-xs font-bold text-slate-400 uppercase tracking-wide leading-tight">Conversão</p>
-      <div class="ico-amber w-8 h-8 rounded-lg flex items-center justify-center text-base shrink-0">🎯</div>
+      <p class="text-xs font-bold text-content-muted uppercase tracking-wide leading-tight">Conversão</p>
+      <div class="ico-amber w-8 h-8 rounded-lg flex items-center justify-center text-base shrink-0"><svg width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-.125em" aria-hidden="true"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/></svg></div>
     </div>
     <p class="text-2xl font-extrabold leading-none mt-1
               {{ 'text-emerald-600' if conversao.taxa >= 70 else ('text-amber-500' if conversao.taxa >= 40 else 'text-red-500') }}">
       {{ conversao.taxa | round(1) }}<span class="text-base font-semibold">%</span>
     </p>
-    <p class="text-xs text-slate-400 leading-tight">Taxa inteligente</p>
-    <p class="text-xs text-slate-300 mt-1 pt-1 border-t border-slate-100"
+    <p class="text-xs text-content-muted leading-tight">Taxa inteligente</p>
+    <p class="text-xs text-content-muted mt-1 pt-1 border-t border-line"
        title="Este card considera todos os status deliberadamente — filtrar por status pago não deve inflar a conversão.">
       ⓘ ignora filtro de status · {{ conversao.converted_intents }}/{{ conversao.total_intents }}
     </p>
@@ -294,21 +294,21 @@
    ══════════════════════════════════════════════════════════ #}
 
 {# ── Evolução no período — série temporal de receita/reservas ── #}
-<div class="bg-white rounded-xl border border-slate-200 p-5 shadow-sm mb-5">
+<div class="bg-surface rounded-xl border border-line p-5 shadow-sm mb-5">
   <div class="flex flex-wrap items-start gap-3 mb-4">
     <div class="grow">
-      <h2 class="text-sm font-bold text-slate-700">Evolução no Período</h2>
-      <p class="text-xs text-slate-400 mt-0.5">
+      <h2 class="text-sm font-bold text-content">Evolução no Período</h2>
+      <p class="text-xs text-content-muted mt-0.5">
         Por dia de check-in · receita contratada · linha = média móvel 7 dias
       </p>
     </div>
-    <div class="inline-flex rounded-lg border border-slate-200 overflow-hidden text-xs font-semibold shrink-0">
+    <div class="inline-flex rounded-lg border border-line overflow-hidden text-xs font-semibold shrink-0">
       <button id="btnStReceita" onclick="stSetModo('receita')"
               class="px-3 py-1.5 bg-teal-600 text-white transition-colors">
         Receita
       </button>
       <button id="btnStReservas" onclick="stSetModo('count')"
-              class="px-3 py-1.5 bg-white text-slate-500 hover:bg-slate-50 transition-colors">
+              class="px-3 py-1.5 bg-surface text-content-muted hover:bg-surface-2 transition-colors">
         Reservas
       </button>
     </div>
@@ -318,27 +318,27 @@
       <canvas id="chartSerieTemporal"></canvas>
     </div>
   {% else %}
-    <p class="text-sm text-slate-400 text-center py-10">Nenhum dado no período.</p>
+    <p class="text-sm text-content-muted text-center py-10">Nenhum dado no período.</p>
   {% endif %}
 </div>
 
 <div class="grid grid-cols-1 lg:grid-cols-2 gap-5 mb-5">
 
-  <div class="bg-white rounded-xl border border-slate-200 p-5 shadow-sm">
-    <h2 class="text-sm font-bold text-slate-700">Reservas por Origem</h2>
-    <p class="text-xs text-slate-400 mt-0.5 mb-4">Contagem de reservas · receita contratada no detalhe</p>
+  <div class="bg-surface rounded-xl border border-line p-5 shadow-sm">
+    <h2 class="text-sm font-bold text-content">Reservas por Origem</h2>
+    <p class="text-xs text-content-muted mt-0.5 mb-4">Contagem de reservas · receita contratada no detalhe</p>
     {% if por_origem %}
       <div class="flex justify-center" style="max-height:280px">
         <canvas id="chartOrigem" style="max-height:280px"></canvas>
       </div>
     {% else %}
-      <p class="text-sm text-slate-400 text-center py-10">Nenhum dado no período.</p>
+      <p class="text-sm text-content-muted text-center py-10">Nenhum dado no período.</p>
     {% endif %}
   </div>
 
-  <div class="bg-white rounded-xl border border-slate-200 p-5 shadow-sm">
-    <h2 class="text-sm font-bold text-slate-700">Receita por Categoria</h2>
-    <p class="text-xs text-slate-400 mt-0.5 mb-4">Receita contratada (líquida de descontos)</p>
+  <div class="bg-surface rounded-xl border border-line p-5 shadow-sm">
+    <h2 class="text-sm font-bold text-content">Receita por Categoria</h2>
+    <p class="text-xs text-content-muted mt-0.5 mb-4">Receita contratada (líquida de descontos)</p>
     {% if por_categoria %}
       {# Mesmo padrão de scroll do Top Itens: container interno cresce com o
          nº de categorias; wrapper limita a janela visível. Evita barras
@@ -349,7 +349,7 @@
         </div>
       </div>
     {% else %}
-      <p class="text-sm text-slate-400 text-center py-10">Nenhum dado no período.</p>
+      <p class="text-sm text-content-muted text-center py-10">Nenhum dado no período.</p>
     {% endif %}
   </div>
 
@@ -357,21 +357,21 @@
 
 <div class="grid grid-cols-1 lg:grid-cols-2 gap-5 mb-5">
 
-  <div class="bg-white rounded-xl border border-slate-200 p-5 shadow-sm">
-    <h2 class="text-sm font-bold text-slate-700">Receita por Dia da Semana</h2>
-    <p class="text-xs text-slate-400 mt-0.5 mb-4">Soma do período, por dia de check-in · sazonalidade semanal</p>
+  <div class="bg-surface rounded-xl border border-line p-5 shadow-sm">
+    <h2 class="text-sm font-bold text-content">Receita por Dia da Semana</h2>
+    <p class="text-xs text-content-muted mt-0.5 mb-4">Soma do período, por dia de check-in · sazonalidade semanal</p>
     {% if serie_temporal %}
       <div style="height:240px;position:relative">
         <canvas id="chartDiaSemana"></canvas>
       </div>
     {% else %}
-      <p class="text-sm text-slate-400 text-center py-10">Nenhum dado no período.</p>
+      <p class="text-sm text-content-muted text-center py-10">Nenhum dado no período.</p>
     {% endif %}
   </div>
 
-  <div class="bg-white rounded-xl border border-slate-200 p-5 shadow-sm">
-    <h2 class="text-sm font-bold text-slate-700">Conversão por Canal</h2>
-    <p class="text-xs text-slate-400 mt-0.5 mb-4">
+  <div class="bg-surface rounded-xl border border-line p-5 shadow-sm">
+    <h2 class="text-sm font-bold text-content">Conversão por Canal</h2>
+    <p class="text-xs text-content-muted mt-0.5 mb-4">
       Intenções convertidas por origem · ignora filtro de status
     </p>
     {% if conversao_origem %}
@@ -379,51 +379,51 @@
         <canvas id="chartConversaoOrigem"></canvas>
       </div>
     {% else %}
-      <p class="text-sm text-slate-400 text-center py-10">Nenhum dado no período.</p>
+      <p class="text-sm text-content-muted text-center py-10">Nenhum dado no período.</p>
     {% endif %}
   </div>
 
 </div>
 
-<div class="bg-white rounded-xl border border-slate-200 p-5 shadow-sm mb-5" id="cardTopItens">
+<div class="bg-surface rounded-xl border border-line p-5 shadow-sm mb-5" id="cardTopItens">
 
   {# ── Cabeçalho do card ── #}
   <div class="flex flex-wrap items-start gap-3 mb-4">
     <div class="grow">
-      <h2 class="text-sm font-bold text-slate-700">Itens por Receita</h2>
-      <p class="text-xs text-slate-400 mt-0.5">
+      <h2 class="text-sm font-bold text-content">Itens por Receita</h2>
+      <p class="text-xs text-content-muted mt-0.5">
         Valores brutos de itens (antes de descontos) · scroll para ver todos · <span id="tiTotalLabel"></span>
       </p>
     </div>
 
     {# Legenda de origens #}
     <div class="flex items-center gap-2 flex-wrap" id="tiLegend">
-      <span class="inline-flex items-center gap-1 text-xs font-semibold text-slate-600 px-2 py-1 rounded-full border border-slate-200 bg-slate-50 cursor-pointer select-none ti-legend-chip" data-origin="WEB">
+      <span class="inline-flex items-center gap-1 text-xs font-semibold text-content-muted px-2 py-1 rounded-full border border-line bg-surface-2 cursor-pointer select-none ti-legend-chip" data-origin="WEB">
         <span class="w-2 h-2 rounded-full shrink-0" style="background:#0d9488"></span>WEB
       </span>
-      <span class="inline-flex items-center gap-1 text-xs font-semibold text-slate-600 px-2 py-1 rounded-full border border-slate-200 bg-slate-50 cursor-pointer select-none ti-legend-chip" data-origin="BALCAO">
+      <span class="inline-flex items-center gap-1 text-xs font-semibold text-content-muted px-2 py-1 rounded-full border border-line bg-surface-2 cursor-pointer select-none ti-legend-chip" data-origin="BALCAO">
         <span class="w-2 h-2 rounded-full shrink-0" style="background:#4f46e5"></span>BALCÃO
       </span>
-      <span class="inline-flex items-center gap-1 text-xs font-semibold text-slate-600 px-2 py-1 rounded-full border border-slate-200 bg-slate-50 cursor-pointer select-none ti-legend-chip" data-origin="BOT">
+      <span class="inline-flex items-center gap-1 text-xs font-semibold text-content-muted px-2 py-1 rounded-full border border-line bg-surface-2 cursor-pointer select-none ti-legend-chip" data-origin="BOT">
         <span class="w-2 h-2 rounded-full shrink-0" style="background:#f59e0b"></span>BOT
       </span>
     </div>
 
     {# Toggle Receita / Quantidade #}
-    <div class="inline-flex rounded-lg border border-slate-200 overflow-hidden text-xs font-semibold shrink-0">
+    <div class="inline-flex rounded-lg border border-line overflow-hidden text-xs font-semibold shrink-0">
       <button id="btnTiReceita" onclick="tiSetModo('receita')"
               class="px-3 py-1.5 bg-teal-600 text-white transition-colors">
         Receita
       </button>
       <button id="btnTiQtd" onclick="tiSetModo('quantidade')"
-              class="px-3 py-1.5 bg-white text-slate-500 hover:bg-slate-50 transition-colors">
+              class="px-3 py-1.5 bg-surface text-content-muted hover:bg-surface-2 transition-colors">
         Quantidade
       </button>
     </div>
 
     {# Ordenar #}
     <select id="tiOrdemSelect" onchange="tiSetOrdem(this.value)"
-            class="text-xs border border-slate-200 rounded-lg px-2 py-1.5 text-slate-600 bg-white shrink-0">
+            class="text-xs border border-line rounded-lg px-2 py-1.5 text-content-muted bg-surface shrink-0">
       <option value="receita">Ordenar: Receita ▾</option>
       <option value="quantidade">Ordenar: Quantidade ▾</option>
     </select>
@@ -431,7 +431,7 @@
     {# Exportar CSV (client-side) #}
     <button onclick="tiExportCSV()"
             class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold
-                   bg-emerald-50 text-emerald-700 border border-emerald-200
+                   bg-emerald-50 dark:bg-emerald-900/30 text-emerald-700 dark:text-emerald-300 border border-emerald-200
                    hover:bg-emerald-100 transition-colors shrink-0">
       <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
         <path stroke-linecap="round" stroke-linejoin="round"
@@ -449,7 +449,7 @@
       </div>
     </div>
   {% else %}
-    <p class="text-sm text-slate-400 text-center py-10">Nenhum dado no período.</p>
+    <p class="text-sm text-content-muted text-center py-10">Nenhum dado no período.</p>
   {% endif %}
 
 </div>
@@ -637,7 +637,7 @@
         },
         scales: {
           x: { ticks: { maxTicksLimit: 15, font: { size: 10 } }, grid: { display: false } },
-          y: { beginAtZero: true, ticks: { maxTicksLimit: 6, callback: v => fmtVal(v) }, grid: { color: '#f1f5f9' } },
+          y: { beginAtZero: true, ticks: { maxTicksLimit: 6, callback: v => fmtVal(v) }, grid: { color: 'rgba(148,163,184,0.2)' } },
         },
       },
     });
@@ -646,9 +646,9 @@
   function stSetModo(modo) {
     _stModo = modo;
     document.getElementById('btnStReceita').className =
-      'px-3 py-1.5 transition-colors ' + (modo === 'receita' ? 'bg-teal-600 text-white' : 'bg-white text-slate-500 hover:bg-slate-50');
+      'px-3 py-1.5 transition-colors ' + (modo === 'receita' ? 'bg-teal-600 text-white' : 'bg-surface text-content-muted hover:bg-surface-2');
     document.getElementById('btnStReservas').className =
-      'px-3 py-1.5 transition-colors ' + (modo === 'count' ? 'bg-teal-600 text-white' : 'bg-white text-slate-500 hover:bg-slate-50');
+      'px-3 py-1.5 transition-colors ' + (modo === 'count' ? 'bg-teal-600 text-white' : 'bg-surface text-content-muted hover:bg-surface-2');
     _stBuild();
   }
 
@@ -687,7 +687,7 @@
           } },
         },
         scales: {
-          y: { beginAtZero: true, ticks: { maxTicksLimit: 6, callback: v => 'R$ ' + Number(v).toLocaleString('pt-BR') }, grid: { color: '#f1f5f9' } },
+          y: { beginAtZero: true, ticks: { maxTicksLimit: 6, callback: v => 'R$ ' + Number(v).toLocaleString('pt-BR') }, grid: { color: 'rgba(148,163,184,0.2)' } },
           x: { grid: { display: false } },
         },
       },
@@ -726,7 +726,7 @@
           } },
         },
         scales: {
-          x: { min: 0, max: 100, ticks: { callback: v => v + '%' }, grid: { color: '#f1f5f9' } },
+          x: { min: 0, max: 100, ticks: { callback: v => v + '%' }, grid: { color: 'rgba(148,163,184,0.2)' } },
           y: { grid: { display: false } },
         },
       },
@@ -875,7 +875,7 @@
         scales: {
           x: {
             stacked: true,
-            grid: { color: '#f1f5f9' },
+            grid: { color: 'rgba(148,163,184,0.2)' },
             ticks: {
               maxTicksLimit: 6,
               callback: v => _tiModo === 'quantidade'
@@ -900,9 +900,9 @@
   function tiSetModo(modo) {
     _tiModo = modo;
     document.getElementById('btnTiReceita').className =
-      'px-3 py-1.5 transition-colors ' + (modo === 'receita' ? 'bg-teal-600 text-white' : 'bg-white text-slate-500 hover:bg-slate-50');
+      'px-3 py-1.5 transition-colors ' + (modo === 'receita' ? 'bg-teal-600 text-white' : 'bg-surface text-content-muted hover:bg-surface-2');
     document.getElementById('btnTiQtd').className =
-      'px-3 py-1.5 transition-colors ' + (modo === 'quantidade' ? 'bg-teal-600 text-white' : 'bg-white text-slate-500 hover:bg-slate-50');
+      'px-3 py-1.5 transition-colors ' + (modo === 'quantidade' ? 'bg-teal-600 text-white' : 'bg-surface text-content-muted hover:bg-surface-2');
     _tiBuild();
   }
 
@@ -997,7 +997,7 @@
       chip.style.color        = color;
     } else {
       chip.style.background   = '#f8fafc';
-      chip.style.borderColor  = '#e2e8f0';
+      chip.style.borderColor  = 'rgba(148,163,184,0.4)';
       chip.style.color        = '#64748b';
     }
   }

@@ -7,13 +7,13 @@
 {% block html_title %}Chat — Atendimento{% endblock %}
 {% block page_title %}Chat{% endblock %}
 {% block page_subtitle %}
-  <p class="text-xs text-slate-400 leading-tight mt-0.5">Atendimento via Chatwoot</p>
+  <p class="text-xs text-content-muted leading-tight mt-0.5">Atendimento via Chatwoot</p>
 {% endblock %}
 
 {% block page_actions %}
   <a href="{{ chatwoot_url }}" target="_blank" rel="noopener noreferrer"
-     class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200
-            text-xs font-medium text-slate-500 hover:bg-slate-50 hover:text-slate-700
+     class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-line
+            text-xs font-medium text-content-muted hover:bg-surface-2 hover:text-content
             transition-colors">
     <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2"
          viewBox="0 0 24 24">
@@ -32,8 +32,8 @@
 {# ── Banner: contato não encontrado automaticamente ───────────────────────── #}
 {% if contact_not_found and tel_display %}
 <div id="notFoundBanner"
-     class="flex items-center justify-between gap-3 px-4 py-2.5 bg-amber-50
-            border-b border-amber-200 shrink-0">
+     class="flex items-center justify-between gap-3 px-4 py-2.5 bg-amber-50 dark:bg-amber-900/30
+            border-b border-amber-200 dark:border-amber-800 shrink-0">
   <div class="flex items-center gap-2.5 min-w-0">
     <svg class="w-4 h-4 text-amber-500 shrink-0" fill="none" stroke="currentColor"
          stroke-width="2" viewBox="0 0 24 24">
@@ -89,19 +89,19 @@
 
   <!-- Loading overlay -->
   <div id="chatLoadingOverlay"
-       class="absolute inset-0 bg-slate-100 flex flex-col items-center justify-center gap-4 z-10
+       class="absolute inset-0 bg-surface-2 flex flex-col items-center justify-center gap-4 z-10
               transition-opacity duration-300">
-    <div class="w-9 h-9 rounded-full border-[3px] border-slate-200 border-t-teal-500
+    <div class="w-9 h-9 rounded-full border-[3px] border-line border-t-teal-500
                 animate-spin"></div>
-    <span class="text-sm text-slate-400">Carregando atendimento…</span>
+    <span class="text-sm text-content-muted">Carregando atendimento…</span>
   </div>
 
   <!-- Erro de iframe bloqueado -->
   <div id="chatErrorMsg"
        class="absolute inset-0 hidden flex-col items-center justify-center gap-3 p-8 text-center z-10">
     <span class="text-4xl">🔒</span>
-    <h3 class="text-base font-semibold text-slate-700">Não foi possível carregar o painel</h3>
-    <p class="text-sm text-slate-400 max-w-sm leading-relaxed">
+    <h3 class="text-base font-semibold text-content">Não foi possível carregar o painel</h3>
+    <p class="text-sm text-content-muted max-w-sm leading-relaxed">
       O navegador bloqueou o iframe. Abra o Chatwoot diretamente em uma nova aba.
     </p>
     <a href="{{ chatwoot_url }}" target="_blank" rel="noopener noreferrer"
