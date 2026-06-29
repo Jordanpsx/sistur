@@ -48,7 +48,7 @@
 
 {% if not sorted_groups and not ungrouped_items %}
 <div class="bg-surface rounded-xl border border-line shadow-sm py-16 text-center">
-  <div class="text-5xl mb-4"><svg width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-.125em" aria-hidden="true"><path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"/><line x1="7" y1="7" x2="7.01" y2="7"/></svg></div>
+  <div class="text-5xl mb-4"><svg class="r-icon r-icon-payment" width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"/><line x1="7" y1="7" x2="7.01" y2="7"/></svg></div>
   <p class="text-content font-semibold">Nenhum item cadastrado</p>
   <p class="text-content-muted text-sm mt-1 mb-6">Crie tarifas para que os clientes possam fazer reservas.</p>
   <a href="{{ url_for('reservas.admin_criar_item') }}"
@@ -65,7 +65,7 @@
     <details class="mb-4" open>
         <summary class="flex items-center gap-3 px-4 py-3.5 rounded-xl bg-surface border border-line cursor-pointer
                         hover:border-teal-200 dark:hover:border-teal-800 hover:bg-teal-50 dark:hover:bg-teal-900/30/30 transition-all select-none list-none shadow-sm">
-            <span class="text-xl shrink-0"><svg width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-.125em" aria-hidden="true"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg></span>
+            <span class="text-xl r-icon-folder shrink-0"><svg width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-.125em" aria-hidden="true"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg></span>
             <div class="flex-1 min-w-0">
                 <h3 class="font-bold text-content text-base truncate">
                     {{ group_data.group.display_path }}

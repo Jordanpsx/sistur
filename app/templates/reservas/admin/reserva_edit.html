@@ -31,7 +31,7 @@
   {# ── Aviso de versionamento ── #}
   <div class="flex items-start gap-3 px-4 py-3 bg-amber-50 dark:bg-amber-900/30 border border-amber-200 dark:border-amber-800
               rounded-lg mb-5 text-sm">
-    <span class="text-amber-500 shrink-0 mt-0.5 text-base" aria-hidden="true"><svg width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-.125em"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg></span>
+    <span class="text-amber-500 shrink-0 mt-0.5 text-base" aria-hidden="true"><svg class="r-icon r-icon-warning" width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg></span>
     <span class="text-amber-800">
       Salvar criará uma <strong>nova versão imutável</strong> (v{{ reserva.version + 1 }}).
       A versão atual (#{{ reserva.id }}) será arquivada e o histórico completo fica preservado.
@@ -53,7 +53,7 @@
 
     {# ── Status Editável ── #}
     <div class="bg-surface rounded-xl border border-line shadow-sm p-6 mb-5">
-      <h2 class="text-sm font-bold text-content mb-4"><svg width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-.125em" aria-hidden="true"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg> Status da Reserva</h2>
+      <h2 class="text-sm font-bold text-content mb-4"><svg class="r-icon r-icon-info" width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg> Status da Reserva</h2>
 
       <label class="r-label" for="status">Status</label>
       <select id="status" name="status" class="r-input mb-3">
@@ -67,14 +67,14 @@
 
       <p class="r-hint">
         {% if reserva.status.value == 'PAID' %}
-        <svg width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-.125em" aria-hidden="true"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg> Se o total aumentar, o status mudará automaticamente para PENDING ao salvar.
+        <svg class="r-icon r-icon-warning" width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg> Se o total aumentar, o status mudará automaticamente para PENDING ao salvar.
         {% endif %}
       </p>
     </div>
 
     {# ── Dados do Cliente ── #}
     <div class="bg-surface rounded-xl border border-line shadow-sm p-6 mb-5">
-      <h2 class="text-sm font-bold text-content mb-4"><svg width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-.125em" aria-hidden="true"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg> Dados do Cliente</h2>
+      <h2 class="text-sm font-bold text-content mb-4"><svg class="r-icon r-icon-primary" width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg> Dados do Cliente</h2>
 
       <div class="mb-5">
         <label class="r-label r-label-req" for="customer_name">Nome Completo</label>
@@ -115,7 +115,7 @@
 
     {# ── Datas ── #}
     <div class="bg-surface rounded-xl border border-line shadow-sm p-6 mb-5">
-      <h2 class="text-sm font-bold text-content mb-4"><svg width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-.125em" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg> Datas</h2>
+      <h2 class="text-sm font-bold text-content mb-4"><svg class="r-icon r-icon-info" width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg> Datas</h2>
 
       <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
         <div>
@@ -145,7 +145,7 @@
 
     {# ── Itens / Tarifas ── #}
     <div class="bg-surface rounded-xl border border-line shadow-sm p-6 mb-5">
-      <h2 class="text-sm font-bold text-content mb-1 inline-flex items-center gap-2"><svg width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="21" r="1"/><circle cx="19" cy="21" r="1"/><path d="M2.05 2.05h2l2.66 12.42a2 2 0 0 0 2 1.58h7.72a2 2 0 0 0 2-1.61L20 7H5.12"/></svg> Itens da Reserva</h2>
+      <h2 class="text-sm font-bold text-content mb-1 inline-flex items-center gap-2"><svg class="r-icon r-icon-payment" width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="21" r="1"/><circle cx="19" cy="21" r="1"/><path d="M2.05 2.05h2l2.66 12.42a2 2 0 0 0 2 1.58h7.72a2 2 0 0 0 2-1.61L20 7H5.12"/></svg> Itens da Reserva</h2>
       <p class="text-xs text-content-muted mb-4">
         Defina a quantidade de cada item. Itens com quantidade 0 serão removidos.
         Para itens com recurso físico, selecione o ativo abaixo — apenas os recursos
@@ -336,7 +336,7 @@
     {# ── Informações de Pagamento (somente leitura) ── #}
     {% if reserva.payment_data %}
     <div class="bg-surface rounded-xl border border-emerald-200 shadow-sm p-6 mb-5">
-      <h2 class="text-sm font-bold text-content mb-1 inline-flex items-center gap-2"><svg width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="2"/><line x1="2" y1="10" x2="22" y2="10"/></svg> Informações de Pagamento</h2>
+      <h2 class="text-sm font-bold text-content mb-1 inline-flex items-center gap-2"><svg class="r-icon r-icon-payment" width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="2"/><line x1="2" y1="10" x2="22" y2="10"/></svg> Informações de Pagamento</h2>
       <p class="text-xs text-content-muted mb-4">
         Registro imutável gerado no momento da confirmação. Estes dados não podem ser editados.
       </p>
@@ -390,7 +390,7 @@
   {# ── Geração Manual de PIX (fora do form principal, só para PENDING sem pagamento) ── #}
   {% if reserva.status.value == 'PENDING' %}
   <div class="mt-5 bg-surface rounded-xl border border-blue-200 dark:border-blue-800 shadow-sm p-6" id="pix-manual-section">
-    <h2 class="text-sm font-bold text-content mb-1 inline-flex items-center gap-2"><svg width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 2 3 14h9l-1 8 10-12h-9Z"/></svg> Gerar PIX Manual</h2>
+    <h2 class="text-sm font-bold text-content mb-1 inline-flex items-center gap-2"><svg class="r-icon r-icon-pix" width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 2 3 14h9l-1 8 10-12h-9Z"/></svg> Gerar PIX Manual</h2>
     <p class="text-xs text-content-muted mb-4">
       Gera um QR Code Mercado Pago para esta reserva. Use quando o cliente está no balcão
       e prefere pagar via PIX sem passar pelo fluxo online.
@@ -439,7 +439,7 @@
   {# ── Geração de Link de Pagamento por Cartão ── #}
   {% if reserva.status.value == 'PENDING' %}
   <div class="mt-5 bg-surface rounded-xl border border-purple-200 shadow-sm p-6" id="cartao-link-section">
-    <h2 class="text-sm font-bold text-content mb-1 inline-flex items-center gap-2"><svg width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="2"/><line x1="2" y1="10" x2="22" y2="10"/></svg> Gerar Link de Pagamento por Cartão</h2>
+    <h2 class="text-sm font-bold text-content mb-1 inline-flex items-center gap-2"><svg class="r-icon r-icon-payment" width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="2"/><line x1="2" y1="10" x2="22" y2="10"/></svg> Gerar Link de Pagamento por Cartão</h2>
     <p class="text-xs text-content-muted mb-4">
       Gera um link de checkout do Mercado Pago para pagamento com cartão de crédito.
       Envie o link ao cliente; quando ele pagar, a reserva é atualizada automaticamente.
