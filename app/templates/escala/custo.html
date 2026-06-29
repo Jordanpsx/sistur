@@ -7,7 +7,7 @@
    style="font-size:.78rem;font-weight:600;color:var(--primary);text-decoration:none;
           padding:.35rem .75rem;border:1.5px solid var(--primary);border-radius:var(--radius-sm);
           min-height:44px;display:inline-flex;align-items:center;">
-  📅 Ver Escala
+  <svg width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-.125em" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg> Ver Escala
 </a>
 {% endblock %}
 
@@ -108,6 +108,7 @@
 .empty-state a { color:var(--primary);font-size:.85rem;font-weight:600;text-decoration:none; display:block;margin-top:.75rem; }
 
 .footnote { font-size:.72rem;color:var(--slate-400);padding:.5rem .25rem; }
+.summary-card__value, .report-table td.right, .report-table td.subtotal, .report-table td.total { font-variant-numeric: tabular-nums; }
 {% endblock %}
 
 {% block content %}
@@ -156,7 +157,7 @@
   {# ── Pendências: diaristas que trabalharam mas não têm diária cadastrada ── #}
   {% if relatorio.sem_valor %}
   <div class="alert-pend">
-    <div class="alert-pend__head">⚠️ {{ relatorio.sem_valor | length }} diarista(s) sem valor de diária cadastrado</div>
+    <div class="alert-pend__head"><svg width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-.125em" aria-hidden="true"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg> {{ relatorio.sem_valor | length }} diarista(s) sem valor de diária cadastrado</div>
     <div class="alert-pend__sub">Trabalharam neste mês mas <strong>não entram no custo total</strong> até que a diária seja definida.</div>
     {% for p in relatorio.sem_valor %}
     <div class="alert-pend__item">
@@ -210,7 +211,7 @@
 
   {% elif not relatorio.sem_valor %}
   <div class="empty-state">
-    <p>💰</p>
+    <p><svg width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-.125em" aria-hidden="true"><line x1="12" y1="1" x2="12" y2="23"/><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg></p>
     <p>Nenhum diarista com escala registrada em {{ nome_mes }}/{{ ano }}.</p>
     <a href="{{ url_for('escala.calendario', mes=mes, ano=ano) }}">Registrar escala →</a>
   </div>

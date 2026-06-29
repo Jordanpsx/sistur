@@ -226,7 +226,7 @@
         }
 
         .stat-card__label {
-            font-size: .68rem;
+            font-size: .72rem;
             font-weight: 700;
             letter-spacing: .08em;
             text-transform: uppercase;
@@ -235,7 +235,7 @@
         }
 
         .stat-card__value {
-            font-family: var(--font-mono);
+            font-family: var(--font-mono); font-variant-numeric: tabular-nums;
             font-size: 1.4rem;
             font-weight: 500;
             color: var(--slate-800);
@@ -309,7 +309,7 @@
         .detail-table thead th {
             padding: .7rem 1rem;
             text-align: center;
-            font-size: .68rem;
+            font-size: .72rem;
             font-weight: 700;
             letter-spacing: .07em;
             text-transform: uppercase;
@@ -364,7 +364,7 @@
         }
 
         .punch-time {
-            font-family: var(--font-mono);
+            font-family: var(--font-mono); font-variant-numeric: tabular-nums;
             font-size: .88rem;
             font-weight: 500;
             color: var(--slate-800);
@@ -375,13 +375,13 @@
         }
 
         .worked-cell {
-            font-family: var(--font-mono);
+            font-family: var(--font-mono); font-variant-numeric: tabular-nums;
             font-size: .88rem;
             font-weight: 600;
         }
 
         .saldo-cell {
-            font-family: var(--font-mono);
+            font-family: var(--font-mono); font-variant-numeric: tabular-nums;
             font-weight: 700;
         }
 
@@ -401,7 +401,7 @@
             display: inline-flex;
             align-items: center;
             gap: .2rem;
-            font-size: .68rem;
+            font-size: .72rem;
             font-weight: 700;
             padding: .2rem .5rem;
             border-radius: var(--radius-full);
@@ -424,7 +424,7 @@
         }
 
         .extras-chip {
-            font-family: var(--font-mono);
+            font-family: var(--font-mono); font-variant-numeric: tabular-nums;
             font-size: .75rem;
             background: var(--c-info-bg);
             color: var(--violet-500);
@@ -542,14 +542,14 @@
 
             <!-- Total trabalhado -->
             <div class="stat-card stat-card--total">
-                <div class="stat-card__icon">⏱️</div>
+                <div class="stat-card__icon"><svg width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-.125em" aria-hidden="true"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2 2"/><path d="M5 3 2 6"/><path d="m22 6-3-3"/></svg></div>
                 <div class="stat-card__label">Total Trabalhado</div>
                 <div class="stat-card__value">{{ "%dh%02d" | format(total_min // 60, total_min % 60) }}</div>
             </div>
 
             <!-- Saldo do mês -->
             <div class="stat-card stat-card--saldo">
-                <div class="stat-card__icon">{% if total_saldo >= 0 %}📈{% else %}📉{% endif %}</div>
+                <div class="stat-card__icon">{% if total_saldo >= 0 %}<svg width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-.125em" aria-hidden="true"><polyline points="23 6 13.5 15.5 8.5 10.5 1 18"/><polyline points="17 6 23 6 23 12"/></svg>{% else %}<svg width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-.125em" aria-hidden="true"><polyline points="23 18 13.5 8.5 8.5 13.5 1 6"/><polyline points="17 18 23 18 23 12"/></svg>{% endif %}</div>
                 <div class="stat-card__label">Saldo do Mês</div>
                 {% if total_saldo > 0 %}
                 <div class="stat-card__value stat-card__value--pos">+{{ (total_saldo//60) }}h{{ "%02d" |
@@ -564,14 +564,14 @@
 
         <!-- Dias completos -->
         <div class="stat-card stat-card--ok">
-            <div class="stat-card__icon">✅</div>
+            <div class="stat-card__icon"><svg width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-.125em" aria-hidden="true"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg></div>
             <div class="stat-card__label">Dias Completos</div>
             <div class="stat-card__value">{{ dias_ok }}</div>
         </div>
 
         <!-- Dias p/ revisar -->
         <div class="stat-card stat-card--review">
-            <div class="stat-card__icon">⚠️</div>
+            <div class="stat-card__icon"><svg width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-.125em" aria-hidden="true"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg></div>
             <div class="stat-card__label">Para Revisar</div>
             <div class="stat-card__value">{{ dias_revisar }}</div>
         </div>
@@ -585,7 +585,7 @@
             <!-- Bar chart: horas por dia -->
             <div class="card">
                 <div class="card__header">
-                    <span class="card__title">📊 Horas Trabalhadas por Dia</span>
+                    <span class="card__title"><svg width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-.125em" aria-hidden="true"><line x1="12" y1="20" x2="12" y2="10"/><line x1="18" y1="20" x2="18" y2="4"/><line x1="6" y1="20" x2="6" y2="16"/></svg> Horas Trabalhadas por Dia</span>
                 </div>
                 <div class="card__body">
                     <div class="chart-wrap">
@@ -597,7 +597,7 @@
             <!-- Line chart: saldo acumulado -->
             <div class="card">
                 <div class="card__header">
-                    <span class="card__title">📈 Saldo Acumulado</span>
+                    <span class="card__title"><svg width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-.125em" aria-hidden="true"><polyline points="23 6 13.5 15.5 8.5 10.5 1 18"/><polyline points="17 6 23 6 23 12"/></svg> Saldo Acumulado</span>
                 </div>
                 <div class="card__body">
                     <div class="chart-wrap">
@@ -612,7 +612,7 @@
         <!-- ── DETAIL TABLE ── -->
         <div class="card">
             <div class="card__header">
-                <span class="card__title">📋 Folha de Ponto Detalhada</span>
+                <span class="card__title"><svg width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-.125em" aria-hidden="true"><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><rect x="8" y="2" width="8" height="4" rx="1"/></svg> Folha de Ponto Detalhada</span>
                 <span style="font-size:.78rem; color:var(--slate-400); font-weight:600;">{{ days | length }} dias</span>
             </div>
 
@@ -710,9 +710,9 @@
                             <!-- Status -->
                             <td>
                                 {% if row.needs_review %}
-                                <span class="badge badge--review">⚠️ Revisar</span>
+                                <span class="badge badge--review"><svg width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-.125em" aria-hidden="true"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg> Revisar</span>
                                 {% else %}
-                                <span class="badge badge--ok">✓ OK</span>
+                                <span class="badge badge--ok"><svg width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-.125em" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg> OK</span>
                                 {% endif %}
                             </td>
 
@@ -723,7 +723,7 @@
             </div>
             {% else %}
             <div class="empty-state">
-                <span class="empty-state__icon">📭</span>
+                <span class="empty-state__icon"><svg width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-.125em" aria-hidden="true"><polyline points="22 12 16 12 14 15 10 15 8 12 2 12"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/></svg></span>
                 <span class="empty-state__text">Nenhum registro para este mês.</span>
             </div>
             {% endif %}

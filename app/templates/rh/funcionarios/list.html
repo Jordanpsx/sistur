@@ -103,6 +103,7 @@
     <!-- Tabela -->
     <div class="bg-surface rounded-2xl shadow-sm border border-line overflow-hidden">
       {% if funcionarios.items %}
+        <div class="overflow-x-auto" style="-webkit-overflow-scrolling:touch">
         <table class="w-full text-sm">
           <thead>
             <tr class="border-b border-line bg-surface-2/60">
@@ -127,7 +128,7 @@
                 </td>
 
                 <!-- CPF -->
-                <td class="px-5 py-4 font-mono text-content-muted hidden sm:table-cell">
+                <td class="px-5 py-4 font-mono tabular-nums text-content-muted hidden sm:table-cell">
                   {{ f.cpf_formatado() }}
                 </td>
 
@@ -193,6 +194,7 @@
             {% endfor %}
           </tbody>
         </table>
+        </div>
         {% if funcionarios.pages > 1 %}
         <div class="flex items-center justify-center gap-2 py-4 flex-wrap">
           {% if funcionarios.has_prev %}
