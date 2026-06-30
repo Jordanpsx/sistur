@@ -389,7 +389,7 @@
         {% set row_can_view_contact = can_view_contact or (view_contact_source_ids and r.source_id in view_contact_source_ids) %}
         {% set row_can_view_financial = can_view_financial or (view_financial_source_ids and r.source_id in view_financial_source_ids) %}
         {% if not row_can_view_contact %}{% set tel = '' %}{% endif %}
-        <tr class="hover:bg-surface-2 transition-colors {{ 'bg-amber-50 dark:bg-amber-900/30/40' if not r.visualizada_em else '' }}">
+        <tr class="hover:bg-surface-2 transition-colors {{ 'row-unseen' if not r.visualizada_em else '' }}">
           <td class="px-3 py-3 text-center text-base leading-none" title="{{ 'Visualizada em ' ~ (r.visualizada_em|to_brasilia_datetime)[:16] if r.visualizada_em else 'Não visualizada' }}">
             {% if r.visualizada_em %}
             <svg class="r-icon r-icon-success inline-block" width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
@@ -451,7 +451,7 @@
     {% if not row_can_view_contact %}{% set tel = '' %}{% endif %}
     <a href="{{ url_for('reservas.detalhe', reserva_id=r.id) }}"
        class="flex items-start justify-between px-5 py-4 hover:bg-surface-2 transition-colors
-              {{ 'bg-amber-50 dark:bg-amber-900/30/40' if not r.visualizada_em else '' }}">
+              {{ 'row-unseen' if not r.visualizada_em else '' }}">
       <div class="flex-1 min-w-0">
         <div class="flex items-center gap-1.5">
           <span class="text-base leading-none">
@@ -511,6 +511,10 @@
 <!-- ── Visão Semanal ── -->
 {% if view == 'semanal' %}
 <style>
+  /* ── Unseen reservation row highlight ────────────────────────────────── */
+  .row-unseen { background-color: color-mix(in srgb, #f59e0b 8%, var(--c-surface)); }
+  .row-unseen:hover { background-color: color-mix(in srgb, #f59e0b 12%, var(--c-surface-2)); }
+
   /* ── Thin overlay scrollbar for week columns (all resolutions) ───────── */
   .week-col-scroll::-webkit-scrollbar          { width: 3px; background: transparent; }
   .week-col-scroll::-webkit-scrollbar-track    { background: transparent; }
