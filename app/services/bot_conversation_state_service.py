@@ -1795,6 +1795,57 @@ class BotConversationStateService:
         return state
 
     @classmethod
+    def detach_reservation(cls, reserva_ids: list[int], *, ator_id: int | None = None) -> int:
+        """Desvincula estados de conversa de reservas removidas (soft-delete).
+
+        Chamado automaticamente ao deletar uma reserva para garantir que o bot
+        não fique bloqueado ao tentar criar um novo rascunho na mesma conversa.
+        Limpa last_reservation_id e awaiting_payment_method; reseta current_step
+        para 'message_received' caso esteja em draft_cleared ou waiting_payment_method.
+
+        Args:
+            reserva_ids: IDs de todas as versões da reserva deletada.
+            ator_id: ID do usuário que disparou a ação (para auditoria).
+
+        Returns:
+            Número de estados desvinculados.
+        """
+        if not reserva_ids:
+            return 0
+
+        states = (
+            db.session.query(BotConversationState)
+            .filter(BotConversationState.last_reservation_id.in_(reserva_ids))
+            .all()
+        )
+
+        count = 0
+        for state in states:
+            previous = {
+                "last_reservation_id": state.last_reservation_id,
+                "awaiting_payment_method": state.awaiting_payment_method,
+                "current_step": state.current_step,
+            }
+            state.last_reservation_id = None
+            state.awaiting_payment_method = False
+            if state.current_step in ("draft_cleared", "waiting_payment_method"):
+                state.current_step = "message_received"
+            AuditService.log_update(
+                "bot_conversation_states",
+                entity_id=state.id,
+                previous_state=previous,
+                new_state={
+                    "last_reservation_id": None,
+                    "awaiting_payment_method": False,
+                    "current_step": state.current_step,
+                },
+                actor_id=ator_id,
+            )
+            count += 1
+
+        return count
+
+    @classmethod
     def serialize(cls, state: BotConversationState) -> dict[str, Any]:
         def iso(dt: datetime | None) -> str | None:
             return dt.isoformat() if dt else None

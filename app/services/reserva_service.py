@@ -63,6 +63,7 @@ from app.models.reservas import (
 )
 from app.services.blacklist_service import BlacklistService
 from app.services.base import BaseService
+from app.services.bot_conversation_state_service import BotConversationStateService
 from app.services.reserva_pricing_service import ReservaPricingService
 
 
@@ -1144,8 +1145,10 @@ class ReservaService(BaseService):
             Reserva.deleted_at.is_(None),
         ).all()
 
+        ids_deletados = []
         for versao in todas_versoes:
             versao.deleted_at = agora
+            ids_deletados.append(versao.id)
 
         AuditService.log_delete(
             "reservas",
@@ -1153,6 +1156,8 @@ class ReservaService(BaseService):
             previous_state=snapshot,
             actor_id=ator_id,
         )
+
+        BotConversationStateService.detach_reservation(ids_deletados, ator_id=ator_id)
 
         db.session.commit()
 
