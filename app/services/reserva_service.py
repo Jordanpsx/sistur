@@ -1107,6 +1107,8 @@ class ReservaService(BaseService):
             actor_id=ator_id,
         )
 
+        BotConversationStateService.detach_reservation([reserva.id, nova.id], ator_id=ator_id)
+
         db.session.commit()
         return nova
 
