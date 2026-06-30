@@ -12,7 +12,7 @@ References:
     legacy/TROUBLESHOOTING-BANCO-HORAS.md
     legacy/sql/create-timebank-tables.sql
 
-Antigravity Rule #2: NO Flask imports — pure Python, Cython-compatible.
+Arquitetura em camadas: NO Flask imports — pure Python, Cython-compatible.
 """
 
 from __future__ import annotations

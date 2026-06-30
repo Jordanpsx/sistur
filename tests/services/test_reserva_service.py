@@ -269,6 +269,55 @@ def test_deletar_reserva_ja_deletada(db):
         ReservaService.deletar(reserva.id)
 
 
+def test_deletar_desvincula_estado_conversa(db):
+    """Ao deletar reserva, last_reservation_id deve ser limpo no estado do bot."""
+    from app.models.bot_conversation_state import BotConversationState
+    from app.services.bot_conversation_state_service import BotConversationStateService
+
+    reserva = _criar_reserva_simples(db)
+
+    state = BotConversationState(
+        provider="chatwoot",
+        conversation_id="test-conv-99",
+        current_step="draft_cleared",
+        last_reservation_id=reserva.id,
+        awaiting_payment_method=True,
+    )
+    db.session.add(state)
+    db.session.flush()
+
+    ReservaService.deletar(reserva.id)
+
+    db.session.refresh(state)
+    assert state.last_reservation_id is None
+    assert state.awaiting_payment_method is False
+    assert state.current_step == "message_received"
+
+
+def test_cancelar_desvincula_estado_conversa(db):
+    """Ao cancelar reserva, last_reservation_id deve ser limpo no estado do bot."""
+    from app.models.bot_conversation_state import BotConversationState
+
+    reserva = _criar_reserva_simples(db)
+
+    state = BotConversationState(
+        provider="chatwoot",
+        conversation_id="test-conv-cancelar",
+        current_step="waiting_payment_method",
+        last_reservation_id=reserva.id,
+        awaiting_payment_method=True,
+    )
+    db.session.add(state)
+    db.session.flush()
+
+    ReservaService.cancelar(reserva.id, motivo="teste", ator_id=None)
+
+    db.session.refresh(state)
+    assert state.last_reservation_id is None
+    assert state.awaiting_payment_method is False
+    assert state.current_step == "message_received"
+
+
 def test_catalogo_inclui_internal_slug(db):
     """Verifica que catalogo() retorna internal_slug no JSON de itens, incluindo None para itens sem slug."""
     from app.models.reservas import BillingType

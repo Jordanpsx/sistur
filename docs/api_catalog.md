@@ -101,6 +101,128 @@ Employee dashboard page.
 
 ---
 
+## Module: IA Interna (`/admin/ia`)
+
+Assistente administrativo nativo do Sistur. Executa dentro do Flask, usando
+`LLMService` e tools in-process de Reservas/RH. Nesta fase, o acesso é restrito
+a `super_admin`.
+
+### `GET /admin/ia/`
+
+Renderiza o chat interno da IA.
+
+**Auth required:** Yes, `Funcionario.role.is_super_admin=True`
+**Response:** `200 text/html` — `admin/ia/chat.html`
+
+---
+
+### `POST /admin/ia/perguntar`
+
+Executa uma rodada do assistente com histórico enviado pelo cliente.
+
+**Auth required:** Yes, `Funcionario.role.is_super_admin=True`
+**Content-Type:** `application/json`
+
+**Request body:**
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `mensagem` | string | Yes | Pergunta atual do operador |
+| `historico` | array | No | Mensagens anteriores `{role, content}`; limitado no backend |
+
+**Success response:** `200 application/json`
+
+```json
+{
+  "ok": true,
+  "resposta": "Texto final do modelo",
+  "tool_calls": [{"nome": "buscar_reservas", "argumentos": {"q": "joao"}}],
+  "tool_trace": [
+    {
+      "nome": "buscar_reservas",
+      "status": "success",
+      "filters": {"q": "joao", "page": 1, "per_page": 10},
+      "limit": 10,
+      "returned_count": 1,
+      "total_count": 1,
+      "redactions": ["financial", "payments"],
+      "permission_blocks": []
+    }
+  ],
+  "fontes": [
+    {
+      "type": "reserva",
+      "title": "Reserva #123",
+      "subtitle": "Maria · PENDING · 2026-07-01",
+      "url": "/reservas/123"
+    }
+  ],
+  "rounds": 2
+}
+```
+
+`fontes` contém referências estruturadas extraídas das tools. Para poucos
+registros, pode retornar links diretos para reservas, funcionários, banco de
+horas ou folha de ponto; para consultas amplas, pode retornar link para a busca
+filtrada correspondente.
+
+`tool_trace` contém apenas metadados operacionais não sensíveis das tools:
+filtros efetivos, limites, volume retornado/considerado, redações aplicadas e
+bloqueios por permissão.
+
+**Error responses:**
+
+| Status | Body | Meaning |
+|---|---|---|
+| `400` | `{ "ok": false, "erro": "Mensagem vazia." }` | Payload sem pergunta |
+| `401` | `{ "ok": false, "erro": "Sessão expirada..." }` | Sem sessão ativa |
+| `403` | `{ "ok": false, "erro": "Sem permissão..." }` | Não-super-admin |
+| `503` | `{ "ok": false, "erro": "..." }` | IA desabilitada ou indisponível |
+
+---
+
+### `GET /admin/ia/segredos`
+
+Renderiza o cofre de segredos/integrações. Valores são exibidos apenas como máscara.
+
+**Auth required:** Yes, `Funcionario.role.is_super_admin=True`
+**Response:** `200 text/html` — `admin/ia/segredos.html`
+
+---
+
+### `POST /admin/ia/segredos/salvar`
+
+Salva ou atualiza um segredo permitido pelo catálogo do blueprint.
+
+**Auth required:** Yes, `Funcionario.role.is_super_admin=True`
+**Content-Type:** `application/x-www-form-urlencoded`
+
+**Form fields:**
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `key` | string | Yes | Chave do segredo, ex. `openai.api_key` ou `mercadopago.access_token` |
+| `value` | string | Yes | Valor bruto a criptografar |
+
+**Success response:** `302` -> `GET /admin/ia/segredos`
+
+**Audit:** `AuditLog(module="secrets")`, sem valor bruto e sem ciphertext.
+
+**Catálogo atual:** `openai.api_key`, `mercadopago.access_token`.
+
+---
+
+### `POST /admin/ia/segredos/<key>/remover`
+
+Desativa um segredo permitido pelo catálogo.
+
+**Auth required:** Yes, `Funcionario.role.is_super_admin=True`
+**Success response:** `302` -> `GET /admin/ia/segredos`
+
+**Audit:** `AuditLog(module="secrets")`
+
+---
+
 ## Module: Funcionários (planned — `/admin/funcionarios`)
 
 > Not yet implemented. Planned for next sprint.
@@ -218,7 +340,8 @@ Visualizador de logs de auditoria com filtros dinâmicos e paginação server-si
 
 ## Module: Configurações (`/admin/configuracoes`)
 
-> **Access:** Exclusivo para `Role.is_super_admin = True`. HTTP 403 para qualquer outro perfil.
+> **Access:** Configurações globais são exclusivas para `Role.is_super_admin = True`.
+> O editor de permissões de roles também aceita supervisores delegados por domínio.
 
 ### `GET /admin/configuracoes/`
 
@@ -263,10 +386,15 @@ Salva configurações de identidade visual.
 
 ### `GET /admin/configuracoes/roles`
 
-Lista todos os roles do sistema (ativos e inativos).
+Lista roles do sistema.
 
-**Auth required:** Yes (super_admin)
+**Auth required:** Yes (`super_admin` ou supervisor delegado)
 **Response:** `200 text/html` — `admin/configuracoes/roles.html`
+
+**Super admin:** vê todos os roles ativos e inativos, com criação/desativação disponíveis.
+
+**Supervisor delegado:** vê roles comuns administráveis e pode abrir o editor apenas para alterar
+permissões do domínio delegado. Não vê formulário de criação nem ação de desativação.
 
 ---
 
@@ -285,10 +413,10 @@ Cria um novo role.
 
 Exibe o editor de permissões de um role específico.
 
-**Auth required:** Yes (super_admin)
+**Auth required:** Yes (`super_admin` ou supervisor delegado com permissão editável no role)
 **Path param:** `id` (int) — PK do role
 **Response:** `200 text/html` — `admin/configuracoes/role_permissoes.html`
-**Error:** HTTP 404 se role não encontrado
+**Error:** HTTP 403 se o ator não puder administrar nenhuma permissão do role; HTTP 404 se role não encontrado
 
 **Template variables:**
 
@@ -299,17 +427,25 @@ Exibe o editor de permissões de um role específico.
 | `perms_atuais` | `set[tuple[str,str]]` | Pares (modulo, acao) atualmente concedidos |
 | `labels_modulo` | `dict[str,str]` | Nomes legíveis por módulo |
 | `labels_acao` | `dict[str,str]` | Nomes legíveis por ação |
+| `is_delegated_editor` | `bool` | True quando o ator não é super_admin |
+
+**Permission source:** `app/core/permission_catalog.py`. Para supervisores, a lista é filtrada por
+`RoleDelegationPolicy`.
 
 ---
 
 ### `POST /admin/configuracoes/roles/<id>/permissoes`
 
-Salva o conjunto completo de permissões de um role (bulk diff).
+Salva permissões de um role por diff.
 
-**Auth required:** Yes (super_admin)
+**Auth required:** Yes (`super_admin` ou supervisor delegado com permissão editável no role)
 **Path param:** `id` (int)
 **Form fields:** Checkboxes `perm_<modulo>_<acao>` = "on" para cada permissão habilitada
 **Response:** Redirect `GET /admin/configuracoes/roles/<id>/permissoes` com flash de sucesso
+
+**Delegated mode:** supervisores de domínio alteram somente permissões delegáveis do domínio que
+administram. O POST preserva permissões fora do escopo do supervisor, bloqueia edição de
+`super_admin`, bloqueia autoedição e impede conceder permissões que o supervisor não possui.
 
 ---
 
@@ -734,13 +870,24 @@ Cria nova entrada de `ReservaStatusConfig` personalizada (ex: `DEPOSIT` para ind
 
 ### `GET /reservas/`
 
-List all active bookings (pagination 50 per page).
+Dashboard operacional de reservas. Suporta `view=semanal` e `view=lista`.
 
 **Auth required:** Yes
 **Permission required:** `reservas` → `view`
-**Query params:** `q` (search), `source_id` (filter), `status` (filter), `page` (pagination)
-**Response:** `200 application/json` — list of bookings with sources and categories
-**Status:** 501 Not Implemented (placeholder)
+**Query params:** `view`, `q`, `status`, `categoria_id`, `sort`, `dir`, `week_offset`
+**Response:** `200 text/html` — `reservas/dashboard.html`
+
+**Granular permissions:**
+
+| Permissão | Efeito |
+|---|---|
+| `reservas.view_contact` | Exibe telefone/contato na lista e nos cards semanais. |
+| `reservas.view_financial` | Exibe totais financeiros da lista e da semana. |
+
+Quando uma permissão de Reservas tem `RolePermission.source_id`, ela vale apenas para aquela
+`ReservaSource`. Sem `source_id`, continua global para o módulo.
+
+Na visão semanal, a query passa por `ReservaAccessPolicy.filter_query()`.
 
 ---
 
@@ -763,7 +910,19 @@ Exibe a página de detalhes de uma reserva (`detalhe.html`). Mostra dados da res
 **Permission required:** `reservas` → `view`
 **Path params:** `reserva_id` (int)
 **Response:** `200 text/html` — renderiza `reservas/detalhe.html`
-**Errors:** `404` se reserva não encontrada ou soft-deleted
+**Errors:** `403` se a policy negar visibilidade; `404` se reserva não encontrada ou soft-deleted
+
+**Granular permissions:**
+
+| Permissão | Efeito |
+|---|---|
+| `reservas.view_contact` | Exibe CPF/CNPJ e telefone. |
+| `reservas.view_financial` | Exibe valores, subtotais, descontos, taxa e saldo. |
+| `reservas.view_payments` | Exibe transações, PIX, dados de pagamento e cauções. |
+
+Permissões escopadas por `source_id` só liberam esses dados quando a reserva pertence à venue
+correspondente.
+
 **For full template context, see `docs/reservas/README.md` → `GET /reservas/<int:reserva_id>`.**
 
 ---

@@ -3,8 +3,8 @@
 """
 FuncionarioService — all business logic for the Funcionario domain.
 
-Antigravity Rule #1: every mutation calls AuditService.
-Antigravity Rule #2: no Flask imports — pure Python, Cython-compatible.
+Auditoria obrigatória: every mutation calls AuditService.
+Arquitetura em camadas: no Flask imports — pure Python, Cython-compatible.
 """
 
 from __future__ import annotations
@@ -22,6 +22,7 @@ from app.services.qr_service import QRService
 _AUDIT_FIELDS = [
     "id", "nome", "cpf", "cargo", "matricula",
     "area_id", "ativo", "minutos_esperados_dia", "minutos_almoco",
+    "tipo_contrato", "valor_diaria",
 ]
 
 
@@ -80,6 +81,8 @@ class FuncionarioService(BaseService):
         area_id: int | None = None,
         minutos_esperados_dia: int = 480,
         minutos_almoco: int = 60,
+        tipo_contrato: str = "CLT",
+        valor_diaria: float | None = None,
         ator_id: int | None = None,
     ) -> Funcionario:
         """
@@ -111,6 +114,9 @@ class FuncionarioService(BaseService):
         if existing:
             raise ValueError(f"CPF {cpf_limpo} já está cadastrado.")
 
+        if tipo_contrato not in ("CLT", "DIARISTA"):
+            raise ValueError(f"tipo_contrato inválido: '{tipo_contrato}'. Use 'CLT' ou 'DIARISTA'.")
+
         funcionario = Funcionario(
             nome=nome.strip(),
             cpf=cpf_limpo,
@@ -119,13 +125,15 @@ class FuncionarioService(BaseService):
             area_id=area_id,
             minutos_esperados_dia=minutos_esperados_dia,
             minutos_almoco=minutos_almoco,
+            tipo_contrato=tipo_contrato,
+            valor_diaria=valor_diaria,
             ativo=True,
             token_qr=QRService.gerar_token(),
         )
         db.session.add(funcionario)
         db.session.flush()  # get PK before audit commit
 
-        # Antigravity Rule #1
+        # Auditoria obrigatória
         AuditService.log_create(
             "funcionarios",
             entity_id=funcionario.id,
@@ -168,7 +176,11 @@ class FuncionarioService(BaseService):
             "email", "telefone", "data_admissao", "bio",
             "ctps", "ctps_uf", "cbo",
             "horario_entrada_padrao",  # campo para monitoramento de atrasos (AvisoService)
+            "tipo_contrato", "valor_diaria",
         }
+
+        if "tipo_contrato" in dados and dados["tipo_contrato"] not in ("CLT", "DIARISTA"):
+            raise ValueError(f"tipo_contrato inválido: '{dados['tipo_contrato']}'. Use 'CLT' ou 'DIARISTA'.")
 
         for campo, valor in dados.items():
             if campo not in _CAMPOS_PERMITIDOS:
@@ -179,7 +191,7 @@ class FuncionarioService(BaseService):
 
         db.session.flush()
 
-        # Antigravity Rule #1
+        # Auditoria obrigatória
         AuditService.log_update(
             "funcionarios",
             entity_id=funcionario.id,
@@ -261,7 +273,44 @@ class FuncionarioService(BaseService):
         funcionario.ativo = False
         db.session.flush()
 
-        # Antigravity Rule #1
+        # Auditoria obrigatória
+        AuditService.log_update(
+            "funcionarios",
+            entity_id=funcionario.id,
+            previous_state=snapshot_antes,
+            new_state=BaseService._snapshot(funcionario, _AUDIT_FIELDS),
+            actor_id=ator_id,
+        )
+        db.session.commit()
+        return funcionario
+
+    @staticmethod
+    def reativar(
+        funcionario_id: int,
+        ator_id: int | None = None,
+    ) -> Funcionario:
+        """Reverte o soft-delete: seta ativo=True.
+
+        Args:
+            funcionario_id: PK do funcionário a reativar.
+            ator_id:        ID do ator que executou a ação.
+
+        Returns:
+            Instância do Funcionario reativado.
+
+        Raises:
+            ValueError: Se o funcionário não for encontrado ou já estiver ativo.
+        """
+        funcionario = db.session.get(Funcionario, funcionario_id)
+        if not funcionario:
+            raise ValueError(f"Funcionário {funcionario_id} não encontrado.")
+        if funcionario.ativo:
+            raise ValueError(f"Funcionário {funcionario_id} já está ativo.")
+
+        snapshot_antes = BaseService._snapshot(funcionario, _AUDIT_FIELDS)
+        funcionario.ativo = True
+        db.session.flush()
+
         AuditService.log_update(
             "funcionarios",
             entity_id=funcionario.id,
@@ -300,7 +349,7 @@ class FuncionarioService(BaseService):
         funcionario.token_qr = QRService.gerar_token()
         db.session.flush()
 
-        # Antigravity Rule #1
+        # Auditoria obrigatória
         AuditService.log_update(
             "funcionarios",
             entity_id=funcionario.id,
@@ -308,5 +357,46 @@ class FuncionarioService(BaseService):
             new_state={"token_qr": funcionario.token_qr},
             actor_id=ator_id,
         )
+        db.session.commit()
+        return funcionario
+
+    # ------------------------------------------------------------------
+    # Preferências de interface
+    # ------------------------------------------------------------------
+
+    _TEMAS_VALIDOS = ("light", "dark")
+
+    @staticmethod
+    def definir_tema(funcionario_id: int, tema: str | None) -> Funcionario:
+        """Define a preferência de tema (claro/escuro) do colaborador.
+
+        Preferência pessoal e cosmética, armazenada por conta — isola usuários
+        em terminais compartilhados e segue o colaborador entre dispositivos.
+
+        Nota de auditoria: este método **não** gera AuditLog de propósito. A
+        regra de auditoria obrigatória visa mutações de negócio/compliance; uma
+        troca de tema é cosmética, de alta frequência e sem valor de trilha —
+        auditá-la apenas poluiria o histórico.
+
+        Args:
+            funcionario_id: PK do funcionário.
+            tema:           'light', 'dark' ou None (seguir padrão do sistema).
+
+        Returns:
+            Instância atualizada do Funcionario.
+
+        Raises:
+            ValueError: Se o funcionário não for encontrado ou o tema for inválido.
+        """
+        if tema is not None and tema not in FuncionarioService._TEMAS_VALIDOS:
+            raise ValueError(
+                f"tema inválido: '{tema}'. Use 'light', 'dark' ou None."
+            )
+
+        funcionario = db.session.get(Funcionario, funcionario_id)
+        if not funcionario:
+            raise ValueError(f"Funcionário {funcionario_id} não encontrado.")
+
+        funcionario.tema_preferido = tema
         db.session.commit()
         return funcionario

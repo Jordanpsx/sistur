@@ -63,7 +63,7 @@ class TestCriar:
             assert f.cpf == _CPF_VALIDO
 
     def test_cria_dispara_audit_log(self, app, db):
-        """Antigravity Rule #1 — criar() must produce one AuditLog(create)."""
+        """Auditoria obrigatória — criar() must produce one AuditLog(create)."""
         with app.app_context():
             f = FuncionarioService.criar(nome="Ana Lima", cpf=_CPF_VALIDO)
             count = _count_audit(db, AuditAction.create, entity_id=f.id)
@@ -200,3 +200,157 @@ class TestDesativar:
         with app.app_context():
             with pytest.raises(ValueError, match="não encontrado"):
                 FuncionarioService.desativar(9999)
+
+
+# ---------------------------------------------------------------------------
+# reativar()
+# ---------------------------------------------------------------------------
+
+class TestReativar:
+
+    def test_reativa_funcionario(self, app, db):
+        with app.app_context():
+            f = FuncionarioService.criar(nome="Inativo", cpf=_CPF_VALIDO)
+            FuncionarioService.desativar(f.id)
+            f = FuncionarioService.reativar(f.id)
+            assert f.ativo is True
+
+    def test_reativa_dispara_audit_log(self, app, db):
+        with app.app_context():
+            f = FuncionarioService.criar(nome="Inativo", cpf=_CPF_VALIDO)
+            FuncionarioService.desativar(f.id)
+            FuncionarioService.reativar(f.id, ator_id=1)
+            # desativar + reativar = 2 AuditLog de update; queremos só o reativar (o último)
+            logs = (
+                db.session.query(AuditLog)
+                .filter_by(action=AuditAction.update, entity_id=f.id)
+                .all()
+            )
+            assert len(logs) == 2
+            ultimo = logs[-1]
+            assert ultimo.previous_state["ativo"] is False
+            assert ultimo.new_state["ativo"] is True
+
+    def test_reativa_falha_ja_ativo(self, app, db):
+        with app.app_context():
+            f = FuncionarioService.criar(nome="Ativo", cpf=_CPF_VALIDO)
+            with pytest.raises(ValueError, match="já está ativo"):
+                FuncionarioService.reativar(f.id)
+
+    def test_reativa_falha_nao_encontrado(self, app, db):
+        with app.app_context():
+            with pytest.raises(ValueError, match="não encontrado"):
+                FuncionarioService.reativar(9999)
+
+
+# ---------------------------------------------------------------------------
+# definir_senha()
+# ---------------------------------------------------------------------------
+
+class TestDefinirSenha:
+
+    def test_senha_hash_verificavel(self, app, db):
+        from werkzeug.security import check_password_hash
+        with app.app_context():
+            f = FuncionarioService.criar(nome="Senha", cpf=_CPF_VALIDO)
+            f = FuncionarioService.definir_senha(f.id, "SenhaSegura123")
+            assert f.senha_hash is not None
+            assert check_password_hash(f.senha_hash, "SenhaSegura123")
+
+    def test_falha_senha_vazia(self, app, db):
+        with app.app_context():
+            f = FuncionarioService.criar(nome="Vazio", cpf=_CPF_VALIDO)
+            with pytest.raises(ValueError):
+                FuncionarioService.definir_senha(f.id, "")
+
+    def test_audit_nao_expoe_senha(self, app, db):
+        with app.app_context():
+            f = FuncionarioService.criar(nome="Auditado", cpf=_CPF_VALIDO)
+            FuncionarioService.definir_senha(f.id, "SenhaSegura123", ator_id=1)
+            log = (
+                db.session.query(AuditLog)
+                .filter_by(action=AuditAction.update, entity_id=f.id)
+                .one()
+            )
+            prev = log.previous_state or {}
+            novo = log.new_state or {}
+            assert "SenhaSegura123" not in str(prev)
+            assert "SenhaSegura123" not in str(novo)
+            assert prev.get("senha_hash") == "[protegido]"
+            assert novo.get("senha_hash") == "[redefinida]"
+
+
+# ---------------------------------------------------------------------------
+# regenerar_token_qr()
+# ---------------------------------------------------------------------------
+
+class TestRegenerarTokenQr:
+
+    def test_token_muda(self, app, db):
+        with app.app_context():
+            f = FuncionarioService.criar(nome="TokenQr", cpf=_CPF_VALIDO)
+            token_antigo = f.token_qr
+            f = FuncionarioService.regenerar_token_qr(f.id)
+            assert f.token_qr is not None
+            assert f.token_qr != token_antigo
+
+    def test_audit_log_criado(self, app, db):
+        with app.app_context():
+            f = FuncionarioService.criar(nome="TokenAudit", cpf=_CPF_VALIDO)
+            FuncionarioService.regenerar_token_qr(f.id, ator_id=1)
+            log = (
+                db.session.query(AuditLog)
+                .filter_by(action=AuditAction.update, entity_id=f.id)
+                .one()
+            )
+            assert "token_qr" in (log.new_state or {})
+
+    def test_falha_nao_encontrado(self, app, db):
+        with app.app_context():
+            with pytest.raises(ValueError, match="não encontrado"):
+                FuncionarioService.regenerar_token_qr(9999)
+
+
+class TestDefinirTema:
+
+    def test_define_dark(self, app, db):
+        with app.app_context():
+            f = FuncionarioService.criar(nome="Tema Dark", cpf=_CPF_VALIDO)
+            FuncionarioService.definir_tema(f.id, "dark")
+            assert db.session.get(type(f), f.id).tema_preferido == "dark"
+
+    def test_define_light(self, app, db):
+        with app.app_context():
+            f = FuncionarioService.criar(nome="Tema Light", cpf=_CPF_VALIDO)
+            FuncionarioService.definir_tema(f.id, "light")
+            assert db.session.get(type(f), f.id).tema_preferido == "light"
+
+    def test_define_none_volta_ao_padrao(self, app, db):
+        with app.app_context():
+            f = FuncionarioService.criar(nome="Tema Reset", cpf=_CPF_VALIDO)
+            FuncionarioService.definir_tema(f.id, "dark")
+            FuncionarioService.definir_tema(f.id, None)
+            assert db.session.get(type(f), f.id).tema_preferido is None
+
+    def test_nao_gera_audit_log(self, app, db):
+        """Preferência cosmética não deve poluir a trilha de auditoria."""
+        with app.app_context():
+            f = FuncionarioService.criar(nome="Tema SemAudit", cpf=_CPF_VALIDO)
+            FuncionarioService.definir_tema(f.id, "dark")
+            count = (
+                db.session.query(AuditLog)
+                .filter_by(action=AuditAction.update, entity_id=f.id)
+                .count()
+            )
+            assert count == 0
+
+    def test_falha_tema_invalido(self, app, db):
+        with app.app_context():
+            f = FuncionarioService.criar(nome="Tema Inv", cpf=_CPF_VALIDO)
+            with pytest.raises(ValueError, match="tema inválido"):
+                FuncionarioService.definir_tema(f.id, "roxo")
+
+    def test_falha_nao_encontrado(self, app, db):
+        with app.app_context():
+            with pytest.raises(ValueError, match="não encontrado"):
+                FuncionarioService.definir_tema(9999, "dark")

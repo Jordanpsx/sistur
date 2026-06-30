@@ -1,0 +1,309 @@
+# Copyright (c) 2026 Jordan Barbosa Machado — All Rights Reserved
+
+"""
+Testes de integração do blueprint IA (assistente + cofre de segredos).
+
+Cenários
+--------
+- Acesso sem sessão → redirect/401.
+- Acesso sem super_admin → 403.
+- Painel do assistente e tela de segredos abrem para super_admin.
+- Salvar segredo grava no cofre (mascarado) e rejeita chave fora do catálogo.
+- /perguntar exige sessão, valida mensagem e despacha ao LLMService (mockado).
+"""
+
+from __future__ import annotations
+
+from unittest.mock import patch
+
+import pytest
+from cryptography.fernet import Fernet
+
+from app.extensions import db as _db
+from app.models.funcionario import Funcionario
+from app.models.role import Role
+from app.services.secret_service import SecretService
+
+
+# ---------------------------------------------------------------------------
+# Helpers / fixtures
+# ---------------------------------------------------------------------------
+
+def _criar_funcionario(role: Role, cpf: str = "52998224725") -> Funcionario:
+    f = Funcionario(nome="Operador IA", cpf=cpf, ativo=True, role_id=role.id)
+    _db.session.add(f)
+    _db.session.commit()
+    return f
+
+
+@pytest.fixture
+def client_super(app, client, db):
+    """Cliente autenticado como super_admin."""
+    with app.app_context():
+        role = Role(nome="super_admin", descricao="Total", is_super_admin=True, ativo=True)
+        _db.session.add(role)
+        _db.session.flush()
+        fid = _criar_funcionario(role).id
+    with client.session_transaction() as sess:
+        sess["funcionario_id"] = fid
+    return client
+
+
+@pytest.fixture
+def client_comum(app, client, db):
+    """Cliente autenticado sem super_admin."""
+    with app.app_context():
+        role = Role(nome="funcionario", descricao="Básico", is_super_admin=False, ativo=True)
+        _db.session.add(role)
+        _db.session.flush()
+        fid = _criar_funcionario(role, cpf="07699220030").id
+    with client.session_transaction() as sess:
+        sess["funcionario_id"] = fid
+    return client
+
+
+# ---------------------------------------------------------------------------
+# Acesso
+# ---------------------------------------------------------------------------
+
+def test_index_sem_sessao_redireciona(client):
+    resp = client.get("/admin/ia/")
+    assert resp.status_code == 302
+    assert "/portal/login" in resp.headers["Location"]
+
+
+def test_index_sem_super_admin_403(client_comum):
+    assert client_comum.get("/admin/ia/").status_code == 403
+
+
+def test_index_super_admin_200(client_super):
+    resp = client_super.get("/admin/ia/")
+    assert resp.status_code == 200
+    html = resp.get_data(as_text=True)
+    assert "msg-rich" in html
+    assert "sources-title" in html
+
+
+def test_segredos_super_admin_200(client_super):
+    resp = client_super.get("/admin/ia/segredos")
+    assert resp.status_code == 200
+    html = resp.get_data(as_text=True)
+    assert "Não configurado" in html
+    assert "OpenAI API Key" in html
+    assert "Mercado Pago Access Token" in html
+
+
+def test_dashboard_super_admin_exibe_widget_chat_ia(client_super):
+    resp = client_super.get("/portal/dashboard")
+    assert resp.status_code == 200
+    html = resp.get_data(as_text=True)
+    assert 'id="iaChatToggle"' in html
+    assert 'id="iaChatPanel"' in html
+    assert "ia-chat-rich" in html
+    assert "ia-chat-sources" in html
+    assert "/admin/ia/perguntar" in html
+
+
+def test_dashboard_usuario_comum_nao_exibe_widget_chat_ia(client_comum):
+    resp = client_comum.get("/portal/dashboard")
+    assert resp.status_code == 200
+    html = resp.get_data(as_text=True)
+    assert 'id="iaChatToggle"' not in html
+    assert 'id="iaChatPanel"' not in html
+
+
+# ---------------------------------------------------------------------------
+# Cofre de segredos
+# ---------------------------------------------------------------------------
+
+def test_salvar_segredo_grava_no_cofre(client_super, monkeypatch):
+    monkeypatch.setenv("SISTUR_SECRETS_KEY", Fernet.generate_key().decode("utf-8"))
+    resp = client_super.post(
+        "/admin/ia/segredos/salvar",
+        data={"key": SecretService.OPENAI_API_KEY, "value": "sk-teste-1234"},
+    )
+    assert resp.status_code == 302
+    assert SecretService.exists(SecretService.OPENAI_API_KEY)
+    assert SecretService.masked(SecretService.OPENAI_API_KEY).endswith("1234")
+
+
+def test_salvar_segredo_chave_invalida_nao_grava(client_super, monkeypatch):
+    monkeypatch.setenv("SISTUR_SECRETS_KEY", Fernet.generate_key().decode("utf-8"))
+    resp = client_super.post(
+        "/admin/ia/segredos/salvar",
+        data={"key": "chave.fantasma", "value": "x"},
+    )
+    assert resp.status_code == 302
+    assert not SecretService.exists("chave.fantasma")
+
+
+# ---------------------------------------------------------------------------
+# Assistente (/perguntar)
+# ---------------------------------------------------------------------------
+
+def test_perguntar_sem_sessao_401(client):
+    resp = client.post("/admin/ia/perguntar", json={"mensagem": "oi"})
+    assert resp.status_code == 401
+    assert resp.get_json()["ok"] is False
+
+
+def test_perguntar_mensagem_vazia_400(client_super):
+    resp = client_super.post("/admin/ia/perguntar", json={"mensagem": "   "})
+    assert resp.status_code == 400
+
+
+def test_perguntar_despacha_ao_llm(client_super):
+    fake = {"resposta": "Encontrei 2 reservas.", "tool_calls":
+            [{"nome": "buscar_reservas", "argumentos": {"q": "joão"}, "resultado": {}}],
+            "rounds": 2}
+    with patch(
+        "app.blueprints.ia.routes.LLMService.chamar_com_ferramentas",
+        return_value=fake,
+    ) as mock_call:
+        resp = client_super.post(
+            "/admin/ia/perguntar",
+            json={"mensagem": "reservas do joão", "historico": []},
+        )
+    assert resp.status_code == 200
+    data = resp.get_json()
+    assert data["ok"] is True
+    assert data["resposta"] == "Encontrei 2 reservas."
+    assert data["tool_calls"][0]["nome"] == "buscar_reservas"
+    assert data["fontes"] == []
+    # Confere que o modulo de log foi 'assistente'.
+    assert mock_call.call_args.kwargs["modulo"] == "assistente"
+
+
+def test_perguntar_retorna_fontes_clicaveis_de_reservas(client_super):
+    fake = {
+        "resposta": "**Reserva encontrada**.",
+        "tool_calls": [
+            {
+                "nome": "buscar_reservas",
+                "argumentos": {"q": "maria"},
+                "resultado": {
+                    "status": "success",
+                    "trace": {
+                        "filters": {"q": "maria", "page": 1, "per_page": 10},
+                        "limit": 10,
+                        "returned_count": 1,
+                        "total_count": 1,
+                        "redactions": ["financial", "payments"],
+                        "permission_blocks": [],
+                    },
+                    "data": {
+                        "total": 1,
+                        "reservas": [
+                            {
+                                "id": 123,
+                                "customer_name": "Maria",
+                                "status": "PENDING",
+                                "check_in_date": "2026-07-01T00:00:00+00:00",
+                            }
+                        ],
+                    },
+                },
+            }
+        ],
+        "rounds": 2,
+    }
+    with patch(
+        "app.blueprints.ia.routes.LLMService.chamar_com_ferramentas",
+        return_value=fake,
+    ):
+        resp = client_super.post(
+            "/admin/ia/perguntar",
+            json={"mensagem": "reserva da maria", "historico": []},
+        )
+
+    assert resp.status_code == 200
+    data = resp.get_json()
+    assert data["fontes"] == [
+        {
+            "type": "reserva",
+            "title": "Reserva #123",
+            "subtitle": "Maria · PENDING · 2026-07-01",
+            "url": "/reservas/123",
+        }
+    ]
+    assert data["tool_trace"] == [
+        {
+            "nome": "buscar_reservas",
+            "status": "success",
+            "filters": {"q": "maria", "page": 1, "per_page": 10},
+            "limit": 10,
+            "returned_count": 1,
+            "total_count": 1,
+            "source_count": None,
+            "redactions": ["financial", "payments"],
+            "permission_blocks": [],
+        }
+    ]
+
+
+def test_perguntar_retorna_fontes_clicaveis_de_rh(client_super):
+    fake = {
+        "resposta": "Saldo encontrado.",
+        "tool_calls": [
+            {
+                "nome": "saldo_banco_horas",
+                "argumentos": {"funcionario_id": 45},
+                "resultado": {
+                    "status": "success",
+                    "trace": {
+                        "filters": {"funcionario_id": 45},
+                        "returned_count": 1,
+                        "redactions": ["cpf", "email"],
+                        "permission_blocks": [],
+                    },
+                    "data": {
+                        "funcionario": {
+                            "id": 45,
+                            "nome": "Ana Operacao",
+                            "cargo": "Recepcionista",
+                            "area": "Recepcao",
+                        },
+                        "saldo_formatado": "1h 35min",
+                    },
+                },
+            }
+        ],
+        "rounds": 2,
+    }
+    with patch(
+        "app.blueprints.ia.routes.LLMService.chamar_com_ferramentas",
+        return_value=fake,
+    ):
+        resp = client_super.post(
+            "/admin/ia/perguntar",
+            json={"mensagem": "saldo da Ana", "historico": []},
+        )
+
+    assert resp.status_code == 200
+    data = resp.get_json()
+    assert data["fontes"] == [
+        {
+            "type": "banco_horas",
+            "title": "Banco de horas: Ana Operacao",
+            "subtitle": "1h 35min",
+            "url": "/rh/funcionarios/45/banco-horas",
+        }
+    ]
+    assert data["tool_trace"][0]["nome"] == "saldo_banco_horas"
+    assert data["tool_trace"][0]["redactions"] == ["cpf", "email"]
+
+
+def test_perguntar_ignora_historico_malformado(client_super):
+    fake = {"resposta": "Ok.", "tool_calls": [], "rounds": 1}
+    with patch(
+        "app.blueprints.ia.routes.LLMService.chamar_com_ferramentas",
+        return_value=fake,
+    ) as mock_call:
+        resp = client_super.post(
+            "/admin/ia/perguntar",
+            json={"mensagem": "reservas", "historico": "nao-e-lista"},
+        )
+
+    assert resp.status_code == 200
+    mensagens = mock_call.call_args.args[0]
+    assert mensagens[-1] == {"role": "user", "content": "reservas"}

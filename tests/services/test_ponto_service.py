@@ -509,3 +509,443 @@ class TestRegistrarAbatimentoHoras:
                     observacao="Invalido",
                     ator_id=f.id
                 )
+
+    def test_tipo_invalido_levanta_value_error(self, app, db):
+        with app.app_context():
+            f = _criar_funcionario(db)
+            with pytest.raises(ValueError):
+                PontoService.registrar_abatimento_horas(
+                    funcionario_id=f.id,
+                    deduction_type="tipo_inexistente",
+                    minutos=30,
+                    data_registro=datetime.now().date(),
+                    observacao="Teste",
+                    ator_id=f.id,
+                )
+
+    def test_audit_log_criado(self, app, db):
+        with app.app_context():
+            f = _criar_funcionario(db)
+            f.banco_horas_acumulado = 120
+            db.session.commit()
+            deduction = PontoService.registrar_abatimento_horas(
+                funcionario_id=f.id,
+                deduction_type="folga",
+                minutos=60,
+                data_registro=datetime(2026, 3, 10).date(),
+                observacao="Folga compensatória",
+                ator_id=f.id,
+            )
+            log = (
+                db.session.query(AuditLog)
+                .filter_by(action=AuditAction.create, entity_id=deduction.id, module="ponto_abatimento")
+                .one()
+            )
+            assert log.new_state["minutos"] == 60
+            assert log.new_state["saldo_anterior"] == 120
+            assert log.new_state["saldo_novo"] == 60
+
+
+# ---------------------------------------------------------------------------
+# deletar_batida_admin (com DB)
+# ---------------------------------------------------------------------------
+
+class TestDeletarBatidaAdmin:
+
+    def test_deleta_batida_e_recalcula_dia(self, app, db):
+        with app.app_context():
+            f = _criar_funcionario(db)
+            t1 = datetime(2026, 3, 10, 8, 0, tzinfo=timezone.utc)
+            t2 = datetime(2026, 3, 10, 17, 0, tzinfo=timezone.utc)
+            e1 = PontoService.registrar_batida(f.id, t1, ator_id=f.id)
+            PontoService.registrar_batida(f.id, t2, ator_id=f.id)
+
+            day_antes = (
+                db.session.query(TimeDay)
+                .filter_by(funcionario_id=f.id, shift_date=t1.date())
+                .one()
+            )
+            assert day_antes.needs_review is False  # 2 batidas = par
+
+            resultado = PontoService.deletar_batida_admin(
+                time_entry_id=e1.id,
+                motivo="Batida errada",
+                ator_id=f.id,
+            )
+
+            assert resultado["id"] == e1.id
+            # Após deleção, 1 batida restante → needs_review
+            day_depois = (
+                db.session.query(TimeDay)
+                .filter_by(funcionario_id=f.id, shift_date=t1.date())
+                .one()
+            )
+            assert day_depois.needs_review is True
+
+    def test_audit_delete_criado_antes_da_exclusao(self, app, db):
+        with app.app_context():
+            f = _criar_funcionario(db)
+            entry = PontoService.registrar_batida(
+                f.id,
+                datetime(2026, 3, 11, 8, 0, tzinfo=timezone.utc),
+                ator_id=f.id,
+            )
+            entry_id = entry.id
+            PontoService.deletar_batida_admin(
+                time_entry_id=entry_id,
+                motivo="Motivo válido",
+                ator_id=f.id,
+            )
+            log = (
+                db.session.query(AuditLog)
+                .filter_by(action=AuditAction.delete, entity_id=entry_id, module="ponto")
+                .one()
+            )
+            assert log.previous_state["admin_change_reason"] == "Motivo válido"
+            assert db.session.get(TimeEntry, entry_id) is None
+
+    def test_motivo_vazio_levanta_value_error(self, app, db):
+        with app.app_context():
+            f = _criar_funcionario(db)
+            entry = PontoService.registrar_batida(
+                f.id,
+                datetime(2026, 3, 12, 8, 0, tzinfo=timezone.utc),
+                ator_id=f.id,
+            )
+            with pytest.raises(ValueError):
+                PontoService.deletar_batida_admin(
+                    time_entry_id=entry.id,
+                    motivo="",
+                    ator_id=f.id,
+                )
+
+    def test_batida_inexistente_levanta_value_error(self, app, db):
+        with app.app_context():
+            with pytest.raises(ValueError, match="não encontrada"):
+                PontoService.deletar_batida_admin(
+                    time_entry_id=99999,
+                    motivo="Motivo válido",
+                    ator_id=1,
+                )
+
+
+# ---------------------------------------------------------------------------
+# TimezoneService — guard de regressão do bug 2.3b
+# ---------------------------------------------------------------------------
+
+class TestTimezoneGuard:
+    """
+    Garante que parse_datetime_local() interpreta corretamente o horário no
+    fuso do sistema (America/Sao_Paulo, UTC-3) e o converte para UTC.
+
+    Bug 2.3b: antes do fix, o código carimbava tzinfo=utc diretamente sobre
+    o valor local, resultando em deslocamento de 3 horas na persistência.
+    """
+
+    def test_horario_local_convertido_para_utc(self, app, db):
+        from app.services.timezone_service import TimezoneService
+        from zoneinfo import ZoneInfo
+
+        with app.app_context():
+            # Sao Paulo é UTC-3 (horário padrão)
+            resultado = TimezoneService.parse_datetime_local("2026-03-10T14:00")
+            # 14:00 BRT → 17:00 UTC
+            assert resultado.tzinfo is not None
+            assert resultado.hour == 17
+            assert resultado.minute == 0
+
+    def test_ida_e_volta_preserva_horario(self, app, db):
+        """datetime_local_input(parse_datetime_local(valor)) == valor original."""
+        from app.services.timezone_service import TimezoneService
+
+        with app.app_context():
+            original = "2026-03-10T09:30"
+            utc = TimezoneService.parse_datetime_local(original)
+            exibido = TimezoneService.datetime_local_input(utc)
+            assert exibido == original
+
+    def test_valor_vazio_levanta_value_error(self, app, db):
+        from app.services.timezone_service import TimezoneService
+
+        with app.app_context():
+            with pytest.raises(ValueError, match="obrigatório"):
+                TimezoneService.parse_datetime_local("")
+
+    def test_formato_invalido_levanta_value_error(self, app, db):
+        from app.services.timezone_service import TimezoneService
+
+        with app.app_context():
+            with pytest.raises(ValueError, match="inválido"):
+                TimezoneService.parse_datetime_local("not-a-date")
+
+
+# ---------------------------------------------------------------------------
+# calculate_daily_balance com fator_multiplicador (D18 — feriado)
+# ---------------------------------------------------------------------------
+
+class TestCalculateDailyBalanceFatorFeriado:
+    """Testes puros (sem DB) para o parâmetro fator_multiplicador (D18)."""
+
+    def test_fator_padrao_comportamento_inalterado(self):
+        """fator_multiplicador=1.0 (padrão) não altera o cálculo existente."""
+        punches = [_punch(8), _punch(17)]  # 540 min trabalhados
+        result = PontoService.calculate_daily_balance(
+            punches, expected_minutes=480, fator_multiplicador=1.0
+        )
+        assert result["minutos_trabalhados"] == 540
+        assert result["saldo_calculado_minutos"] == 60  # 540 - 480
+
+    def test_feriado_dobra_saldo(self):
+        """fator=2.0 + expected=0 (feriado): saldo = trabalhados × 2."""
+        punches = [_punch(8), _punch(17)]  # 540 min reais
+        result = PontoService.calculate_daily_balance(
+            punches, expected_minutes=0, fator_multiplicador=2.0
+        )
+        # minutos_trabalhados = real (sem fator)
+        assert result["minutos_trabalhados"] == 540
+        # saldo = 540 × 2 − 0 = 1080
+        assert result["saldo_calculado_minutos"] == 1080
+        assert result["needs_review"] is False
+
+    def test_feriado_sem_batidas_saldo_zero(self):
+        """Feriado sem batidas: expected=0 e trabalhado=0 → saldo=0."""
+        result = PontoService.calculate_daily_balance(
+            [], expected_minutes=0, fator_multiplicador=2.0
+        )
+        assert result["minutos_trabalhados"] == 0
+        assert result["saldo_calculado_minutos"] == 0
+
+    def test_feriado_impar_batidas_needs_review(self):
+        """Regra #5 tem precedência sobre fator_multiplicador: ímpar → needs_review=True."""
+        result = PontoService.calculate_daily_balance(
+            [_punch(8)], expected_minutes=0, fator_multiplicador=2.0
+        )
+        assert result["needs_review"] is True
+
+
+# ---------------------------------------------------------------------------
+# _get_expected_minutes — D7 (escala override) e D18 (feriado → 0)
+# ---------------------------------------------------------------------------
+
+_DATA_QUINTA = __import__("datetime").date(2026, 1, 15)  # quinta-feira (weekday=3)
+
+
+class TestGetExpectedMinutesD7:
+    """Testa a função _get_expected_minutes com escala e feriado (D7 + D18)."""
+
+    def test_sem_escala_sem_jornada_retorna_minutos_padrao(self, app, db):
+        """Sem escala e sem jornada_semanal → retorna minutos_esperados_dia."""
+        from unittest.mock import patch
+        from app.services.ponto_service import _get_expected_minutes
+
+        with app.app_context():
+            f = _criar_funcionario(db)  # minutos_esperados_dia=480
+            with patch("app.services.calendar_service.CalendarService.eh_feriado", return_value=False):
+                resultado = _get_expected_minutes(f, _DATA_QUINTA)
+            assert resultado == 480
+
+    def test_jornada_semanal_ativa_usa_minutos_do_dia(self, app, db):
+        """jornada_semanal com quinta ativa → retorna minutos configurados."""
+        from unittest.mock import patch
+        from app.services.ponto_service import _get_expected_minutes
+
+        with app.app_context():
+            f = _criar_funcionario(db)
+            f.jornada_semanal = {"quinta": {"ativo": True, "minutos": 360}}
+            db.session.commit()
+            with patch("app.services.calendar_service.CalendarService.eh_feriado", return_value=False):
+                resultado = _get_expected_minutes(f, _DATA_QUINTA)
+            assert resultado == 360
+
+    def test_escala_folga_retorna_zero(self, app, db):
+        """EscalaEntrada FOLGA para a data → expected=0, independente da jornada."""
+        from unittest.mock import patch
+        from app.models.escala import EscalaEntrada
+        from app.services.ponto_service import _get_expected_minutes
+
+        with app.app_context():
+            f = _criar_funcionario(db)
+            f.jornada_semanal = {"quinta": {"ativo": True, "minutos": 480}}
+            db.session.flush()
+            entrada = EscalaEntrada(
+                funcionario_id=f.id,
+                data=_DATA_QUINTA,
+                tipo="FOLGA",
+            )
+            db.session.add(entrada)
+            db.session.commit()
+            with patch("app.services.calendar_service.CalendarService.eh_feriado", return_value=False):
+                resultado = _get_expected_minutes(f, _DATA_QUINTA)
+            assert resultado == 0
+
+    def test_escala_normal_usa_jornada(self, app, db):
+        """EscalaEntrada NORMAL → expected = minutos da jornada (NORMAL confirma trabalho)."""
+        from unittest.mock import patch
+        from app.models.escala import EscalaEntrada
+        from app.services.ponto_service import _get_expected_minutes
+
+        with app.app_context():
+            f = _criar_funcionario(db)
+            f.jornada_semanal = {"quinta": {"ativo": True, "minutos": 360}}
+            db.session.flush()
+            entrada = EscalaEntrada(
+                funcionario_id=f.id,
+                data=_DATA_QUINTA,
+                tipo="NORMAL",
+            )
+            db.session.add(entrada)
+            db.session.commit()
+            with patch("app.services.calendar_service.CalendarService.eh_feriado", return_value=False):
+                resultado = _get_expected_minutes(f, _DATA_QUINTA)
+            assert resultado == 360
+
+    def test_feriado_retorna_zero_mesmo_com_escala_normal(self, app, db):
+        """Feriado tem prioridade máxima: expected=0 mesmo com escala NORMAL."""
+        from unittest.mock import patch
+        from app.models.escala import EscalaEntrada
+        from app.services.ponto_service import _get_expected_minutes
+
+        with app.app_context():
+            f = _criar_funcionario(db)
+            f.jornada_semanal = {"quinta": {"ativo": True, "minutos": 480}}
+            db.session.flush()
+            entrada = EscalaEntrada(
+                funcionario_id=f.id,
+                data=_DATA_QUINTA,
+                tipo="NORMAL",
+            )
+            db.session.add(entrada)
+            db.session.commit()
+            with patch("app.services.calendar_service.CalendarService.eh_feriado", return_value=True):
+                resultado = _get_expected_minutes(f, _DATA_QUINTA)
+            assert resultado == 0
+
+    def test_feriado_retorna_zero_mesmo_com_jornada(self, app, db):
+        """Feriado → 0 independente de jornada_semanal configurada."""
+        from unittest.mock import patch
+        from app.services.ponto_service import _get_expected_minutes
+
+        with app.app_context():
+            f = _criar_funcionario(db)
+            f.jornada_semanal = {"quinta": {"ativo": True, "minutos": 480}}
+            db.session.commit()
+            with patch("app.services.calendar_service.CalendarService.eh_feriado", return_value=True):
+                resultado = _get_expected_minutes(f, _DATA_QUINTA)
+            assert resultado == 0
+
+
+# ---------------------------------------------------------------------------
+# processar_dia com D7 (escala override) e D18 (feriado)
+# ---------------------------------------------------------------------------
+
+class TestProcessarDiaD7:
+    """Integração completa: processar_dia considera escala e feriado."""
+
+    def test_folga_na_escala_snapshot_zero(self, app, db):
+        """FOLGA na escala → expected_minutes_snapshot=0 → sem débito de ausência."""
+        from unittest.mock import patch
+        from datetime import date
+        from app.models.escala import EscalaEntrada
+
+        with app.app_context():
+            f = _criar_funcionario(db)
+            data = date(2026, 1, 15)
+            entrada = EscalaEntrada(funcionario_id=f.id, data=data, tipo="FOLGA")
+            db.session.add(entrada)
+            db.session.commit()
+
+            with patch("app.services.calendar_service.CalendarService.eh_feriado", return_value=False):
+                time_day = PontoService.processar_dia(f.id, data)
+
+            assert time_day.expected_minutes_snapshot == 0
+            # Sem batidas e expected=0 → saldo=0, sem débito
+            assert time_day.saldo_final_minutos == 0
+            assert time_day.needs_review is False
+
+    def test_feriado_com_batidas_saldo_dobrado(self, app, db):
+        """Feriado com batidas → minutos_trabalhados real + saldo = trabalhados × 2."""
+        from unittest.mock import patch
+        from datetime import date
+
+        with app.app_context():
+            f = _criar_funcionario(db)
+            data = date(2026, 1, 15)
+
+            t_base = datetime(2026, 1, 15, tzinfo=timezone.utc)
+            # Par de batidas: 8h–17h = 540 min
+            for hora in (8, 17):
+                db.session.add(TimeEntry(
+                    funcionario_id=f.id,
+                    shift_date=data,
+                    punch_time=t_base.replace(hour=hora),
+                    source="employee",
+                ))
+            db.session.commit()
+
+            with patch("app.services.calendar_service.CalendarService.eh_feriado", return_value=True):
+                time_day = PontoService.processar_dia(f.id, data)
+
+            assert time_day.expected_minutes_snapshot == 0
+            assert time_day.minutos_trabalhados == 540          # real, sem fator
+            assert time_day.saldo_calculado_minutos == 1080     # 540 × 2
+
+    def test_dia_normal_sem_mudancas(self, app, db):
+        """Dia comum sem escala e sem feriado: comportamento original preservado."""
+        from unittest.mock import patch
+        from datetime import date
+
+        with app.app_context():
+            f = _criar_funcionario(db)  # minutos_esperados_dia=480
+            data = date(2026, 1, 15)
+
+            t_base = datetime(2026, 1, 15, tzinfo=timezone.utc)
+            for hora in (8, 17):
+                db.session.add(TimeEntry(
+                    funcionario_id=f.id,
+                    shift_date=data,
+                    punch_time=t_base.replace(hour=hora),
+                    source="employee",
+                ))
+            db.session.commit()
+
+            with patch("app.services.calendar_service.CalendarService.eh_feriado", return_value=False):
+                time_day = PontoService.processar_dia(f.id, data)
+
+            assert time_day.expected_minutes_snapshot == 480
+            assert time_day.minutos_trabalhados == 540
+            assert time_day.saldo_calculado_minutos == 60   # 540 - 480
+
+    def test_escala_atualiza_snapshot_em_time_day_existente(self, app, db):
+        """Quando TimeDay já existe, processar_dia atualiza o expected_minutes_snapshot (D7)."""
+        from unittest.mock import patch
+        from datetime import date
+        from app.models.escala import EscalaEntrada
+
+        with app.app_context():
+            f = _criar_funcionario(db)
+            data = date(2026, 1, 15)
+
+            # TimeDay criado antes da escala existir (snapshot com jornada padrão)
+            old_day = TimeDay(
+                funcionario_id=f.id,
+                shift_date=data,
+                expected_minutes_snapshot=480,
+                tolerance_snapshot=10,
+                saldo_final_minutos=0,
+                minutos_trabalhados=0,
+                saldo_calculado_minutos=0,
+            )
+            db.session.add(old_day)
+            db.session.commit()
+
+            # Operador marca FOLGA após o TimeDay ser criado
+            entrada = EscalaEntrada(funcionario_id=f.id, data=data, tipo="FOLGA")
+            db.session.add(entrada)
+            db.session.commit()
+
+            with patch("app.services.calendar_service.CalendarService.eh_feriado", return_value=False):
+                PontoService.processar_dia(f.id, data)
+
+            db.session.refresh(old_day)
+            # Snapshot atualizado para 0 (FOLGA)
+            assert old_day.expected_minutes_snapshot == 0

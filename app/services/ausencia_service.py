@@ -7,8 +7,8 @@ Gerencia folgas, atestados e férias que suprimem alertas automáticos de atraso
 Quando uma ausência é aprovada e já existe um débito provisório no banco de horas,
 o serviço o reverte automaticamente.
 
-Antigravity Rule #1: toda mutação chama AuditService.
-Antigravity Rule #2: sem imports do Flask — pure Python, Cython-compatível.
+Auditoria obrigatória: toda mutação chama AuditService.
+Arquitetura em camadas: sem imports do Flask — pure Python, Cython-compatível.
 """
 
 from __future__ import annotations

@@ -3,10 +3,10 @@
 """
 Serviços de negócio para o módulo Estoque.
 
-Regras Antigravity obrigatórias:
+Regras de arquitetura obrigatórias:
     - Nenhum import Flask (request, session, current_app, g).
     - Parâmetros sempre explícitos; nunca ler contexto HTTP.
-    - Toda mutação chama AuditService (Regra #1).
+    - Toda mutação chama AuditService.
     - Compatível com compilação Cython.
 
 Classes:

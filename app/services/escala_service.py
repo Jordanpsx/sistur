@@ -1,0 +1,470 @@
+# Copyright (c) 2026 Jordan Barbosa Machado — All Rights Reserved
+
+"""
+EscalaService — Calendário mensal de turnos e folgas.
+
+Arquitetura em camadas: sem imports do Flask — puro Python, compatível com Cython.
+"""
+
+from __future__ import annotations
+
+import calendar
+from datetime import date, datetime
+
+from sqlalchemy import func
+
+from app.core.audit import AuditAction, AuditService
+from app.extensions import db
+from app.models.escala import EscalaEntrada
+from app.models.funcionario import Funcionario
+from app.services.base import BaseService
+
+_TIPOS_VALIDOS = {"NORMAL", "FOLGA"}
+_LABELS_VALIDOS = {"MANHA", "TARDE", "NOITE", "PLANTAO"}
+
+# Chaves de jornada_semanal alinhadas a date.weekday() (0=segunda ... 6=domingo).
+_DIAS_SEMANA = ("segunda", "terca", "quarta", "quinta", "sexta", "sabado", "domingo")
+
+
+def _normalizar_labels(labels) -> list[str]:
+    """Valida e normaliza a lista de rótulos opcionais de turno.
+
+    Args:
+        labels: Iterável de rótulos (ex.: ["MANHA", "tarde"]) ou None.
+
+    Returns:
+        Lista ordenada e sem duplicatas, apenas com rótulos válidos.
+
+    Raises:
+        ValueError: Se algum rótulo for inválido.
+    """
+    if not labels:
+        return []
+    vistos = []
+    for raw in labels:
+        v = (raw or "").strip().upper()
+        if not v:
+            continue
+        if v not in _LABELS_VALIDOS:
+            raise ValueError(f"Rótulo '{v}' inválido. Use: {', '.join(sorted(_LABELS_VALIDOS))}")
+        if v not in vistos:
+            vistos.append(v)
+    return sorted(vistos)
+
+
+def _label_do_horario(horario) -> str | None:
+    """Deriva um rótulo de turno a partir do horário de entrada padrão.
+
+    Regra: até 12h → MANHA; 12h–17h → TARDE; 17h em diante → NOITE.
+
+    Args:
+        horario: datetime.time ou None.
+
+    Returns:
+        Rótulo derivado, ou None se o horário não estiver definido.
+    """
+    if horario is None:
+        return None
+    if horario.hour < 12:
+        return "MANHA"
+    if horario.hour < 17:
+        return "TARDE"
+    return "NOITE"
+
+
+class EscalaService(BaseService):
+    """Gerencia escalas por funcionário × dia (estado base + rótulos de turno)."""
+
+    @staticmethod
+    def calendario_mes(
+        ano: int,
+        mes: int,
+        area_id: int | None = None,
+        equipe_id: int | None = None,
+    ) -> dict:
+        """Monta o calendário mensal de escalas.
+
+        Retorna estrutura pronta para o template: lista de funcionários com
+        um dict {dia: EscalaEntrada | None} para cada dia do mês.
+
+        Args:
+            ano: Ano (ex.: 2026).
+            mes: Mês (1–12).
+            area_id: Filtra funcionários por área. None = todas.
+            equipe_id: Filtra funcionários por equipe. None = todas.
+
+        Returns:
+            Dicionário com:
+            - dias_no_mes (int)
+            - fins_semana (set[int])
+            - linhas (list[dict]):
+                - funcionario (Funcionario)
+                - dias (dict[int, EscalaEntrada | None])
+            - totais (dict[str, int]): contagem por tipo (NORMAL/FOLGA) no mês
+            - totais_labels (dict[str, int]): contagem por rótulo de turno no mês
+        """
+        inicio = date(ano, mes, 1)
+        dias_no_mes = calendar.monthrange(ano, mes)[1]
+        fim = date(ano, mes, dias_no_mes)
+
+        fins_semana = {
+            d for d in range(1, dias_no_mes + 1)
+            if date(ano, mes, d).weekday() >= 5
+        }
+
+        query = db.session.query(Funcionario).filter_by(ativo=True).order_by(Funcionario.nome)
+
+        if area_id:
+            query = query.filter(Funcionario.area_id == area_id)
+
+        if equipe_id:
+            from app.models.organizacao import EquipeMembro
+            membros_ids = db.session.query(EquipeMembro.funcionario_id).filter_by(equipe_id=equipe_id).subquery()
+            query = query.filter(Funcionario.id.in_(membros_ids))
+
+        funcionarios = query.all()
+        fids = [f.id for f in funcionarios]
+
+        entradas = (
+            db.session.query(EscalaEntrada)
+            .filter(
+                EscalaEntrada.funcionario_id.in_(fids),
+                EscalaEntrada.data >= inicio,
+                EscalaEntrada.data <= fim,
+            )
+            .all()
+        ) if fids else []
+
+        # lookup: (funcionario_id, dia) → EscalaEntrada
+        lookup: dict[tuple[int, int], EscalaEntrada] = {
+            (e.funcionario_id, e.data.day): e for e in entradas
+        }
+
+        # totais por tipo (NORMAL/FOLGA) e por rótulo de turno
+        totais: dict[str, int] = {t: 0 for t in _TIPOS_VALIDOS}
+        totais_labels: dict[str, int] = {lb: 0 for lb in _LABELS_VALIDOS}
+        for e in entradas:
+            totais[e.tipo] = totais.get(e.tipo, 0) + 1
+            for lb in (e.labels or []):
+                totais_labels[lb] = totais_labels.get(lb, 0) + 1
+
+        linhas = [
+            {
+                "funcionario": f,
+                "dias": {
+                    d: lookup.get((f.id, d))
+                    for d in range(1, dias_no_mes + 1)
+                },
+            }
+            for f in funcionarios
+        ]
+
+        return {
+            "dias_no_mes": dias_no_mes,
+            "fins_semana": fins_semana,
+            "linhas": linhas,
+            "totais": totais,
+            "totais_labels": totais_labels,
+        }
+
+    _SNAP_FIELDS = ["funcionario_id", "data", "tipo", "labels", "equipe_id", "observacao"]
+
+    @staticmethod
+    def registrar(
+        funcionario_id: int,
+        data: date,
+        tipo: str,
+        labels: list[str] | None = None,
+        equipe_id: int | None = None,
+        observacao: str | None = None,
+        ator_id: int | None = None,
+    ) -> EscalaEntrada:
+        """Registra ou atualiza a escala de um funcionário em uma data.
+
+        Upsert: se já existir entrada para (funcionario_id, data), atualiza.
+
+        Args:
+            funcionario_id: PK do funcionário.
+            data: Data da escala.
+            tipo: Estado base do dia — "NORMAL" (trabalha) ou "FOLGA".
+            labels: Rótulos opcionais de turno (MANHA/TARDE/NOITE/PLANTAO).
+                Ignorados quando `tipo == "FOLGA"`.
+            equipe_id: Equipe associada (opcional).
+            observacao: Observação livre (opcional).
+            ator_id: ID do usuário que realizou a ação (para auditoria).
+
+        Returns:
+            EscalaEntrada persistida.
+
+        Raises:
+            ValueError: Se tipo/rótulo inválido ou funcionário não encontrado.
+        """
+        tipo = (tipo or "").strip().upper()
+        if tipo not in _TIPOS_VALIDOS:
+            raise ValueError(f"Tipo '{tipo}' inválido. Use: {', '.join(sorted(_TIPOS_VALIDOS))}")
+
+        labels_norm = [] if tipo == "FOLGA" else _normalizar_labels(labels)
+
+        funcionario = db.session.get(Funcionario, funcionario_id)
+        if not funcionario:
+            raise ValueError("Funcionário não encontrado.")
+
+        existente = db.session.query(EscalaEntrada).filter_by(
+            funcionario_id=funcionario_id, data=data
+        ).first()
+
+        if existente:
+            snap_before = EscalaService._snapshot(existente, EscalaService._SNAP_FIELDS)
+            existente.tipo = tipo
+            existente.labels = labels_norm
+            existente.equipe_id = equipe_id
+            existente.observacao = observacao
+            existente.criado_por_id = ator_id
+            existente.atualizado_em = datetime.utcnow()
+            db.session.flush()
+            snap_after = EscalaService._snapshot(existente, EscalaService._SNAP_FIELDS)
+            AuditService.log(
+                AuditAction.update, "escala",
+                entity_id=existente.id,
+                previous_state=snap_before,
+                new_state=snap_after,
+                actor_id=ator_id,
+            )
+            return existente
+
+        entrada = EscalaEntrada(
+            funcionario_id=funcionario_id,
+            data=data,
+            tipo=tipo,
+            labels=labels_norm,
+            equipe_id=equipe_id,
+            observacao=observacao,
+            criado_por_id=ator_id,
+        )
+        db.session.add(entrada)
+        db.session.flush()
+        snap = EscalaService._snapshot(entrada, EscalaService._SNAP_FIELDS)
+        AuditService.log(
+            AuditAction.create, "escala",
+            entity_id=entrada.id,
+            previous_state=None,
+            new_state=snap,
+            actor_id=ator_id,
+        )
+        return entrada
+
+    @staticmethod
+    def registrar_lote(
+        funcionario_ids: list[int],
+        datas: list[date],
+        tipo: str,
+        labels: list[str] | None = None,
+        equipe_id: int | None = None,
+        observacao: str | None = None,
+        ator_id: int | None = None,
+    ) -> int:
+        """Registra o mesmo estado para múltiplos funcionários e/ou datas.
+
+        Chama `registrar` para cada combinação (funcionario_id, data).
+
+        Args:
+            funcionario_ids: Lista de PKs de funcionários.
+            datas: Lista de datas.
+            tipo: Estado base a aplicar a todos — "NORMAL" ou "FOLGA".
+            labels: Rótulos opcionais de turno.
+            equipe_id: Equipe associada (opcional).
+            observacao: Observação livre (opcional).
+            ator_id: ID do usuário que realizou a ação.
+
+        Returns:
+            Número de entradas criadas ou atualizadas.
+        """
+        count = 0
+        for fid in funcionario_ids:
+            for d in datas:
+                EscalaService.registrar(fid, d, tipo, labels, equipe_id, observacao, ator_id)
+                count += 1
+        return count
+
+    @staticmethod
+    def remover(
+        funcionario_id: int,
+        data: date,
+        ator_id: int | None = None,
+    ) -> None:
+        """Remove a entrada de escala de um funcionário em uma data.
+
+        Args:
+            funcionario_id: PK do funcionário.
+            data: Data a remover.
+            ator_id: ID do usuário (auditoria).
+
+        Raises:
+            ValueError: Se não existir entrada para (funcionario_id, data).
+        """
+        entrada = db.session.query(EscalaEntrada).filter_by(
+            funcionario_id=funcionario_id, data=data
+        ).first()
+        if not entrada:
+            raise ValueError("Entrada de escala não encontrada.")
+
+        snap = EscalaService._snapshot(entrada, EscalaService._SNAP_FIELDS)
+        eid = entrada.id
+        db.session.delete(entrada)
+        db.session.flush()
+        AuditService.log(
+            AuditAction.delete, "escala",
+            entity_id=eid,
+            previous_state=snap,
+            new_state=None,
+            actor_id=ator_id,
+        )
+
+    @staticmethod
+    def funcionarios_de_folga(data: date) -> list[int]:
+        """Retorna IDs dos funcionários com FOLGA registrada em uma data.
+
+        Args:
+            data: Data a consultar.
+
+        Returns:
+            Lista de funcionario_id com tipo == 'FOLGA' na data.
+        """
+        rows = (
+            db.session.query(EscalaEntrada.funcionario_id)
+            .filter(EscalaEntrada.data == data, EscalaEntrada.tipo == "FOLGA")
+            .all()
+        )
+        return [r.funcionario_id for r in rows]
+
+    @staticmethod
+    def resumo_mes(funcionario_id: int, ano: int, mes: int) -> dict[str, int]:
+        """Conta entradas por tipo para um funcionário em um mês.
+
+        Args:
+            funcionario_id: PK do funcionário.
+            ano: Ano.
+            mes: Mês (1–12).
+
+        Returns:
+            Dict tipo → contagem (ex.: {"NORMAL": 22, "FOLGA": 8}).
+        """
+        inicio = date(ano, mes, 1)
+        dias_no_mes = calendar.monthrange(ano, mes)[1]
+        fim = date(ano, mes, dias_no_mes)
+
+        rows = (
+            db.session.query(EscalaEntrada.tipo, func.count(EscalaEntrada.id))
+            .filter(
+                EscalaEntrada.funcionario_id == funcionario_id,
+                EscalaEntrada.data >= inicio,
+                EscalaEntrada.data <= fim,
+            )
+            .group_by(EscalaEntrada.tipo)
+            .all()
+        )
+        return {tipo: cnt for tipo, cnt in rows}
+
+    @staticmethod
+    def gerar_a_partir_do_padrao(
+        ano: int,
+        mes: int,
+        area_id: int | None = None,
+        equipe_id: int | None = None,
+        sobrescrever: bool = False,
+        ator_id: int | None = None,
+    ) -> dict:
+        """Gera a escala do mês a partir da jornada semanal de cada funcionário.
+
+        Para cada funcionário CLT ativo com `jornada_semanal` definida, percorre
+        os dias do mês e escala automaticamente:
+          - dia da semana **ativo** na jornada → tipo NORMAL, com o rótulo de
+            turno derivado do `horario_entrada_padrao` (quando houver);
+          - dia da semana **inativo** → tipo FOLGA.
+
+        Diaristas e funcionários sem jornada não são escalados (entram em
+        `sem_padrao`). Por padrão preenche apenas dias ainda vazios; com
+        `sobrescrever=True` substitui entradas existentes.
+
+        Args:
+            ano: Ano (ex.: 2026).
+            mes: Mês (1–12).
+            area_id: Filtra funcionários por área. None = todas.
+            equipe_id: Filtra funcionários por equipe. None = todas.
+            sobrescrever: Se True, substitui entradas já existentes no mês.
+            ator_id: ID do usuário que realizou a ação (auditoria).
+
+        Returns:
+            Dicionário com:
+            - criados (int), atualizados (int), pulados (int)
+            - sem_padrao (list[Funcionario]): CLTs sem jornada definida
+            - total_funcionarios (int): considerados na geração
+        """
+        inicio = date(ano, mes, 1)
+        dias_no_mes = calendar.monthrange(ano, mes)[1]
+        fim = date(ano, mes, dias_no_mes)
+
+        query = (
+            db.session.query(Funcionario)
+            .filter(Funcionario.ativo == True, Funcionario.tipo_contrato == "CLT")
+            .order_by(Funcionario.nome)
+        )
+        if area_id:
+            query = query.filter(Funcionario.area_id == area_id)
+        if equipe_id:
+            from app.models.organizacao import EquipeMembro
+            membros_ids = db.session.query(EquipeMembro.funcionario_id).filter_by(equipe_id=equipe_id).subquery()
+            query = query.filter(Funcionario.id.in_(membros_ids))
+
+        funcionarios = query.all()
+        fids = [f.id for f in funcionarios]
+
+        # Entradas já existentes no mês para evitar uma query por célula.
+        existentes: set[tuple[int, int]] = set()
+        if fids:
+            for e in (
+                db.session.query(EscalaEntrada.funcionario_id, EscalaEntrada.data)
+                .filter(
+                    EscalaEntrada.funcionario_id.in_(fids),
+                    EscalaEntrada.data >= inicio,
+                    EscalaEntrada.data <= fim,
+                )
+                .all()
+            ):
+                existentes.add((e.funcionario_id, e.data.day))
+
+        criados = atualizados = pulados = 0
+        sem_padrao: list[Funcionario] = []
+
+        for f in funcionarios:
+            jornada = f.jornada_semanal
+            if not jornada:
+                sem_padrao.append(f)
+                continue
+            label_padrao = _label_do_horario(f.horario_entrada_padrao)
+            for d in range(1, dias_no_mes + 1):
+                data = date(ano, mes, d)
+                ja_existe = (f.id, d) in existentes
+                if ja_existe and not sobrescrever:
+                    pulados += 1
+                    continue
+                dia_cfg = jornada.get(_DIAS_SEMANA[data.weekday()]) or {}
+                if dia_cfg.get("ativo"):
+                    tipo = "NORMAL"
+                    labels = [label_padrao] if label_padrao else []
+                else:
+                    tipo = "FOLGA"
+                    labels = []
+                EscalaService.registrar(f.id, data, tipo, labels, equipe_id, None, ator_id)
+                if ja_existe:
+                    atualizados += 1
+                else:
+                    criados += 1
+
+        return {
+            "criados": criados,
+            "atualizados": atualizados,
+            "pulados": pulados,
+            "sem_padrao": sem_padrao,
+            "total_funcionarios": len(funcionarios),
+        }

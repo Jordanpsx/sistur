@@ -77,9 +77,15 @@ def dashboard():
         mes, ano = hoje.month, hoje.year
 
     # --- Aba 1: Visão Geral ---
+    try:
+        pag_matriz = max(1, int(request.args.get("pag_matriz") or 1))
+    except (ValueError, TypeError):
+        pag_matriz = 1
+
     resumo = RHService.resumo_mensal(ano, mes)
     alertas = RHService.alertas_revisao(7)
-    matriz = RHService.matriz_batidas_mes(ano, mes)
+    folgas_hoje = RHService.funcionarios_de_folga(hoje)
+    matriz = RHService.matriz_batidas_mes(ano, mes, page=pag_matriz)
 
     # Meses adjacentes para navegação ← →
     primeiro_do_mes = date(ano, mes, 1)
@@ -98,14 +104,20 @@ def dashboard():
     area_id = int(request.args["area_id"]) if request.args.get("area_id") else None
     status = request.args.get("status", "ativo")
     aba = request.args.get("aba", "visao-geral")
+    try:
+        page = max(1, int(request.args.get("page") or 1))
+    except (ValueError, TypeError):
+        page = 1
 
-    funcionarios = RHService.listar_com_filtros(q=q, area_id=area_id, status=status)
+    funcionarios = RHService.listar_com_filtros(q=q, area_id=area_id, status=status, page=page)
     areas = db.session.query(Area).filter_by(is_active=True).order_by(Area.name).all()
 
     return render_template(
         "rh/index.html",
         resumo=resumo,
         alertas=alertas,
+        folgas_hoje=folgas_hoje,
+        hoje=hoje,
         matriz=matriz,
         dias_semana_labels=dias_semana_labels,
         funcionarios=funcionarios,
@@ -116,6 +128,8 @@ def dashboard():
         aba=aba,
         mes=mes,
         ano=ano,
+        page=page,
+        pag_matriz=pag_matriz,
         mes_ant_mes=mes_ant.month,
         mes_ant_ano=mes_ant.year,
         mes_prx_mes=mes_prx.month,
@@ -239,8 +253,12 @@ def listar_funcionarios():
     q = (request.args.get("q") or "").strip()
     area_id = int(request.args["area_id"]) if request.args.get("area_id") else None
     status = request.args.get("status", "ativo")
+    try:
+        page = max(1, int(request.args.get("page") or 1))
+    except (ValueError, TypeError):
+        page = 1
 
-    funcionarios = RHService.listar_com_filtros(q=q, area_id=area_id, status=status)
+    funcionarios = RHService.listar_com_filtros(q=q, area_id=area_id, status=status, page=page)
     areas = db.session.query(Area).filter_by(is_active=True).order_by(Area.name).all()
 
     return render_template(
@@ -250,6 +268,7 @@ def listar_funcionarios():
         q=q,
         area_id=area_id,
         status=status,
+        page=page,
     )
 
 
@@ -294,6 +313,9 @@ def novo_funcionario():
     ator_id = _get_ator_id()
 
     try:
+        _vd_raw = (request.form.get("valor_diaria") or "").strip()
+        _valor_diaria = float(_vd_raw.replace(",", ".")) if _vd_raw else None
+
         f = FuncionarioService.criar(
             nome=request.form.get("nome", ""),
             cpf=request.form.get("cpf", ""),
@@ -302,6 +324,8 @@ def novo_funcionario():
             area_id=int(request.form["area_id"]) if request.form.get("area_id") else None,
             minutos_esperados_dia=int(request.form.get("minutos_esperados_dia") or 480),
             minutos_almoco=int(request.form.get("minutos_almoco") or 60),
+            tipo_contrato=request.form.get("tipo_contrato") or "CLT",
+            valor_diaria=_valor_diaria,
             ator_id=ator_id,
         )
     except ValueError as exc:
@@ -411,6 +435,11 @@ def editar_funcionario(funcionario_id: int):
 
     dados["jornada_semanal"] = _parse_jornada(request.form)
 
+    # Tipo de contrato e valor de diária (2.2)
+    dados["tipo_contrato"] = request.form.get("tipo_contrato") or "CLT"
+    _vd_raw = (request.form.get("valor_diaria") or "").strip()
+    dados["valor_diaria"] = float(_vd_raw.replace(",", ".")) if _vd_raw else None
+
     # Horário de entrada padrão para monitoramento de atrasos (campo time HTML → datetime.time)
     _hep = (request.form.get("horario_entrada_padrao") or "").strip()
     if _hep:
@@ -483,6 +512,33 @@ def desativar_funcionario(funcionario_id: int):
 
     flash(f"Funcionário {f.nome} desativado.", "aviso")
     return redirect(url_for("rh.listar_funcionarios"))
+
+
+@bp.route("/funcionarios/<int:funcionario_id>/reativar", methods=["POST"])
+@login_required
+@require_permission("funcionarios", "desativar")
+def reativar_funcionario(funcionario_id: int):
+    """Reverte o soft-delete de um funcionário (ativo=True).
+
+    Usa a mesma permissão de 'desativar' pois governa o ciclo ativo/inativo.
+    A ação é auditada automaticamente por FuncionarioService.reativar.
+
+    Path params:
+        funcionario_id (int): PK do funcionário a reativar.
+
+    Returns:
+        Redirect para rh.listar_funcionarios com flash de confirmação ou erro.
+    """
+    ator_id = _get_ator_id()
+
+    try:
+        f = FuncionarioService.reativar(funcionario_id, ator_id)
+    except ValueError as exc:
+        flash(str(exc), "erro")
+        return redirect(url_for("rh.listar_funcionarios", status="inativo"))
+
+    flash(f"Funcionário {f.nome} reativado.", "sucesso")
+    return redirect(url_for("rh.listar_funcionarios", status="inativo"))
 
 
 # ---------------------------------------------------------------------------
@@ -791,9 +847,9 @@ def folha_ponto_adicionar_batida(funcionario_id: int):
         if not motivo:
             raise ValueError("O motivo é obrigatório.")
 
-        punch_time = datetime.strptime(horario_str, "%Y-%m-%dT%H:%M").replace(
-            tzinfo=timezone.utc
-        )
+        from app.services.timezone_service import TimezoneService
+
+        punch_time = TimezoneService.parse_datetime_local(horario_str)
         entry = PontoService.registrar_batida(
             funcionario_id=funcionario_id,
             punch_time=punch_time,
@@ -843,9 +899,9 @@ def folha_ponto_editar_batida(funcionario_id: int, entry_id: int):
     try:
         if not horario_str:
             raise ValueError("O horário é obrigatório.")
-        novo_horario = datetime.strptime(horario_str, "%Y-%m-%dT%H:%M").replace(
-            tzinfo=timezone.utc
-        )
+        from app.services.timezone_service import TimezoneService
+
+        novo_horario = TimezoneService.parse_datetime_local(horario_str)
         PontoService.editar_batida_admin(
             time_entry_id=entry_id,
             novo_horario=novo_horario,
@@ -1032,8 +1088,8 @@ def folha_ponto_pdf(funcionario_id: int):
 def qrcode_png(funcionario_id: int):
     """Serve a imagem PNG do QR code do funcionário.
 
-    Exige permissão rh.view ou que o próprio colaborador esteja visualizando
-    seu QR code (self-serve).
+    Exige permissão qrcode.view para ver o QR de outro funcionário.
+    Colaboradores podem sempre visualizar o próprio QR (self-serve).
 
     Args:
         funcionario_id: PK do funcionário cujo QR code será gerado.
@@ -1044,8 +1100,8 @@ def qrcode_png(funcionario_id: int):
     from flask import current_app
 
     ator_id = session["funcionario_id"]
-    # Permite visualização própria OU quem tem permissão de RH
-    if ator_id != funcionario_id and not has_permission(ator_id, "rh", "view"):
+    # Permite visualização própria OU quem tem permissão específica de QR code
+    if ator_id != funcionario_id and not has_permission(ator_id, "qrcode", "view"):
         abort(403)
 
     funcionario = db.session.get(Funcionario, funcionario_id)
@@ -1078,11 +1134,12 @@ def qrcode_png(funcionario_id: int):
 
 @bp.route("/funcionarios/<int:funcionario_id>/regenerar-qrcode", methods=["POST"])
 @login_required
-@require_permission("rh", "edit")
+@require_permission("qrcode", "regenerar")
 def regenerar_qrcode(funcionario_id: int):
     """Invalida o QR code atual e emite um novo token para o funcionário.
 
     Deve ser usado quando o QR code físico é perdido ou comprometido.
+    Exige permissão qrcode.regenerar (ação sensível: revoga o crachá físico).
 
     Args:
         funcionario_id: PK do funcionário cujo QR code será regenerado.

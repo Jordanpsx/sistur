@@ -3,10 +3,10 @@
 """
 InformativoService — CRUD de snippets de informação com sincronização WordPress e Bot.
 
-Design constraints (Antigravity Rule #2 + compatibilidade com Cython):
+Design constraints (Arquitetura em camadas + compatibilidade com Cython):
 - SEM imports Flask (sem request, session, current_app, g).
 - Recebe parâmetros explícitos; nunca acessa o contexto HTTP.
-- Chama AuditService em toda mutação (Antigravity Rule #1).
+- Chama AuditService em toda mutação (Auditoria obrigatória).
 
 Fluxo de sincronização pós-commit
 ----------------------------------

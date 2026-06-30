@@ -65,7 +65,7 @@
     }
 
     .card {
-      background: white;
+      background: var(--c-surface);
       border: 1px solid #e2e8f0;
       border-radius: 12px;
       padding: 1.5rem;
@@ -105,6 +105,7 @@
     .empty-state-icon {
       font-size: 3rem;
       margin-bottom: 0.5rem;
+      color: #0d9488;
     }
   </style>
 </head>
@@ -158,7 +159,7 @@
     </div>
     {% else %}
     <div class="card empty-state">
-      <div class="empty-state-icon">📍</div>
+      <div class="empty-state-icon"><svg width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-.125em" aria-hidden="true"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg></div>
       <p style="margin: 0; font-size: 1rem;">Nenhum local cadastrado</p>
       <p style="margin: 0.5rem 0 0 0; font-size: 0.875rem;">Crie o primeiro local para começar a aceitar reservas.</p>
     </div>

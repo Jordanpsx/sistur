@@ -10,12 +10,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>{{ company_name }} | Minha Área</title>
 
-  <script src="https://cdn.tailwindcss.com"></script>
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link
-    href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=DM+Mono:wght@400;500&display=swap"
-    rel="stylesheet" />
+  {% include '_design_system.html' %}
 
   <style>
     /* ─── White-label CSS Variables ─────────────────────────────────────────── */
@@ -25,7 +20,7 @@
       --primary-dark: #0f766e;
       --primary-hero: #134e4a;
       --primary-hero-2: #0f766e;
-      --bg-page: #f0fdfa;
+      --bg-page: var(--c-bg);
 
       /* Module accent colors */
       --mod-rh: #6366f1;
@@ -59,10 +54,10 @@
       position: sticky;
       top: 0;
       z-index: 50;
-      background: rgba(255, 255, 255, 0.85);
+      background: color-mix(in srgb, var(--c-surface) 85%, transparent);
       backdrop-filter: blur(16px);
       -webkit-backdrop-filter: blur(16px);
-      border-bottom: 1px solid rgba(0, 0, 0, 0.06);
+      border-bottom: 1px solid var(--c-border);
     }
 
     .topbar-inner {
@@ -103,7 +98,7 @@
     .topbar-name {
       font-size: 0.875rem;
       font-weight: 700;
-      color: #334155;
+      color: var(--c-text);
       display: none;
     }
 
@@ -114,7 +109,7 @@
     }
 
     .topbar-sub {
-      color: #94a3b8;
+      color: var(--c-text-muted);
       font-weight: 400;
     }
 
@@ -127,7 +122,7 @@
     .topbar-employee {
       font-size: 0.8rem;
       font-weight: 600;
-      color: #475569;
+      color: var(--c-text-muted);
       display: none;
     }
 
@@ -145,9 +140,9 @@
       border-radius: 8px;
       font-size: 0.8rem;
       font-weight: 600;
-      color: #64748b;
+      color: var(--c-text-muted);
       background: transparent;
-      border: 1px solid #e2e8f0;
+      border: 1px solid var(--c-border);
       cursor: pointer;
       transition: all 0.15s ease;
     }
@@ -156,6 +151,341 @@
       background: #fef2f2;
       color: #dc2626;
       border-color: #fecaca;
+    }
+
+    .ia-chat-toggle {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 44px;
+      height: 44px;
+      border: 0;
+      border-radius: 8px;
+      color: var(--c-text-muted);
+      background: transparent;
+      cursor: pointer;
+      transition: background 0.15s, color 0.15s;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    .ia-chat-toggle:hover,
+    .ia-chat-toggle[aria-expanded="true"] {
+      color: #7c3aed;
+      background: #f5f3ff;
+    }
+
+    .ia-chat-panel {
+      position: fixed;
+      right: 1rem;
+      bottom: 1rem;
+      z-index: 80;
+      display: none;
+      flex-direction: column;
+      width: min(420px, calc(100vw - 2rem));
+      height: min(620px, calc(100vh - 5rem));
+      max-height: 620px;
+      background: var(--c-surface);
+      border: 1px solid var(--c-border);
+      border-radius: 14px;
+      box-shadow: 0 20px 50px rgba(15, 23, 42, 0.18);
+      overflow: hidden;
+    }
+
+    .ia-chat-panel.open {
+      display: flex;
+    }
+
+    .ia-chat-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.75rem;
+      padding: 0.875rem 1rem;
+      border-bottom: 1px solid var(--c-border);
+      background: var(--c-surface);
+    }
+
+    .ia-chat-title {
+      display: flex;
+      align-items: center;
+      gap: 0.625rem;
+      min-width: 0;
+    }
+
+    .ia-chat-title-icon {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 34px;
+      height: 34px;
+      border-radius: 10px;
+      background: #ede9fe;
+      color: #7c3aed;
+      flex-shrink: 0;
+    }
+
+    .ia-chat-title h2 {
+      margin: 0;
+      color: var(--c-text);
+      font-size: 0.95rem;
+      font-weight: 800;
+      line-height: 1.2;
+    }
+
+    .ia-chat-title span {
+      display: block;
+      color: var(--c-text-muted);
+      font-size: 0.72rem;
+      font-weight: 600;
+      line-height: 1.25;
+      margin-top: 0.125rem;
+    }
+
+    .ia-chat-close {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 36px;
+      height: 36px;
+      border: 1px solid var(--c-border);
+      border-radius: 8px;
+      color: var(--c-text-muted);
+      background: var(--c-surface);
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+
+    .ia-chat-close:hover {
+      background: var(--c-surface-2);
+      color: var(--c-text);
+    }
+
+    .ia-chat-messages {
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      padding: 1rem;
+      display: flex;
+      flex-direction: column;
+      gap: 0.625rem;
+      background: var(--c-surface-2);
+    }
+
+    .ia-chat-empty {
+      margin: auto 0;
+      color: var(--c-text-muted);
+      font-size: 0.875rem;
+      line-height: 1.45;
+      text-align: center;
+    }
+
+    .ia-chat-msg {
+      max-width: 88%;
+      padding: 0.625rem 0.75rem;
+      border-radius: 12px;
+      font-size: 0.875rem;
+      line-height: 1.45;
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+    }
+
+    .ia-chat-msg.user {
+      align-self: flex-end;
+      color: #fff;
+      background: var(--primary);
+      border-bottom-right-radius: 4px;
+    }
+
+    .ia-chat-msg.bot {
+      align-self: flex-start;
+      color: var(--c-text);
+      background: var(--c-surface);
+      border: 1px solid var(--c-border);
+      border-bottom-left-radius: 4px;
+      white-space: normal;
+    }
+
+    .ia-chat-msg.erro {
+      align-self: flex-start;
+      color: #991b1b;
+      background: #fee2e2;
+      border: 1px solid #fecaca;
+    }
+
+    .ia-chat-rich {
+      display: flex;
+      flex-direction: column;
+      gap: 0.425rem;
+    }
+
+    .ia-chat-rich p {
+      margin: 0;
+    }
+
+    .ia-chat-rich h3 {
+      margin: 0.125rem 0 0;
+      color: var(--c-text);
+      font-size: 0.92rem;
+      line-height: 1.35;
+      font-weight: 800;
+    }
+
+    .ia-chat-rich ul {
+      margin: 0;
+      padding-left: 1.1rem;
+      display: flex;
+      flex-direction: column;
+      gap: 0.25rem;
+    }
+
+    .ia-chat-rich li {
+      margin: 0;
+    }
+
+    .ia-chat-rich strong {
+      color: var(--c-text);
+      font-weight: 800;
+    }
+
+    .ia-chat-rich code {
+      font-family: 'DM Mono', monospace;
+      font-size: 0.8125rem;
+      color: var(--c-text);
+      background: var(--c-border);
+      padding: 1px 4px;
+      border-radius: 5px;
+    }
+
+    .ia-chat-tools {
+      align-self: flex-start;
+      max-width: 88%;
+      padding: 0.375rem 0.625rem;
+      border-radius: 8px;
+      color: var(--c-text-muted);
+      background: var(--c-border);
+      font-size: 0.75rem;
+      line-height: 1.4;
+    }
+
+    .ia-chat-tools code {
+      color: var(--c-text-muted);
+      font-family: 'DM Mono', monospace;
+      font-size: 0.8125rem;
+    }
+
+    .ia-chat-sources {
+      align-self: flex-start;
+      max-width: 88%;
+      display: flex;
+      flex-direction: column;
+      gap: 0.375rem;
+      padding: 0.5rem;
+      border-radius: 10px;
+      border: 1px solid #dbeafe;
+      background: #eff6ff;
+    }
+
+    .ia-chat-sources-title {
+      color: #1e40af;
+      font-size: 0.75rem;
+      font-weight: 800;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+    }
+
+    .ia-chat-source-link {
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      gap: 0.125rem;
+      min-height: 44px;
+      padding: 0.425rem 0.5rem;
+      border-radius: 8px;
+      color: #1d4ed8;
+      background: var(--c-surface);
+      border: 1px solid #bfdbfe;
+      text-decoration: none;
+    }
+
+    .ia-chat-source-link:hover {
+      border-color: #60a5fa;
+      background: #f8fbff;
+    }
+
+    .ia-chat-source-link strong {
+      font-size: 0.875rem;
+      line-height: 1.25;
+    }
+
+    .ia-chat-source-link span {
+      color: var(--c-text-muted);
+      font-size: 0.75rem;
+      line-height: 1.3;
+    }
+
+    .ia-chat-form {
+      display: flex;
+      align-items: flex-end;
+      gap: 0.5rem;
+      padding: 0.75rem;
+      border-top: 1px solid var(--c-border);
+      background: var(--c-surface);
+    }
+
+    .ia-chat-input {
+      flex: 1;
+      min-height: 44px;
+      max-height: 132px;
+      resize: none;
+      border: 1px solid var(--c-border);
+      border-radius: 10px;
+      padding: 0.75rem;
+      font: inherit;
+      font-size: 0.875rem;
+      line-height: 1.35;
+      color: var(--c-text);
+    }
+
+    .ia-chat-input:focus {
+      outline: none;
+      border-color: var(--primary);
+      box-shadow: 0 0 0 3px rgba(13, 148, 136, 0.12);
+    }
+
+    .ia-chat-send {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 44px;
+      height: 44px;
+      border: 0;
+      border-radius: 10px;
+      color: #fff;
+      background: var(--primary);
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+
+    .ia-chat-send:disabled {
+      opacity: 0.5;
+      cursor: not-allowed;
+    }
+
+    .ia-chat-dots span {
+      animation: iaBlink 1.2s infinite;
+    }
+
+    .ia-chat-dots span:nth-child(2) {
+      animation-delay: 0.2s;
+    }
+
+    .ia-chat-dots span:nth-child(3) {
+      animation-delay: 0.4s;
+    }
+
+    @keyframes iaBlink {
+      0%, 100% { opacity: 0.25; }
+      50% { opacity: 1; }
     }
 
     /* ─── Hero Banner ───────────────────────────────────────────────────────── */
@@ -291,7 +621,7 @@
       font-weight: 700;
       letter-spacing: 0.1em;
       text-transform: uppercase;
-      color: #94a3b8;
+      color: var(--c-text-muted);
       margin: 0 0 1rem;
     }
 
@@ -322,9 +652,9 @@
 
     /* ─── Module Card ───────────────────────────────────────────────────────── */
     .mod-card {
-      background: #fff;
+      background: var(--c-surface);
       border-radius: 16px;
-      border: 1px solid #f1f5f9;
+      border: 1px solid var(--c-border);
       border-left: 4px solid transparent;
       padding: 1.25rem 1.25rem 1.25rem 1.1rem;
       text-decoration: none;
@@ -374,34 +704,26 @@
       }
     }
 
-    /* Active card hover */
+    /* Cor de acento por módulo — dirige hover/ícone de forma uniforme.
+       Cards genéricos definem --mod-accent inline no próprio style. */
+    .mod-card.mod-rh          { --mod-accent: var(--mod-rh); }
+    .mod-card.mod-ponto       { --mod-accent: var(--mod-ponto); }
+    .mod-card.mod-holerite    { --mod-accent: var(--mod-holerite); }
+    .mod-card.mod-estoque     { --mod-accent: var(--mod-estoque); }
+    .mod-card.mod-restaurante { --mod-accent: var(--mod-restaurante); }
+    .mod-card.mod-reservas    { --mod-accent: var(--mod-reservas); }
+    .mod-card.mod-audit       { --mod-accent: var(--mod-audit); }
+    .mod-card.mod-config      { --mod-accent: #7c3aed; }
+
+    /* Hover ÚNICO para TODOS os módulos ativos (consistência) */
     .mod-card.mod-active:hover {
       transform: translateY(-4px);
+      border-left-color: var(--mod-accent, var(--primary));
+      box-shadow: 0 12px 28px color-mix(in srgb, var(--mod-accent, var(--primary)) 20%, transparent);
     }
 
-    .mod-card.mod-active.mod-rh:hover {
-      box-shadow: 0 12px 28px rgba(99, 102, 241, 0.18);
-      border-left-color: var(--mod-rh);
-    }
-
-    .mod-card.mod-active.mod-ponto:hover {
-      box-shadow: 0 12px 28px rgba(13, 148, 136, 0.18);
-      border-left-color: var(--mod-ponto);
-    }
-
-    .mod-card.mod-active.mod-holerite:hover {
-      box-shadow: 0 12px 28px rgba(217, 119, 6, 0.18);
-      border-left-color: var(--mod-holerite);
-    }
-
-    .mod-card.mod-active.mod-estoque:hover {
-      box-shadow: 0 12px 28px rgba(234, 88, 12, 0.18);
-      border-left-color: var(--mod-estoque);
-    }
-
-    .mod-card.mod-active.mod-restaurante:hover {
-      box-shadow: 0 12px 28px rgba(5, 150, 105, 0.18);
-      border-left-color: var(--mod-restaurante);
+    .mod-card.mod-active:hover .mod-card-title {
+      color: var(--mod-accent, var(--primary));
     }
 
     /* Disabled card */
@@ -434,10 +756,6 @@
     }
 
     /* Configurações card — super admin only */
-    .mod-card.mod-config {
-      border-left-color: #7c3aed;
-    }
-
     .mod-card.mod-config:hover {
       box-shadow: 0 12px 28px rgba(124, 58, 237, 0.18);
       border-left-color: #7c3aed;
@@ -473,7 +791,20 @@
       align-items: center;
       justify-content: center;
       flex-shrink: 0;
-      transition: background 0.2s ease;
+      transition: background 0.2s ease, color 0.2s ease;
+    }
+
+    /* Ícone padrão tonalizado pela cor de acento — cobre módulos sem regra
+       própria (audit, e os cards genéricos com --mod-accent inline). As regras
+       específicas por módulo abaixo têm precedência (maior especificidade). */
+    .mod-card .mod-icon {
+      background: color-mix(in srgb, var(--mod-accent, var(--primary)) 14%, transparent);
+      color: var(--mod-accent, var(--primary));
+    }
+
+    .mod-card.mod-active:hover .mod-icon {
+      background: var(--mod-accent, var(--primary));
+      color: #fff;
     }
 
     .mod-card.mod-rh .mod-icon {
@@ -502,8 +833,8 @@
     }
 
     .mod-card.mod-disabled .mod-icon {
-      background: #f1f5f9;
-      color: #94a3b8;
+      background: var(--c-border);
+      color: var(--c-text-muted);
     }
 
     .mod-card.mod-active.mod-rh:hover .mod-icon {
@@ -534,7 +865,7 @@
     .mod-card-title {
       font-size: 0.9rem;
       font-weight: 700;
-      color: #1e293b;
+      color: var(--c-text);
       margin: 0 0 0.25rem;
       transition: color 0.2s ease;
     }
@@ -621,7 +952,7 @@
 
     .mod-card-desc {
       font-size: 0.775rem;
-      color: #94a3b8;
+      color: var(--c-text-muted);
       line-height: 1.45;
       margin: 0;
     }
@@ -682,6 +1013,13 @@
       .topbar-inner {
         padding: 0 1rem;
       }
+
+      .ia-chat-panel {
+        right: 0.75rem;
+        bottom: 0.75rem;
+        width: calc(100vw - 1.5rem);
+        height: min(620px, calc(100vh - 4.5rem));
+      }
     }
   </style>
 </head>
@@ -711,11 +1049,27 @@
 
       <div class="topbar-actions">
         {% include '_avisos_bell.html' %}
+        {% if is_super_admin %}
+        <button type="button"
+                class="ia-chat-toggle"
+                id="iaChatToggle"
+                aria-controls="iaChatPanel"
+                aria-expanded="false"
+                title="Assistente IA">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <path d="M21 15a4 4 0 0 1-4 4H8l-5 3V7a4 4 0 0 1 4-4h10a4 4 0 0 1 4 4z"
+                  stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+            <path d="M8 9h8M8 13h5"
+                  stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+          </svg>
+        </button>
+        {% endif %}
         <span class="topbar-employee">{{ funcionario.nome.split()[0] | e }}</span>
         <a href="{{ url_for('portal.minha_senha_form') }}"
            title="Alterar senha"
-           class="inline-flex items-center justify-center w-9 h-9 rounded-full
-                  text-slate-400 hover:text-teal-600 hover:bg-teal-50
+           aria-label="Alterar senha"
+           class="inline-flex items-center justify-center w-11 h-11 rounded-full
+                  text-content-muted hover:text-primary hover:bg-surface-2
                   transition-colors duration-150">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none">
             <rect x="3" y="11" width="18" height="11" rx="2"
@@ -950,7 +1304,7 @@
 
       <!-- Consumo de Itens — visível para quem tem reservas.view ou audit.view_all -->
       {% if perms.reservas.view or perms.audit.view_all or is_super_admin %}
-      <a href="{{ url_for('admin.items_consumption') }}" class="mod-card mod-active" style="border-left-color:#f59e0b;">
+      <a href="{{ url_for('admin.items_consumption') }}" class="mod-card mod-active" style="--mod-accent:#f59e0b;">
         <div class="mod-card-header">
           <div class="mod-icon" style="background:#fef3c7;color:#d97706;">
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
@@ -991,7 +1345,7 @@
 
       <!-- Logs de Integração — visível para super_admin / audit.view_all -->
       {% if is_super_admin or perms.audit.view_all %}
-      <a href="{{ url_for('admin.integration_logs') }}" class="mod-card mod-active" style="border-left-color:#0ea5e9;">
+      <a href="{{ url_for('admin.integration_logs') }}" class="mod-card mod-active" style="--mod-accent:#0ea5e9;">
         <div class="mod-card-header">
           <div class="mod-icon" style="background:#e0f2fe;color:#0284c7;">
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
@@ -1010,7 +1364,7 @@
 
       <!-- Avisos / Notificações — visível a quem tem avisos.view -->
       {% if perms.avisos.view %}
-      <a href="{{ url_for('avisos.index') }}" class="mod-card mod-active" style="border-left-color: #f59e0b;">
+      <a href="{{ url_for('avisos.index') }}" class="mod-card mod-active" style="--mod-accent:#f59e0b;">
         <div class="mod-card-header">
           <div class="mod-icon" style="background:#fef3c7;color:#d97706;transition:background 0.2s,color 0.2s;">
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
@@ -1062,7 +1416,7 @@
 
       <!-- Bot Intelligence — visível apenas para super_admin -->
       {% if is_super_admin %}
-      <a href="{{ url_for('configuracoes.bot_index') }}" class="mod-card mod-active" style="border-left-color:#0891b2;">
+      <a href="{{ url_for('configuracoes.bot_index') }}" class="mod-card mod-active" style="--mod-accent:#0891b2;">
         <div class="mod-card-header">
           <div class="mod-icon" style="background:#cffafe;color:#0891b2;">
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
@@ -1081,8 +1435,277 @@
       </a>
       {% endif %}
 
+      <!-- Assistente IA (interno, in-process) — visível apenas para super_admin -->
+      {% if is_super_admin %}
+      <a href="{{ url_for('ia.index') }}" class="mod-card mod-active" style="--mod-accent:#7c3aed;">
+        <div class="mod-card-header">
+          <div class="mod-icon" style="background:#ede9fe;color:#7c3aed;">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
+              <path d="M12 3l1.6 4.4L18 9l-4.4 1.6L12 15l-1.6-4.4L6 9l4.4-1.6L12 3z" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+              <path d="M18 14l.8 2.2L21 17l-2.2.8L18 20l-.8-2.2L15 17l2.2-.8L18 14z" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+          </div>
+          <div class="mod-card-titles">
+            <h2 class="mod-card-title">Assistente IA</h2>
+            <span class="mod-badge" style="background:#ede9fe;color:#7c3aed;">Super Admin</span>
+          </div>
+        </div>
+        <p class="mod-card-desc">Consulte reservas em linguagem natural e configure a chave da IA.</p>
+      </a>
+      {% endif %}
+
     </div>
   </main>
+
+  {% if is_super_admin %}
+  <section class="ia-chat-panel" id="iaChatPanel" aria-hidden="true" aria-labelledby="iaChatTitle">
+    <header class="ia-chat-header">
+      <div class="ia-chat-title">
+        <span class="ia-chat-title-icon" aria-hidden="true">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none">
+            <path d="M12 3l1.6 4.4L18 9l-4.4 1.6L12 15l-1.6-4.4L6 9l4.4-1.6L12 3z"
+                  stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </span>
+        <div>
+          <h2 id="iaChatTitle">Assistente IA</h2>
+          <span>Reservas em modo leitura</span>
+        </div>
+      </div>
+      <button type="button" class="ia-chat-close" id="iaChatClose" title="Fechar">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <path d="M18 6L6 18M6 6l12 12"
+                stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+        </svg>
+      </button>
+    </header>
+
+    <div class="ia-chat-messages" id="iaChatMessages">
+      <div class="ia-chat-empty" id="iaChatEmpty">
+        Pergunte algo sobre reservas, clientes, datas ou status.
+      </div>
+    </div>
+
+    <form class="ia-chat-form" id="iaChatForm">
+      <textarea class="ia-chat-input"
+                id="iaChatInput"
+                placeholder="Escreva sua pergunta..."
+                rows="1"
+                autocomplete="off"></textarea>
+      <button type="submit" class="ia-chat-send" id="iaChatSend" title="Enviar">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <path d="M22 2L11 13M22 2l-7 20-4-9-9-4 20-7z"
+                stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+      </button>
+    </form>
+  </section>
+
+  <script>
+    (() => {
+      const perguntarUrl = "{{ url_for('ia.perguntar') }}";
+      const historico = [];
+      const toggle = document.getElementById("iaChatToggle");
+      const panel = document.getElementById("iaChatPanel");
+      const close = document.getElementById("iaChatClose");
+      const form = document.getElementById("iaChatForm");
+      const input = document.getElementById("iaChatInput");
+      const send = document.getElementById("iaChatSend");
+      const messages = document.getElementById("iaChatMessages");
+      const empty = document.getElementById("iaChatEmpty");
+
+      if (!toggle || !panel || !form || !input || !send || !messages) return;
+
+      const setOpen = (open) => {
+        panel.classList.toggle("open", open);
+        panel.setAttribute("aria-hidden", open ? "false" : "true");
+        toggle.setAttribute("aria-expanded", open ? "true" : "false");
+        if (open) {
+          window.setTimeout(() => input.focus(), 80);
+        }
+      };
+
+      const scrollToBottom = () => {
+        messages.scrollTop = messages.scrollHeight;
+      };
+
+      const escapeHtml = (text) => String(text || "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#039;");
+
+      const formatInline = (text) => escapeHtml(text)
+        .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
+        .replace(/`([^`]+)`/g, "<code>$1</code>");
+
+      const renderRichText = (text) => {
+        const lines = String(text || "").split(/\r?\n/);
+        let html = '<div class="ia-chat-rich">';
+        let inList = false;
+        const closeList = () => {
+          if (inList) {
+            html += "</ul>";
+            inList = false;
+          }
+        };
+
+        for (const rawLine of lines) {
+          const line = rawLine.trim();
+          if (!line) {
+            closeList();
+            continue;
+          }
+
+          const heading = line.match(/^#{1,3}\s+(.+)$/);
+          if (heading) {
+            closeList();
+            html += "<h3>" + formatInline(heading[1]) + "</h3>";
+            continue;
+          }
+
+          const bullet = line.match(/^[-*]\s+(.+)$/);
+          if (bullet) {
+            if (!inList) {
+              html += "<ul>";
+              inList = true;
+            }
+            html += "<li>" + formatInline(bullet[1]) + "</li>";
+            continue;
+          }
+
+          closeList();
+          html += "<p>" + formatInline(line) + "</p>";
+        }
+        closeList();
+        html += "</div>";
+        return html;
+      };
+
+      const addMessage = (text, type) => {
+        if (empty) empty.remove();
+        const div = document.createElement("div");
+        div.className = "ia-chat-msg " + type;
+        if (type === "bot") {
+          div.innerHTML = renderRichText(text);
+        } else {
+          div.textContent = text;
+        }
+        messages.appendChild(div);
+        scrollToBottom();
+        return div;
+      };
+
+      const addSources = (fontes) => {
+        if (!Array.isArray(fontes) || !fontes.length) return;
+        const wrap = document.createElement("div");
+        wrap.className = "ia-chat-sources";
+        const title = document.createElement("div");
+        title.className = "ia-chat-sources-title";
+        title.textContent = "Fontes";
+        wrap.appendChild(title);
+
+        for (const fonte of fontes) {
+          const node = document.createElement(fonte.url ? "a" : "div");
+          node.className = "ia-chat-source-link";
+          if (fonte.url) node.href = fonte.url;
+          const strong = document.createElement("strong");
+          strong.textContent = fonte.title || "Fonte";
+          node.appendChild(strong);
+          if (fonte.subtitle) {
+            const span = document.createElement("span");
+            span.textContent = fonte.subtitle;
+            node.appendChild(span);
+          }
+          wrap.appendChild(node);
+        }
+        messages.appendChild(wrap);
+        scrollToBottom();
+      };
+
+      const addTools = (tools) => {
+        if (!Array.isArray(tools) || !tools.length) return;
+        const names = tools.map((tool) => tool.nome).filter(Boolean).join(", ");
+        if (!names) return;
+        const div = document.createElement("div");
+        div.className = "ia-chat-tools";
+        div.append("Ferramentas usadas: ");
+        const code = document.createElement("code");
+        code.textContent = names;
+        div.appendChild(code);
+        messages.appendChild(div);
+        scrollToBottom();
+      };
+
+      const resizeInput = () => {
+        input.style.height = "auto";
+        input.style.height = Math.min(input.scrollHeight, 132) + "px";
+      };
+
+      toggle.addEventListener("click", () => {
+        setOpen(!panel.classList.contains("open"));
+      });
+
+      close.addEventListener("click", () => setOpen(false));
+
+      document.addEventListener("keydown", (event) => {
+        if (event.key === "Escape" && panel.classList.contains("open")) {
+          setOpen(false);
+          toggle.focus();
+        }
+      });
+
+      input.addEventListener("input", resizeInput);
+      input.addEventListener("keydown", (event) => {
+        if (event.key === "Enter" && !event.shiftKey) {
+          event.preventDefault();
+          form.requestSubmit();
+        }
+      });
+
+      form.addEventListener("submit", async (event) => {
+        event.preventDefault();
+        const mensagem = input.value.trim();
+        if (!mensagem) return;
+
+        addMessage(mensagem, "user");
+        input.value = "";
+        resizeInput();
+        send.disabled = true;
+
+        const loading = addMessage("", "bot");
+        loading.innerHTML = '<span class="ia-chat-dots"><span>●</span><span>●</span><span>●</span></span>';
+
+        try {
+          const resp = await fetch(perguntarUrl, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ mensagem, historico }),
+          });
+          const data = await resp.json();
+          loading.remove();
+
+          if (data.ok) {
+            addMessage(data.resposta, "bot");
+            addSources(data.fontes);
+            addTools(data.tool_calls);
+            historico.push({ role: "user", content: mensagem });
+            historico.push({ role: "assistant", content: data.resposta });
+          } else {
+            addMessage(data.erro || "Erro ao consultar o assistente.", "erro");
+          }
+        } catch (err) {
+          loading.remove();
+          addMessage("Falha de rede ao consultar o assistente.", "erro");
+        } finally {
+          send.disabled = false;
+          input.focus();
+        }
+      });
+    })();
+  </script>
+  {% endif %}
 
 </body>
 

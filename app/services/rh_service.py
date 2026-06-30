@@ -3,7 +3,7 @@
 """
 RHService — Agregações e consultas de leitura para o módulo de Recursos Humanos.
 
-Antigravity Rule #2: sem imports do Flask — puro Python, compatível com Cython.
+Arquitetura em camadas: sem imports do Flask — puro Python, compatível com Cython.
 Este serviço contém apenas operações de leitura (sem mutações), portanto não
 chama AuditService.
 """
@@ -14,6 +14,7 @@ import calendar
 from datetime import date, timedelta
 
 from sqlalchemy import func
+from sqlalchemy.orm import joinedload
 
 from app.extensions import db
 from app.models.funcionario import Funcionario
@@ -133,6 +134,90 @@ class RHService(BaseService):
         ]
 
     # ------------------------------------------------------------------
+    # Folgas do dia (2.4)
+    # ------------------------------------------------------------------
+
+    _DIAS_SEMANA = ("segunda", "terca", "quarta", "quinta", "sexta", "sabado", "domingo")
+
+    @staticmethod
+    def funcionarios_de_folga(data: date) -> list[dict]:
+        """Lista os colaboradores ativos que estão de folga em uma data.
+
+        Combina três fontes, em ordem de prioridade do motivo exibido:
+          1. **Ausência justificada aprovada** (atestado, férias, folga) na data;
+          2. **Escala** com tipo FOLGA registrada para a data;
+          3. **Jornada semanal** do CLT inativa naquele dia da semana.
+
+        Quem tem escala tipo NORMAL na data está trabalhando e nunca aparece —
+        a escala publicada sobrepõe a jornada. Diaristas só aparecem por ausência
+        justificada ou folga de escala (não têm jornada recorrente).
+
+        Args:
+            data: Data a consultar.
+
+        Returns:
+            Lista de dicts ordenada por nome, cada um com:
+            - funcionario (Funcionario)
+            - motivo (str): rótulo legível ("Atestado", "Férias",
+              "Folga justificada", "Folga (escala)", "Folga (jornada)").
+            - fonte (str): "ausencia" | "escala" | "jornada".
+        """
+        from app.models.avisos import AusenciaJustificada, TipoAusencia
+        from app.models.escala import EscalaEntrada
+
+        dia_key = RHService._DIAS_SEMANA[data.weekday()]
+
+        funcionarios = (
+            db.session.query(Funcionario)
+            .filter_by(ativo=True)
+            .order_by(Funcionario.nome)
+            .all()
+        )
+
+        escala_map = {
+            e.funcionario_id: e.tipo
+            for e in db.session.query(EscalaEntrada).filter(EscalaEntrada.data == data).all()
+        }
+        ausencia_map = {
+            a.funcionario_id: a.tipo
+            for a in db.session.query(AusenciaJustificada)
+            .filter(
+                AusenciaJustificada.data == data,
+                AusenciaJustificada.aprovado == True,
+            )
+            .all()
+        }
+
+        _AUSENCIA_LABEL = {
+            TipoAusencia.ATESTADO: "Atestado",
+            TipoAusencia.FERIAS: "Férias",
+            TipoAusencia.FOLGA: "Folga justificada",
+        }
+
+        resultado: list[dict] = []
+        for f in funcionarios:
+            escala_tipo = escala_map.get(f.id)
+            if escala_tipo == "NORMAL":
+                continue  # trabalhando — a escala sobrepõe a jornada
+
+            if f.id in ausencia_map:
+                tipo_aus = ausencia_map[f.id]
+                resultado.append({
+                    "funcionario": f,
+                    "motivo": _AUSENCIA_LABEL.get(tipo_aus, "Ausência justificada"),
+                    "fonte": "ausencia",
+                })
+            elif escala_tipo == "FOLGA":
+                resultado.append({"funcionario": f, "motivo": "Folga (escala)", "fonte": "escala"})
+            elif f.tipo_contrato == "CLT" and f.jornada_semanal:
+                dia_cfg = f.jornada_semanal.get(dia_key) or {}
+                if not dia_cfg.get("ativo", False):
+                    resultado.append({"funcionario": f, "motivo": "Folga (jornada)", "fonte": "jornada"})
+            # diarista sem escala/ausência → não está "de folga", apenas não escalado
+
+        return resultado
+
+    # ------------------------------------------------------------------
     # Listagem com Filtros
     # ------------------------------------------------------------------
 
@@ -141,21 +226,28 @@ class RHService(BaseService):
         q: str = "",
         area_id: int | None = None,
         status: str = "ativo",
-    ) -> list[Funcionario]:
+        page: int = 1,
+        per_page: int = 25,
+    ):
         """Lista funcionários com filtros combinados de busca, área e status.
 
-        Move a lógica de query do blueprint para o serviço (Antigravity Rule #2 —
+        Move a lógica de query do blueprint para o serviço (Arquitetura em camadas —
         sem queries em blueprints).
 
         Args:
             q: Termo livre para filtrar por nome ou CPF (case-insensitive).
             area_id: ID da área para filtrar. None = todas as áreas.
             status: "ativo" | "inativo" | "todos". Padrão: "ativo".
+            page: Página atual (1-indexed). Padrão: 1.
+            per_page: Itens por página. Padrão: 25.
 
         Returns:
-            Lista de Funcionario ordenada por nome.
+            Objeto Pagination com `.items`, `.total`, `.pages`, `.has_prev`, `.has_next`.
         """
-        query = db.session.query(Funcionario)
+        query = db.session.query(Funcionario).options(
+            joinedload(Funcionario.area),
+            joinedload(Funcionario.role),
+        )
 
         if status == "ativo":
             query = query.filter(Funcionario.ativo == True)
@@ -175,7 +267,9 @@ class RHService(BaseService):
                 )
             )
 
-        return query.order_by(Funcionario.nome).all()
+        return query.order_by(Funcionario.nome).paginate(
+            page=page, per_page=per_page, error_out=False
+        )
 
     # ------------------------------------------------------------------
     # Folha de Ponto Individual (Tab 3 do Dashboard RH)
@@ -189,7 +283,7 @@ class RHService(BaseService):
         cartesiano) e monta a estrutura de 10 colunas usada na tabela CLT
         e no PDF da Folha de Ponto.
 
-        Antigravity Rule #2: sem queries em blueprints — toda lógica aqui.
+        Arquitetura em camadas: sem queries em blueprints — toda lógica aqui.
 
         Args:
             funcionario_id: PK do funcionário.
@@ -304,7 +398,7 @@ class RHService(BaseService):
     # ------------------------------------------------------------------
 
     @staticmethod
-    def matriz_batidas_mes(ano: int, mes: int) -> dict:
+    def matriz_batidas_mes(ano: int, mes: int, page: int = 1, per_page: int = 30) -> dict:
         """Agrega contagem de batidas (TimeEntry) por funcionário × dia do mês.
 
         Retorna estrutura pronta para renderização da planilha mensal no dashboard RH.
@@ -314,15 +408,18 @@ class RHService(BaseService):
         Args:
             ano: Ano do período (ex.: 2026).
             mes: Mês do período (1–12).
+            page: Página atual (1-indexed). Padrão: 1.
+            per_page: Funcionários por página. Padrão: 30.
 
         Returns:
             Dicionário com:
             - dias_no_mes (int): total de dias no mês.
             - fins_semana (set[int]): dias 1..N que são sábado ou domingo.
-            - linhas (list[dict]): uma entrada por funcionário ativo, contendo:
+            - linhas (list[dict]): uma entrada por funcionário ativo na página, contendo:
                 - funcionario_id (int)
                 - nome (str)
                 - batidas (dict[int, int]): {dia: contagem}; ausente = zero batidas.
+            - pagination: objeto Pagination com .total, .pages, .has_prev, .has_next.
         """
         inicio = date(ano, mes, 1)
         dias_no_mes = calendar.monthrange(ano, mes)[1]
@@ -334,15 +431,17 @@ class RHService(BaseService):
             if date(ano, mes, d).weekday() >= 5
         }
 
-        # Funcionários ativos ordenados por nome
-        funcionarios = (
+        # Funcionários ativos ordenados por nome — paginados
+        paginacao = (
             db.session.query(Funcionario)
             .filter_by(ativo=True)
             .order_by(Funcionario.nome)
-            .all()
+            .paginate(page=page, per_page=per_page, error_out=False)
         )
+        funcionarios = paginacao.items
+        fids = [f.id for f in funcionarios]
 
-        # Contagem de batidas agrupada por funcionario_id + shift_date
+        # Contagem de batidas apenas para os funcionários desta página
         agg = (
             db.session.query(
                 TimeEntry.funcionario_id,
@@ -352,10 +451,11 @@ class RHService(BaseService):
             .filter(
                 TimeEntry.shift_date >= inicio,
                 TimeEntry.shift_date < fim,
+                TimeEntry.funcionario_id.in_(fids),
             )
             .group_by(TimeEntry.funcionario_id, TimeEntry.shift_date)
             .all()
-        )
+        ) if fids else []
 
         # Lookup: funcionario_id → {dia_do_mes: contagem}
         lookup: dict[int, dict[int, int]] = {}
@@ -375,4 +475,5 @@ class RHService(BaseService):
             "dias_no_mes": dias_no_mes,
             "fins_semana": fins_semana,
             "linhas": linhas,
+            "pagination": paginacao,
         }

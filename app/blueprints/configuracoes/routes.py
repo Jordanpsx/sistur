@@ -1,7 +1,7 @@
 # Copyright (c) 2026 Jordan Barbosa Machado — All Rights Reserved
 
 """
-Configurações — Painel de Controle Global (super_admin exclusivo).
+Configurações — Painel de Controle Global.
 
 Rotas
 -----
@@ -16,7 +16,9 @@ POST /admin/configuracoes/roles/<id>/desativar    → desativa role
 
 Controle de Acesso
 ------------------
-Exclusivo para funcionários com Role.is_super_admin=True.
+Configurações globais permanecem exclusivas para super_admin. O editor de
+permissões de roles também aceita supervisores delegados por domínio, limitado
+ao subconjunto de permissões que o próprio operador possui e pode administrar.
 """
 
 from __future__ import annotations
@@ -35,8 +37,15 @@ from flask import (
     url_for,
 )
 
+from app.core.access_policy import ActorContext, ReservaAccessPolicy, RoleDelegationPolicy
+from app.core.permission_catalog import (
+    PERMISSOES_DO_SISTEMA,
+    label_acao,
+    label_modulo,
+)
 from app.extensions import db
 from app.models.funcionario import Funcionario
+from app.models.reservas import ReservaSource
 from app.models.role import Role
 from app.services.configuracao_service import (
     CHAVE_BRANDING_EMPRESA_LOGO,
@@ -60,51 +69,8 @@ from app.services.role_service import RoleService
 
 bp = Blueprint("configuracoes", __name__)
 
-# ---------------------------------------------------------------------------
-# Mapa de todas as permissões conhecidas do sistema
-# Usado para renderizar o grid de toggles na UI de edição de roles
-# ---------------------------------------------------------------------------
-
-PERMISSOES_DO_SISTEMA: dict[str, list[str]] = {
-    "dashboard":    ["view"],
-    "funcionarios": ["view", "create", "edit", "desativar"],
-    "ponto":        ["view", "create", "edit_admin"],
-    "estoque":      ["view", "create", "edit", "delete"],
-    "restaurante":  ["view", "create", "edit", "delete"],
-    "audit":        ["view", "view_all"],
-    "leads":        ["view", "create", "edit"],
-    "folha_ponto":  ["view", "edit", "deducao", "imprimir"],
-    # avisos: view = pode ver as próprias notificações; receber_alertas = recebe alertas de atraso/falta
-    "avisos":       ["view", "receber_alertas"],
-    # reservas: module genérico com múltiplas fontes; view/create/edit/delete permissões base
-    "reservas":     ["view", "create", "edit", "delete"],
-}
-
-# Nomes legíveis para exibição nas permissões
-_LABELS_ACAO: dict[str, str] = {
-    "view":       "Visualizar",
-    "create":     "Criar",
-    "edit":       "Editar",
-    "delete":     "Excluir",
-    "desativar":  "Desativar",
-    "view_all":   "Visualizar Tudo",
-    "edit_admin": "Editar (Admin)",
-    "deducao":    "Registrar Dedução",
-    "imprimir":   "Imprimir / Exportar PDF",
-    "receber_alertas": "Receber Alertas",
-}
-
-_LABELS_MODULO: dict[str, str] = {
-    "dashboard":    "Dashboard",
-    "funcionarios": "Funcionários",
-    "ponto":        "Ponto Eletrônico",
-    "estoque":      "Estoque",
-    "restaurante":  "Restaurante",
-    "audit":        "Auditoria",
-    "leads":        "Leads",
-    "folha_ponto":  "Folha de Ponto",
-    "reservas":     "Reservas",
-}
+_LABELS_ACAO = {acao: label_acao(acao) for acoes in PERMISSOES_DO_SISTEMA.values() for acao in acoes}
+_LABELS_MODULO = {modulo: label_modulo(modulo) for modulo in PERMISSOES_DO_SISTEMA}
 
 
 # ---------------------------------------------------------------------------
@@ -161,6 +127,89 @@ def _get_ator_id() -> int:
         ID do funcionário autenticado.
     """
     return session["funcionario_id"]
+
+
+def _get_actor_context() -> ActorContext:
+    """Monta o contexto de autorização do funcionário autenticado."""
+    return ActorContext.from_funcionario_id(_get_ator_id())
+
+
+def _permissoes_editaveis_para_role(actor: ActorContext, role: Role) -> dict[str, list[str]]:
+    """Filtra o catálogo para o conjunto que o ator pode alterar no role."""
+    if actor.is_super_admin:
+        return PERMISSOES_DO_SISTEMA
+
+    permissoes: dict[str, list[str]] = {}
+    for modulo, acoes in PERMISSOES_DO_SISTEMA.items():
+        acoes_editaveis = [
+            acao
+            for acao in acoes
+            if RoleDelegationPolicy.can_grant_permission(actor, role, modulo, acao)
+        ]
+        if acoes_editaveis:
+            permissoes[modulo] = acoes_editaveis
+    return permissoes
+
+
+def _reserva_sources_editaveis(actor: ActorContext) -> list[ReservaSource]:
+    """Lista venues que o ator pode usar no escopo de permissões de Reservas.
+
+    Returns:
+        Lista de `ReservaSource` ativas e não removidas. Super admins e atores
+        com `reservas.view` global veem todas; atores com escopo por venue veem
+        somente as fontes já visíveis por sua política.
+    """
+    query = db.session.query(ReservaSource).filter(
+        ReservaSource.deleted_at.is_(None),
+        ReservaSource.is_active.is_(True),
+    )
+    source_ids = ReservaAccessPolicy.visible_source_ids(actor)
+    if source_ids is not None:
+        if not source_ids:
+            return []
+        query = query.filter(ReservaSource.id.in_(source_ids))
+    return query.order_by(ReservaSource.display_name, ReservaSource.name).all()
+
+
+def _reservas_acoes_escopadas_editaveis(
+    actor: ActorContext,
+    role: Role,
+    sources: list[ReservaSource],
+) -> dict[str, set[int]]:
+    """Mapeia ações de Reservas que o ator pode administrar por venue.
+
+    Args:
+        actor: Contexto do operador autenticado.
+        role: Role alvo da edição.
+        sources: Venues candidatas para edição.
+
+    Returns:
+        Dicionário `acao -> {source_id}`. Super admins recebem todas as ações
+        em todas as venues; supervisores delegados recebem apenas pares
+        ação/venue nos quais já possuem a mesma permissão.
+    """
+    if not RoleDelegationPolicy.can_manage_role(actor, role):
+        return {}
+    if not RoleDelegationPolicy.can_manage_domain(actor, "reservas"):
+        return {}
+
+    source_ids = {source.id for source in sources}
+    if actor.is_super_admin:
+        return {
+            acao: set(source_ids)
+            for acao in PERMISSOES_DO_SISTEMA.get("reservas", [])
+        }
+
+    acoes_por_source: dict[str, set[int]] = {}
+    for acao in PERMISSOES_DO_SISTEMA.get("reservas", []):
+        ids_permitidos = {
+            source_id
+            for source_id in source_ids
+            if actor.has("reservas", acao, source_id)
+        }
+        if ids_permitidos:
+            acoes_por_source[acao] = ids_permitidos
+    return acoes_por_source
 
 
 # ---------------------------------------------------------------------------
@@ -419,16 +468,42 @@ def salvar_fuso_horario():
 
 @bp.route("/roles", methods=["GET"])
 @_login_required
-@_super_admin_required
 def listar_roles():
-    """Lista todos os roles do sistema com contagem de permissões.
+    """Lista roles administráveis pelo ator.
+
+    Super admin vê todos os roles. Supervisores delegados veem apenas roles com
+    ao menos uma permissão editável dentro de seu domínio.
 
     Returns:
         Renderização de admin/configuracoes/roles.html com a lista
         de roles e flash messages de operações anteriores.
     """
+    actor = _get_actor_context()
     roles = RoleService.listar(apenas_ativos=False)
-    return render_template("admin/configuracoes/roles.html", roles=roles)
+    editable_role_ids: set[int] = set()
+
+    if actor.is_super_admin:
+        editable_role_ids = {role.id for role in roles}
+    else:
+        reserva_sources = _reserva_sources_editaveis(actor)
+        roles = [
+            role
+            for role in roles
+            if (
+                _permissoes_editaveis_para_role(actor, role)
+                or _reservas_acoes_escopadas_editaveis(actor, role, reserva_sources)
+            )
+        ]
+        editable_role_ids = {role.id for role in roles}
+        if not roles:
+            abort(403)
+
+    return render_template(
+        "admin/configuracoes/roles.html",
+        roles=roles,
+        editable_role_ids=editable_role_ids,
+        is_delegated_admin=not actor.is_super_admin,
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -473,7 +548,6 @@ def criar_role():
 
 @bp.route("/roles/<int:role_id>/permissoes", methods=["GET"])
 @_login_required
-@_super_admin_required
 def editar_permissoes(role_id: int):
     """Exibe o editor de permissões de um role específico.
 
@@ -485,34 +559,60 @@ def editar_permissoes(role_id: int):
         o grid de toggles organizado por módulo.
 
     Raises:
+        HTTP 403: Se o ator não puder administrar nenhuma permissão desse role.
         HTTP 404: Se o role não existir.
     """
     role = RoleService.buscar_por_id(role_id)
     if not role:
         abort(404)
 
+    actor = _get_actor_context()
+    permissoes_editaveis = _permissoes_editaveis_para_role(actor, role)
+    reserva_sources = _reserva_sources_editaveis(actor)
+    reservas_acoes_escopadas = _reservas_acoes_escopadas_editaveis(actor, role, reserva_sources)
+    if not permissoes_editaveis and not reservas_acoes_escopadas:
+        abort(403)
+
     # Conjunto de permissões atuais do role
-    perms_atuais = {(p.modulo, p.acao) for p in role.permissoes}
+    perms_atuais = {
+        (p.modulo, p.acao)
+        for p in role.permissoes
+        if p.source_id is None
+    }
+    scoped_perms_atuais = {
+        (p.acao, p.source_id)
+        for p in role.permissoes
+        if p.modulo == "reservas" and p.source_id is not None
+    }
+    reservas_acoes_escopaveis = [
+        acao
+        for acao in PERMISSOES_DO_SISTEMA.get("reservas", [])
+        if acao in reservas_acoes_escopadas
+    ]
 
     return render_template(
         "admin/configuracoes/role_permissoes.html",
         role=role,
-        permissoes_sistema=PERMISSOES_DO_SISTEMA,
+        permissoes_sistema=permissoes_editaveis,
         perms_atuais=perms_atuais,
+        scoped_perms_atuais=scoped_perms_atuais,
+        reserva_sources=reserva_sources,
+        reservas_acoes_escopaveis=reservas_acoes_escopaveis,
+        reservas_acoes_escopadas=reservas_acoes_escopadas,
         labels_modulo=_LABELS_MODULO,
         labels_acao=_LABELS_ACAO,
+        is_delegated_editor=not actor.is_super_admin,
     )
 
 
 @bp.route("/roles/<int:role_id>/permissoes", methods=["POST"])
 @_login_required
-@_super_admin_required
 def salvar_permissoes(role_id: int):
-    """Salva o conjunto completo de permissões de um role (bulk upsert/delete).
+    """Salva permissões de um role respeitando o escopo do ator.
 
-    Recebe os checkboxes marcados como 'perm_<modulo>_<acao>' e computa
-    o diff em relação às permissões existentes, chamando add/remove
-    do RoleService para cada diferença.
+    Para super_admin, opera sobre o catálogo completo. Para supervisores
+    delegados, opera apenas no subconjunto de permissões administrável pelo
+    ator e preserva permissões fora desse escopo.
 
     Args:
         role_id: PK do role a editar.
@@ -521,6 +621,7 @@ def salvar_permissoes(role_id: int):
         Redirect para o editor de permissões com mensagem de resultado.
 
     Raises:
+        HTTP 403: Se o ator não puder administrar nenhuma permissão desse role.
         HTTP 404: Se o role não existir.
     """
     role = RoleService.buscar_por_id(role_id)
@@ -528,10 +629,22 @@ def salvar_permissoes(role_id: int):
         abort(404)
 
     ator_id = _get_ator_id()
+    actor = ActorContext.from_funcionario_id(ator_id)
+    permissoes_editaveis = _permissoes_editaveis_para_role(actor, role)
+    reserva_sources = _reserva_sources_editaveis(actor)
+    reservas_acoes_escopadas = _reservas_acoes_escopadas_editaveis(actor, role, reserva_sources)
+    if not permissoes_editaveis and not reservas_acoes_escopadas:
+        abort(403)
 
-    # Permissões que devem estar ativas (vindas dos checkboxes do formulário)
+    permissoes_editaveis_set: set[tuple[str, str]] = {
+        (modulo, acao)
+        for modulo, acoes in permissoes_editaveis.items()
+        for acao in acoes
+    }
+
+    # Permissões editáveis que devem estar ativas (vindas dos checkboxes).
     perms_desejadas: set[tuple[str, str]] = set()
-    for modulo, acoes in PERMISSOES_DO_SISTEMA.items():
+    for modulo, acoes in permissoes_editaveis.items():
         for acao in acoes:
             campo = f"perm_{modulo}_{acao}"
             if request.form.get(campo) == "on":
@@ -539,22 +652,79 @@ def salvar_permissoes(role_id: int):
 
     # Permissões atualmente existentes no role
     perms_atuais: set[tuple[str, str]] = {
-        (p.modulo, p.acao) for p in role.permissoes
+        (p.modulo, p.acao)
+        for p in role.permissoes
+        if p.source_id is None
     }
+    perms_atuais_editaveis = perms_atuais & permissoes_editaveis_set
 
     # Adicionar as que estão faltando
-    for modulo, acao in perms_desejadas - perms_atuais:
+    for modulo, acao in perms_desejadas - perms_atuais_editaveis:
         try:
             RoleService.adicionar_permissao(role_id, modulo, acao, ator_id=ator_id)
         except ValueError:
             pass
 
-    # Remover as que não deveriam mais existir
-    for modulo, acao in perms_atuais - perms_desejadas:
+    # Remover apenas permissões editáveis que não deveriam mais existir.
+    for modulo, acao in perms_atuais_editaveis - perms_desejadas:
         try:
             RoleService.remover_permissao(role_id, modulo, acao, ator_id=ator_id)
         except ValueError:
             pass
+
+    # Reservas também aceita permissões escopadas por venue. Para cada ação,
+    # permissão global e permissões por venue são alternativas: se a global
+    # estiver marcada, os escopos redundantes daquela ação são removidos.
+    reservas_acoes_editaveis = set(reservas_acoes_escopadas)
+    if reservas_acoes_editaveis:
+        source_ids_editaveis = {
+            source_id
+            for source_ids in reservas_acoes_escopadas.values()
+            for source_id in source_ids
+        }
+        scoped_desejadas: set[tuple[str, int]] = set()
+        for acao in reservas_acoes_editaveis:
+            if ("reservas", acao) in perms_desejadas:
+                continue
+            for source_id in reservas_acoes_escopadas[acao]:
+                campo = f"scoped_reservas_{acao}_{source_id}"
+                if request.form.get(campo) == "on":
+                    scoped_desejadas.add((acao, source_id))
+
+        scoped_atuais: set[tuple[str, int]] = {
+            (p.acao, int(p.source_id))
+            for p in role.permissoes
+            if (
+                p.modulo == "reservas"
+                and p.source_id is not None
+                and p.acao in reservas_acoes_editaveis
+                and int(p.source_id) in reservas_acoes_escopadas[p.acao]
+            )
+        }
+
+        for acao, source_id in scoped_desejadas - scoped_atuais:
+            try:
+                RoleService.adicionar_permissao(
+                    role_id,
+                    "reservas",
+                    acao,
+                    source_id=source_id,
+                    ator_id=ator_id,
+                )
+            except ValueError:
+                pass
+
+        for acao, source_id in scoped_atuais - scoped_desejadas:
+            try:
+                RoleService.remover_permissao(
+                    role_id,
+                    "reservas",
+                    acao,
+                    source_id=source_id,
+                    ator_id=ator_id,
+                )
+            except ValueError:
+                pass
 
     flash(f"Permissões do role '{role.nome}' atualizadas.", "sucesso")
     return redirect(url_for("configuracoes.editar_permissoes", role_id=role_id))

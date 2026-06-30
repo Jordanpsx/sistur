@@ -77,6 +77,8 @@ class Role(db.Model):
 class RolePermission(db.Model):
     """
     Permissão granular concedida a um Role para um módulo e ação específicos.
+    Quando `source_id` é NULL, a permissão vale globalmente no módulo. Quando
+    preenchido, vale apenas para aquela venue/fonte de reserva.
 
     O par (modulo, acao) segue o padrão "modulo.acao" do sistema legado:
         modulo="dashboard",     acao="view"
@@ -99,6 +101,12 @@ class RolePermission(db.Model):
     )
     modulo = db.Column(db.String(50), nullable=False)
     acao = db.Column(db.String(50), nullable=False)
+    source_id = db.Column(
+        db.Integer,
+        db.ForeignKey("sistur_reserva_sources.id", ondelete="CASCADE"),
+        nullable=True,
+        index=True,
+    )
 
     criado_em = db.Column(
         db.DateTime,
@@ -107,14 +115,34 @@ class RolePermission(db.Model):
     )
 
     __table_args__ = (
-        db.UniqueConstraint("role_id", "modulo", "acao", name="uq_role_modulo_acao"),
+        db.Index(
+            "uq_role_modulo_acao_global",
+            "role_id",
+            "modulo",
+            "acao",
+            unique=True,
+            postgresql_where=source_id.is_(None),
+            sqlite_where=source_id.is_(None),
+        ),
+        db.Index(
+            "uq_role_modulo_acao_source",
+            "role_id",
+            "modulo",
+            "acao",
+            "source_id",
+            unique=True,
+            postgresql_where=source_id.isnot(None),
+            sqlite_where=source_id.isnot(None),
+        ),
     )
 
     # Relationships
     role = db.relationship("Role", back_populates="permissoes")
+    source = db.relationship("ReservaSource", lazy="joined")
 
     def __repr__(self) -> str:
         return (
             f"<RolePermission role_id={self.role_id}"
-            f" modulo={self.modulo!r} acao={self.acao!r}>"
+            f" modulo={self.modulo!r} acao={self.acao!r}"
+            f" source_id={self.source_id!r}>"
         )

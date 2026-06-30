@@ -102,6 +102,17 @@ class Funcionario(db.Model):
     # Employment details
     # ------------------------------------------------------------------
     cargo = db.Column(db.String(255), nullable=True)          # job title / position
+
+    # CLT = funcionário com jornada fixa; DIARISTA = contratado por diária sem jornada recorrente
+    tipo_contrato = db.Column(
+        db.Enum("CLT", "DIARISTA", native_enum=False),
+        nullable=False,
+        default="CLT",
+        server_default="CLT",
+    )
+    # Remuneração por diária — preenchido apenas para tipo_contrato=DIARISTA
+    valor_diaria = db.Column(db.Numeric(10, 2), nullable=True)
+
     matricula = db.Column(db.String(50), nullable=True)        # employee registration number
     data_admissao = db.Column(db.Date, nullable=True)          # hire date
     ctps = db.Column(db.String(50), nullable=True)             # work card number
@@ -152,9 +163,17 @@ class Funcionario(db.Model):
     # State & timestamps
     # ------------------------------------------------------------------
     ativo = db.Column(db.Boolean, default=True, nullable=False)
-    
+
     # Saldo em cache do banco de horas global (minutos)
     banco_horas_acumulado = db.Column(db.Integer, nullable=False, default=0)
+
+    # Preferência de tema da interface ('light' | 'dark'). NULL = seguir o padrão
+    # do sistema (prefers-color-scheme). Por conta, isolada por usuário — sem
+    # conflito em terminais compartilhados; segue o colaborador entre dispositivos.
+    tema_preferido = db.Column(
+        db.Enum("light", "dark", native_enum=False),
+        nullable=True,
+    )
 
     criado_em = db.Column(
         db.DateTime,

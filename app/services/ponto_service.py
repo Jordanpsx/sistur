@@ -3,8 +3,8 @@
 """
 PontoService — lógica de negócio do módulo Ponto Eletrônico.
 
-Antigravity Rule #1: toda mutação chama AuditService.
-Antigravity Rule #2: sem imports do Flask — pure Python, Cython-compatível.
+Auditoria obrigatória: toda mutação chama AuditService.
+Arquitetura em camadas: sem imports do Flask — pure Python, Cython-compatível.
 
 Regras de negócio implementadas
 ---------------------------------
@@ -64,24 +64,44 @@ def _apply_tolerance(saldo_bruto: int, tolerance: int) -> int:
 
 def _get_expected_minutes(funcionario, date_val=None) -> int:
     """
-    Retorna os minutos esperados para a data fornecida (ou hoje, se não informada) 
-    conforme a jornada do funcionário.
+    Retorna os minutos esperados para a data, respeitando D7 (escala override) e D18 (feriado → 0).
 
-    Prioridade: jornada_semanal[dia_semana] > minutos_esperados_dia (fallback global).
+    Prioridade:
+        1. Feriado (CalendarService.eh_feriado) → 0, independente da escala.
+        2. EscalaEntrada do dia:
+           - FOLGA → 0 (operador marcou folga explícita).
+           - NORMAL → usa jornada_semanal abaixo (labels são informativos).
+        3. jornada_semanal[dia_semana] → minutos configurados para o dia.
+        4. minutos_esperados_dia (fallback global do cadastro).
 
     Args:
         funcionario: Instância de Funcionario com os campos de jornada.
-        date_val: Objeto date opcional para calcular pelo dia do retroativo em vez de hoje.
+        date_val: Data para o cálculo. Se None, usa a data atual em UTC.
 
     Returns:
-        Minutos esperados para o dia.
+        Minutos esperados para o dia (0 se feriado ou FOLGA na escala).
     """
     if date_val is None:
         date_val = datetime.now(timezone.utc).date()
-    # Mapeia weekday() (0=Monday) para as chaves do JSON de jornada
+
+    # Prioridade 1: feriado → sempre 0 (D18)
+    from app.services.calendar_service import CalendarService
+    if CalendarService.eh_feriado(date_val):
+        return 0
+
+    # Prioridade 2: override de escala (D7)
+    from app.models.escala import EscalaEntrada
+    entrada_escala = db.session.query(EscalaEntrada).filter_by(
+        funcionario_id=funcionario.id,
+        data=date_val,
+    ).first()
+    if entrada_escala is not None and entrada_escala.tipo == "FOLGA":
+        return 0
+    # Se NORMAL na escala, continua para jornada abaixo (escala confirma trabalho, jornada diz quanto)
+
+    # Prioridade 3/4: jornada_semanal ou fallback global
     dias = ("segunda", "terca", "quarta", "quinta", "sexta", "sabado", "domingo")
     dia_key = dias[date_val.weekday()]
-
     if funcionario.jornada_semanal:
         config_dia = funcionario.jornada_semanal.get(dia_key, {})
         if config_dia.get("ativo", False):
@@ -320,6 +340,7 @@ class PontoService(BaseService):
         expected_minutes: int,
         almoco_minutes: int = 60,
         tolerance: int = 10,
+        fator_multiplicador: float = 1.0,
     ) -> dict[str, Any]:
         """
         Calcula o saldo diário do banco de horas a partir de uma lista ordenada de batidas.
@@ -332,26 +353,24 @@ class PontoService(BaseService):
         tempo *entre* o par (0,1) e o par (2,3), que nunca é somado. Por isso,
         **não há subtração adicional de almoço**.
 
-        Exemplo correto com batidas 11:25, 11:34, 12:56, 14:02:
-            Par (0,1): 11:25 → 11:34 = 9 min
-            Par (2,3): 12:56 → 14:02 = 66 min
-            Total trabalhado = 75 min (almoço de 82 min já excluído pelos pares)
+        Exemplo com feriado (fator_multiplicador=2.0, expected_minutes=0):
+            Par (0,1): 8h → 17h = 540 min trabalhados
+            saldo_bruto = 540 × 2.0 − 0 = 1080 min → banco de horas dobrado
 
         Args:
-            punch_list:       Lista de dicts com ao menos {'time': datetime}.
-                              Deve estar ordenada em ordem crescente por 'time'.
-            expected_minutes: Minutos esperados de trabalho no dia.
-                              Use o valor de jornada_semanal ou Funcionario.minutos_esperados_dia.
-            almoco_minutes:   Parâmetro mantido por compatibilidade de assinatura;
-                              não é utilizado no cálculo (o almoço é excluído implicitamente
-                              pela estrutura de pares).
-            tolerance:        Limite de tolerância em minutos (padrão 10).
+            punch_list:          Lista de dicts com ao menos {'time': datetime}.
+                                 Deve estar ordenada em ordem crescente por 'time'.
+            expected_minutes:    Minutos esperados de trabalho no dia.
+            almoco_minutes:      Mantido por compatibilidade; não usado no cálculo.
+            tolerance:           Limite de tolerância em minutos (padrão 10).
+            fator_multiplicador: Multiplicador sobre os minutos trabalhados antes de
+                                 subtrair o esperado. 2.0 em feriados (D18); 1.0 padrão.
 
         Returns:
             Dicionário com as chaves:
-                'minutos_trabalhados':    int  — minutos brutos entre os pares
-                'saldo_calculado_minutos': int — após tolerância da Rule #4
-                'needs_review':           bool — True quando número de batidas é ímpar (Rule #5)
+                'minutos_trabalhados':     int  — minutos reais entre os pares (sem fator)
+                'saldo_calculado_minutos': int  — (trabalhados × fator − esperado) após tolerância
+                'needs_review':            bool — True quando número de batidas é ímpar (Rule #5)
         """
         # Rule #5: número ímpar de batidas → congela o cálculo
         if len(punch_list) % 2 != 0:
@@ -362,21 +381,20 @@ class PontoService(BaseService):
             }
 
         # Soma pares adjacentes: (0,1), (2,3), ...
-        # O almoço (intervalo entre o par 1 e o par 2) nunca é somado,
-        # portanto não há necessidade de subtração adicional.
         worked: int = 0
         for i in range(0, len(punch_list), 2):
             entrada: datetime = punch_list[i]["time"]
             saida:   datetime = punch_list[i + 1]["time"]
             worked += int((saida - entrada).total_seconds() / 60)
 
-        saldo_bruto: int = worked - expected_minutes
+        # D18: feriado → fator 2× sobre o tempo trabalhado antes de subtrair o esperado
+        saldo_bruto: int = int(worked * fator_multiplicador) - expected_minutes
 
         # Rule #4: aplica tolerância
         saldo_final: int = _apply_tolerance(saldo_bruto, tolerance)
 
         return {
-            "minutos_trabalhados": worked,
+            "minutos_trabalhados": worked,  # tempo real, sem fator
             "saldo_calculado_minutos": saldo_final,
             "needs_review": False,
         }
@@ -446,11 +464,11 @@ class PontoService(BaseService):
         if punch_time is None:
             punch_time = datetime.now(timezone.utc)
 
-        # Garante que o datetime seja timezone-aware
-        if punch_time.tzinfo is None:
-            punch_time = punch_time.replace(tzinfo=timezone.utc)
+        from app.services.timezone_service import TimezoneService
 
-        shift_date = punch_time.date()
+        # Normaliza para UTC e calcula a data operacional no fuso do sistema.
+        punch_time = TimezoneService.ensure_utc(punch_time)
+        shift_date = TimezoneService.local_date(punch_time)
 
         # Anti-duplicata: rejeita batidas em janela de 5 segundos
         janela_inicio = punch_time - timedelta(seconds=PontoService.DUPLICATE_WINDOW_SECONDS)
@@ -491,7 +509,7 @@ class PontoService(BaseService):
         db.session.add(entry)
         db.session.flush()  # obtém o PK antes do AuditLog
 
-        # Antigravity Rule #1
+        # Auditoria obrigatória
         AuditService.log_create(
             "ponto",
             entity_id=entry.id,
@@ -578,8 +596,12 @@ class PontoService(BaseService):
 
         punch_list = [{"time": e.punch_time} for e in entries]
 
-        # Determina a jornada esperada para a data passada no processamento
+        # D7 + D18: expected leva em conta escala override e feriado (→ 0)
         expected = _get_expected_minutes(funcionario, shift_date)
+
+        # D18: fator 2× se feriado (horas trabalhadas em feriado valem o dobro)
+        from app.services.calendar_service import CalendarService
+        fator_feriado: float = 2.0 if CalendarService.eh_feriado(shift_date) else 1.0
 
         # Pega ou cria o TimeDay para este dia
         time_day = (
@@ -594,11 +616,13 @@ class PontoService(BaseService):
                 funcionario_id=funcionario_id,
                 shift_date=shift_date,
                 expected_minutes_snapshot=expected,
-                tolerance_snapshot=10, # default 10min CLT
+                tolerance_snapshot=10,  # default 10min CLT
             )
             db.session.add(time_day)
         else:
             old_saldo_final = time_day.saldo_final_minutos
+            # D7: atualiza snapshot para refletir escala/feriado atuais
+            time_day.expected_minutes_snapshot = expected
 
         # Reversão de débito provisório de ausência (auto_debit_aplicado).
         # O flag é limpo apenas quando existem batidas reais para recalcular —
@@ -608,11 +632,12 @@ class PontoService(BaseService):
         if time_day.auto_debit_aplicado and len(entries) > 0:
             time_day.auto_debit_aplicado = False
 
-        # O cálculo usa sempre o snapshot do dia (preserva regra passada)
+        # Cálculo diário: usa snapshot atualizado + fator de feriado (D18)
         result = PontoService.calculate_daily_balance(
             punch_list,
             expected_minutes=time_day.expected_minutes_snapshot,
             tolerance=time_day.tolerance_snapshot,
+            fator_multiplicador=fator_feriado,
         )
 
         time_day.minutos_trabalhados = result["minutos_trabalhados"]
@@ -642,8 +667,8 @@ class PontoService(BaseService):
         """
         Edita o timestamp de uma batida existente (operação exclusiva de admin).
 
-        Antigravity Rule #1: registra AuditLog com snapshots antes e depois.
-        Antigravity Rule #2: sem imports do Flask.
+        Auditoria obrigatória: registra AuditLog com snapshots antes e depois.
+        Arquitetura em camadas: sem imports do Flask.
         Rule #3: motivo não vazio é obrigatório.
 
         Após editar, recalcula o TimeDay do dia afetado via processar_dia().
@@ -665,29 +690,39 @@ class PontoService(BaseService):
 
         BaseService._require(motivo, "motivo")
 
+        from app.services.timezone_service import TimezoneService
+
         entry = db.session.get(TimeEntry, time_entry_id)
         if not entry:
             raise ValueError(f"Batida {time_entry_id} não encontrada.")
 
+        novo_horario = TimezoneService.ensure_utc(novo_horario)
+        old_shift_date = entry.shift_date
+        new_shift_date = TimezoneService.local_date(novo_horario)
+
         snapshot_antes = {
             "punch_time": entry.punch_time.isoformat(),
+            "shift_date": entry.shift_date.isoformat(),
             "source": entry.source.value,
             "admin_change_reason": entry.admin_change_reason,
         }
 
         entry.punch_time           = novo_horario
+        entry.shift_date           = new_shift_date
         entry.source               = PunchSource.admin
         entry.admin_change_reason  = motivo.strip()
         entry.changed_by_user_id   = ator_id
         db.session.flush()
+        funcionario_id = entry.funcionario_id
 
-        # Antigravity Rule #1
+        # Auditoria obrigatória
         AuditService.log_update(
             "ponto",
             entity_id=entry.id,
             previous_state=snapshot_antes,
             new_state={
                 "punch_time": entry.punch_time.isoformat(),
+                "shift_date": entry.shift_date.isoformat(),
                 "source": entry.source.value,
                 "admin_change_reason": entry.admin_change_reason,
             },
@@ -695,14 +730,12 @@ class PontoService(BaseService):
         )
         db.session.commit()
 
-        # Recalcula o dia afetado
-        PontoService.processar_dia(entry.funcionario_id, entry.shift_date)
+        # Recalcula o dia afetado; se a edição mudou de data, recalcula ambos.
+        PontoService.processar_dia(funcionario_id, old_shift_date)
+        if new_shift_date != old_shift_date:
+            PontoService.processar_dia(funcionario_id, new_shift_date)
 
-        return {
-            "id": entry.id,
-            "punch_time": entry.punch_time,
-            "motivo": motivo,
-        }
+        return {"id": time_entry_id, "punch_time": novo_horario, "motivo": motivo}
 
     @staticmethod
     def deletar_batida_admin(
@@ -713,8 +746,8 @@ class PontoService(BaseService):
         """
         Remove uma batida de ponto existente (operação exclusiva de admin).
 
-        Antigravity Rule #1: registra AuditLog com snapshot completo antes da exclusão.
-        Antigravity Rule #2: sem imports do Flask.
+        Auditoria obrigatória: registra AuditLog com snapshot completo antes da exclusão.
+        Arquitetura em camadas: sem imports do Flask.
         Rule #3: motivo não vazio é obrigatório.
 
         Após deletar, recalcula o TimeDay do dia afetado via processar_dia() para
@@ -753,7 +786,7 @@ class PontoService(BaseService):
         funcionario_id = entry.funcionario_id
         shift_date = entry.shift_date
 
-        # Antigravity Rule #1 — audita antes de deletar para o entity_id ainda existir
+        # Auditoria obrigatória — audita antes de deletar para o entity_id ainda existir
         AuditService.log_delete(
             "ponto",
             entity_id=entry.id,

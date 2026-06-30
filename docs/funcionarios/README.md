@@ -204,7 +204,7 @@ Todas as rotas exigem `@login_required` e a permissão correspondente via `@requ
 
 ## Auditoria
 
-Todo CRUD passa por `AuditService` (Antigravity Rule #1). O `module` gravado é `"funcionarios"`.
+Todo CRUD passa por `AuditService` (auditoria obrigatória). O `module` gravado é `"funcionarios"`.
 
 | Operação | `action` | `previous_state` | `new_state` |
 |---|---|---|---|

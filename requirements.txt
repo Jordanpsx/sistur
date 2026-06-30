@@ -5,6 +5,9 @@ Flask-Migrate==4.0.5
 mysql-connector-python==8.2.0
 # PostgreSQL driver — migração MySQL→Postgres (mantido junto com mysql-connector durante a transição)
 psycopg[binary]>=3.1,<4
+
+# OpenAI — IA nativa do Sistur (LLMService). Importação lazy nos services.
+openai>=1.40,<2
 gunicorn==21.2.0
 python-dotenv==1.0.0
 pytz>=2024.1

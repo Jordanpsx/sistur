@@ -63,6 +63,7 @@ from app.models.reservas import (
 )
 from app.services.blacklist_service import BlacklistService
 from app.services.base import BaseService
+from app.services.bot_conversation_state_service import BotConversationStateService
 from app.services.reserva_pricing_service import ReservaPricingService
 
 
@@ -531,6 +532,7 @@ class ReservaService(BaseService):
         per_page: int = 20,
         sort_by: str = "criado_em",
         sort_dir: str = "desc",
+        actor=None,
     ) -> tuple[list[Reserva], int]:
         """Lista reservas ativas com filtros, ordenação e paginação.
 
@@ -543,6 +545,8 @@ class ReservaService(BaseService):
             per_page: Quantidade de itens por página
             sort_by: Campo de ordenação (check_in_date, customer_name, status, total_amount, criado_em, visualizada_em)
             sort_dir: Direção (asc | desc)
+            actor: Contexto de autorização do operador. Quando informado,
+                aplica o escopo de venues antes do count/paginação.
 
         Returns:
             Tupla (lista de Reserva, total de registros)
@@ -555,6 +559,10 @@ class ReservaService(BaseService):
             Reserva.deleted_at.is_(None),
             Reserva.status != ReservaStatus.ARCHIVED_VERSION,
         )
+        if actor is not None:
+            from app.core.access_policy import ReservaAccessPolicy
+
+            query = ReservaAccessPolicy.filter_query(query, actor)
 
         # Apply optional filters
         if source_id:
@@ -1099,6 +1107,8 @@ class ReservaService(BaseService):
             actor_id=ator_id,
         )
 
+        BotConversationStateService.detach_reservation([reserva.id, nova.id], ator_id=ator_id)
+
         db.session.commit()
         return nova
 
@@ -1137,8 +1147,10 @@ class ReservaService(BaseService):
             Reserva.deleted_at.is_(None),
         ).all()
 
+        ids_deletados = []
         for versao in todas_versoes:
             versao.deleted_at = agora
+            ids_deletados.append(versao.id)
 
         AuditService.log_delete(
             "reservas",
@@ -1146,6 +1158,8 @@ class ReservaService(BaseService):
             previous_state=snapshot,
             actor_id=ator_id,
         )
+
+        BotConversationStateService.detach_reservation(ids_deletados, ator_id=ator_id)
 
         db.session.commit()
 

@@ -52,6 +52,7 @@ from flask import Blueprint, Response, abort, flash, jsonify, redirect, render_t
 from sqlalchemy.orm import selectinload
 
 from app.blueprints.portal.routes import login_required
+from app.core.access_policy import ActorContext, ReservaAccessPolicy
 from app.core.permissions import require_permission
 from app.extensions import db
 from app.models.funcionario import Funcionario
@@ -140,6 +141,30 @@ def _get_ator_id() -> int:
     return session["funcionario_id"]
 
 
+def _actor_context() -> ActorContext:
+    """Monta o contexto de autorização do operador autenticado."""
+    return ActorContext.from_funcionario_id(_get_ator_id())
+
+
+def _permissoes_reservas(
+    actor: ActorContext,
+    source_id: int | None = None,
+) -> dict[str, bool | list[int] | None]:
+    """Flags granulares de Reservas usadas por rotas e templates."""
+    contact_source_ids = ReservaAccessPolicy.visible_source_ids_for_action(actor, "view_contact")
+    financial_source_ids = ReservaAccessPolicy.visible_source_ids_for_action(actor, "view_financial")
+    payments_source_ids = ReservaAccessPolicy.visible_source_ids_for_action(actor, "view_payments")
+    return {
+        "can_view_contact": actor.has("reservas", "view_contact", source_id),
+        "can_view_financial": actor.has("reservas", "view_financial", source_id),
+        "can_view_payments": actor.has("reservas", "view_payments", source_id),
+        "can_export": actor.has("reservas", "export", source_id),
+        "view_contact_source_ids": contact_source_ids,
+        "view_financial_source_ids": financial_source_ids,
+        "view_payments_source_ids": payments_source_ids,
+    }
+
+
 def _parse_dt(s: str) -> datetime:
     """Converte string YYYY-MM-DD ou YYYY-MM-DDTHH:MM em datetime.
 
@@ -158,7 +183,12 @@ def _parse_dt(s: str) -> datetime:
     return datetime(d.year, d.month, d.day)
 
 
-def _serializar_reserva(r: Reserva, *, include_items: bool = False) -> dict:
+def _serializar_reserva(
+    r: Reserva,
+    *,
+    include_items: bool = False,
+    actor: ActorContext | None = None,
+) -> dict:
     """Converte uma Reserva em dict JSON-serializável."""
     d = {
         "id": r.id,
@@ -168,10 +198,17 @@ def _serializar_reserva(r: Reserva, *, include_items: bool = False) -> dict:
         "category_id": r.category_id,
         "customer_name": r.customer_name,
         "customer_document": r.customer_document,
+        "metadata_info": r.metadata_info,
         "origin": r.origin.value if r.origin else None,
         "status": r.status.value if r.status else None,
         "check_in_date": r.check_in_date.isoformat() if r.check_in_date else None,
         "check_out_date": r.check_out_date.isoformat() if r.check_out_date else None,
+        "subtotal_amount": str(r.subtotal_amount) if r.subtotal_amount is not None else None,
+        "discount_amount": str(r.discount_amount) if r.discount_amount is not None else None,
+        "service_fee_amount": str(r.service_fee_amount) if r.service_fee_amount is not None else None,
+        "total_amount": str(r.total_amount) if r.total_amount is not None else None,
+        "payment_data": r.payment_data,
+        "pix_data": r.pix_data,
         "expires_at": r.expires_at.isoformat() if r.expires_at else None,
         "criado_em": r.criado_em.isoformat() if r.criado_em else None,
     }
@@ -187,6 +224,8 @@ def _serializar_reserva(r: Reserva, *, include_items: bool = False) -> dict:
             for link in r.items
             if link.deleted_at is None
         ]
+    if actor is not None:
+        d = ReservaAccessPolicy.redact_dict(actor, d)
     return d
 
 
@@ -217,20 +256,31 @@ def index():
     """
     from sqlalchemy import func
 
+    actor = _actor_context()
+    perms_reservas = _permissoes_reservas(actor)
     view = request.args.get("view", "semanal")
 
     # ── Métricas globais ──────────────────────────────────────────────────────
+    visible_source_ids = ReservaAccessPolicy.visible_source_ids(actor)
     total_sources = db.session.query(ReservaSource).filter(
         ReservaSource.deleted_at.is_(None)
-    ).count()
+    )
+    if visible_source_ids is not None:
+        total_sources = total_sources.filter(ReservaSource.id.in_(visible_source_ids))
+    total_sources = total_sources.count()
 
-    status_counts = db.session.query(
+    status_query = db.session.query(
         Reserva.status,
         func.count(Reserva.id).label("count")
     ).filter(
         Reserva.deleted_at.is_(None),
         Reserva.status != ReservaStatus.ARCHIVED_VERSION
-    ).group_by(Reserva.status).all()
+    )
+    status_counts = (
+        ReservaAccessPolicy.filter_query(status_query, actor)
+        .group_by(Reserva.status)
+        .all()
+    )
 
     status_dict = {status.value: count for status, count in status_counts}
     total_reservas = sum(status_dict.values())
@@ -266,6 +316,7 @@ def index():
                 per_page=50,
                 sort_by=sort_by_lista,
                 sort_dir=sort_dir_lista,
+                actor=actor,
             )
         except ValueError:
             reservas_lista, lista_total = [], 0
@@ -308,7 +359,7 @@ def index():
         # Reservas sem check_out (day use, etc.) existem apenas no dia do check_in —
         # portanto só entram se check_in estiver dentro da semana.
         # Reservas com check_out entram se cobrirem qualquer dia da semana.
-        weekly_reservas = db.session.query(Reserva).options(
+        weekly_query = db.session.query(Reserva).options(
             selectinload(Reserva.items).options(
                 selectinload(ReservaItemLink.item),
                 selectinload(ReservaItemLink.resource),
@@ -324,7 +375,12 @@ def index():
                 ),
                 Reserva.check_out_date >= monday_dt,
             ),
-        ).order_by(Reserva.check_in_date, Reserva.criado_em).all()
+        )
+        weekly_reservas = (
+            ReservaAccessPolicy.filter_query(weekly_query, actor)
+            .order_by(Reserva.check_in_date, Reserva.criado_em)
+            .all()
+        )
 
         # Pré-carrega category name para evitar N+1 nos mini-cards
         _cat_cache: dict[int, str] = {}
@@ -394,7 +450,11 @@ def index():
                     day_type = "estadia"    # dia intermediário
                 total = _reserva_totals[r.id]
                 # Soma receita apenas no dia de check-in para evitar dupla contagem
-                if day_type in ("checkin", "unico"):
+                if day_type in ("checkin", "unico") and actor.has(
+                    "reservas",
+                    "view_financial",
+                    r.source_id,
+                ):
                     day_revenue += total
                 enriched.append({
                     "reserva": r,
@@ -468,6 +528,7 @@ def index():
         categoria_id_lista=categoria_id_lista,
         sort_by_lista=sort_by_lista,
         sort_dir_lista=sort_dir_lista,
+        **perms_reservas,
     )
 
 
@@ -512,6 +573,11 @@ def detalhe(reserva_id: int):
             mensagem="Reserva não encontrada.",
             titulo="Erro 404"
         ), 404
+
+    actor = _actor_context()
+    if not ReservaAccessPolicy.can_view(actor, reserva):
+        abort(403)
+    perms_reservas = _permissoes_reservas(actor, reserva.source_id)
 
     # Registra primeira visualização (idempotente — só muda se ainda NULL)
     ReservaService.marcar_visualizada(reserva_id)
@@ -615,6 +681,7 @@ def detalhe(reserva_id: int):
         pending_deposits=pending_deposits,
         transactions=transactions,
         ativos_disponiveis=ativos_disponiveis,
+        **perms_reservas,
     )
 
 
@@ -795,6 +862,7 @@ def api_listar():
     q = (request.args.get("q") or "").strip() or None
     page = request.args.get("page", 1, type=int)
     per_page = request.args.get("per_page", 20, type=int)
+    actor = _actor_context()
 
     try:
         reservas, total = ReservaService.listar(
@@ -804,6 +872,7 @@ def api_listar():
             q=q,
             page=page,
             per_page=per_page,
+            actor=actor,
         )
     except ValueError as exc:
         return jsonify({"erro": str(exc)}), 400
@@ -812,7 +881,7 @@ def api_listar():
         "total": total,
         "page": page,
         "per_page": per_page,
-        "reservas": [_serializar_reserva(r) for r in reservas],
+        "reservas": [_serializar_reserva(r, actor=actor) for r in reservas],
     }), 200
 
 
@@ -969,9 +1038,12 @@ def api_detalhe(reserva_id: int):
         reserva = ReservaService.detalhe(reserva_id)
     except ValueError:
         return jsonify({"erro": "Reserva não encontrada."}), 404
+    actor = _actor_context()
+    if not ReservaAccessPolicy.can_view(actor, reserva):
+        abort(403)
 
     return jsonify({
-        "reserva": _serializar_reserva(reserva, include_items=True),
+        "reserva": _serializar_reserva(reserva, include_items=True, actor=actor),
     }), 200
 
 

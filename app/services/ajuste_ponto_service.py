@@ -3,8 +3,8 @@
 """
 AjustePontoService — lógica de negócio do sistema de ajuste self-service de ponto.
 
-Antigravity Rule #1: toda mutação chama AuditService.
-Antigravity Rule #2: sem imports do Flask — pure Python, Cython-compatível.
+Auditoria obrigatória: toda mutação chama AuditService.
+Arquitetura em camadas: sem imports do Flask — pure Python, Cython-compatível.
 
 Fluxo de negócio
 -----------------
@@ -106,7 +106,7 @@ class AjustePontoService(BaseService):
         db.session.add(req)
         db.session.flush()  # obtém o ID antes dos avisos
 
-        # Antigravity Rule #1 — auditoria da criação
+        # Auditoria obrigatória — auditoria da criação
         AuditService.log_create(
             "ajuste_ponto",
             entity_id=req.id,
@@ -275,7 +275,7 @@ class AjustePontoService(BaseService):
         req.resolvido_em = datetime.now(timezone.utc)
         db.session.flush()
 
-        # Antigravity Rule #1
+        # Auditoria obrigatória
         AuditService.log_update(
             "ajuste_ponto",
             entity_id=req.id,
@@ -359,7 +359,7 @@ class AjustePontoService(BaseService):
         req.resolvido_em = datetime.now(timezone.utc)
         db.session.flush()
 
-        # Antigravity Rule #1
+        # Auditoria obrigatória
         AuditService.log_update(
             "ajuste_ponto",
             entity_id=req.id,

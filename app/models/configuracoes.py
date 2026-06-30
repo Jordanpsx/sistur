@@ -6,7 +6,7 @@ SystemSetting — configurações globais do sistema armazenadas no banco de dad
 Modelo key-value com tipagem explícita (bool, string, int).
 Chaves conhecidas são documentadas como constantes em ConfiguracaoService.
 
-Antigravity Rule #1: toda mutação é auditada via ConfiguracaoService.set().
+Auditoria obrigatória: toda mutação é auditada via ConfiguracaoService.set().
 """
 
 from __future__ import annotations

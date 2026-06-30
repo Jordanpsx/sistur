@@ -162,7 +162,7 @@ class AuditLog(db.Model):
     """
     Immutable record of every mutation in the Employee Portal.
 
-    Rule #1 from Antigravity.md: every mutation must record
+    Mandatory audit logging: every mutation must record
     previous_state and new_state as JSON snapshots.
     """
     __tablename__ = "sistur_audit_logs"
@@ -179,7 +179,7 @@ class AuditLog(db.Model):
     module = db.Column(db.String(50), nullable=False, index=True)
     entity_id = db.Column(db.Integer, nullable=True, index=True)
 
-    # Before / after snapshots (Antigravity Rule #1)
+    # Before / after snapshots (Auditoria obrigatória)
     previous_state = db.Column(db.JSON, nullable=True)
     new_state = db.Column(db.JSON, nullable=True)
 

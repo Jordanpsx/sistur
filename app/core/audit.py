@@ -3,7 +3,7 @@
 """
 AuditService — mandatory logging for every mutation in the Employee Portal.
 
-Antigravity Rule #1:
+Auditoria obrigatória:
     Every mutation must record previous_state and new_state as JSON snapshots,
     along with the actor, timestamp, and action context.
 """

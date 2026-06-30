@@ -3,7 +3,7 @@
 """
 BaseService — abstract foundation for all SISTUR service classes.
 
-Design constraints (Antigravity Rule #2 + Cython compatibility):
+Design constraints (Arquitetura em camadas + Cython compatibility):
 - NO Flask imports (no request, session, current_app, g).
 - Services receive explicit parameters; they never reach into HTTP context.
 - This file must compile via Cython without modification.

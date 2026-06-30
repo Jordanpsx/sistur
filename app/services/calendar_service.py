@@ -7,9 +7,9 @@ Nenhum módulo deve hardcodar feriados ou datas especiais. Todos devem
 consultar este serviço para verificar se uma data é feriado, alta temporada,
 ou manutenção programada.
 
-Antigravity Rules:
+Regras de arquitetura:
     - Sem importações Flask — puro Python, compatível com Cython.
-    - Toda mutação chama AuditService (Rule #1).
+    - Toda mutação chama AuditService.
     - Recebe actor_id: int | None, nunca um objeto User/Funcionario.
 """
 

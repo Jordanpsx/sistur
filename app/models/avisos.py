@@ -7,7 +7,7 @@ Tabelas criadas:
     sistur_avisos                   — notificações internas para colaboradores
     sistur_ausencias_justificadas   — folgas, atestados e férias que suprimem alertas automáticos
 
-Antigravity Rule #2: modelos só contêm definição ORM e propriedades simples.
+Arquitetura em camadas: modelos só contêm definição ORM e propriedades simples.
 Toda lógica de negócio reside em AvisoService e AusenciaService.
 """
 

@@ -273,7 +273,7 @@ class ResourceNoticeService:
         return False
 
     # ------------------------------------------------------------------
-    # Mutações — CRUD com auditoria (Antigravity Rule #1)
+    # Mutações — CRUD com auditoria (Auditoria obrigatória)
     # ------------------------------------------------------------------
 
     @staticmethod

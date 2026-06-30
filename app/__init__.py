@@ -25,7 +25,7 @@ def create_app(config_name: str = "default") -> Flask:
     migrate.init_app(app, db)
     socketio.init_app(
         app,
-        async_mode="eventlet",
+        async_mode=app.config["SOCKETIO_ASYNC_MODE"],
         cors_allowed_origins="*",
         logger=False,
         engineio_logger=False,
@@ -84,6 +84,33 @@ def create_app(config_name: str = "default") -> Flask:
             pass
         return {"avisos_nao_lidos": 0, "ajustes_pendentes_count": 0}
 
+    @app.context_processor
+    def inject_permissions():
+        """Injeta has_permission como callable em todos os templates."""
+        from app.core.permissions import has_permission
+        return {"has_permission": has_permission}
+
+    @app.context_processor
+    def inject_tema():
+        """Injeta a preferência de tema (claro/escuro) do colaborador logado.
+
+        Por conta: o tema é resolvido no servidor a partir do usuário da sessão,
+        de modo que terminais compartilhados não vazem a escolha de um usuário
+        para outro. Retorna '' quando não há preferência ou ninguém logado —
+        nesse caso o front segue o prefers-color-scheme do dispositivo.
+        """
+        try:
+            from flask import session
+            fid = session.get("funcionario_id")
+            if fid:
+                from app.models.funcionario import Funcionario
+                f = db.session.get(Funcionario, fid)
+                if f and f.tema_preferido:
+                    return {"tema_preferido": f.tema_preferido}
+        except Exception:
+            pass
+        return {"tema_preferido": ""}
+
     def _get_system_tz():
         """Retorna o ZoneInfo do fuso configurado em system.timezone, ou America/Sao_Paulo."""
         from zoneinfo import ZoneInfo
@@ -139,6 +166,15 @@ def create_app(config_name: str = "default") -> Flask:
         except Exception:
             return str(dt_value)
 
+    @app.template_filter("to_datetime_local_input")
+    def to_datetime_local_input(dt_value):
+        """Formata datetime UTC para inputs datetime-local no fuso do sistema."""
+        try:
+            from app.services.timezone_service import TimezoneService
+            return TimezoneService.datetime_local_input(dt_value)
+        except Exception:
+            return ""
+
     # Root route — serve the login page at /
     @app.route("/")
     def index():
@@ -167,6 +203,10 @@ def create_app(config_name: str = "default") -> Flask:
         from app.models import bot_transcription_log  # noqa: F401  — sistur_bot_transcription_logs
         from app.models import bot_escalation_log  # noqa: F401  — sistur_bot_escalation_logs
         from app.models import informativo  # noqa: F401  — sistur_informativos
+        from app.models import ia_usage_log  # noqa: F401  — sistur_ia_usage_log
+        from app.models import secret  # noqa: F401  — sistur_secrets
+        from app.models import organizacao  # noqa: F401  — sistur_funcoes, sistur_equipes, sistur_equipe_membros
+        from app.models import escala  # noqa: F401  — sistur_escala_entradas
 
     # Seed padrões de status de reserva se a tabela existir mas estiver vazia.
     # Necessário porque o evento after_create do SQLAlchemy não dispara via Alembic.
@@ -212,8 +252,17 @@ def create_app(config_name: str = "default") -> Flask:
     from app.blueprints.configuracoes.routes import bp as configuracoes_bp
     app.register_blueprint(configuracoes_bp, url_prefix="/admin/configuracoes")
 
+    from app.blueprints.ia.routes import bp as ia_bp
+    app.register_blueprint(ia_bp, url_prefix="/admin/ia")
+
     from app.blueprints.api_internal.routes import bp as api_internal_bp
     app.register_blueprint(api_internal_bp, url_prefix="/api/internal")
+
+    from app.blueprints.organizacao.routes import bp as organizacao_bp
+    app.register_blueprint(organizacao_bp, url_prefix="/rh/organizacao")
+
+    from app.blueprints.escala.routes import bp as escala_bp
+    app.register_blueprint(escala_bp, url_prefix="/rh/escala")
 
     from app.blueprints.api_public import bp as api_public_bp
     app.register_blueprint(api_public_bp, url_prefix="/api/public")

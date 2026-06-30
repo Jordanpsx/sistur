@@ -21,10 +21,13 @@ from decimal import Decimal
 from unittest.mock import MagicMock, patch
 
 import pytest
+from cryptography.fernet import Fernet
 
 from app.models.payment import PaymentTransaction, TransactionStatus
 from app.models.reservas import Reserva, ReservaOrigin, ReservaStatus
+from app.services.configuracao_service import CHAVE_MP_ACCESS_TOKEN, ConfiguracaoService
 from app.services.payment_service import MercadoPagoService, _UUID_RE
+from app.services.secret_service import SecretService
 
 
 # ---------------------------------------------------------------------------
@@ -124,6 +127,34 @@ def _notificacao_webhook(payment_id: str) -> dict:
         Dict no formato { type, data } esperado pelo processador de webhook.
     """
     return {"type": "payment", "data": {"id": payment_id}}
+
+
+class TestMercadoPagoAccessToken:
+    """Testes da resolução retrocompatível do Access Token."""
+
+    def test_access_token_prioriza_secret_service(self, app, db, monkeypatch):
+        monkeypatch.setenv("SISTUR_SECRETS_KEY", Fernet.generate_key().decode("utf-8"))
+        monkeypatch.setenv("MP_ACCESS_TOKEN", "ENV-token")
+        with app.app_context():
+            ConfiguracaoService.set(CHAVE_MP_ACCESS_TOKEN, "CONFIG-token", ator_id=1)
+            SecretService.set(
+                SecretService.MERCADOPAGO_ACCESS_TOKEN,
+                "SECRET-token",
+                provider="mercadopago",
+                ator_id=1,
+            )
+
+            assert MercadoPagoService._access_token() == "SECRET-token"
+
+    def test_access_token_usa_config_legada_e_env_como_fallback(self, app, db, monkeypatch):
+        monkeypatch.delenv("SISTUR_SECRETS_KEY", raising=False)
+        monkeypatch.setenv("MP_ACCESS_TOKEN", "ENV-token")
+        with app.app_context():
+            ConfiguracaoService.set(CHAVE_MP_ACCESS_TOKEN, "CONFIG-token", ator_id=1)
+            assert MercadoPagoService._access_token() == "CONFIG-token"
+
+            ConfiguracaoService.set(CHAVE_MP_ACCESS_TOKEN, None, ator_id=1)
+            assert MercadoPagoService._access_token() == "ENV-token"
 
 
 # ---------------------------------------------------------------------------
@@ -727,6 +758,38 @@ class TestGerarLinkPagamentoCartao:
             assert txn.status == TransactionStatus.PENDING
             assert txn.ticket_url == preference_response["init_point"]
             assert txn.mp_response_snapshot["preference_id"] == "pref-abc-123"
+
+    def test_token_sandbox_do_cofre_usa_sandbox_init_point(self, app, db, monkeypatch):
+        """Token TEST- salvo no cofre deve selecionar sandbox_init_point."""
+        monkeypatch.setenv("SISTUR_SECRETS_KEY", Fernet.generate_key().decode("utf-8"))
+        monkeypatch.delenv("MP_ACCESS_TOKEN", raising=False)
+        with app.app_context():
+            SecretService.set(
+                SecretService.MERCADOPAGO_ACCESS_TOKEN,
+                "TEST-token-1234",
+                provider="mercadopago",
+                ator_id=1,
+            )
+            reserva = _make_reserva(db, total_amount=200.00)
+
+            preference_response = {
+                "id": "pref-sandbox-123",
+                "init_point": "https://www.mercadopago.com.br/checkout/v1/redirect?pref_id=pref-sandbox-123",
+                "sandbox_init_point": "https://sandbox.mercadopago.com.br/checkout/v1/redirect?pref_id=pref-sandbox-123",
+                "date_created": "2026-05-18T10:00:00.000-04:00",
+            }
+
+            with patch.object(MercadoPagoService, "_sdk", return_value=_mock_sdk_preference(preference_response)):
+                resultado = MercadoPagoService.gerar_link_pagamento_cartao(
+                    reserva.id, payer_email="teste@email.com"
+                )
+
+            assert resultado["checkout_url"] == preference_response["sandbox_init_point"]
+            txn = db.session.query(PaymentTransaction).filter_by(
+                reserva_group_id=reserva.group_id,
+                payment_method="credit_card",
+            ).first()
+            assert txn.mp_response_snapshot["is_sandbox"] is True
 
     def test_external_reference_eh_uuid_da_txn(self, app, db):
         """A preference deve ser criada com external_reference igual ao UUID da transação."""

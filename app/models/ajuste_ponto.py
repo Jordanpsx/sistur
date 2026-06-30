@@ -6,7 +6,7 @@ Modelo ORM para Solicitação de Ajuste de Ponto (Self-Service).
 Tabela criada:
     sistur_ajuste_ponto_requests — solicitações de ajuste enviadas pelo colaborador
 
-Antigravity Rule #2: modelos só contêm definição ORM e propriedades simples.
+Arquitetura em camadas: modelos só contêm definição ORM e propriedades simples.
 Toda lógica de negócio reside em AjustePontoService.
 """
 

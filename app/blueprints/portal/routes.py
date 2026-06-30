@@ -20,6 +20,7 @@ import functools
 from flask import Blueprint, abort, flash, jsonify, redirect, render_template, request, session, url_for
 
 from app.core.audit import AuditService
+from app.core.permission_catalog import permissoes_dashboard
 from app.core.permissions import has_permission
 from app.extensions import db
 from app.models.funcionario import Funcionario, validar_cpf
@@ -126,7 +127,7 @@ def login():
     session["funcionario_id"] = funcionario.id
     session.permanent = True
 
-    # 6. Audit — Antigravity Rule #1
+    # 6. Audit — Auditoria obrigatória
     AuditService.log_login(funcionario.id, success=True)
 
     return redirect(url_for("portal.dashboard"))
@@ -154,42 +155,11 @@ def dashboard():
     fid = funcionario.id
 
     perms = {
-        "dashboard": {
-            "view": has_permission(fid, "dashboard", "view"),
-        },
-        "funcionarios": {
-            "view":      has_permission(fid, "funcionarios", "view"),
-            "create":    has_permission(fid, "funcionarios", "create"),
-            "edit":      has_permission(fid, "funcionarios", "edit"),
-            "desativar": has_permission(fid, "funcionarios", "desativar"),
-        },
-        "ponto": {
-            "view":   has_permission(fid, "ponto", "view"),
-            "create": has_permission(fid, "ponto", "create"),
-        },
-        "estoque": {
-            "view":    has_permission(fid, "estoque", "view"),
-            "create":  has_permission(fid, "estoque", "create"),
-            "edit":    has_permission(fid, "estoque", "edit"),
-            "delete":  has_permission(fid, "estoque", "delete"),
-        },
-        "restaurante": {
-            "view": has_permission(fid, "restaurante", "view"),
-        },
-        "audit": {
-            "view":     has_permission(fid, "audit", "view"),
-            "view_all": has_permission(fid, "audit", "view_all"),
-        },
-        "avisos": {
-            "view":             has_permission(fid, "avisos", "view"),
-            "receber_alertas":  has_permission(fid, "avisos", "receber_alertas"),
-        },
-        "reservas": {
-            "view":   has_permission(fid, "reservas", "view"),
-            "create": has_permission(fid, "reservas", "create"),
-            "edit":   has_permission(fid, "reservas", "edit"),
-            "delete": has_permission(fid, "reservas", "delete"),
-        },
+        modulo: {
+            acao: has_permission(fid, modulo, acao)
+            for acao in acoes
+        }
+        for modulo, acoes in permissoes_dashboard().items()
     }
 
     modulos_ativos = {
@@ -273,6 +243,38 @@ def minha_senha_submit():
 
 
 # ---------------------------------------------------------------------------
+# Preferência de tema (claro/escuro) — por conta
+# ---------------------------------------------------------------------------
+
+@bp.route("/tema", methods=["POST"])
+@login_required
+def definir_tema():
+    """Salva a preferência de tema do colaborador autenticado (JSON).
+
+    A preferência é por conta: isola usuários em terminais compartilhados e
+    acompanha o colaborador entre dispositivos.
+
+    JSON body:
+        tema (str|null): 'light', 'dark' ou null (seguir padrão do sistema).
+
+    Returns:
+        JSON {"ok": true, "tema": <tema>} em caso de sucesso;
+        {"ok": false, "error": <msg>} com status 400 se o tema for inválido.
+    """
+    dados = request.get_json(silent=True) or {}
+    tema = dados.get("tema")
+    if tema == "":
+        tema = None
+
+    try:
+        FuncionarioService.definir_tema(session["funcionario_id"], tema)
+    except ValueError as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 400
+
+    return jsonify({"ok": True, "tema": tema})
+
+
+# ---------------------------------------------------------------------------
 # Logout
 # ---------------------------------------------------------------------------
 
@@ -282,7 +284,7 @@ def logout():
     funcionario_id = session.get("funcionario_id")
 
     if funcionario_id:
-        # Antigravity Rule #1 — log before clearing
+        # Auditoria obrigatória — log before clearing
         AuditService.log_logout(funcionario_id)
 
     session.clear()
