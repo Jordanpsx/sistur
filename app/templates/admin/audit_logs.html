@@ -10,43 +10,17 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>{{ company_name }} | Log de Auditoria</title>
 
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link
-        href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=DM+Mono:wght@400;500&display=swap"
-        rel="stylesheet" />
+    {% include '_design_system.html' %}
 
     <style>
-        /* ─── Variáveis ─────────────────────────────────────────────────────── */
-        :root {
-            --primary: #0d9488;
-            --primary-dark: #0f766e;
-            --primary-hero: #134e4a;
-            --bg-page: #f0fdfa;
-
-            --action-create: #059669;
-            --action-create-bg: #d1fae5;
-            --action-update: #d97706;
-            --action-update-bg: #fef3c7;
-            --action-delete: #dc2626;
-            --action-delete-bg: #fee2e2;
-            --action-login: #6366f1;
-            --action-login-bg: #eef2ff;
-            --action-view: #0284c7;
-            --action-view-bg: #e0f2fe;
-            --action-export: #7c3aed;
-            --action-export-bg: #ede9fe;
-        }
-
-        * {
-            box-sizing: border-box;
-        }
+        /* ─── Base ───────────────────────────────────────────────────────────── */
+        * { box-sizing: border-box; }
 
         body {
             font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
-            background-color: var(--bg-page);
+            background-color: var(--c-bg);
             margin: 0;
-            color: #1e293b;
+            color: var(--c-text);
         }
 
         /* ─── Topbar ─────────────────────────────────────────────────────────── */
@@ -54,10 +28,10 @@
             position: sticky;
             top: 0;
             z-index: 50;
-            background: rgba(255, 255, 255, 0.88);
+            background: color-mix(in srgb, var(--c-surface) 88%, transparent);
             backdrop-filter: blur(16px);
             -webkit-backdrop-filter: blur(16px);
-            border-bottom: 1px solid rgba(0, 0, 0, 0.06);
+            border-bottom: 1px solid var(--c-border);
         }
 
         .topbar-inner {
@@ -86,11 +60,11 @@
         .topbar-title {
             font-size: 0.9rem;
             font-weight: 700;
-            color: #1e293b;
+            color: var(--c-text);
         }
 
         .topbar-sub {
-            color: #94a3b8;
+            color: var(--c-text-muted);
             font-weight: 400;
         }
 
@@ -100,23 +74,23 @@
             gap: 0.375rem;
             font-size: 0.8rem;
             font-weight: 600;
-            color: #64748b;
+            color: var(--c-text-muted);
             text-decoration: none;
             padding: 0.375rem 0.875rem;
             border-radius: 8px;
-            border: 1px solid #e2e8f0;
+            border: 1px solid var(--c-border);
             transition: all 0.15s;
         }
 
         .topbar-back:hover {
-            background: var(--bg-page);
-            border-color: var(--primary);
-            color: var(--primary);
+            background: var(--c-surface-2);
+            border-color: var(--c-primary);
+            color: var(--c-primary);
         }
 
         /* ─── Page header ────────────────────────────────────────────────────── */
         .page-header {
-            background: linear-gradient(135deg, var(--primary-hero) 0%, var(--primary-dark) 100%);
+            background: linear-gradient(135deg, #134e4a 0%, #0f766e 100%);
             padding: 1.75rem 1.5rem;
         }
 
@@ -162,8 +136,8 @@
 
         /* ─── Filter bar ─────────────────────────────────────────────────────── */
         .filter-bar {
-            background: #fff;
-            border: 1px solid #e2e8f0;
+            background: var(--c-surface);
+            border: 1px solid var(--c-border);
             border-radius: 14px;
             padding: 1.25rem 1.5rem;
             margin-bottom: 1.25rem;
@@ -186,38 +160,37 @@
             font-weight: 700;
             letter-spacing: 0.08em;
             text-transform: uppercase;
-            color: #94a3b8;
+            color: var(--c-text-muted);
         }
 
         .filter-select {
             height: 44px;
-            padding: 0 0.875rem;
-            border: 1px solid #e2e8f0;
+            padding: 0 2.25rem 0 0.875rem;
+            border: 1px solid var(--c-border);
             border-radius: 8px;
             font-size: 0.85rem;
             font-family: inherit;
-            color: #1e293b;
-            background-color: #f8fafc;
+            color: var(--c-text);
+            background-color: var(--c-surface-2);
             cursor: pointer;
-            transition: border-color 0.15s;
+            transition: border-color 0.15s, background-color 0.15s;
             -webkit-appearance: none;
             appearance: none;
             background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%2394a3b8' stroke-width='2.5'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
             background-repeat: no-repeat;
             background-position: right 0.75rem center;
-            padding-right: 2.25rem;
         }
 
         .filter-select:focus {
             outline: none;
-            border-color: var(--primary);
-            background-color: #fff;
+            border-color: var(--c-primary);
+            background-color: var(--c-surface);
         }
 
         .btn-filter {
             height: 44px;
             padding: 0 1.5rem;
-            background: var(--primary);
+            background: var(--c-primary);
             color: #fff;
             border: none;
             border-radius: 8px;
@@ -233,15 +206,15 @@
         }
 
         .btn-filter:hover {
-            background: var(--primary-dark);
+            background: color-mix(in srgb, var(--c-primary) 82%, #000);
         }
 
         .btn-clear {
             height: 44px;
             padding: 0 1rem;
             background: transparent;
-            color: #64748b;
-            border: 1px solid #e2e8f0;
+            color: var(--c-text-muted);
+            border: 1px solid var(--c-border);
             border-radius: 8px;
             font-size: 0.8rem;
             font-weight: 600;
@@ -256,9 +229,9 @@
         }
 
         .btn-clear:hover {
-            background: #fef2f2;
-            color: #dc2626;
-            border-color: #fecaca;
+            background: var(--c-danger-bg);
+            color: var(--c-danger-fg);
+            border-color: color-mix(in srgb, var(--c-danger-fg) 35%, transparent);
         }
 
         /* ─── Results info ────────────────────────────────────────────────────── */
@@ -273,7 +246,7 @@
 
         .results-count {
             font-size: 0.78rem;
-            color: #94a3b8;
+            color: var(--c-text-muted);
             font-weight: 500;
         }
 
@@ -291,15 +264,15 @@
             font-weight: 600;
             padding: 0.2rem 0.5rem;
             border-radius: 99px;
-            background: var(--action-login-bg);
-            color: var(--action-login);
+            background: color-mix(in srgb, #6366f1 12%, var(--c-surface));
+            color: color-mix(in srgb, #6366f1 90%, var(--c-text));
         }
 
         /* ─── Table wrapper ──────────────────────────────────────────────────── */
         .table-card {
-            background: #fff;
+            background: var(--c-surface);
             border-radius: 14px;
-            border: 1px solid #e2e8f0;
+            border: 1px solid var(--c-border);
             overflow: hidden;
         }
 
@@ -316,8 +289,8 @@
         }
 
         thead {
-            background: #f8fafc;
-            border-bottom: 1px solid #e2e8f0;
+            background: var(--c-surface-2);
+            border-bottom: 1px solid var(--c-border);
         }
 
         thead th {
@@ -327,12 +300,12 @@
             font-weight: 700;
             letter-spacing: 0.08em;
             text-transform: uppercase;
-            color: #94a3b8;
+            color: var(--c-text-muted);
             white-space: nowrap;
         }
 
         tbody tr {
-            border-bottom: 1px solid #f1f5f9;
+            border-bottom: 1px solid color-mix(in srgb, var(--c-border) 60%, transparent);
             transition: background 0.1s;
         }
 
@@ -341,49 +314,58 @@
         }
 
         tbody tr:hover {
-            background: #f8fafc;
+            background: var(--c-surface-2);
         }
 
         tbody td {
             padding: 0.75rem 1rem;
             vertical-align: middle;
-            color: #334155;
+            color: var(--c-text);
             max-width: 220px;
         }
 
         .td-timestamp {
             font-family: 'DM Mono', monospace;
             font-size: 0.75rem;
-            color: #64748b;
+            color: var(--c-text-muted);
             white-space: nowrap;
+        }
+
+        .td-time {
+            color: var(--c-border);
+        }
+
+        .td-null {
+            color: var(--c-border);
         }
 
         .td-actor {
             font-weight: 600;
-            color: #1e293b;
+            color: var(--c-text);
         }
 
         .td-actor-id {
             font-family: 'DM Mono', monospace;
             font-size: 0.7rem;
-            color: #94a3b8;
+            color: var(--c-text-muted);
         }
 
         .td-module {
             font-weight: 500;
             text-transform: lowercase;
+            color: var(--c-text);
         }
 
         .td-entity {
             font-family: 'DM Mono', monospace;
             font-size: 0.75rem;
-            color: #64748b;
+            color: var(--c-text-muted);
         }
 
         .td-ip {
             font-family: 'DM Mono', monospace;
             font-size: 0.72rem;
-            color: #94a3b8;
+            color: var(--c-text-muted);
         }
 
         /* ─── Action badges ──────────────────────────────────────────────────── */
@@ -398,53 +380,53 @@
         }
 
         .badge-create {
-            background: var(--action-create-bg);
-            color: var(--action-create);
+            background: color-mix(in srgb, #059669 12%, var(--c-surface));
+            color: color-mix(in srgb, #059669 90%, var(--c-text));
         }
 
         .badge-update {
-            background: var(--action-update-bg);
-            color: var(--action-update);
+            background: color-mix(in srgb, #d97706 12%, var(--c-surface));
+            color: color-mix(in srgb, #d97706 90%, var(--c-text));
         }
 
         .badge-delete {
-            background: var(--action-delete-bg);
-            color: var(--action-delete);
+            background: color-mix(in srgb, var(--c-danger-fg) 12%, var(--c-surface));
+            color: var(--c-danger-fg);
         }
 
         .badge-login {
-            background: var(--action-login-bg);
-            color: var(--action-login);
+            background: color-mix(in srgb, #6366f1 12%, var(--c-surface));
+            color: color-mix(in srgb, #6366f1 90%, var(--c-text));
         }
 
         .badge-logout {
-            background: #f1f5f9;
-            color: #64748b;
+            background: var(--c-surface-2);
+            color: var(--c-text-muted);
         }
 
         .badge-view {
-            background: var(--action-view-bg);
-            color: var(--action-view);
+            background: color-mix(in srgb, #0284c7 12%, var(--c-surface));
+            color: color-mix(in srgb, #0284c7 90%, var(--c-text));
         }
 
         .badge-export {
-            background: var(--action-export-bg);
-            color: var(--action-export);
+            background: color-mix(in srgb, #7c3aed 12%, var(--c-surface));
+            color: color-mix(in srgb, #7c3aed 90%, var(--c-text));
         }
 
         .badge-permission_change {
-            background: #fff7ed;
-            color: #c2410c;
+            background: color-mix(in srgb, #c2410c 12%, var(--c-surface));
+            color: color-mix(in srgb, #c2410c 90%, var(--c-text));
         }
 
-        /* ─── Details button / popover ───────────────────────────────────────── */
+        /* ─── Details button ─────────────────────────────────────────────────── */
         .btn-details {
             display: inline-flex;
             align-items: center;
             gap: 0.25rem;
             font-size: 0.72rem;
             font-weight: 600;
-            color: var(--primary);
+            color: var(--c-primary);
             background: none;
             border: none;
             cursor: pointer;
@@ -455,15 +437,15 @@
         }
 
         .btn-details:hover {
-            background: var(--bg-page);
+            background: var(--c-surface-2);
         }
 
-        /* Modal backdrop */
+        /* ─── Modal ──────────────────────────────────────────────────────────── */
         .modal-overlay {
             display: none;
             position: fixed;
             inset: 0;
-            background: rgba(15, 23, 42, 0.45);
+            background: rgba(15, 23, 42, 0.55);
             z-index: 200;
             align-items: center;
             justify-content: center;
@@ -475,13 +457,13 @@
         }
 
         .modal-box {
-            background: #fff;
+            background: var(--c-surface);
             border-radius: 16px;
             max-width: 640px;
             width: 100%;
             max-height: 80vh;
             overflow-y: auto;
-            box-shadow: 0 24px 64px rgba(0, 0, 0, 0.18);
+            box-shadow: 0 24px 64px rgba(0, 0, 0, 0.28);
         }
 
         .modal-header {
@@ -489,14 +471,14 @@
             align-items: center;
             justify-content: space-between;
             padding: 1.25rem 1.5rem;
-            border-bottom: 1px solid #f1f5f9;
+            border-bottom: 1px solid var(--c-border);
         }
 
         .modal-header h3 {
             font-size: 0.95rem;
             font-weight: 700;
             margin: 0;
-            color: #1e293b;
+            color: var(--c-text);
         }
 
         .modal-close {
@@ -507,15 +489,15 @@
             height: 32px;
             border-radius: 8px;
             border: none;
-            background: #f1f5f9;
+            background: var(--c-surface-2);
             cursor: pointer;
-            color: #64748b;
+            color: var(--c-text-muted);
             transition: all 0.1s;
         }
 
         .modal-close:hover {
-            background: #fee2e2;
-            color: #dc2626;
+            background: var(--c-danger-bg);
+            color: var(--c-danger-fg);
         }
 
         .modal-body {
@@ -527,20 +509,20 @@
             font-weight: 700;
             letter-spacing: 0.08em;
             text-transform: uppercase;
-            color: #94a3b8;
+            color: var(--c-text-muted);
             margin: 0 0 0.5rem;
         }
 
         .modal-json {
             font-family: 'DM Mono', monospace;
             font-size: 0.78rem;
-            background: #f8fafc;
-            border: 1px solid #e2e8f0;
+            background: var(--c-surface-2);
+            border: 1px solid var(--c-border);
             border-radius: 8px;
             padding: 0.875rem 1rem;
             white-space: pre-wrap;
             word-break: break-all;
-            color: #334155;
+            color: var(--c-text);
             margin: 0 0 1rem;
             max-height: 200px;
             overflow-y: auto;
@@ -556,24 +538,24 @@
             width: 48px;
             height: 48px;
             border-radius: 14px;
-            background: #f1f5f9;
+            background: var(--c-surface-2);
             display: inline-flex;
             align-items: center;
             justify-content: center;
-            color: #94a3b8;
+            color: var(--c-text-muted);
             margin-bottom: 1rem;
         }
 
         .empty-state h3 {
             font-size: 0.95rem;
             font-weight: 700;
-            color: #475569;
+            color: var(--c-text-muted);
             margin: 0 0 0.375rem;
         }
 
         .empty-state p {
             font-size: 0.8rem;
-            color: #94a3b8;
+            color: var(--c-text-muted);
             margin: 0;
         }
 
@@ -584,13 +566,13 @@
             justify-content: center;
             gap: 0.5rem;
             padding: 1.25rem 1rem;
-            border-top: 1px solid #f1f5f9;
+            border-top: 1px solid var(--c-border);
             flex-wrap: wrap;
         }
 
         .page-info {
             font-size: 0.78rem;
-            color: #64748b;
+            color: var(--c-text-muted);
             font-weight: 500;
             padding: 0 0.5rem;
         }
@@ -606,17 +588,17 @@
             font-weight: 600;
             font-family: inherit;
             text-decoration: none;
-            border: 1px solid #e2e8f0;
-            color: #475569;
-            background: #fff;
+            border: 1px solid var(--c-border);
+            color: var(--c-text-muted);
+            background: var(--c-surface);
             transition: all 0.15s;
             cursor: pointer;
         }
 
         .page-btn:hover {
-            background: var(--bg-page);
-            border-color: var(--primary);
-            color: var(--primary);
+            background: var(--c-surface-2);
+            border-color: var(--c-primary);
+            color: var(--c-primary);
         }
 
         .page-btn.disabled {
@@ -806,7 +788,7 @@
                             <!-- Timestamp -->
                             <td class="td-timestamp">
                                 {{ log.created_at.strftime('%d/%m/%Y') }}<br>
-                                <span style="color:#cbd5e1;">{{ log.created_at.strftime('%H:%M:%S') }}</span>
+                                <span class="td-time">{{ log.created_at.strftime('%H:%M:%S') }}</span>
                             </td>
 
                             <!-- Ator -->
@@ -817,7 +799,7 @@
                                 {% elif log.user_id %}
                                 <span class="td-actor-id">#{{ log.user_id }}</span>
                                 {% else %}
-                                <span style="color:#cbd5e1;">—</span>
+                                <span class="td-null">—</span>
                                 {% endif %}
                             </td>
 
@@ -831,8 +813,7 @@
 
                             <!-- Entidade -->
                             <td class="td-entity">
-                                {% if log.entity_id %}#{{ log.entity_id }}{% else %}<span
-                                    style="color:#e2e8f0;">—</span>{% endif %}
+                                {% if log.entity_id %}#{{ log.entity_id }}{% else %}<span class="td-null">—</span>{% endif %}
                             </td>
 
                             <!-- IP -->
