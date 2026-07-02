@@ -42,6 +42,41 @@
                     focus:outline-none focus:ring-2 focus:ring-primary/30 focus:border-primary" />
     </div>
 
+    <div>
+      <label class="block text-sm font-medium text-content mb-1">Cor da área</label>
+      <p class="text-xs text-content-muted mb-2">
+        Identifica a área em funções, equipes e escalas. "Auto" usa uma cor fixa derivada do cadastro.
+      </p>
+      <style>
+        .cor-opcao { display:inline-flex; align-items:center; justify-content:center;
+                     min-width:44px; min-height:44px; cursor:pointer; }
+        .cor-opcao input { position:absolute; opacity:0; pointer-events:none; }
+        .cor-swatch { width:32px; height:32px; border-radius:999px; border:1px solid;
+                      transition: transform .15s, box-shadow .15s; }
+        .cor-opcao input:checked + .cor-swatch {
+          transform: scale(1.15);
+          box-shadow: 0 0 0 2px var(--c-surface), 0 0 0 4px var(--primary);
+        }
+        .cor-auto { display:inline-flex; align-items:center; justify-content:center;
+                    width:auto; padding:0 .8rem; height:32px; border-radius:999px;
+                    font-size:.72rem; font-weight:600; }
+      </style>
+      <div style="display:flex;flex-wrap:wrap;gap:.35rem;align-items:center;">
+        <label class="cor-opcao" title="Cor automática">
+          <input type="radio" name="cor" value=""
+                 {% if not area or area.color_index is none %}checked{% endif %} />
+          <span class="cor-swatch cor-auto {{ 'area-c' ~ (area.id % 8) if area else 'bg-surface-2 border-line text-content-muted' }}">Auto</span>
+        </label>
+        {% for i in range(8) %}
+        <label class="cor-opcao" title="Cor {{ i + 1 }}">
+          <input type="radio" name="cor" value="{{ i }}"
+                 {% if area and area.color_index == i %}checked{% endif %} />
+          <span class="cor-swatch area-c{{ i }}"></span>
+        </label>
+        {% endfor %}
+      </div>
+    </div>
+
     {% if area %}
     <p class="text-xs text-content-muted">
       slug atual: <span class="font-mono">{{ area.slug }}</span>

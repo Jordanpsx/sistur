@@ -44,10 +44,18 @@ class Area(db.Model):
     name = db.Column(db.String(255), nullable=False)
     slug = db.Column(db.String(100), unique=True, nullable=False)
     description = db.Column(db.Text, nullable=True)
+    # Índice da paleta categórica (0-7, classes .area-cN do design system).
+    # NULL = cor derivada do id (id % 8), comportamento legado.
+    color_index = db.Column(db.Integer, nullable=True)
     is_active = db.Column(db.Boolean, default=True, nullable=False)
     created_at = db.Column(
         db.DateTime, default=lambda: datetime.now(timezone.utc), nullable=False
     )
+
+    @property
+    def cor_indice(self) -> int:
+        """Índice de cor efetivo: o escolhido pelo operador ou o derivado do id."""
+        return self.color_index if self.color_index is not None else self.id % 8
 
     # Relationships
     user_permissions = db.relationship(

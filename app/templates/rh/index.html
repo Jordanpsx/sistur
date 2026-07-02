@@ -1321,7 +1321,7 @@
                 <div style="display:flex;align-items:baseline;gap:.5rem;flex-wrap:wrap;margin-bottom:.4rem;">
                   <strong style="color:var(--slate-800);font-size:.85rem;">{{ item.equipe.nome }}</strong>
                   {% if item.equipe.area %}
-                  <span class="area-chip area-c{{ item.equipe.area.id % 8 }}">{{ item.equipe.area.name }}</span>
+                  <span class="area-chip area-c{{ item.equipe.area.cor_indice }}">{{ item.equipe.area.name }}</span>
                   {% endif %}
                   <span style="font-size:.72rem;font-weight:600;
                                color:{{ 'var(--c-success-fg)' if item.disponiveis == item.total and item.total > 0 else 'var(--c-warning-fg)' if item.disponiveis > 0 else 'var(--slate-400)' }};">
@@ -1623,7 +1623,7 @@
 
                   <!-- Área -->
                   <td class="col-area">
-                    {% if f.area %}<span class="area-chip area-c{{ f.area.id % 8 }}">{{ f.area.name | e }}</span>{% else %}—{% endif %}
+                    {% if f.area %}<span class="area-chip area-c{{ f.area.cor_indice }}">{{ f.area.name | e }}</span>{% else %}—{% endif %}
                   </td>
 
                   <!-- Perfil/Role -->

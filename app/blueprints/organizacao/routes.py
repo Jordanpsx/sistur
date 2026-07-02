@@ -338,6 +338,7 @@ def nova_area():
     Form fields:
         nome (str): Obrigatório.
         descricao (str): Opcional.
+        cor (int): Índice da paleta 0-7. Vazio = cor automática.
     """
     if request.method == "GET":
         return render_template("organizacao/area_form.html", area=None)
@@ -346,6 +347,7 @@ def nova_area():
         a = OrganizacaoService.criar_area(
             nome=request.form.get("nome", ""),
             descricao=request.form.get("descricao") or None,
+            cor=request.form.get("cor") or None,
             ator_id=_get_ator_id(),
         )
         flash(f"Área '{a.name}' criada com sucesso.", "sucesso")
@@ -367,6 +369,7 @@ def editar_area(area_id: int):
     Form fields:
         nome (str): Obrigatório.
         descricao (str): Opcional.
+        cor (int): Índice da paleta 0-7. Vazio = cor automática.
     """
     area = db.session.get(Area, area_id)
     if not area:
@@ -381,6 +384,7 @@ def editar_area(area_id: int):
             area_id=area_id,
             nome=request.form.get("nome", ""),
             descricao=request.form.get("descricao") or None,
+            cor=request.form.get("cor") or None,
             ator_id=_get_ator_id(),
         )
         flash(f"Área '{a.name}' atualizada.", "sucesso")

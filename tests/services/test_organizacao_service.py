@@ -614,3 +614,63 @@ class TestAlertasDisponibilidade:
             _db.session.flush()
             alertas = OrganizacaoService.alertas_disponibilidade(dia)
             assert any("Atestado" in a for a in alertas.get(f.id, []))
+
+
+# ---------------------------------------------------------------------------
+# Cor da área (color_index)
+# ---------------------------------------------------------------------------
+
+class TestCorArea:
+
+    def test_criar_com_cor(self, app, db):
+        with app.app_context():
+            a = OrganizacaoService.criar_area("Recepção", cor=3, ator_id=None)
+            assert a.color_index == 3
+            assert a.cor_indice == 3
+
+    def test_criar_sem_cor_usa_derivada_do_id(self, app, db):
+        with app.app_context():
+            a = OrganizacaoService.criar_area("Bar", ator_id=None)
+            assert a.color_index is None
+            assert a.cor_indice == a.id % 8
+
+    def test_criar_cor_invalida_levanta(self, app, db):
+        with app.app_context():
+            with pytest.raises(ValueError, match="Cor inválida"):
+                OrganizacaoService.criar_area("Cozinha", cor=8, ator_id=None)
+            with pytest.raises(ValueError, match="Cor inválida"):
+                OrganizacaoService.criar_area("Cozinha", cor="abc", ator_id=None)
+
+    def test_atualizar_cor(self, app, db):
+        with app.app_context():
+            a = OrganizacaoService.criar_area("Limpeza", cor=1, ator_id=None)
+            a_id = a.id
+            OrganizacaoService.atualizar_area(a_id, "Limpeza", cor=5, ator_id=None)
+            atualizada = _db.session.get(Area, a_id)
+            assert atualizada.color_index == 5
+
+    def test_atualizar_cor_vazia_volta_para_automatica(self, app, db):
+        with app.app_context():
+            a = OrganizacaoService.criar_area("Piscina", cor=2, ator_id=None)
+            a_id = a.id
+            OrganizacaoService.atualizar_area(a_id, "Piscina", cor=None, ator_id=None)
+            atualizada = _db.session.get(Area, a_id)
+            assert atualizada.color_index is None
+            assert atualizada.cor_indice == a_id % 8
+
+    def test_cor_auditada_no_update(self, app, db):
+        with app.app_context():
+            a = OrganizacaoService.criar_area("Portaria", cor=0, ator_id=None)
+            a_id = a.id
+            OrganizacaoService.atualizar_area(a_id, "Portaria", cor=7, ator_id=None)
+            log = _db.session.query(AuditLog).filter_by(
+                action=AuditAction.update, entity_id=a_id, module="areas"
+            ).one()
+            assert log.previous_state["color_index"] == 0
+            assert log.new_state["color_index"] == 7
+
+    def test_cor_como_string_do_form_aceita(self, app, db):
+        """O form envia '3' (string) — o service normaliza para int."""
+        with app.app_context():
+            a = OrganizacaoService.criar_area("Estacionamento", cor="3", ator_id=None)
+            assert a.color_index == 3

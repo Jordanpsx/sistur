@@ -48,7 +48,7 @@
         <p class="text-sm font-semibold text-content">{{ f.nome }}</p>
         <p class="text-xs text-content-muted flex items-center gap-1.5 mt-0.5">
           {% if f.area %}
-          <span class="area-chip area-c{{ f.area.id % 8 }}">{{ f.area.name }}</span>
+          <span class="area-chip area-c{{ f.area.cor_indice }}">{{ f.area.name }}</span>
           {% else %}
           <span>— Sem área —</span>
           {% endif %}

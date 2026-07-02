@@ -25,7 +25,7 @@ from app.extensions import db
 from app.models.organizacao import Equipe, EquipeMembro, Funcao
 from app.services.base import BaseService
 
-_AUDIT_AREA   = ["id", "name", "slug", "description", "is_active"]
+_AUDIT_AREA   = ["id", "name", "slug", "description", "color_index", "is_active"]
 _AUDIT_FUNCAO = ["id", "nome", "area_id", "is_active"]
 _AUDIT_EQUIPE = ["id", "nome", "area_id", "is_active"]
 _AUDIT_MEMBRO = ["id", "equipe_id", "funcionario_id", "funcao_id"]
@@ -462,9 +462,23 @@ class OrganizacaoService(BaseService):
     # ------------------------------------------------------------------
 
     @staticmethod
+    def _validar_cor(cor) -> int | None:
+        """Normaliza o índice de cor da paleta categórica (0-7) ou None."""
+        if cor is None or cor == "":
+            return None
+        try:
+            cor = int(cor)
+        except (TypeError, ValueError):
+            raise ValueError("Cor inválida: use um índice de 0 a 7.")
+        if not 0 <= cor <= 7:
+            raise ValueError("Cor inválida: use um índice de 0 a 7.")
+        return cor
+
+    @staticmethod
     def criar_area(
         nome: str,
         descricao: str | None = None,
+        cor: int | None = None,
         ator_id: int | None = None,
     ) -> Area:
         """Cria um novo departamento operacional.
@@ -475,16 +489,18 @@ class OrganizacaoService(BaseService):
         Args:
             nome:     Nome da área (ex.: "Recepção", "Bar").
             descricao: Descrição opcional.
+            cor:      Índice da paleta categórica (0-7). None = derivada do id.
             ator_id:  ID do ator (auditoria).
 
         Returns:
             Instância persistida de Area.
 
         Raises:
-            ValueError: Se nome vazio ou já existir área com mesmo nome.
+            ValueError: Se nome vazio, cor fora de 0-7 ou já existir área com mesmo nome.
         """
         nome = (nome or "").strip()
         BaseService._require(nome, "nome")
+        cor = OrganizacaoService._validar_cor(cor)
 
         existente = db.session.query(Area).filter(
             db.func.lower(Area.name) == nome.lower()
@@ -499,7 +515,10 @@ class OrganizacaoService(BaseService):
             slug = f"{slug_base}-{contador}"
             contador += 1
 
-        area = Area(name=nome, slug=slug, description=descricao or None, is_active=True)
+        area = Area(
+            name=nome, slug=slug, description=descricao or None,
+            color_index=cor, is_active=True,
+        )
         db.session.add(area)
         db.session.flush()
 
@@ -517,9 +536,10 @@ class OrganizacaoService(BaseService):
         area_id: int,
         nome: str,
         descricao: str | None = None,
+        cor: int | None = None,
         ator_id: int | None = None,
     ) -> Area:
-        """Atualiza nome e descrição de uma área.
+        """Atualiza nome, descrição e cor de uma área.
 
         O slug NÃO é alterado ao mudar o nome — serve como identificador estável
         para referências externas (integrações, configurações, n8n, etc.).
@@ -528,16 +548,20 @@ class OrganizacaoService(BaseService):
             area_id:  PK da área.
             nome:     Novo nome.
             descricao: Nova descrição (None limpa o campo).
+            cor:      Índice da paleta categórica (0-7). None volta à cor
+                      derivada do id.
             ator_id:  ID do ator (auditoria).
 
         Returns:
             Instância atualizada de Area.
 
         Raises:
-            ValueError: Se área não encontrada, nome vazio ou conflito de nome.
+            ValueError: Se área não encontrada, nome vazio, cor fora de 0-7 ou
+                conflito de nome.
         """
         nome = (nome or "").strip()
         BaseService._require(nome, "nome")
+        cor = OrganizacaoService._validar_cor(cor)
 
         area = db.session.get(Area, area_id)
         if not area:
@@ -554,6 +578,7 @@ class OrganizacaoService(BaseService):
 
         area.name = nome
         area.description = descricao or None
+        area.color_index = cor
         db.session.flush()
 
         AuditService.log_update(
