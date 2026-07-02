@@ -674,3 +674,239 @@ class TestCorArea:
         with app.app_context():
             a = OrganizacaoService.criar_area("Estacionamento", cor="3", ator_id=None)
             assert a.color_index == 3
+
+
+# ---------------------------------------------------------------------------
+# EquipeAgendamento (2.1b) — equipes dinâmicas
+# ---------------------------------------------------------------------------
+
+class TestAgendarEquipe:
+
+    def _equipe_com_membro(self, nome="Equipe Semana", cpf="52998224725"):
+        f = _func("Membro Um", cpf)
+        eq = OrganizacaoService.criar_equipe(nome, ator_id=None)
+        OrganizacaoService.adicionar_membro(eq.id, f.id, ator_id=None)
+        return eq, f
+
+    def test_happy_path(self, app, db):
+        from datetime import date
+        with app.app_context():
+            eq, f = self._equipe_com_membro()
+            ag = OrganizacaoService.agendar_equipe(
+                eq.id, date(2026, 7, 6), date(2026, 7, 12), observacao="Semana cheia", ator_id=None
+            )
+            assert ag.id is not None
+            assert ag.data_inicio == date(2026, 7, 6)
+            assert ag.data_fim == date(2026, 7, 12)
+            assert ag.observacao == "Semana cheia"
+            assert ag.deleted_at is None
+
+    def test_audit_create(self, app, db):
+        from datetime import date
+        with app.app_context():
+            eq, f = self._equipe_com_membro()
+            ag = OrganizacaoService.agendar_equipe(eq.id, date(2026, 7, 6), date(2026, 7, 12), ator_id=None)
+            log = _db.session.query(AuditLog).filter_by(
+                action=AuditAction.create, entity_id=ag.id, module="equipe_agendamentos"
+            ).one()
+            assert log.new_state["equipe_id"] == eq.id
+
+    def test_membros_notificados(self, app, db):
+        from datetime import date
+        from app.models.avisos import Aviso
+        with app.app_context():
+            eq, f = self._equipe_com_membro()
+            OrganizacaoService.agendar_equipe(eq.id, date(2026, 7, 6), date(2026, 7, 12), ator_id=None)
+            avisos = _db.session.query(Aviso).filter_by(destinatario_id=f.id).all()
+            assert len(avisos) == 1
+            assert "06/07/2026" in avisos[0].mensagem
+
+    def test_periodo_invertido_levanta(self, app, db):
+        from datetime import date
+        with app.app_context():
+            eq, f = self._equipe_com_membro()
+            with pytest.raises(ValueError, match="início"):
+                OrganizacaoService.agendar_equipe(eq.id, date(2026, 7, 12), date(2026, 7, 6), ator_id=None)
+
+    def test_sobreposicao_levanta(self, app, db):
+        from datetime import date
+        with app.app_context():
+            eq, f = self._equipe_com_membro()
+            OrganizacaoService.agendar_equipe(eq.id, date(2026, 7, 6), date(2026, 7, 12), ator_id=None)
+            with pytest.raises(ValueError, match="sobrepõe"):
+                OrganizacaoService.agendar_equipe(eq.id, date(2026, 7, 10), date(2026, 7, 15), ator_id=None)
+
+    def test_periodos_adjacentes_ok(self, app, db):
+        from datetime import date
+        with app.app_context():
+            eq, f = self._equipe_com_membro()
+            OrganizacaoService.agendar_equipe(eq.id, date(2026, 7, 6), date(2026, 7, 12), ator_id=None)
+            ag2 = OrganizacaoService.agendar_equipe(eq.id, date(2026, 7, 13), date(2026, 7, 19), ator_id=None)
+            assert ag2.id is not None
+
+    def test_equipe_inativa_levanta(self, app, db):
+        from datetime import date
+        with app.app_context():
+            eq, f = self._equipe_com_membro()
+            OrganizacaoService.desativar_equipe(eq.id, ator_id=None)
+            with pytest.raises(ValueError, match="inativa"):
+                OrganizacaoService.agendar_equipe(eq.id, date(2026, 7, 6), date(2026, 7, 12), ator_id=None)
+
+    def test_equipe_nao_encontrada_levanta(self, app, db):
+        from datetime import date
+        with app.app_context():
+            with pytest.raises(ValueError, match="não encontrada"):
+                OrganizacaoService.agendar_equipe(99999, date(2026, 7, 6), date(2026, 7, 12), ator_id=None)
+
+
+class TestAtualizarCancelarAgendamento:
+
+    def _agendamento(self):
+        from datetime import date
+        f = _func("Membro Um", "52998224725")
+        eq = OrganizacaoService.criar_equipe("Equipe X", ator_id=None)
+        OrganizacaoService.adicionar_membro(eq.id, f.id, ator_id=None)
+        ag = OrganizacaoService.agendar_equipe(
+            eq.id, date(2026, 7, 6), date(2026, 7, 12), ator_id=None, notificar=False
+        )
+        return ag, eq, f
+
+    def test_atualizar_periodo(self, app, db):
+        from datetime import date
+        from app.models.organizacao import EquipeAgendamento
+        with app.app_context():
+            ag, eq, f = self._agendamento()
+            OrganizacaoService.atualizar_agendamento(ag.id, date(2026, 7, 7), date(2026, 7, 13), ator_id=None)
+            atualizado = _db.session.get(EquipeAgendamento, ag.id)
+            assert atualizado.data_inicio == date(2026, 7, 7)
+            assert atualizado.data_fim == date(2026, 7, 13)
+
+    def test_atualizar_audit(self, app, db):
+        from datetime import date
+        with app.app_context():
+            ag, eq, f = self._agendamento()
+            OrganizacaoService.atualizar_agendamento(ag.id, date(2026, 7, 7), date(2026, 7, 13), ator_id=None)
+            log = _db.session.query(AuditLog).filter_by(
+                action=AuditAction.update, entity_id=ag.id, module="equipe_agendamentos"
+            ).one()
+            assert log.previous_state["data_inicio"] != log.new_state["data_inicio"]
+
+    def test_atualizar_sobreposicao_com_outro_levanta(self, app, db):
+        from datetime import date
+        with app.app_context():
+            ag, eq, f = self._agendamento()
+            OrganizacaoService.agendar_equipe(
+                eq.id, date(2026, 7, 13), date(2026, 7, 19), ator_id=None, notificar=False
+            )
+            with pytest.raises(ValueError, match="sobrepõe"):
+                OrganizacaoService.atualizar_agendamento(ag.id, date(2026, 7, 6), date(2026, 7, 14), ator_id=None)
+
+    def test_atualizar_proprio_periodo_ok(self, app, db):
+        """Encolher/mover o próprio período não conflita consigo mesmo."""
+        from datetime import date
+        with app.app_context():
+            ag, eq, f = self._agendamento()
+            atualizado = OrganizacaoService.atualizar_agendamento(
+                ag.id, date(2026, 7, 6), date(2026, 7, 10), ator_id=None
+            )
+            assert atualizado.data_fim == date(2026, 7, 10)
+
+    def test_cancelar(self, app, db):
+        from app.models.organizacao import EquipeAgendamento
+        with app.app_context():
+            ag, eq, f = self._agendamento()
+            OrganizacaoService.cancelar_agendamento(ag.id, ator_id=None)
+            cancelado = _db.session.get(EquipeAgendamento, ag.id)
+            assert cancelado.deleted_at is not None
+
+    def test_cancelar_notifica_membros(self, app, db):
+        from app.models.avisos import Aviso
+        with app.app_context():
+            ag, eq, f = self._agendamento()
+            OrganizacaoService.cancelar_agendamento(ag.id, ator_id=None)
+            avisos = _db.session.query(Aviso).filter_by(destinatario_id=f.id).all()
+            assert any("cancelado" in a.mensagem for a in avisos)
+
+    def test_cancelar_ja_cancelado_levanta(self, app, db):
+        with app.app_context():
+            ag, eq, f = self._agendamento()
+            OrganizacaoService.cancelar_agendamento(ag.id, ator_id=None)
+            with pytest.raises(ValueError, match="não encontrado"):
+                OrganizacaoService.cancelar_agendamento(ag.id, ator_id=None)
+
+    def test_cancelado_libera_periodo(self, app, db):
+        from datetime import date
+        with app.app_context():
+            ag, eq, f = self._agendamento()
+            OrganizacaoService.cancelar_agendamento(ag.id, ator_id=None)
+            novo = OrganizacaoService.agendar_equipe(
+                eq.id, date(2026, 7, 6), date(2026, 7, 12), ator_id=None, notificar=False
+            )
+            assert novo.id != ag.id
+
+
+class TestListarAgendamentos:
+
+    def test_intersecao_com_intervalo(self, app, db):
+        from datetime import date
+        with app.app_context():
+            eq = OrganizacaoService.criar_equipe("Equipe A", ator_id=None)
+            OrganizacaoService.agendar_equipe(eq.id, date(2026, 7, 6), date(2026, 7, 12), ator_id=None, notificar=False)
+            OrganizacaoService.agendar_equipe(eq.id, date(2026, 8, 1), date(2026, 8, 7), ator_id=None, notificar=False)
+            julho = OrganizacaoService.listar_agendamentos(date(2026, 7, 1), date(2026, 7, 31))
+            assert len(julho) == 1
+            assert julho[0].data_inicio == date(2026, 7, 6)
+
+    def test_cancelados_nao_aparecem(self, app, db):
+        from datetime import date
+        with app.app_context():
+            eq = OrganizacaoService.criar_equipe("Equipe B", ator_id=None)
+            ag = OrganizacaoService.agendar_equipe(eq.id, date(2026, 7, 6), date(2026, 7, 12), ator_id=None, notificar=False)
+            OrganizacaoService.cancelar_agendamento(ag.id, ator_id=None)
+            assert OrganizacaoService.listar_agendamentos(date(2026, 7, 1), date(2026, 7, 31)) == []
+
+    def test_filtro_por_equipe(self, app, db):
+        from datetime import date
+        with app.app_context():
+            eq1 = OrganizacaoService.criar_equipe("Equipe C", ator_id=None)
+            eq2 = OrganizacaoService.criar_equipe("Equipe D", ator_id=None)
+            OrganizacaoService.agendar_equipe(eq1.id, date(2026, 7, 6), date(2026, 7, 12), ator_id=None, notificar=False)
+            OrganizacaoService.agendar_equipe(eq2.id, date(2026, 7, 6), date(2026, 7, 12), ator_id=None, notificar=False)
+            so_eq1 = OrganizacaoService.listar_agendamentos(date(2026, 7, 1), date(2026, 7, 31), equipe_id=eq1.id)
+            assert len(so_eq1) == 1
+            assert so_eq1[0].equipe_id == eq1.id
+
+
+class TestComposicaoNoPeriodo:
+
+    def test_membro_com_ausencia_marcado(self, app, db):
+        from datetime import date
+        from app.models.avisos import AusenciaJustificada, TipoAusencia
+        with app.app_context():
+            f = _func("Ana Silva", "52998224725")
+            eq = OrganizacaoService.criar_equipe("Equipe Sem Jornada", ator_id=None)
+            OrganizacaoService.adicionar_membro(eq.id, f.id, ator_id=None)
+            dia_ausente = date(2026, 7, 8)
+            _db.session.add(AusenciaJustificada(
+                funcionario_id=f.id, data=dia_ausente,
+                tipo=TipoAusencia.ATESTADO, aprovado=True,
+            ))
+            _db.session.flush()
+            resultado = OrganizacaoService.composicao_no_periodo(eq.id, date(2026, 7, 6), date(2026, 7, 12))
+            assert len(resultado["dias"]) == 7
+            membro = resultado["membros"][0]
+            assert dia_ausente in membro["indisponibilidades"]
+            assert "Atestado" in membro["indisponibilidades"][dia_ausente]
+
+    def test_periodo_acima_do_limite_levanta(self, app, db):
+        from datetime import date
+        with app.app_context():
+            eq = OrganizacaoService.criar_equipe("Equipe Longa", ator_id=None)
+            with pytest.raises(ValueError, match="máximo"):
+                OrganizacaoService.composicao_no_periodo(eq.id, date(2026, 1, 1), date(2026, 12, 31))
+
+    def test_equipe_nao_encontrada_levanta(self, app, db):
+        from datetime import date
+        with app.app_context():
+            with pytest.raises(ValueError, match="não encontrada"):
+                OrganizacaoService.composicao_no_periodo(99999, date(2026, 7, 6), date(2026, 7, 12))

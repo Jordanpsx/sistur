@@ -9,7 +9,8 @@ Permissões: equipes.[view|create|edit|delete], funcoes.[view|create|edit|delete
 
 from __future__ import annotations
 
-from datetime import date
+import calendar as _calendar
+from datetime import date, timedelta
 
 from flask import Blueprint, flash, redirect, render_template, request, url_for
 
@@ -409,3 +410,144 @@ def desativar_area(area_id: int):
     except ValueError as exc:
         flash(str(exc), "erro")
     return redirect(url_for("organizacao.listar_areas"))
+
+
+# ---------------------------------------------------------------------------
+# Timeline de Equipes (2.1b — equipes dinâmicas)
+# ---------------------------------------------------------------------------
+
+_DOW_PT = ["Seg", "Ter", "Qua", "Qui", "Sex", "Sáb", "Dom"]
+
+
+def _intervalo_visao(visao: str, ancora: date) -> tuple[date, date]:
+    """Calcula [inicio, fim] do intervalo exibido conforme a visão."""
+    if visao == "dia":
+        return ancora, ancora
+    if visao == "mes":
+        ultimo = _calendar.monthrange(ancora.year, ancora.month)[1]
+        return ancora.replace(day=1), ancora.replace(day=ultimo)
+    # semana (padrão): segunda a domingo contendo a âncora
+    inicio = ancora - timedelta(days=ancora.weekday())
+    return inicio, inicio + timedelta(days=6)
+
+
+@bp.route("/equipes/timeline")
+@login_required
+@require_permission("equipes", "view")
+def timeline_equipes():
+    """Linha do tempo de equipes agendadas (visão Dia / Semana / Mês).
+
+    Query params:
+        visao (str):  "dia" | "semana" | "mes". Padrão: "semana".
+        data (str):   Âncora ISO (YYYY-MM-DD) dentro do intervalo. Padrão: hoje.
+        detalhe (int): PK de EquipeAgendamento para abrir o breakdown
+                       (composição membro×dia com disponibilidade).
+    """
+    visao = request.args.get("visao", "semana")
+    if visao not in ("dia", "semana", "mes"):
+        visao = "semana"
+    try:
+        ancora = date.fromisoformat(request.args.get("data", ""))
+    except (ValueError, TypeError):
+        ancora = date.today()
+
+    inicio, fim = _intervalo_visao(visao, ancora)
+    dias = [inicio + timedelta(days=i) for i in range((fim - inicio).days + 1)]
+    agendamentos = OrganizacaoService.listar_agendamentos(inicio, fim)
+
+    # Navegação anterior/próximo
+    passo = {"dia": timedelta(days=1), "semana": timedelta(days=7)}.get(visao)
+    if passo:
+        ancora_ant, ancora_prx = ancora - passo, ancora + passo
+    else:  # mês
+        ancora_ant = (inicio - timedelta(days=1)).replace(day=1)
+        ancora_prx = (fim + timedelta(days=1)).replace(day=1)
+
+    # Breakdown do agendamento clicado (clamp de segurança no limite do service)
+    detalhe = None
+    detalhe_id = request.args.get("detalhe")
+    if detalhe_id and detalhe_id.isdigit():
+        ags = {a.id: a for a in agendamentos}
+        ag = ags.get(int(detalhe_id))
+        if ag:
+            fim_detalhe = min(ag.data_fim, ag.data_inicio + timedelta(days=61))
+            try:
+                detalhe = OrganizacaoService.composicao_no_periodo(
+                    ag.equipe_id, ag.data_inicio, fim_detalhe
+                )
+                detalhe["agendamento"] = ag
+            except ValueError as exc:
+                flash(str(exc), "erro")
+
+    equipes_ativas = OrganizacaoService.listar_equipes(apenas_ativas=True)
+
+    return render_template(
+        "organizacao/timeline.html",
+        visao=visao,
+        ancora=ancora,
+        inicio=inicio,
+        fim=fim,
+        dias=dias,
+        dow_pt=_DOW_PT,
+        agendamentos=agendamentos,
+        detalhe=detalhe,
+        equipes_ativas=equipes_ativas,
+        ancora_ant=ancora_ant,
+        ancora_prx=ancora_prx,
+        hoje=date.today(),
+    )
+
+
+@bp.route("/equipes/agendar", methods=["POST"])
+@login_required
+@require_permission("equipes", "edit")
+def agendar_equipe():
+    """Agenda uma equipe para um período.
+
+    Form fields:
+        equipe_id (int):   PK da equipe. Obrigatório.
+        data_inicio (str): ISO YYYY-MM-DD. Obrigatório.
+        data_fim (str):    ISO YYYY-MM-DD. Obrigatório.
+        observacao (str):  Opcional.
+    """
+    equipe_id = request.form.get("equipe_id", "")
+    if not equipe_id.isdigit():
+        flash("Equipe inválida.", "erro")
+        return redirect(url_for("organizacao.timeline_equipes"))
+
+    try:
+        di = date.fromisoformat(request.form.get("data_inicio", ""))
+        df = date.fromisoformat(request.form.get("data_fim", ""))
+    except ValueError:
+        flash("Datas inválidas.", "erro")
+        return redirect(url_for("organizacao.timeline_equipes"))
+
+    try:
+        ag = OrganizacaoService.agendar_equipe(
+            int(equipe_id), di, df,
+            observacao=request.form.get("observacao") or None,
+            ator_id=_get_ator_id(),
+        )
+        flash(f"Equipe '{ag.equipe.nome}' agendada de "
+              f"{di.strftime('%d/%m')} a {df.strftime('%d/%m')}.", "sucesso")
+    except ValueError as exc:
+        flash(str(exc), "erro")
+    return redirect(url_for("organizacao.timeline_equipes", data=di.isoformat()))
+
+
+@bp.route("/agendamentos/<int:agendamento_id>/cancelar", methods=["POST"])
+@login_required
+@require_permission("equipes", "edit")
+def cancelar_agendamento(agendamento_id: int):
+    """Cancela (soft-delete) um agendamento de equipe.
+
+    Path params:
+        agendamento_id (int): PK do agendamento.
+    """
+    data_volta = request.form.get("data") or None
+    try:
+        OrganizacaoService.cancelar_agendamento(agendamento_id, ator_id=_get_ator_id())
+        flash("Agendamento cancelado. Os membros foram avisados.", "sucesso")
+    except ValueError as exc:
+        flash(str(exc), "erro")
+    return redirect(url_for("organizacao.timeline_equipes", data=data_volta))

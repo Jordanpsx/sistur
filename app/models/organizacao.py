@@ -1,16 +1,19 @@
 # Copyright (c) 2026 Jordan Barbosa Machado — All Rights Reserved
 
 """
-Modelos organizacionais operacionais: Funcao e Equipe.
+Modelos organizacionais operacionais: Funcao, Equipe e EquipeAgendamento.
 
 Distinto do RBAC (Role): Role define permissões de sistema; Funcao define
 o papel operacional que um colaborador exerce num turno (Recepção, Bar,
 Salva-vidas). Equipe agrupa colaboradores com funcoes atribuídas.
+EquipeAgendamento (2.1b) adiciona a camada temporal: uma equipe passa a
+ser agendada por período (dia/semana/mês/intervalo custom).
 
 Tabelas:
-    sistur_funcoes          — funções operacionais por área
-    sistur_equipes          — equipes de trabalho
-    sistur_equipe_membros   — associação N:N Equipe ↔ Funcionario + funcao_id
+    sistur_funcoes             — funções operacionais por área
+    sistur_equipes             — equipes de trabalho
+    sistur_equipe_membros      — associação N:N Equipe ↔ Funcionario + funcao_id
+    sistur_equipe_agendamentos — vigência temporal de uma equipe (2.1b)
 """
 
 from __future__ import annotations
@@ -142,3 +145,44 @@ class EquipeMembro(db.Model):
     __table_args__ = (
         db.UniqueConstraint("equipe_id", "funcionario_id", name="uq_equipe_membro"),
     )
+
+
+class EquipeAgendamento(db.Model):
+    """Vigência temporal de uma equipe: "esta equipe opera neste período".
+
+    Camada aditiva sobre Equipe/EquipeMembro (2.1b) — a granularidade é o
+    dia; turno/horário continua sendo assunto da Escala (EscalaEntrada).
+    Soft-delete via deleted_at (cancelamento preserva histórico).
+    """
+
+    __tablename__ = "sistur_equipe_agendamentos"
+
+    id = db.Column(db.Integer, primary_key=True)
+    equipe_id = db.Column(
+        db.Integer,
+        db.ForeignKey("sistur_equipes.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    data_inicio = db.Column(db.Date, nullable=False, index=True)
+    data_fim = db.Column(db.Date, nullable=False, index=True)
+    observacao = db.Column(db.Text, nullable=True)
+    criado_por_id = db.Column(
+        db.Integer,
+        db.ForeignKey("sistur_funcionarios.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    deleted_at = db.Column(db.DateTime, nullable=True)
+    criado_em = db.Column(
+        db.DateTime,
+        default=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
+    atualizado_em = db.Column(
+        db.DateTime,
+        default=lambda: datetime.now(timezone.utc),
+        onupdate=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
+
+    equipe = db.relationship("Equipe", foreign_keys=[equipe_id], lazy="select")

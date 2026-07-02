@@ -2156,3 +2156,56 @@ Cria ou atualiza (upsert) o contexto do bot para uma categoria.
 | 400 | `identity_json` não é JSON válido |
 | 400 | `categoria` não é um dos valores aceitos |
 | 403 | Usuário não é super_admin |
+
+---
+
+## Module: Organização — Timeline de Equipes (`/rh/organizacao`)
+
+> Equipes dinâmicas (2.1b): agendamento de equipes por período + timeline visual.
+> Todas as rotas exigem sessão ativa.
+
+### `GET /rh/organizacao/equipes/timeline`
+
+Linha do tempo de equipes agendadas, com visões Dia / Semana / Mês.
+
+**Auth required:** `equipes.view`
+
+**Query params:**
+
+| Param | Tipo | Descrição |
+|---|---|---|
+| `visao` | string | `dia` \| `semana` \| `mes`. Padrão: `semana`. |
+| `data` | string (ISO) | Âncora `YYYY-MM-DD` dentro do intervalo. Padrão: hoje. |
+| `detalhe` | int | PK de `EquipeAgendamento` — abre o breakdown membro×dia com disponibilidade (folga/férias/atestado cruzados automaticamente). |
+
+**Resposta:** HTML (grade de barras coloridas por área; visão dia vira lista de cards).
+
+### `POST /rh/organizacao/equipes/agendar`
+
+Agenda uma equipe ativa para um período. Períodos da mesma equipe não podem se sobrepor.
+Membros da equipe são notificados via Aviso.
+
+**Auth required:** `equipes.edit`
+
+**Form fields:**
+
+| Campo | Tipo | Descrição |
+|---|---|---|
+| `equipe_id` | int | PK da equipe (ativa). Obrigatório. |
+| `data_inicio` | string (ISO) | Primeiro dia. Obrigatório. |
+| `data_fim` | string (ISO) | Último dia (inclusive). Obrigatório. |
+| `observacao` | string | Opcional. |
+
+**Resposta:** Redirect para a timeline com flash de resultado.
+
+**Erros (via flash):** equipe não encontrada/inativa, datas inválidas, período invertido, sobreposição com agendamento existente.
+
+### `POST /rh/organizacao/agendamentos/<id>/cancelar`
+
+Cancela (soft-delete) um agendamento. Membros são notificados via Aviso.
+
+**Auth required:** `equipes.edit`
+
+**Form fields:** `data` (string ISO, opcional — âncora para retornar à timeline).
+
+**Resposta:** Redirect para a timeline com flash de resultado.

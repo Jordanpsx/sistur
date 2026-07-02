@@ -18,17 +18,22 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from datetime import datetime, timedelta, timezone
 
 from app.core.audit import AuditAction, AuditService
 from app.core.models import Area
 from app.extensions import db
-from app.models.organizacao import Equipe, EquipeMembro, Funcao
+from app.models.organizacao import Equipe, EquipeAgendamento, EquipeMembro, Funcao
 from app.services.base import BaseService
 
 _AUDIT_AREA   = ["id", "name", "slug", "description", "color_index", "is_active"]
 _AUDIT_FUNCAO = ["id", "nome", "area_id", "is_active"]
 _AUDIT_EQUIPE = ["id", "nome", "area_id", "is_active"]
 _AUDIT_MEMBRO = ["id", "equipe_id", "funcionario_id", "funcao_id"]
+_AUDIT_AGENDAMENTO = ["id", "equipe_id", "data_inicio", "data_fim", "observacao", "deleted_at"]
+
+# Limite de dias por consulta de composição — evita varrer períodos enormes.
+_MAX_DIAS_COMPOSICAO = 62
 
 
 def _slugify(value: str) -> str:
@@ -757,3 +762,317 @@ class OrganizacaoService(BaseService):
             _add(fid, "Diarista sem diária cadastrada")
 
         return alertas
+
+    # ------------------------------------------------------------------
+    # Agendamentos de Equipe (2.1b — equipes dinâmicas)
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def _notificar_membros(equipe: Equipe, titulo: str, mensagem: str, ator_id: int | None) -> None:
+        """Envia um Aviso a cada membro ativo da equipe (melhor esforço).
+
+        Falha de validação do aviso (ex.: destinatário inativo) nunca impede
+        a operação de agendamento.
+        """
+        from app.services.aviso_service import AvisoService
+
+        for m in equipe.membros:
+            try:
+                AvisoService.criar(
+                    destinatario_id=m.funcionario_id,
+                    titulo=titulo,
+                    mensagem=mensagem,
+                    tipo="SISTEMA",
+                    remetente_id=ator_id,
+                    ator_id=ator_id,
+                )
+            except ValueError:
+                continue
+
+    @staticmethod
+    def _validar_periodo(data_inicio, data_fim) -> None:
+        if data_inicio is None or data_fim is None:
+            raise ValueError("Informe data de início e fim do agendamento.")
+        if data_inicio > data_fim:
+            raise ValueError("A data de início deve ser anterior ou igual à data de fim.")
+
+    @staticmethod
+    def _conflito_agendamento(equipe_id: int, data_inicio, data_fim, excluir_id: int | None = None):
+        """Retorna o agendamento ativo da equipe que intersecta o período, se houver."""
+        q = db.session.query(EquipeAgendamento).filter(
+            EquipeAgendamento.equipe_id == equipe_id,
+            EquipeAgendamento.deleted_at.is_(None),
+            EquipeAgendamento.data_inicio <= data_fim,
+            EquipeAgendamento.data_fim >= data_inicio,
+        )
+        if excluir_id is not None:
+            q = q.filter(EquipeAgendamento.id != excluir_id)
+        return q.first()
+
+    @staticmethod
+    def agendar_equipe(
+        equipe_id: int,
+        data_inicio,
+        data_fim,
+        observacao: str | None = None,
+        ator_id: int | None = None,
+        notificar: bool = True,
+    ) -> EquipeAgendamento:
+        """Agenda uma equipe para operar num período (dia, semana, mês ou custom).
+
+        Períodos da mesma equipe não podem se sobrepor (validação de intervalo
+        no service — constraint de banco não expressa interseção).
+
+        Args:
+            equipe_id:   PK da equipe (deve estar ativa).
+            data_inicio: Primeiro dia do período.
+            data_fim:    Último dia do período (inclusive).
+            observacao:  Observação livre (opcional).
+            ator_id:     ID do ator (auditoria).
+            notificar:   Se True (padrão), avisa os membros via AvisoService.
+
+        Returns:
+            EquipeAgendamento persistido.
+
+        Raises:
+            ValueError: Se equipe não encontrada/inativa, período inválido ou
+                sobreposição com agendamento existente.
+        """
+        OrganizacaoService._validar_periodo(data_inicio, data_fim)
+
+        equipe = db.session.get(Equipe, equipe_id)
+        if not equipe:
+            raise ValueError("Equipe não encontrada.")
+        if not equipe.is_active:
+            raise ValueError("Equipe inativa não pode ser agendada.")
+
+        conflito = OrganizacaoService._conflito_agendamento(equipe_id, data_inicio, data_fim)
+        if conflito:
+            raise ValueError(
+                f"A equipe já tem agendamento de "
+                f"{conflito.data_inicio.strftime('%d/%m/%Y')} a "
+                f"{conflito.data_fim.strftime('%d/%m/%Y')} que sobrepõe este período."
+            )
+
+        ag = EquipeAgendamento(
+            equipe_id=equipe_id,
+            data_inicio=data_inicio,
+            data_fim=data_fim,
+            observacao=(observacao or "").strip() or None,
+            criado_por_id=ator_id,
+        )
+        db.session.add(ag)
+        db.session.flush()
+
+        AuditService.log_create(
+            "equipe_agendamentos",
+            entity_id=ag.id,
+            new_state=BaseService._snapshot(ag, _AUDIT_AGENDAMENTO),
+            actor_id=ator_id,
+        )
+        if notificar:
+            OrganizacaoService._notificar_membros(
+                equipe,
+                "Sua equipe foi agendada",
+                f"A equipe '{equipe.nome}' vai operar de "
+                f"{data_inicio.strftime('%d/%m/%Y')} a {data_fim.strftime('%d/%m/%Y')}.",
+                ator_id,
+            )
+        db.session.commit()
+        return ag
+
+    @staticmethod
+    def atualizar_agendamento(
+        agendamento_id: int,
+        data_inicio,
+        data_fim,
+        observacao: str | None = None,
+        ator_id: int | None = None,
+        notificar: bool = True,
+    ) -> EquipeAgendamento:
+        """Atualiza o período/observação de um agendamento ativo.
+
+        Args:
+            agendamento_id: PK do agendamento (não cancelado).
+            data_inicio:    Novo primeiro dia.
+            data_fim:       Novo último dia (inclusive).
+            observacao:     Nova observação (None limpa).
+            ator_id:        ID do ator (auditoria).
+            notificar:      Se True (padrão), avisa os membros da mudança.
+
+        Returns:
+            EquipeAgendamento atualizado.
+
+        Raises:
+            ValueError: Se não encontrado, período inválido ou sobreposição.
+        """
+        OrganizacaoService._validar_periodo(data_inicio, data_fim)
+
+        ag = db.session.get(EquipeAgendamento, agendamento_id)
+        if not ag or ag.deleted_at is not None:
+            raise ValueError("Agendamento não encontrado.")
+
+        conflito = OrganizacaoService._conflito_agendamento(
+            ag.equipe_id, data_inicio, data_fim, excluir_id=ag.id
+        )
+        if conflito:
+            raise ValueError(
+                f"A equipe já tem agendamento de "
+                f"{conflito.data_inicio.strftime('%d/%m/%Y')} a "
+                f"{conflito.data_fim.strftime('%d/%m/%Y')} que sobrepõe este período."
+            )
+
+        mudou_periodo = ag.data_inicio != data_inicio or ag.data_fim != data_fim
+        snap = BaseService._snapshot(ag, _AUDIT_AGENDAMENTO)
+        ag.data_inicio = data_inicio
+        ag.data_fim = data_fim
+        ag.observacao = (observacao or "").strip() or None
+        db.session.flush()
+
+        AuditService.log_update(
+            "equipe_agendamentos",
+            entity_id=ag.id,
+            previous_state=snap,
+            new_state=BaseService._snapshot(ag, _AUDIT_AGENDAMENTO),
+            actor_id=ator_id,
+        )
+        if notificar and mudou_periodo:
+            OrganizacaoService._notificar_membros(
+                ag.equipe,
+                "Agendamento da sua equipe mudou",
+                f"A equipe '{ag.equipe.nome}' agora opera de "
+                f"{data_inicio.strftime('%d/%m/%Y')} a {data_fim.strftime('%d/%m/%Y')}.",
+                ator_id,
+            )
+        db.session.commit()
+        return ag
+
+    @staticmethod
+    def cancelar_agendamento(agendamento_id: int, ator_id: int | None = None) -> EquipeAgendamento:
+        """Cancela (soft-delete) um agendamento ativo e avisa os membros.
+
+        Args:
+            agendamento_id: PK do agendamento.
+            ator_id:        ID do ator (auditoria).
+
+        Returns:
+            EquipeAgendamento cancelado (deleted_at preenchido).
+
+        Raises:
+            ValueError: Se não encontrado ou já cancelado.
+        """
+        ag = db.session.get(EquipeAgendamento, agendamento_id)
+        if not ag or ag.deleted_at is not None:
+            raise ValueError("Agendamento não encontrado.")
+
+        snap = BaseService._snapshot(ag, _AUDIT_AGENDAMENTO)
+        ag.deleted_at = datetime.now(timezone.utc)
+        db.session.flush()
+
+        AuditService.log_update(
+            "equipe_agendamentos",
+            entity_id=ag.id,
+            previous_state=snap,
+            new_state=BaseService._snapshot(ag, _AUDIT_AGENDAMENTO),
+            actor_id=ator_id,
+        )
+        OrganizacaoService._notificar_membros(
+            ag.equipe,
+            "Agendamento da sua equipe cancelado",
+            f"O período de {ag.data_inicio.strftime('%d/%m/%Y')} a "
+            f"{ag.data_fim.strftime('%d/%m/%Y')} da equipe '{ag.equipe.nome}' foi cancelado.",
+            ator_id,
+        )
+        db.session.commit()
+        return ag
+
+    @staticmethod
+    def listar_agendamentos(inicio, fim, equipe_id: int | None = None) -> list[EquipeAgendamento]:
+        """Agendamentos ativos que intersectam o intervalo [inicio, fim].
+
+        Args:
+            inicio:    Primeiro dia do intervalo consultado.
+            fim:       Último dia do intervalo (inclusive).
+            equipe_id: Filtra por equipe quando fornecido.
+
+        Returns:
+            Lista ordenada por data_inicio e nome da equipe, com equipe/área
+            pré-carregadas (joinedload) para a timeline.
+        """
+        from sqlalchemy.orm import joinedload
+
+        q = (
+            db.session.query(EquipeAgendamento)
+            .options(joinedload(EquipeAgendamento.equipe).joinedload(Equipe.area))
+            .join(Equipe, EquipeAgendamento.equipe_id == Equipe.id)
+            .filter(
+                EquipeAgendamento.deleted_at.is_(None),
+                EquipeAgendamento.data_inicio <= fim,
+                EquipeAgendamento.data_fim >= inicio,
+            )
+        )
+        if equipe_id is not None:
+            q = q.filter(EquipeAgendamento.equipe_id == equipe_id)
+        return q.order_by(EquipeAgendamento.data_inicio, Equipe.nome).all()
+
+    @staticmethod
+    def composicao_no_periodo(equipe_id: int, data_inicio, data_fim) -> dict:
+        """Composição da equipe num período com disponibilidade por membro×dia.
+
+        Cruza cada membro ativo com `RHService.funcionarios_de_folga` em cada
+        dia do intervalo: membro de folga/ausência aparece "na equipe, mas
+        indisponível" nos dias afetados (leave awareness do 2.1b).
+
+        Args:
+            equipe_id:   PK da equipe.
+            data_inicio: Primeiro dia do período.
+            data_fim:    Último dia (inclusive). Máximo de 62 dias por consulta.
+
+        Returns:
+            Dict com:
+            - equipe (Equipe)
+            - dias (list[date]): todos os dias do período.
+            - membros (list[dict]): funcionario, funcao,
+              indisponibilidades (dict[date, str] — motivo por dia afetado).
+
+        Raises:
+            ValueError: Se equipe não encontrada, período inválido ou acima
+                do limite de dias.
+        """
+        from app.services.rh_service import RHService
+
+        OrganizacaoService._validar_periodo(data_inicio, data_fim)
+        total_dias = (data_fim - data_inicio).days + 1
+        if total_dias > _MAX_DIAS_COMPOSICAO:
+            raise ValueError(f"Período máximo por consulta: {_MAX_DIAS_COMPOSICAO} dias.")
+
+        equipe = db.session.get(Equipe, equipe_id)
+        if not equipe:
+            raise ValueError("Equipe não encontrada.")
+
+        dias = [data_inicio + timedelta(days=i) for i in range(total_dias)]
+        membros_ativos = [m for m in equipe.membros if m.funcionario.ativo]
+        ids_membros = {m.funcionario_id for m in membros_ativos}
+
+        # Motivo de indisponibilidade por (funcionario_id, dia) — uma chamada por dia.
+        motivo_por_dia: dict[tuple[int, object], str] = {}
+        for dia in dias:
+            for item in RHService.funcionarios_de_folga(dia):
+                fid = item["funcionario"].id
+                if fid in ids_membros:
+                    motivo_por_dia[(fid, dia)] = item["motivo"]
+
+        membros = []
+        for m in sorted(membros_ativos, key=lambda x: x.funcionario.nome):
+            indisponibilidades = {
+                dia: motivo_por_dia[(m.funcionario_id, dia)]
+                for dia in dias
+                if (m.funcionario_id, dia) in motivo_por_dia
+            }
+            membros.append({
+                "funcionario": m.funcionario,
+                "funcao": m.funcao,
+                "indisponibilidades": indisponibilidades,
+            })
+
+        return {"equipe": equipe, "dias": dias, "membros": membros}
