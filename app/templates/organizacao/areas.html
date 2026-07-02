@@ -53,16 +53,23 @@
           {% if not a.is_active %}<span class="ml-2 text-red-500 font-medium">Inativa</span>{% endif %}
         </p>
       </div>
-      {% if a.is_active and has_permission(session.get('funcionario_id'), 'funcoes', 'delete') %}
-      <form method="post" action="{{ url_for('organizacao.desativar_area', area_id=a.id) }}">
-        <button type="button"
-                data-confirm-titulo="Desativar área?"
-                data-confirm-msg="A área &quot;{{ a.name }}&quot; ficará inativa. Funções e equipes vinculadas a ela não são removidas."
-                onclick="abrirConfirm(this)"
-                class="px-3 py-1.5 text-xs font-medium text-red-600 dark:text-red-400 border border-red-200 dark:border-red-800 rounded-lg
-                       hover:bg-red-50 dark:hover:bg-red-900/30 min-h-[36px]">Desativar</button>
-      </form>
-      {% endif %}
+      <div class="flex gap-2">
+        {% if has_permission(session.get('funcionario_id'), 'funcoes', 'edit') %}
+        <a href="{{ url_for('organizacao.editar_area', area_id=a.id) }}"
+           class="px-3 py-1.5 text-xs font-medium text-content border border-line rounded-lg
+                  hover:bg-surface-2 min-h-[36px] flex items-center">Editar</a>
+        {% endif %}
+        {% if a.is_active and has_permission(session.get('funcionario_id'), 'funcoes', 'delete') %}
+        <form method="post" action="{{ url_for('organizacao.desativar_area', area_id=a.id) }}">
+          <button type="button"
+                  data-confirm-titulo="Desativar área?"
+                  data-confirm-msg="A área &quot;{{ a.name }}&quot; ficará inativa. Funções e equipes vinculadas a ela não são removidas."
+                  onclick="abrirConfirm(this)"
+                  class="px-3 py-1.5 text-xs font-medium text-red-600 dark:text-red-400 border border-red-200 dark:border-red-800 rounded-lg
+                         hover:bg-red-50 dark:hover:bg-red-900/30 min-h-[36px]">Desativar</button>
+        </form>
+        {% endif %}
+      </div>
     </div>
     {% endfor %}
   </div>

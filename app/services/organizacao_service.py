@@ -513,6 +513,68 @@ class OrganizacaoService(BaseService):
         return area
 
     @staticmethod
+    def atualizar_area(
+        area_id: int,
+        nome: str,
+        descricao: str | None = None,
+        ator_id: int | None = None,
+    ) -> Area:
+        """Atualiza nome e descrição de uma área.
+
+        O slug é regenerado a partir do novo nome se ele mudou.
+
+        Args:
+            area_id:  PK da área.
+            nome:     Novo nome.
+            descricao: Nova descrição (None limpa o campo).
+            ator_id:  ID do ator (auditoria).
+
+        Returns:
+            Instância atualizada de Area.
+
+        Raises:
+            ValueError: Se área não encontrada, nome vazio ou conflito de nome.
+        """
+        nome = (nome or "").strip()
+        BaseService._require(nome, "nome")
+
+        area = db.session.get(Area, area_id)
+        if not area:
+            raise ValueError("Área não encontrada.")
+
+        conflito = db.session.query(Area).filter(
+            db.func.lower(Area.name) == nome.lower(),
+            Area.id != area_id,
+        ).first()
+        if conflito:
+            raise ValueError(f"Já existe uma área com o nome '{nome}'.")
+
+        snap = BaseService._snapshot(area, _AUDIT_AREA)
+
+        if nome.lower() != area.name.lower():
+            slug_base = _slugify(nome)
+            slug = slug_base
+            contador = 1
+            while db.session.query(Area).filter(Area.slug == slug, Area.id != area_id).first():
+                slug = f"{slug_base}-{contador}"
+                contador += 1
+            area.slug = slug
+
+        area.name = nome
+        area.description = descricao or None
+        db.session.flush()
+
+        AuditService.log_update(
+            "areas",
+            entity_id=area.id,
+            previous_state=snap,
+            new_state=BaseService._snapshot(area, _AUDIT_AREA),
+            actor_id=ator_id,
+        )
+        db.session.commit()
+        return area
+
+    @staticmethod
     def desativar_area(area_id: int, ator_id: int | None = None) -> Area:
         """Desativa uma área (is_active=False).
 

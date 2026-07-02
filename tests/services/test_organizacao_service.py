@@ -419,3 +419,53 @@ class TestListarAreas:
         ids = [a.id for a in todas]
         assert a1.id in ids
         assert a2.id in ids
+
+
+class TestAtualizarArea:
+
+    def test_atualiza_nome_e_slug(self, app, db):
+        with app.app_context():
+            a = OrganizacaoService.criar_area("Recepcao", ator_id=None)
+            a_id = a.id
+            OrganizacaoService.atualizar_area(a_id, "Bar e Bebidas", ator_id=None)
+            atualizada = _db.session.get(Area, a_id)
+            assert atualizada.name == "Bar e Bebidas"
+            assert atualizada.slug == "bar-e-bebidas"
+
+    def test_audit_update(self, app, db):
+        with app.app_context():
+            a = OrganizacaoService.criar_area("Antes", ator_id=None)
+            a_id = a.id
+            OrganizacaoService.atualizar_area(a_id, "Depois", ator_id=None)
+            log = _db.session.query(AuditLog).filter_by(
+                action=AuditAction.update, entity_id=a_id, module="areas"
+            ).one()
+            assert log.previous_state["name"] == "Antes"
+            assert log.new_state["name"] == "Depois"
+
+    def test_nome_vazio_levanta_erro(self, app, db):
+        with app.app_context():
+            a = OrganizacaoService.criar_area("Teste", ator_id=None)
+            with pytest.raises(ValueError):
+                OrganizacaoService.atualizar_area(a.id, "", ator_id=None)
+
+    def test_nome_duplicado_levanta_erro(self, app, db):
+        with app.app_context():
+            OrganizacaoService.criar_area("Limpeza", ator_id=None)
+            a2 = OrganizacaoService.criar_area("Cozinha", ator_id=None)
+            with pytest.raises(ValueError, match="Já existe"):
+                OrganizacaoService.atualizar_area(a2.id, "Limpeza", ator_id=None)
+
+    def test_nao_encontrada_levanta_erro(self, app, db):
+        with app.app_context():
+            with pytest.raises(ValueError, match="não encontrada"):
+                OrganizacaoService.atualizar_area(99999, "X", ator_id=None)
+
+    def test_mesmo_nome_nao_gera_conflito(self, app, db):
+        """Salvar sem alterar o nome não deve acusar duplicidade."""
+        with app.app_context():
+            a = OrganizacaoService.criar_area("Recepção", ator_id=None)
+            a_id = a.id
+            OrganizacaoService.atualizar_area(a_id, "Recepção", descricao="Nova desc", ator_id=None)
+            atualizada = _db.session.get(Area, a_id)
+            assert atualizada.description == "Nova desc"

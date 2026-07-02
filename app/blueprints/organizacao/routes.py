@@ -350,6 +350,41 @@ def nova_area():
         return render_template("organizacao/area_form.html", area=None), 400
 
 
+@bp.route("/areas/<int:area_id>/editar", methods=["GET", "POST"])
+@login_required
+@require_permission("funcoes", "edit")
+def editar_area(area_id: int):
+    """Edita nome e descrição de uma área.
+
+    Path params:
+        area_id (int): PK da área.
+
+    Form fields:
+        nome (str): Obrigatório.
+        descricao (str): Opcional.
+    """
+    area = db.session.get(Area, area_id)
+    if not area:
+        flash("Área não encontrada.", "erro")
+        return redirect(url_for("organizacao.listar_areas"))
+
+    if request.method == "GET":
+        return render_template("organizacao/area_form.html", area=area)
+
+    try:
+        a = OrganizacaoService.atualizar_area(
+            area_id=area_id,
+            nome=request.form.get("nome", ""),
+            descricao=request.form.get("descricao") or None,
+            ator_id=_get_ator_id(),
+        )
+        flash(f"Área '{a.name}' atualizada.", "sucesso")
+        return redirect(url_for("organizacao.listar_areas"))
+    except ValueError as exc:
+        flash(str(exc), "erro")
+        return render_template("organizacao/area_form.html", area=area), 400
+
+
 @bp.route("/areas/<int:area_id>/desativar", methods=["POST"])
 @login_required
 @require_permission("funcoes", "delete")
