@@ -16,14 +16,28 @@ Sem imports Flask — compatível com Cython.
 
 from __future__ import annotations
 
+import re
+import unicodedata
+
 from app.core.audit import AuditAction, AuditService
+from app.core.models import Area
 from app.extensions import db
 from app.models.organizacao import Equipe, EquipeMembro, Funcao
 from app.services.base import BaseService
 
+_AUDIT_AREA   = ["id", "name", "slug", "description", "is_active"]
 _AUDIT_FUNCAO = ["id", "nome", "area_id", "is_active"]
 _AUDIT_EQUIPE = ["id", "nome", "area_id", "is_active"]
 _AUDIT_MEMBRO = ["id", "equipe_id", "funcionario_id", "funcao_id"]
+
+
+def _slugify(value: str) -> str:
+    """Converte nome em slug ASCII (minúsculo, sem acentos, hífens no lugar de espaços)."""
+    value = unicodedata.normalize("NFKD", value).encode("ascii", "ignore").decode("ascii")
+    value = value.lower().strip()
+    value = re.sub(r"[^\w\s-]", "", value)
+    value = re.sub(r"[\s_]+", "-", value)
+    return re.sub(r"-+", "-", value).strip("-")
 
 
 class OrganizacaoService(BaseService):
@@ -442,3 +456,105 @@ class OrganizacaoService(BaseService):
         )
         db.session.commit()
         return membro
+
+    # ------------------------------------------------------------------
+    # Area
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def criar_area(
+        nome: str,
+        descricao: str | None = None,
+        ator_id: int | None = None,
+    ) -> Area:
+        """Cria um novo departamento operacional.
+
+        O slug é derivado automaticamente do nome (ASCII, minúsculo, hifenizado).
+        Se o slug gerado colidir, acrescenta sufixo numérico.
+
+        Args:
+            nome:     Nome da área (ex.: "Recepção", "Bar").
+            descricao: Descrição opcional.
+            ator_id:  ID do ator (auditoria).
+
+        Returns:
+            Instância persistida de Area.
+
+        Raises:
+            ValueError: Se nome vazio ou já existir área com mesmo nome.
+        """
+        nome = (nome or "").strip()
+        BaseService._require(nome, "nome")
+
+        existente = db.session.query(Area).filter(
+            db.func.lower(Area.name) == nome.lower()
+        ).first()
+        if existente:
+            raise ValueError(f"Já existe uma área com o nome '{nome}'.")
+
+        slug_base = _slugify(nome)
+        slug = slug_base
+        contador = 1
+        while db.session.query(Area).filter_by(slug=slug).first():
+            slug = f"{slug_base}-{contador}"
+            contador += 1
+
+        area = Area(name=nome, slug=slug, description=descricao or None, is_active=True)
+        db.session.add(area)
+        db.session.flush()
+
+        AuditService.log_create(
+            "areas",
+            entity_id=area.id,
+            new_state=BaseService._snapshot(area, _AUDIT_AREA),
+            actor_id=ator_id,
+        )
+        db.session.commit()
+        return area
+
+    @staticmethod
+    def desativar_area(area_id: int, ator_id: int | None = None) -> Area:
+        """Desativa uma área (is_active=False).
+
+        Args:
+            area_id: PK da área.
+            ator_id: ID do ator (auditoria).
+
+        Returns:
+            Instância atualizada de Area.
+
+        Raises:
+            ValueError: Se área não encontrada.
+        """
+        area = db.session.get(Area, area_id)
+        if not area:
+            raise ValueError("Área não encontrada.")
+
+        snap = BaseService._snapshot(area, _AUDIT_AREA)
+        area.is_active = False
+        db.session.flush()
+
+        AuditService.log_update(
+            "areas",
+            entity_id=area.id,
+            previous_state=snap,
+            new_state=BaseService._snapshot(area, _AUDIT_AREA),
+            actor_id=ator_id,
+        )
+        db.session.commit()
+        return area
+
+    @staticmethod
+    def listar_areas(apenas_ativas: bool = True) -> list[Area]:
+        """Lista áreas ordenadas por nome.
+
+        Args:
+            apenas_ativas: Se True (padrão), retorna só as ativas.
+
+        Returns:
+            Lista de Area.
+        """
+        q = db.session.query(Area)
+        if apenas_ativas:
+            q = q.filter_by(is_active=True)
+        return q.order_by(Area.name).all()

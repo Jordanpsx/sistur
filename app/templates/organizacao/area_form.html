@@ -1,0 +1,54 @@
+{% extends "base.html" %}
+{% block title %}Nova Área{% endblock %}
+
+{% block content %}
+<div class="max-w-lg mx-auto px-4 py-6">
+
+  <a href="{{ url_for('organizacao.listar_areas') }}" class="text-sm text-content-muted hover:text-primary">&larr; Áreas</a>
+  <h1 class="text-xl font-bold text-content mt-1 mb-6">Nova Área</h1>
+
+  {% with msgs = get_flashed_messages(with_categories=true) %}
+  {% for cat, msg in msgs %}
+  <div class="mb-4 px-4 py-3 rounded-xl text-sm font-medium
+    {% if cat == 'erro' %}bg-red-50 dark:bg-red-900/30 text-red-800 border border-red-200 dark:border-red-800
+    {% else %}bg-blue-50 dark:bg-blue-900/30 text-blue-800 border border-blue-200{% endif %}">{{ msg }}</div>
+  {% endfor %}
+  {% endwith %}
+
+  <form method="post" class="space-y-4 bg-surface p-6 rounded-2xl border border-line shadow-sm">
+
+    <div>
+      <label for="nome" class="block text-sm font-medium text-content mb-1">
+        Nome <span class="text-red-500">*</span>
+      </label>
+      <input type="text" id="nome" name="nome" required autofocus
+             placeholder="Ex.: Recepção, Bar, Limpeza, Salva-vidas"
+             class="w-full px-4 py-2.5 rounded-xl border border-line text-sm text-content
+                    focus:outline-none focus:ring-2 focus:ring-primary/30 focus:border-primary" />
+      <p class="mt-1 text-xs text-content-muted">O slug (identificador URL) será gerado automaticamente.</p>
+    </div>
+
+    <div>
+      <label for="descricao" class="block text-sm font-medium text-content mb-1">Descrição (opcional)</label>
+      <input type="text" id="descricao" name="descricao"
+             placeholder="Ex.: Atendimento ao público na entrada"
+             class="w-full px-4 py-2.5 rounded-xl border border-line text-sm text-content
+                    focus:outline-none focus:ring-2 focus:ring-primary/30 focus:border-primary" />
+    </div>
+
+    <div class="flex gap-3 pt-2">
+      <button type="submit"
+              class="flex-1 py-2.5 rounded-xl text-sm font-semibold text-white"
+              style="background:var(--primary);min-height:44px">
+        Criar área
+      </button>
+      <a href="{{ url_for('organizacao.listar_areas') }}"
+         class="flex-1 py-2.5 rounded-xl text-sm font-semibold text-content-muted border border-line
+                text-center hover:bg-surface-2 flex items-center justify-center" style="min-height:44px">
+        Cancelar
+      </a>
+    </div>
+
+  </form>
+</div>
+{% endblock %}

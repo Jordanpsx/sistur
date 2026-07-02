@@ -299,3 +299,69 @@ def desativar_equipe(equipe_id: int):
     except ValueError as exc:
         flash(str(exc), "erro")
     return redirect(url_for("organizacao.listar_equipes"))
+
+
+# ---------------------------------------------------------------------------
+# Áreas
+# ---------------------------------------------------------------------------
+
+@bp.route("/areas")
+@login_required
+@require_permission("funcoes", "view")
+def listar_areas():
+    """Lista todas as áreas com filtro de status.
+
+    Query params:
+        status (str): "ativo" | "inativo" | "todos". Padrão: "ativo".
+    """
+    status = request.args.get("status", "ativo")
+    apenas_ativas = status == "ativo"
+    areas = OrganizacaoService.listar_areas(apenas_ativas=apenas_ativas if status != "todos" else False)
+    return render_template(
+        "organizacao/areas.html",
+        areas=areas,
+        status_filtro=status,
+    )
+
+
+@bp.route("/areas/nova", methods=["GET", "POST"])
+@login_required
+@require_permission("funcoes", "create")
+def nova_area():
+    """Cria uma nova área departamental.
+
+    Form fields:
+        nome (str): Obrigatório.
+        descricao (str): Opcional.
+    """
+    if request.method == "GET":
+        return render_template("organizacao/area_form.html", area=None)
+
+    try:
+        a = OrganizacaoService.criar_area(
+            nome=request.form.get("nome", ""),
+            descricao=request.form.get("descricao") or None,
+            ator_id=_get_ator_id(),
+        )
+        flash(f"Área '{a.name}' criada com sucesso.", "sucesso")
+        return redirect(url_for("organizacao.listar_areas"))
+    except ValueError as exc:
+        flash(str(exc), "erro")
+        return render_template("organizacao/area_form.html", area=None), 400
+
+
+@bp.route("/areas/<int:area_id>/desativar", methods=["POST"])
+@login_required
+@require_permission("funcoes", "delete")
+def desativar_area(area_id: int):
+    """Desativa uma área (is_active=False).
+
+    Path params:
+        area_id (int): PK da área.
+    """
+    try:
+        OrganizacaoService.desativar_area(area_id, ator_id=_get_ator_id())
+        flash("Área desativada.", "sucesso")
+    except ValueError as exc:
+        flash(str(exc), "erro")
+    return redirect(url_for("organizacao.listar_areas"))

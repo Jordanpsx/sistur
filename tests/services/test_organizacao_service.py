@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import pytest
 
-from app.core.models import AuditLog, AuditAction
+from app.core.models import Area, AuditLog, AuditAction
 from app.extensions import db as _db
 from app.models.funcionario import Funcionario
 from app.models.organizacao import Equipe, EquipeMembro, Funcao
@@ -323,3 +323,99 @@ class TestAtualizarFuncaoMembro:
             f = _func()
             with pytest.raises(ValueError, match="não é membro"):
                 OrganizacaoService.atualizar_funcao_membro(e.id, f.id, None, ator_id=None)
+
+
+# ---------------------------------------------------------------------------
+# Area — CRUD
+# ---------------------------------------------------------------------------
+
+class TestCriarArea:
+
+    def test_cria_com_slug_automatico(self, app, db):
+        with app.app_context():
+            a = OrganizacaoService.criar_area("Recepção", ator_id=None)
+            assert a.id is not None
+            assert a.name == "Recepção"
+            assert a.slug == "recepcao"
+            assert a.is_active is True
+
+    def test_audit_create(self, app, db):
+        with app.app_context():
+            a = OrganizacaoService.criar_area("Bar", ator_id=None)
+            log = _db.session.query(AuditLog).filter_by(
+                action=AuditAction.create, entity_id=a.id, module="areas"
+            ).one()
+            assert log.new_state["name"] == "Bar"
+
+    def test_nome_vazio_levanta_erro(self, app, db):
+        with app.app_context():
+            with pytest.raises(ValueError):
+                OrganizacaoService.criar_area("", ator_id=None)
+
+    def test_nome_duplicado_levanta_erro(self, app, db):
+        with app.app_context():
+            OrganizacaoService.criar_area("Limpeza", ator_id=None)
+            with pytest.raises(ValueError, match="Já existe"):
+                OrganizacaoService.criar_area("Limpeza", ator_id=None)
+
+    def test_slug_com_sufixo_numerico_em_colisao(self, app, db):
+        """Se o slug já existe (por inserção direta), incrementa sufixo."""
+        with app.app_context():
+            area_existente = Area(name="Outro", slug="recepcao", is_active=True)
+            _db.session.add(area_existente)
+            _db.session.flush()
+            a = OrganizacaoService.criar_area("Recepção", ator_id=None)
+            assert a.slug == "recepcao-1"
+
+    def test_descricao_opcional(self, app, db):
+        with app.app_context():
+            a = OrganizacaoService.criar_area("Salva-vidas", descricao="Área da piscina", ator_id=None)
+            assert a.description == "Área da piscina"
+
+
+class TestDesativarArea:
+
+    def test_desativa_area(self, app, db):
+        with app.app_context():
+            a = OrganizacaoService.criar_area("Manutenção", ator_id=None)
+            OrganizacaoService.desativar_area(a.id, ator_id=None)
+            atualizada = _db.session.get(Area, a.id)
+            assert atualizada.is_active is False
+
+    def test_audit_update(self, app, db):
+        with app.app_context():
+            a = OrganizacaoService.criar_area("Cozinha", ator_id=None)
+            OrganizacaoService.desativar_area(a.id, ator_id=None)
+            log = _db.session.query(AuditLog).filter_by(
+                action=AuditAction.update, entity_id=a.id, module="areas"
+            ).one()
+            assert log.previous_state["is_active"] is True
+            assert log.new_state["is_active"] is False
+
+    def test_nao_encontrada_levanta_erro(self, app, db):
+        with app.app_context():
+            with pytest.raises(ValueError, match="não encontrada"):
+                OrganizacaoService.desativar_area(99999, ator_id=None)
+
+
+class TestListarAreas:
+
+    def test_retorna_apenas_ativas_por_padrao(self, app, db):
+        with app.app_context():
+            a1 = OrganizacaoService.criar_area("Ativa", ator_id=None)
+            a2 = OrganizacaoService.criar_area("Inativa", ator_id=None)
+            a1_id, a2_id = a1.id, a2.id
+            OrganizacaoService.desativar_area(a2_id, ator_id=None)
+            ids_ativas = [a.id for a in OrganizacaoService.listar_areas()]
+        assert a1_id in ids_ativas
+        assert a2_id not in ids_ativas
+
+    def test_retorna_todas_quando_apenas_ativas_false(self, app, db):
+        with app.app_context():
+            a1 = OrganizacaoService.criar_area("A1", ator_id=None)
+            a2 = OrganizacaoService.criar_area("A2", ator_id=None)
+            OrganizacaoService.desativar_area(a2.id, ator_id=None)
+            todas = OrganizacaoService.listar_areas(apenas_ativas=False)
+        ids = [a.id for a in todas]
+        assert a1.id in ids
+        assert a2.id in ids
