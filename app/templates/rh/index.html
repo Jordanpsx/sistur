@@ -1263,6 +1263,46 @@
           </div>
         </div>
 
+        {# ── Presença do dia (2.3) ────────────────────────────────────────── #}
+        {% if presenca_hoje %}
+        {% set _status_cfg = {
+          'presente':  ['var(--c-success-bg)', 'var(--c-success-fg)', 'var(--c-success-bd)', '✓'],
+          'atrasado':  ['var(--c-warning-bg)', 'var(--c-warning-fg)', 'var(--c-warning-bd)', '⏱'],
+          'ausente':   ['var(--c-danger-bg)',  'var(--c-danger-fg)',  'var(--c-danger-bd)',  '✗'],
+          'revisar':   ['var(--c-warning-bg)', 'var(--c-warning-fg)', 'var(--c-warning-bd)', '?'],
+          'pendente':  ['var(--c-surface-2)',  'var(--c-text-muted)', 'var(--c-border)',     '…'],
+        } %}
+        {% set _status_label = {
+          'presente': 'Presente', 'atrasado': 'Atrasado',
+          'ausente': 'Ausente', 'revisar': 'Revisar', 'pendente': 'Pendente',
+        } %}
+        <div class="section-card">
+          <div class="section-card__header">
+            <span class="section-card__title"><svg width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-.125em" aria-hidden="true"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg> Presença de hoje</span>
+            <span class="result-count">
+              {{ presenca_hoje | length }} escalado{{ 's' if presenca_hoje | length != 1 else '' }}
+              · {{ _dow[hoje.weekday()] }} {{ '%02d/%02d' | format(hoje.day, hoje.month) }}
+            </span>
+          </div>
+          <div class="section-card__body">
+            <div style="display:flex;flex-wrap:wrap;gap:.5rem;">
+              {% for item in presenca_hoje %}
+              {% set _cfg = _status_cfg.get(item.status, _status_cfg['pendente']) %}
+              <span style="display:inline-flex;align-items:center;gap:.4rem;padding:.4rem .75rem;
+                           border-radius:999px;background:{{ _cfg[0] }};border:1px solid {{ _cfg[2] }};
+                           font-size:.8rem;min-height:36px;"
+                    title="{{ _status_label.get(item.status, item.status) }}{% if item.primeira_batida %} · 1ª batida {{ item.primeira_batida.strftime('%H:%M') }}{% endif %}">
+                <strong style="color:var(--slate-700);font-weight:600;">
+                  {{ item.funcionario.nome.split()[0] }}{% if item.funcionario.nome.split()|length > 1 %} {{ item.funcionario.nome.split()[-1] }}{% endif %}
+                </strong>
+                <span style="color:{{ _cfg[1] }};font-weight:600;font-size:.72rem;">{{ _cfg[3] }} {{ _status_label.get(item.status, item.status) }}</span>
+              </span>
+              {% endfor %}
+            </div>
+          </div>
+        </div>
+        {% endif %}
+
         {# ── Planilha Mensal de Batidas ──────────────────────────────────── #}
         {% set _meses_pt = ['', 'Janeiro','Fevereiro','Março','Abril','Maio','Junho',
         'Julho','Agosto','Setembro','Outubro','Novembro','Dezembro'] %}

@@ -468,3 +468,113 @@ class EscalaService(BaseService):
             "sem_padrao": sem_padrao,
             "total_funcionarios": len(funcionarios),
         }
+
+    @staticmethod
+    def presenca_dia(data: date, area_id: int | None = None) -> list[dict]:
+        """Retorna o status de presença de cada funcionário escalado (NORMAL) em `data`.
+
+        Cruza EscalaEntrada NORMAL × TimeDay × primeira TimeEntry para derivar um
+        status operacional por colaborador. Útil para o painel de Presença do Dia
+        no dashboard de RH.
+
+        Args:
+            data: Data a consultar (geralmente date.today()).
+            area_id: Filtra por área. None = todas as áreas.
+
+        Returns:
+            Lista de dicionários, um por funcionário escalado como NORMAL, com:
+            - funcionario (Funcionario): instância do modelo
+            - status (str): "presente" | "atrasado" | "ausente" | "revisar" | "pendente"
+            - primeira_batida (datetime | None): horário UTC da primeira batida, se houver
+            - saldo (int | None): saldo_final_minutos do TimeDay, se disponível
+            - labels (list[str]): rótulos de turno (MANHA/TARDE/NOITE/PLANTAO)
+        """
+        from datetime import datetime, timezone
+        from app.models.ponto import TimeDay, TimeEntry
+        from app.services.timezone_service import TimezoneService
+
+        query = (
+            db.session.query(EscalaEntrada, Funcionario)
+            .join(Funcionario, EscalaEntrada.funcionario_id == Funcionario.id)
+            .filter(
+                EscalaEntrada.data == data,
+                EscalaEntrada.tipo == "NORMAL",
+                Funcionario.ativo == True,
+            )
+        )
+        if area_id:
+            query = query.filter(Funcionario.area_id == area_id)
+
+        escalados = query.order_by(Funcionario.nome).all()
+        if not escalados:
+            return []
+
+        fids = [funcionario.id for _, funcionario in escalados]
+
+        # Busca TimeDay em lote
+        time_days: dict[int, TimeDay] = {
+            td.funcionario_id: td
+            for td in db.session.query(TimeDay).filter(
+                TimeDay.funcionario_id.in_(fids),
+                TimeDay.shift_date == data,
+            ).all()
+        }
+
+        # Busca a primeira batida de cada funcionário no dia
+        primeiras: dict[int, datetime] = {
+            row.funcionario_id: row.primeira
+            for row in db.session.query(
+                TimeEntry.funcionario_id,
+                func.min(TimeEntry.punch_time).label("primeira"),
+            ).filter(
+                TimeEntry.funcionario_id.in_(fids),
+                TimeEntry.shift_date == data,
+            ).group_by(TimeEntry.funcionario_id).all()
+        }
+
+        hoje = datetime.now(timezone.utc).date()
+        tz = TimezoneService.system_timezone()
+        tolerancia_min = 10
+
+        resultado: list[dict] = []
+        for entrada_escala, funcionario in escalados:
+            td = time_days.get(funcionario.id)
+            primeira = primeiras.get(funcionario.id)
+
+            if td and td.auto_debit_aplicado and not primeira:
+                status = "ausente"
+            elif td and td.needs_review:
+                status = "revisar"
+            elif primeira:
+                if funcionario.horario_entrada_padrao:
+                    primeira_local = TimezoneService.ensure_utc(primeira).astimezone(tz)
+                    esperado_min = (
+                        funcionario.horario_entrada_padrao.hour * 60
+                        + funcionario.horario_entrada_padrao.minute
+                    )
+                    real_min = primeira_local.hour * 60 + primeira_local.minute
+                    status = "atrasado" if (real_min - esperado_min) > tolerancia_min else "presente"
+                else:
+                    status = "presente"
+            elif data < hoje:
+                status = "ausente"
+            elif data == hoje and funcionario.horario_entrada_padrao:
+                agora_local = datetime.now(tz)
+                esperado_min = (
+                    funcionario.horario_entrada_padrao.hour * 60
+                    + funcionario.horario_entrada_padrao.minute
+                )
+                agora_min = agora_local.hour * 60 + agora_local.minute
+                status = "ausente" if (agora_min - esperado_min) > tolerancia_min else "pendente"
+            else:
+                status = "pendente"
+
+            resultado.append({
+                "funcionario": funcionario,
+                "status": status,
+                "primeira_batida": primeira,
+                "saldo": td.saldo_final_minutos if td else None,
+                "labels": entrada_escala.labels or [],
+            })
+
+        return resultado
