@@ -1,25 +1,17 @@
 {% extends "base.html" %}
-{% block title %}Equipes{% endblock %}
+{% block title %}Organização — Equipes{% endblock %}
 
 {% block content %}
 <div class="max-w-4xl mx-auto px-4 py-6">
 
-  <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-6">
-    <div>
-      <a href="{{ url_for('rh.dashboard') }}" class="text-sm text-content-muted hover:text-primary">&larr; RH</a>
-      <h1 class="text-xl font-bold text-content mt-1">Equipes</h1>
-    </div>
-    {% if has_permission(session.get('funcionario_id'), 'equipes', 'create') %}
-    <a href="{{ url_for('organizacao.nova_equipe') }}"
-       class="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-sm font-medium text-white"
-       style="background:var(--primary);min-height:44px">
-      + Nova Equipe
-    </a>
-    {% endif %}
-  </div>
+  {% set aba_ativa = 'equipes' %}
+  {% set novo_url = url_for('organizacao.nova_equipe') %}
+  {% set novo_label = 'Nova Equipe' %}
+  {% set novo_perm = 'equipes' %}
+  {% include 'organizacao/_tabs.html' %}
 
   <!-- Filtros -->
-  <form method="get" class="flex flex-col sm:flex-row gap-3 mb-2">
+  <form method="get" class="flex flex-col sm:flex-row gap-3 mb-4">
     <select name="area_id" onchange="this.form.submit()"
             class="flex-1 px-4 py-2.5 rounded-xl border border-line bg-surface text-sm text-content
                    focus:outline-none focus:ring-2 focus:ring-primary/30 focus:border-primary">
@@ -36,13 +28,6 @@
       <option value="todos"   {% if status_filtro == 'todos' %}selected{% endif %}>Todas</option>
     </select>
   </form>
-
-  <div class="flex justify-end mb-4">
-    <a href="{{ url_for('organizacao.listar_areas') }}"
-       class="text-xs text-content-muted hover:text-primary">
-      Gerenciar áreas →
-    </a>
-  </div>
 
   {% with msgs = get_flashed_messages(with_categories=true) %}
   {% for cat, msg in msgs %}

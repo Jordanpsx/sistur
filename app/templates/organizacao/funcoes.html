@@ -1,26 +1,17 @@
 {% extends "base.html" %}
-{% block title %}Funções Operacionais{% endblock %}
+{% block title %}Organização — Funções{% endblock %}
 
 {% block content %}
 <div class="max-w-4xl mx-auto px-4 py-6">
 
-  <!-- Cabeçalho -->
-  <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-6">
-    <div>
-      <a href="{{ url_for('rh.dashboard') }}" class="text-sm text-content-muted hover:text-primary">&larr; RH</a>
-      <h1 class="text-xl font-bold text-content mt-1">Funções Operacionais</h1>
-    </div>
-    {% if has_permission(session.get('funcionario_id'), 'funcoes', 'create') %}
-    <a href="{{ url_for('organizacao.nova_funcao') }}"
-       class="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-sm font-medium text-white"
-       style="background:var(--primary);min-height:44px">
-      + Nova Função
-    </a>
-    {% endif %}
-  </div>
+  {% set aba_ativa = 'funcoes' %}
+  {% set novo_url = url_for('organizacao.nova_funcao') %}
+  {% set novo_label = 'Nova Função' %}
+  {% set novo_perm = 'funcoes' %}
+  {% include 'organizacao/_tabs.html' %}
 
   <!-- Filtros -->
-  <form method="get" class="flex flex-col sm:flex-row gap-3 mb-2">
+  <form method="get" class="flex flex-col sm:flex-row gap-3 mb-4">
     <select name="area_id" onchange="this.form.submit()"
             class="flex-1 px-4 py-2.5 rounded-xl border border-line bg-surface text-sm text-content
                    focus:outline-none focus:ring-2 focus:ring-primary/30 focus:border-primary">
@@ -37,13 +28,6 @@
       <option value="todos"   {% if status_filtro == 'todos' %}selected{% endif %}>Todas</option>
     </select>
   </form>
-
-  <div class="flex justify-end mb-4">
-    <a href="{{ url_for('organizacao.listar_areas') }}"
-       class="text-xs text-content-muted hover:text-primary">
-      Gerenciar áreas →
-    </a>
-  </div>
 
   <!-- Flash -->
   {% with msgs = get_flashed_messages(with_categories=true) %}

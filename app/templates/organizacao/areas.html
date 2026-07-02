@@ -1,26 +1,17 @@
 {% extends "base.html" %}
-{% block title %}Áreas{% endblock %}
+{% block title %}Organização — Áreas{% endblock %}
 
 {% block content %}
 <div class="max-w-4xl mx-auto px-4 py-6">
 
-  <!-- Cabeçalho -->
-  <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-6">
-    <div>
-      <a href="{{ url_for('rh.dashboard') }}" class="text-sm text-content-muted hover:text-primary">&larr; RH</a>
-      <h1 class="text-xl font-bold text-content mt-1">Áreas / Departamentos</h1>
-    </div>
-    {% if has_permission(session.get('funcionario_id'), 'funcoes', 'create') %}
-    <a href="{{ url_for('organizacao.nova_area') }}"
-       class="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-sm font-medium text-white"
-       style="background:var(--primary);min-height:44px">
-      + Nova Área
-    </a>
-    {% endif %}
-  </div>
+  {% set aba_ativa = 'areas' %}
+  {% set novo_url = url_for('organizacao.nova_area') %}
+  {% set novo_label = 'Nova Área' %}
+  {% set novo_perm = 'funcoes' %}
+  {% include 'organizacao/_tabs.html' %}
 
   <!-- Filtro de status -->
-  <form method="get" class="mb-6">
+  <form method="get" class="mb-4">
     <select name="status" onchange="this.form.submit()"
             class="px-4 py-2.5 rounded-xl border border-line bg-surface text-sm text-content
                    focus:outline-none focus:ring-2 focus:ring-primary/30 focus:border-primary">
