@@ -1,0 +1,214 @@
+# Copyright (c) 2026 Jordan Barbosa Machado — All Rights Reserved
+
+"""
+Blueprint de Tarefas — quadro kanban + CRUD (planning 2.10).
+
+Prefixo: /tarefas
+Permissões: tarefas.[view|create|edit|atribuir|concluir|delete]
+"""
+
+from __future__ import annotations
+
+from datetime import date
+
+from flask import Blueprint, flash, redirect, render_template, request, session, url_for
+
+from app.blueprints.portal.routes import login_required
+from app.core.models import Area
+from app.core.permissions import require_permission
+from app.extensions import db
+from app.models.funcionario import Funcionario
+from app.models.tarefa import StatusTarefa, Tarefa
+from app.services.organizacao_service import OrganizacaoService
+from app.services.tarefa_service import TarefaService
+
+bp = Blueprint("tarefas", __name__)
+
+
+def _get_ator_id() -> int:
+    return session["funcionario_id"]
+
+
+def _contexto_form() -> dict:
+    """Listas de apoio dos formulários (áreas, equipes, funcionários ativos)."""
+    return {
+        "areas": db.session.query(Area).filter_by(is_active=True).order_by(Area.name).all(),
+        "equipes": OrganizacaoService.listar_equipes(apenas_ativas=True),
+        "funcionarios": (
+            db.session.query(Funcionario)
+            .filter_by(ativo=True)
+            .order_by(Funcionario.nome)
+            .all()
+        ),
+    }
+
+
+def _parse_date(valor: str | None) -> date | None:
+    if not valor:
+        return None
+    try:
+        return date.fromisoformat(valor)
+    except ValueError:
+        return None
+
+
+@bp.route("/")
+@login_required
+@require_permission("tarefas", "view")
+def quadro():
+    """Quadro kanban: Não iniciada → Em andamento → Concluída.
+
+    Query params:
+        area_id (int):        Filtro por área.
+        equipe_id (int):      Filtro por equipe.
+        responsavel_id (int): Filtro por responsável.
+        encerradas (str):     "1" inclui concluídas/canceladas na coluna final.
+    """
+    area_id = int(request.args["area_id"]) if request.args.get("area_id", "").isdigit() else None
+    equipe_id = int(request.args["equipe_id"]) if request.args.get("equipe_id", "").isdigit() else None
+    responsavel_id = int(request.args["responsavel_id"]) if request.args.get("responsavel_id", "").isdigit() else None
+
+    ativas = TarefaService.listar(
+        area_id=area_id, equipe_id=equipe_id, responsavel_id=responsavel_id
+    )
+    concluidas = TarefaService.listar(
+        status=StatusTarefa.CONCLUIDA,
+        area_id=area_id, equipe_id=equipe_id, responsavel_id=responsavel_id,
+    )
+
+    colunas = {
+        "ABERTA": [t for t in ativas if t.status == StatusTarefa.ABERTA],
+        "EM_ANDAMENTO": [t for t in ativas if t.status == StatusTarefa.EM_ANDAMENTO],
+        "CONCLUIDA": concluidas[:30],
+    }
+
+    return render_template(
+        "tarefas/quadro.html",
+        colunas=colunas,
+        area_id_filtro=area_id,
+        equipe_id_filtro=equipe_id,
+        responsavel_id_filtro=responsavel_id,
+        hoje=date.today(),
+        **_contexto_form(),
+    )
+
+
+@bp.route("/nova", methods=["GET", "POST"])
+@login_required
+@require_permission("tarefas", "create")
+def nova_tarefa():
+    """Cria uma tarefa.
+
+    Form fields:
+        titulo (str): Obrigatório.
+        descricao, prioridade, prazo, area_id, equipe_id,
+        periodo_tipo, periodo_referencia: Opcionais.
+        responsaveis (list[int]): IDs dos responsáveis (multi).
+    """
+    if request.method == "GET":
+        return render_template("tarefas/form.html", tarefa=None, **_contexto_form())
+
+    try:
+        t = TarefaService.criar(
+            titulo=request.form.get("titulo", ""),
+            descricao=request.form.get("descricao") or None,
+            prioridade=request.form.get("prioridade") or "NORMAL",
+            prazo=_parse_date(request.form.get("prazo")),
+            area_id=int(request.form["area_id"]) if request.form.get("area_id") else None,
+            equipe_id=int(request.form["equipe_id"]) if request.form.get("equipe_id") else None,
+            periodo_tipo=request.form.get("periodo_tipo") or None,
+            periodo_referencia=_parse_date(request.form.get("periodo_referencia")),
+            responsaveis_ids=[int(x) for x in request.form.getlist("responsaveis") if x.isdigit()],
+            ator_id=_get_ator_id(),
+        )
+        flash(f"Tarefa '{t.titulo}' criada.", "sucesso")
+        return redirect(url_for("tarefas.quadro"))
+    except ValueError as exc:
+        flash(str(exc), "erro")
+        return render_template("tarefas/form.html", tarefa=None, **_contexto_form()), 400
+
+
+@bp.route("/<int:tarefa_id>/editar", methods=["GET", "POST"])
+@login_required
+@require_permission("tarefas", "edit")
+def editar_tarefa(tarefa_id: int):
+    """Edita campos da tarefa, gerencia responsáveis e observações.
+
+    Form fields: os mesmos de `nova_tarefa`, mais:
+        observacao (str): Se preenchida, é acrescentada ao histórico do coordenador.
+    """
+    tarefa = db.session.get(Tarefa, tarefa_id)
+    if not tarefa or tarefa.deleted_at is not None:
+        flash("Tarefa não encontrada.", "erro")
+        return redirect(url_for("tarefas.quadro"))
+
+    if request.method == "GET":
+        return render_template("tarefas/form.html", tarefa=tarefa, **_contexto_form())
+
+    ator_id = _get_ator_id()
+    try:
+        TarefaService.atualizar(
+            tarefa_id=tarefa_id,
+            titulo=request.form.get("titulo", ""),
+            descricao=request.form.get("descricao") or None,
+            prioridade=request.form.get("prioridade") or None,
+            prazo=_parse_date(request.form.get("prazo")),
+            area_id=int(request.form["area_id"]) if request.form.get("area_id") else None,
+            equipe_id=int(request.form["equipe_id"]) if request.form.get("equipe_id") else None,
+            periodo_tipo=request.form.get("periodo_tipo") or None,
+            periodo_referencia=_parse_date(request.form.get("periodo_referencia")),
+            ator_id=ator_id,
+        )
+    except ValueError as exc:
+        flash(str(exc), "erro")
+        return render_template("tarefas/form.html", tarefa=tarefa, **_contexto_form()), 400
+
+    # Sincroniza responsáveis (adiciona novos, remove ausentes)
+    ids_form = {int(x) for x in request.form.getlist("responsaveis") if x.isdigit()}
+    ids_atuais = {r.funcionario_id for r in tarefa.responsaveis}
+    for fid in ids_form - ids_atuais:
+        try:
+            TarefaService.atribuir_responsavel(tarefa_id, fid, ator_id)
+        except ValueError:
+            pass
+    for fid in ids_atuais - ids_form:
+        try:
+            TarefaService.remover_responsavel(tarefa_id, fid, ator_id)
+        except ValueError:
+            pass
+
+    observacao = (request.form.get("observacao") or "").strip()
+    if observacao:
+        TarefaService.registrar_observacao(tarefa_id, observacao, ator_id)
+
+    flash("Tarefa atualizada.", "sucesso")
+    return redirect(url_for("tarefas.quadro"))
+
+
+@bp.route("/<int:tarefa_id>/status", methods=["POST"])
+@login_required
+@require_permission("tarefas", "concluir")
+def mudar_status(tarefa_id: int):
+    """Move a tarefa no quadro.
+
+    Form fields:
+        status (str): ABERTA | EM_ANDAMENTO | CONCLUIDA | CANCELADA.
+    """
+    try:
+        TarefaService.mudar_status(tarefa_id, request.form.get("status", ""), ator_id=_get_ator_id())
+    except ValueError as exc:
+        flash(str(exc), "erro")
+    return redirect(url_for("tarefas.quadro"))
+
+
+@bp.route("/<int:tarefa_id>/deletar", methods=["POST"])
+@login_required
+@require_permission("tarefas", "delete")
+def deletar_tarefa(tarefa_id: int):
+    """Exclui (soft-delete) uma tarefa."""
+    try:
+        TarefaService.deletar(tarefa_id, ator_id=_get_ator_id())
+        flash("Tarefa excluída.", "sucesso")
+    except ValueError as exc:
+        flash(str(exc), "erro")
+    return redirect(url_for("tarefas.quadro"))

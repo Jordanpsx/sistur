@@ -1,0 +1,153 @@
+{% extends "base.html" %}
+{% block title %}{{ 'Editar' if tarefa else 'Nova' }} Tarefa{% endblock %}
+
+{% block content %}
+<div class="max-w-2xl mx-auto px-4 py-6">
+
+  <a href="{{ url_for('tarefas.quadro') }}" class="text-sm text-content-muted hover:text-primary">&larr; Tarefas</a>
+  <h1 class="text-xl font-bold text-content mt-1 mb-6">
+    {{ 'Editar Tarefa' if tarefa else 'Nova Tarefa' }}
+  </h1>
+
+  {% with msgs = get_flashed_messages(with_categories=true) %}
+  {% for cat, msg in msgs %}
+  <div class="mb-4 px-4 py-3 rounded-xl text-sm font-medium
+    {% if cat == 'erro' %}bg-red-50 dark:bg-red-900/30 text-red-800 border border-red-200 dark:border-red-800
+    {% else %}bg-blue-50 dark:bg-blue-900/30 text-blue-800 border border-blue-200{% endif %}">{{ msg }}</div>
+  {% endfor %}
+  {% endwith %}
+
+  <form method="post" class="space-y-5">
+
+    <div class="bg-surface p-6 rounded-2xl border border-line shadow-sm space-y-4">
+      <div>
+        <label for="titulo" class="block text-sm font-medium text-content mb-1">
+          Título <span class="text-red-500">*</span>
+        </label>
+        <input type="text" id="titulo" name="titulo" required autofocus
+               value="{{ tarefa.titulo if tarefa else '' }}"
+               placeholder="Ex.: Limpar área da piscina antes da abertura"
+               class="w-full px-4 py-2.5 rounded-xl border border-line text-sm text-content
+                      focus:outline-none focus:ring-2 focus:ring-primary/30 focus:border-primary" />
+      </div>
+
+      <div>
+        <label for="descricao" class="block text-sm font-medium text-content mb-1">Descrição (opcional)</label>
+        <textarea id="descricao" name="descricao" rows="3"
+                  class="w-full px-4 py-2.5 rounded-xl border border-line text-sm text-content
+                         focus:outline-none focus:ring-2 focus:ring-primary/30 focus:border-primary">{{ tarefa.descricao if tarefa and tarefa.descricao else '' }}</textarea>
+      </div>
+
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        <div>
+          <label for="prioridade" class="block text-sm font-medium text-content mb-1">Prioridade</label>
+          <select id="prioridade" name="prioridade"
+                  class="w-full px-4 py-2.5 rounded-xl border border-line bg-surface text-sm text-content">
+            {% for valor, rotulo in [('BAIXA','Baixa'), ('NORMAL','Normal'), ('ALTA','Alta'), ('URGENTE','Urgente')] %}
+            <option value="{{ valor }}"
+              {% if (tarefa and tarefa.prioridade.value == valor) or (not tarefa and valor == 'NORMAL') %}selected{% endif %}>
+              {{ rotulo }}
+            </option>
+            {% endfor %}
+          </select>
+        </div>
+        <div>
+          <label for="prazo" class="block text-sm font-medium text-content mb-1">Prazo (opcional)</label>
+          <input type="date" id="prazo" name="prazo"
+                 value="{{ tarefa.prazo.isoformat() if tarefa and tarefa.prazo else '' }}"
+                 class="w-full px-4 py-2.5 rounded-xl border border-line bg-surface text-sm text-content" />
+        </div>
+      </div>
+
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        <div>
+          <label for="area_id" class="block text-sm font-medium text-content mb-1">Área (opcional)</label>
+          <select id="area_id" name="area_id"
+                  class="w-full px-4 py-2.5 rounded-xl border border-line bg-surface text-sm text-content">
+            <option value="">— Sem área —</option>
+            {% for area in areas %}
+            <option value="{{ area.id }}" {% if tarefa and tarefa.area_id == area.id %}selected{% endif %}>{{ area.name }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div>
+          <label for="equipe_id" class="block text-sm font-medium text-content mb-1">Equipe (opcional)</label>
+          <select id="equipe_id" name="equipe_id"
+                  class="w-full px-4 py-2.5 rounded-xl border border-line bg-surface text-sm text-content">
+            <option value="">— Sem equipe —</option>
+            {% for eq in equipes %}
+            <option value="{{ eq.id }}" {% if tarefa and tarefa.equipe_id == eq.id %}selected{% endif %}>{{ eq.nome }}</option>
+            {% endfor %}
+          </select>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        <div>
+          <label for="periodo_tipo" class="block text-sm font-medium text-content mb-1">Checklist por período (opcional)</label>
+          <select id="periodo_tipo" name="periodo_tipo"
+                  class="w-full px-4 py-2.5 rounded-xl border border-line bg-surface text-sm text-content">
+            <option value="">— Não se repete —</option>
+            <option value="DIA" {% if tarefa and tarefa.periodo_tipo and tarefa.periodo_tipo.value == 'DIA' %}selected{% endif %}>Do dia</option>
+            <option value="SEMANA" {% if tarefa and tarefa.periodo_tipo and tarefa.periodo_tipo.value == 'SEMANA' %}selected{% endif %}>Da semana</option>
+          </select>
+        </div>
+        <div>
+          <label for="periodo_referencia" class="block text-sm font-medium text-content mb-1">Dia / início da semana</label>
+          <input type="date" id="periodo_referencia" name="periodo_referencia"
+                 value="{{ tarefa.periodo_referencia.isoformat() if tarefa and tarefa.periodo_referencia else '' }}"
+                 class="w-full px-4 py-2.5 rounded-xl border border-line bg-surface text-sm text-content" />
+        </div>
+      </div>
+    </div>
+
+    <!-- Responsáveis -->
+    <div class="bg-surface p-6 rounded-2xl border border-line shadow-sm">
+      <h2 class="text-sm font-semibold text-content mb-3">Responsáveis</h2>
+      {% set ids_atuais = tarefa.responsaveis | map(attribute='funcionario_id') | list if tarefa else [] %}
+      <div class="space-y-2 max-h-56 overflow-y-auto pr-1">
+        {% for f in funcionarios %}
+        <div class="flex items-center gap-3 py-1">
+          <input type="checkbox" name="responsaveis" value="{{ f.id }}" id="r_{{ f.id }}"
+                 {% if f.id in ids_atuais %}checked{% endif %}
+                 class="w-4 h-4 rounded border-line" style="accent-color:var(--primary)" />
+          <label for="r_{{ f.id }}" class="flex-1 text-sm text-content cursor-pointer">{{ f.nome }}</label>
+        </div>
+        {% endfor %}
+      </div>
+      <p class="mt-2 text-xs text-content-muted">Cada responsável adicionado é notificado via aviso.</p>
+    </div>
+
+    <!-- Observações do coordenador (só na edição) -->
+    {% if tarefa %}
+    <div class="bg-surface p-6 rounded-2xl border border-line shadow-sm">
+      <h2 class="text-sm font-semibold text-content mb-1">Observações do coordenador</h2>
+      <p class="text-xs text-content-muted mb-3">
+        Registros acumulados com data — alimentam os relatórios da equipe.
+      </p>
+      {% if tarefa.observacoes_coordenacao %}
+      <pre class="text-xs text-content bg-surface-2 border border-line rounded-xl p-3 mb-3"
+           style="white-space:pre-wrap;font-family:inherit;">{{ tarefa.observacoes_coordenacao }}</pre>
+      {% endif %}
+      <textarea name="observacao" rows="2" placeholder="Nova observação (opcional)"
+                class="w-full px-4 py-2.5 rounded-xl border border-line text-sm text-content
+                       focus:outline-none focus:ring-2 focus:ring-primary/30 focus:border-primary"></textarea>
+    </div>
+    {% endif %}
+
+    <div class="flex gap-3">
+      <button type="submit"
+              class="flex-1 py-2.5 rounded-xl text-sm font-semibold text-white"
+              style="background:var(--primary);min-height:44px">
+        {{ 'Salvar alterações' if tarefa else 'Criar tarefa' }}
+      </button>
+      <a href="{{ url_for('tarefas.quadro') }}"
+         class="flex-1 py-2.5 rounded-xl text-sm font-semibold text-content-muted border border-line
+                text-center hover:bg-surface-2 flex items-center justify-center" style="min-height:44px">
+        Cancelar
+      </a>
+    </div>
+
+  </form>
+</div>
+{% endblock %}

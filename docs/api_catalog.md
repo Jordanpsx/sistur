@@ -2209,3 +2209,48 @@ Cancela (soft-delete) um agendamento. Membros são notificados via Aviso.
 **Form fields:** `data` (string ISO, opcional — âncora para retornar à timeline).
 
 **Resposta:** Redirect para a timeline com flash de resultado.
+
+---
+
+## Module: Tarefas (`/tarefas`)
+
+> Sistema de tarefas genérico (2.10): quadro kanban com vínculos opcionais
+> (módulo/venue/área/equipe), responsáveis N:N notificados via Aviso e
+> observações do coordenador que alimentam relatórios (2.6).
+> Todas as rotas exigem sessão ativa.
+
+### `GET /tarefas/`
+
+Quadro kanban (Não iniciada | Em andamento | Concluída) com filtros.
+
+**Auth required:** `tarefas.view`
+
+**Query params:** `area_id` (int), `equipe_id` (int), `responsavel_id` (int) — todos opcionais.
+
+### `GET+POST /tarefas/nova`
+
+Cria tarefa. **Auth:** `tarefas.create`
+
+**Form fields:** `titulo` (obrigatório), `descricao`, `prioridade` (BAIXA/NORMAL/ALTA/URGENTE),
+`prazo` (ISO), `area_id`, `equipe_id`, `periodo_tipo` (DIA/SEMANA), `periodo_referencia` (ISO),
+`responsaveis` (multi int — cada um é notificado via Aviso).
+
+### `GET+POST /tarefas/<id>/editar`
+
+Edita campos, sincroniza responsáveis e acrescenta observação do coordenador.
+**Auth:** `tarefas.edit`
+
+**Form fields:** os mesmos de `nova`, mais `observacao` (str — acrescentada ao
+histórico datado em `observacoes_coordenacao`).
+
+### `POST /tarefas/<id>/status`
+
+Move a tarefa no quadro. **Auth:** `tarefas.concluir`
+
+**Form fields:** `status` (ABERTA | EM_ANDAMENTO | CONCLUIDA | CANCELADA).
+Concluir notifica o criador (se não for quem concluiu). Mudar para o mesmo
+status retorna erro amigável via flash.
+
+### `POST /tarefas/<id>/deletar`
+
+Exclui (soft-delete). **Auth:** `tarefas.delete`

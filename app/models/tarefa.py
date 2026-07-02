@@ -1,0 +1,160 @@
+# Copyright (c) 2026 Jordan Barbosa Machado — All Rights Reserved
+
+"""
+Modelos do módulo de Tarefas (planning 2.10).
+
+Sistema de tarefas leve e genérico: os vínculos (módulo, venue, área, equipe,
+responsáveis) são todos opcionais e combináveis — nunca obrigatórios. Uma
+tarefa pode ser solta, de um módulo, de um venue, de uma área, de uma equipe
+ou de responsáveis específicos, sem ramificar o schema por "tipo de tarefa".
+
+Tabelas:
+    sistur_tarefas             — tarefa com status/prioridade/prazo/vínculos
+    sistur_tarefa_responsaveis — associação N:N Tarefa ↔ Funcionario
+"""
+
+from __future__ import annotations
+
+import enum
+from datetime import datetime, timezone
+
+from app.extensions import db
+
+
+class StatusTarefa(str, enum.Enum):
+    """Fluxo do quadro visual: Não iniciada → Em andamento → Concluída."""
+
+    ABERTA       = "ABERTA"        # Não iniciada
+    EM_ANDAMENTO = "EM_ANDAMENTO"
+    CONCLUIDA    = "CONCLUIDA"
+    CANCELADA    = "CANCELADA"
+
+
+class PrioridadeTarefa(str, enum.Enum):
+    """Prioridade atribuída e gerida pelo coordenador."""
+
+    BAIXA   = "BAIXA"
+    NORMAL  = "NORMAL"
+    ALTA    = "ALTA"
+    URGENTE = "URGENTE"
+
+
+class PeriodoTarefa(str, enum.Enum):
+    """Checklist por período dentro de uma equipe agendada (2.1b)."""
+
+    DIA    = "DIA"
+    SEMANA = "SEMANA"
+
+
+class Tarefa(db.Model):
+    """Tarefa operacional com vínculos opcionais e observações do coordenador.
+
+    `observacoes_coordenacao` é persistido de forma estruturada justamente
+    para alimentar o motor de relatórios (2.6) — não é anotação solta.
+    """
+
+    __tablename__ = "sistur_tarefas"
+
+    id = db.Column(db.Integer, primary_key=True)
+    titulo = db.Column(db.String(200), nullable=False)
+    descricao = db.Column(db.Text, nullable=True)
+
+    status = db.Column(
+        db.Enum(StatusTarefa, native_enum=False),
+        nullable=False,
+        default=StatusTarefa.ABERTA,
+        index=True,
+    )
+    prioridade = db.Column(
+        db.Enum(PrioridadeTarefa, native_enum=False),
+        nullable=False,
+        default=PrioridadeTarefa.NORMAL,
+    )
+    prazo = db.Column(db.Date, nullable=True)
+
+    # Vínculo genérico — todos opcionais e combináveis (anti-engessamento)
+    modulo = db.Column(db.String(50), nullable=True, index=True)
+    source_id = db.Column(
+        db.Integer,
+        db.ForeignKey("sistur_reserva_sources.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    area_id = db.Column(
+        db.Integer,
+        db.ForeignKey("sistur_areas.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    equipe_id = db.Column(
+        db.Integer,
+        db.ForeignKey("sistur_equipes.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+
+    # Checklist por período (brainstorming jul/2026)
+    periodo_tipo = db.Column(db.Enum(PeriodoTarefa, native_enum=False), nullable=True)
+    periodo_referencia = db.Column(db.Date, nullable=True)
+
+    # Observações intrínsecas do coordenador — alimenta relatórios (2.6)
+    observacoes_coordenacao = db.Column(db.Text, nullable=True)
+
+    criado_por_id = db.Column(
+        db.Integer,
+        db.ForeignKey("sistur_funcionarios.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    deleted_at = db.Column(db.DateTime, nullable=True)
+    criado_em = db.Column(
+        db.DateTime,
+        default=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
+    atualizado_em = db.Column(
+        db.DateTime,
+        default=lambda: datetime.now(timezone.utc),
+        onupdate=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
+
+    area = db.relationship("Area", foreign_keys=[area_id], lazy="select")
+    equipe = db.relationship("Equipe", foreign_keys=[equipe_id], lazy="select")
+    criado_por = db.relationship("Funcionario", foreign_keys=[criado_por_id], lazy="select")
+    responsaveis = db.relationship(
+        "TarefaResponsavel",
+        back_populates="tarefa",
+        cascade="all, delete-orphan",
+        lazy="select",
+    )
+
+
+class TarefaResponsavel(db.Model):
+    """Associação N:N entre Tarefa e Funcionario (um ou mais responsáveis)."""
+
+    __tablename__ = "sistur_tarefa_responsaveis"
+
+    id = db.Column(db.Integer, primary_key=True)
+    tarefa_id = db.Column(
+        db.Integer,
+        db.ForeignKey("sistur_tarefas.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    funcionario_id = db.Column(
+        db.Integer,
+        db.ForeignKey("sistur_funcionarios.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    criado_em = db.Column(
+        db.DateTime,
+        default=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
+
+    tarefa = db.relationship("Tarefa", back_populates="responsaveis")
+    funcionario = db.relationship("Funcionario", foreign_keys=[funcionario_id], lazy="select")
+
+    __table_args__ = (
+        db.UniqueConstraint("tarefa_id", "funcionario_id", name="uq_tarefa_responsavel"),
+    )

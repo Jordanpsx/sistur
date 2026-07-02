@@ -1,0 +1,189 @@
+{% extends "base.html" %}
+{% block title %}Tarefas{% endblock %}
+
+{% block content %}
+<div class="max-w-6xl mx-auto px-4 py-6">
+
+  <style>
+    .kb-grid { display: grid; grid-template-columns: 1fr; gap: 1rem; }
+    @media (min-width: 768px) { .kb-grid { grid-template-columns: 1fr 1fr 1fr; } }
+    .kb-col {
+      background: var(--c-bg); border: 1px solid var(--c-border);
+      border-radius: var(--radius-lg); padding: .75rem; min-height: 120px;
+    }
+    .kb-col__titulo {
+      font-size: .75rem; font-weight: 700; color: var(--c-text-muted);
+      text-transform: uppercase; letter-spacing: .04em;
+      display: flex; justify-content: space-between; align-items: center;
+      padding: 0 .25rem .6rem;
+    }
+    .kb-card {
+      background: var(--c-surface); border: 1px solid var(--c-border);
+      border-radius: var(--radius-md); padding: .75rem; margin-bottom: .6rem;
+      box-shadow: var(--shadow-sm);
+    }
+    .kb-chip {
+      display: inline-flex; align-items: center; padding: .08rem .5rem;
+      border-radius: 999px; border: 1px solid; font-size: .66rem; font-weight: 700;
+      white-space: nowrap;
+    }
+    .kb-acao {
+      display: inline-flex; align-items: center; justify-content: center;
+      min-height: 36px; padding: 0 .7rem; border-radius: 8px;
+      font-size: .72rem; font-weight: 600; border: 1px solid var(--c-border);
+      background: var(--c-surface); color: var(--c-text); cursor: pointer;
+    }
+    .kb-acao:hover { background: var(--c-surface-2); }
+  </style>
+
+  {% set _prio_cfg = {
+    'URGENTE': ['var(--c-danger-bg)',  'var(--c-danger-fg)',  'var(--c-danger-bd)',  'Urgente'],
+    'ALTA':    ['var(--c-warning-bg)', 'var(--c-warning-fg)', 'var(--c-warning-bd)', 'Alta'],
+    'NORMAL':  ['var(--c-info-bg)',    'var(--c-info-fg)',    'var(--c-info-bd)',    'Normal'],
+    'BAIXA':   ['var(--c-surface-2)',  'var(--c-text-muted)', 'var(--c-border)',     'Baixa'],
+  } %}
+
+  <!-- Cabeçalho -->
+  <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-4">
+    <div>
+      <a href="{{ url_for('portal.dashboard') }}" class="text-sm text-content-muted hover:text-primary">&larr; Início</a>
+      <h1 class="text-xl font-bold text-content mt-1">Tarefas</h1>
+    </div>
+    {% if has_permission(session.get('funcionario_id'), 'tarefas', 'create') %}
+    <a href="{{ url_for('tarefas.nova_tarefa') }}"
+       class="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-sm font-medium text-white"
+       style="background:var(--primary);min-height:44px">
+      + Nova Tarefa
+    </a>
+    {% endif %}
+  </div>
+
+  <!-- Filtros -->
+  <form method="get" class="flex flex-col sm:flex-row gap-3 mb-4">
+    <select name="area_id" onchange="this.form.submit()"
+            class="flex-1 px-4 py-2.5 rounded-xl border border-line bg-surface text-sm text-content">
+      <option value="">Todas as áreas</option>
+      {% for area in areas %}
+      <option value="{{ area.id }}" {% if area_id_filtro == area.id %}selected{% endif %}>{{ area.name }}</option>
+      {% endfor %}
+    </select>
+    <select name="equipe_id" onchange="this.form.submit()"
+            class="flex-1 px-4 py-2.5 rounded-xl border border-line bg-surface text-sm text-content">
+      <option value="">Todas as equipes</option>
+      {% for eq in equipes %}
+      <option value="{{ eq.id }}" {% if equipe_id_filtro == eq.id %}selected{% endif %}>{{ eq.nome }}</option>
+      {% endfor %}
+    </select>
+    <select name="responsavel_id" onchange="this.form.submit()"
+            class="flex-1 px-4 py-2.5 rounded-xl border border-line bg-surface text-sm text-content">
+      <option value="">Todos os responsáveis</option>
+      {% for f in funcionarios %}
+      <option value="{{ f.id }}" {% if responsavel_id_filtro == f.id %}selected{% endif %}>{{ f.nome }}</option>
+      {% endfor %}
+    </select>
+  </form>
+
+  <!-- Flash -->
+  {% with msgs = get_flashed_messages(with_categories=true) %}
+  {% for cat, msg in msgs %}
+  <div class="mb-4 px-4 py-3 rounded-xl text-sm font-medium
+    {% if cat == 'sucesso' %}bg-green-50 dark:bg-green-900/30 text-green-800 border border-green-200
+    {% elif cat == 'erro' %}bg-red-50 dark:bg-red-900/30 text-red-800 border border-red-200 dark:border-red-800
+    {% else %}bg-blue-50 dark:bg-blue-900/30 text-blue-800 border border-blue-200{% endif %}">{{ msg }}</div>
+  {% endfor %}
+  {% endwith %}
+
+  <!-- Kanban -->
+  <div class="kb-grid">
+    {% for chave, titulo_col in [('ABERTA', 'Não iniciada'), ('EM_ANDAMENTO', 'Em andamento'), ('CONCLUIDA', 'Concluída')] %}
+    <div class="kb-col">
+      <div class="kb-col__titulo">
+        <span>{{ titulo_col }}</span>
+        <span>{{ colunas[chave] | length }}</span>
+      </div>
+
+      {% for t in colunas[chave] %}
+      {% set _p = _prio_cfg.get(t.prioridade.value, _prio_cfg['NORMAL']) %}
+      <div class="kb-card">
+        <div class="flex items-start justify-between gap-2">
+          <p class="text-sm font-semibold text-content" style="margin:0;">{{ t.titulo }}</p>
+          <span class="kb-chip" style="background:{{ _p[0] }};color:{{ _p[1] }};border-color:{{ _p[2] }};">{{ _p[3] }}</span>
+        </div>
+
+        {% if t.descricao %}
+        <p class="text-xs text-content-muted mt-1" style="margin-bottom:0;">{{ t.descricao | truncate(120) }}</p>
+        {% endif %}
+
+        <div class="flex flex-wrap items-center gap-1.5 mt-2">
+          {% if t.prazo %}
+          {% set _atrasada = t.prazo < hoje and chave != 'CONCLUIDA' %}
+          <span class="kb-chip"
+                style="background:{{ 'var(--c-danger-bg)' if _atrasada else 'var(--c-surface-2)' }};
+                       color:{{ 'var(--c-danger-fg)' if _atrasada else 'var(--c-text-muted)' }};
+                       border-color:{{ 'var(--c-danger-bd)' if _atrasada else 'var(--c-border)' }};">
+            {{ '⚠ ' if _atrasada }}{{ t.prazo.strftime('%d/%m') }}
+          </span>
+          {% endif %}
+          {% if t.area %}<span class="area-chip area-c{{ t.area.cor_indice }}">{{ t.area.name }}</span>{% endif %}
+          {% if t.equipe %}
+          <span class="kb-chip" style="background:var(--c-surface-2);color:var(--c-text-muted);border-color:var(--c-border);">
+            {{ t.equipe.nome }}
+          </span>
+          {% endif %}
+          {% if t.periodo_tipo %}
+          <span class="kb-chip" style="background:var(--c-surface-2);color:var(--c-text-muted);border-color:var(--c-border);">
+            {{ 'Dia' if t.periodo_tipo.value == 'DIA' else 'Semana' }}{% if t.periodo_referencia %} {{ t.periodo_referencia.strftime('%d/%m') }}{% endif %}
+          </span>
+          {% endif %}
+        </div>
+
+        {% if t.responsaveis %}
+        <p class="text-xs text-content-muted mt-2" style="margin-bottom:0;">
+          {{ t.responsaveis | map(attribute='funcionario.nome') | map('truncate', 20, True, '') | join(', ') }}
+        </p>
+        {% endif %}
+
+        <div class="flex flex-wrap gap-1.5 mt-2">
+          {% if has_permission(session.get('funcionario_id'), 'tarefas', 'concluir') %}
+          {% if chave == 'ABERTA' %}
+          <form method="post" action="{{ url_for('tarefas.mudar_status', tarefa_id=t.id) }}">
+            <input type="hidden" name="status" value="EM_ANDAMENTO" />
+            <button type="submit" class="kb-acao">▶ Iniciar</button>
+          </form>
+          {% endif %}
+          {% if chave != 'CONCLUIDA' %}
+          <form method="post" action="{{ url_for('tarefas.mudar_status', tarefa_id=t.id) }}">
+            <input type="hidden" name="status" value="CONCLUIDA" />
+            <button type="submit" class="kb-acao" style="color:var(--c-success-fg);">✓ Concluir</button>
+          </form>
+          {% else %}
+          <form method="post" action="{{ url_for('tarefas.mudar_status', tarefa_id=t.id) }}">
+            <input type="hidden" name="status" value="ABERTA" />
+            <button type="submit" class="kb-acao">↩ Reabrir</button>
+          </form>
+          {% endif %}
+          {% endif %}
+          {% if has_permission(session.get('funcionario_id'), 'tarefas', 'edit') %}
+          <a href="{{ url_for('tarefas.editar_tarefa', tarefa_id=t.id) }}" class="kb-acao" style="text-decoration:none;">Editar</a>
+          {% endif %}
+          {% if has_permission(session.get('funcionario_id'), 'tarefas', 'delete') %}
+          <form method="post" action="{{ url_for('tarefas.deletar_tarefa', tarefa_id=t.id) }}">
+            <button type="button" class="kb-acao" style="color:var(--c-danger-fg);"
+                    data-confirm-titulo="Excluir tarefa?"
+                    data-confirm-msg="A tarefa &quot;{{ t.titulo }}&quot; será excluída."
+                    onclick="abrirConfirm(this)">Excluir</button>
+          </form>
+          {% endif %}
+        </div>
+      </div>
+      {% else %}
+      <p class="text-xs text-content-muted text-center py-4" style="margin:0;">Nenhuma tarefa.</p>
+      {% endfor %}
+    </div>
+    {% endfor %}
+  </div>
+
+</div>
+
+{% include '_confirm_modal.html' %}
+{% endblock %}

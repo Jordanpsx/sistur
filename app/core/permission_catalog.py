@@ -26,6 +26,7 @@ PERMISSOES_DO_SISTEMA: dict[str, list[str]] = {
     "escala": ["view", "edit"],
     "ajuste_ponto": ["aprovar"],
     "avisos": ["view", "receber_alertas"],
+    "tarefas": ["view", "create", "edit", "atribuir", "concluir", "delete"],
     "roles": [
         "manage_reservas",
         "manage_rh",
@@ -92,6 +93,7 @@ _LABELS_MODULO: dict[str, str] = {
     "funcoes": "Funções",
     "ajuste_ponto": "Ajuste de Ponto",
     "avisos": "Avisos",
+    "tarefas": "Tarefas",
     "roles": "Administração de Permissões",
     "reservas": "Reservas",
     "bot_intelligence": "Bot Intelligence",
