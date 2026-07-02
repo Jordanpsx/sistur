@@ -32,11 +32,23 @@ class IAUsageLog(db.Model):
 
     __tablename__ = "sistur_ia_usage_log"
 
+    # Índices declarados com os nomes que a migration original (fca5b8a12020)
+    # criou no banco. Usar index=True nas colunas geraria os nomes default
+    # (ix_sistur_ia_usage_log_*) e o autogenerate do Alembic acusaria drift
+    # de rename em toda migration futura.
+    __table_args__ = (
+        db.Index("ix_ia_usage_operacao", "operacao"),
+        db.Index("ix_ia_usage_modulo", "modulo"),
+        db.Index("ix_ia_usage_ator", "ator_id"),
+        db.Index("ix_ia_usage_sucesso", "sucesso"),
+        db.Index("ix_ia_usage_created_at", "created_at"),
+    )
+
     id = db.Column(db.Integer, primary_key=True)
 
-    operacao = db.Column(db.String(20), nullable=False, index=True)
-    modulo = db.Column(db.String(50), nullable=False, index=True)
-    ator_id = db.Column(db.Integer, nullable=True, index=True)
+    operacao = db.Column(db.String(20), nullable=False)
+    modulo = db.Column(db.String(50), nullable=False)
+    ator_id = db.Column(db.Integer, nullable=True)
 
     modelo = db.Column(db.String(80), nullable=False)
 
@@ -46,14 +58,13 @@ class IAUsageLog(db.Model):
 
     latencia_ms = db.Column(db.Integer, nullable=True)
 
-    sucesso = db.Column(db.Boolean, nullable=False, default=True, index=True)
+    sucesso = db.Column(db.Boolean, nullable=False, default=True)
     erro = db.Column(db.String(255), nullable=True)
 
     created_at = db.Column(
         db.DateTime,
         nullable=False,
         default=lambda: datetime.now(timezone.utc),
-        index=True,
     )
 
     def __repr__(self) -> str:
