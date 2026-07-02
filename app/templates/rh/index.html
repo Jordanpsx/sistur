@@ -1303,6 +1303,66 @@
         </div>
         {% endif %}
 
+        {# ── Equipes de hoje (2.9k) ──────────────────────────────────────── #}
+        {% if equipes_hoje %}
+        <div class="section-card">
+          <div class="section-card__header">
+            <span class="section-card__title"><svg width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-.125em" aria-hidden="true"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg> Equipes de hoje</span>
+            <span class="result-count">
+              {{ equipes_hoje | length }} equipe{{ 's' if equipes_hoje | length != 1 else '' }}
+              · <a href="{{ url_for('organizacao.listar_equipes') }}"
+                   style="color:inherit;">gerenciar →</a>
+            </span>
+          </div>
+          <div class="section-card__body">
+            <div style="display:flex;flex-direction:column;gap:.9rem;">
+              {% for item in equipes_hoje %}
+              <div>
+                <div style="display:flex;align-items:baseline;gap:.5rem;flex-wrap:wrap;margin-bottom:.4rem;">
+                  <strong style="color:var(--slate-800);font-size:.85rem;">{{ item.equipe.nome }}</strong>
+                  {% if item.equipe.area %}
+                  <span style="color:var(--slate-400);font-size:.72rem;">{{ item.equipe.area.name }}</span>
+                  {% endif %}
+                  <span style="font-size:.72rem;font-weight:600;
+                               color:{{ 'var(--c-success-fg)' if item.disponiveis == item.total and item.total > 0 else 'var(--c-warning-fg)' if item.disponiveis > 0 else 'var(--slate-400)' }};">
+                    {{ item.disponiveis }}/{{ item.total }} disponíve{{ 'l' if item.total == 1 else 'is' }}
+                  </span>
+                </div>
+                {% if item.membros %}
+                <div style="display:flex;flex-wrap:wrap;gap:.4rem;">
+                  {% for m in item.membros %}
+                  {% if m.folga_motivo %}
+                  <span style="display:inline-flex;align-items:center;gap:.4rem;padding:.35rem .7rem;
+                               border-radius:999px;background:var(--c-danger-bg);border:1px solid var(--c-danger-bd);
+                               font-size:.78rem;min-height:34px;opacity:.85;"
+                        title="{{ m.folga_motivo }}">
+                    <span style="color:var(--slate-500);font-weight:600;text-decoration:line-through;">
+                      {{ m.funcionario.nome.split()[0] }}
+                    </span>
+                    <span style="color:var(--c-danger-fg);font-weight:600;font-size:.7rem;">{{ m.folga_motivo }}</span>
+                  </span>
+                  {% else %}
+                  <span style="display:inline-flex;align-items:center;gap:.4rem;padding:.35rem .7rem;
+                               border-radius:999px;background:var(--c-surface-2);border:1px solid var(--c-border);
+                               font-size:.78rem;min-height:34px;">
+                    <span style="color:var(--slate-700);font-weight:600;">{{ m.funcionario.nome.split()[0] }}</span>
+                    {% if m.funcao %}
+                    <span style="color:var(--slate-400);font-size:.7rem;">{{ m.funcao.nome }}</span>
+                    {% endif %}
+                  </span>
+                  {% endif %}
+                  {% endfor %}
+                </div>
+                {% else %}
+                <p style="color:var(--slate-400);font-size:.78rem;font-style:italic;margin:0;">Sem membros ativos.</p>
+                {% endif %}
+              </div>
+              {% endfor %}
+            </div>
+          </div>
+        </div>
+        {% endif %}
+
         {# ── Planilha Mensal de Batidas ──────────────────────────────────── #}
         {% set _meses_pt = ['', 'Janeiro','Fevereiro','Março','Abril','Maio','Junho',
         'Julho','Agosto','Setembro','Outubro','Novembro','Dezembro'] %}

@@ -471,3 +471,76 @@ class TestAtualizarArea:
             OrganizacaoService.atualizar_area(a_id, "Recepção", descricao="Nova desc", ator_id=None)
             atualizada = _db.session.get(Area, a_id)
             assert atualizada.description == "Nova desc"
+
+
+# ---------------------------------------------------------------------------
+# Equipes do dia (2.9k) — read-only
+# ---------------------------------------------------------------------------
+
+class TestEquipesDoDia:
+
+    def _setup_equipe(self):
+        """Equipe ativa com dois membros ativos; retorna (equipe, f1, f2)."""
+        f1 = _func("Ana Silva", "52998224725")
+        f2 = _func("Bruno Costa", "11144477735")
+        eq = OrganizacaoService.criar_equipe("Limpeza Manhã", ator_id=None)
+        OrganizacaoService.adicionar_membro(eq.id, f1.id, ator_id=None)
+        OrganizacaoService.adicionar_membro(eq.id, f2.id, ator_id=None)
+        return eq, f1, f2
+
+    def test_membro_de_folga_marcado_com_motivo(self, app, db):
+        from datetime import date
+        with app.app_context():
+            eq, f1, f2 = self._setup_equipe()
+            folgas = [{"funcionario": f1, "motivo": "Atestado", "fonte": "ausencia"}]
+            resultado = OrganizacaoService.equipes_do_dia(date(2026, 7, 2), folgas=folgas)
+            assert len(resultado) == 1
+            item = resultado[0]
+            assert item["total"] == 2
+            assert item["disponiveis"] == 1
+            por_id = {m["funcionario"].id: m for m in item["membros"]}
+            assert por_id[f1.id]["folga_motivo"] == "Atestado"
+            assert por_id[f2.id]["folga_motivo"] is None
+
+    def test_todos_disponiveis_sem_folgas(self, app, db):
+        from datetime import date
+        with app.app_context():
+            eq, f1, f2 = self._setup_equipe()
+            resultado = OrganizacaoService.equipes_do_dia(date(2026, 7, 2), folgas=[])
+            assert resultado[0]["disponiveis"] == 2
+            assert resultado[0]["total"] == 2
+
+    def test_equipe_inativa_excluida(self, app, db):
+        from datetime import date
+        with app.app_context():
+            eq, f1, f2 = self._setup_equipe()
+            OrganizacaoService.desativar_equipe(eq.id, ator_id=None)
+            resultado = OrganizacaoService.equipes_do_dia(date(2026, 7, 2), folgas=[])
+            assert resultado == []
+
+    def test_membro_inativo_excluido(self, app, db):
+        from datetime import date
+        with app.app_context():
+            eq, f1, f2 = self._setup_equipe()
+            f2.ativo = False
+            _db.session.flush()
+            resultado = OrganizacaoService.equipes_do_dia(date(2026, 7, 2), folgas=[])
+            assert resultado[0]["total"] == 1
+            assert resultado[0]["membros"][0]["funcionario"].id == f1.id
+
+    def test_equipe_sem_membros_aparece_vazia(self, app, db):
+        from datetime import date
+        with app.app_context():
+            OrganizacaoService.criar_equipe("Equipe Nova", ator_id=None)
+            resultado = OrganizacaoService.equipes_do_dia(date(2026, 7, 2), folgas=[])
+            assert resultado[0]["total"] == 0
+            assert resultado[0]["membros"] == []
+
+    def test_calcula_folgas_internamente_quando_none(self, app, db):
+        """Sem folgas pré-calculadas, o método consulta RHService sozinho."""
+        from datetime import date
+        with app.app_context():
+            eq, f1, f2 = self._setup_equipe()
+            resultado = OrganizacaoService.equipes_do_dia(date(2026, 7, 2))
+            assert len(resultado) == 1
+            assert resultado[0]["total"] == 2

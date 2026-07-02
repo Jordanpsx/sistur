@@ -612,3 +612,69 @@ class OrganizacaoService(BaseService):
         if apenas_ativas:
             q = q.filter_by(is_active=True)
         return q.order_by(Area.name).all()
+
+    @staticmethod
+    def equipes_do_dia(data, folgas: list[dict] | None = None) -> list[dict]:
+        """Composição das equipes ativas em uma data, com disponibilidade por membro.
+
+        Cruza os membros de cada equipe ativa com as folgas do dia
+        (`RHService.funcionarios_de_folga`): membro de folga/ausência aparece
+        marcado com o motivo, em vez de sumir da lista.
+
+        Somente leitura — sem auditoria e sem mutação.
+
+        Args:
+            data:   Data a consultar.
+            folgas: Resultado pré-calculado de ``funcionarios_de_folga(data)``,
+                    para evitar recomputar quando o chamador já o possui.
+                    Se None, é calculado internamente.
+
+        Returns:
+            Lista ordenada por nome da equipe, cada item com:
+            - equipe (Equipe)
+            - membros (list[dict]): funcionario, funcao (Funcao | None),
+              folga_motivo (str | None — preenchido se o membro está de folga).
+            - disponiveis (int): membros sem folga na data.
+            - total (int): total de membros.
+        """
+        from sqlalchemy.orm import joinedload
+
+        if folgas is None:
+            from app.services.rh_service import RHService
+            folgas = RHService.funcionarios_de_folga(data)
+
+        motivo_por_funcionario = {item["funcionario"].id: item["motivo"] for item in folgas}
+
+        equipes = (
+            db.session.query(Equipe)
+            .options(
+                joinedload(Equipe.membros).joinedload(EquipeMembro.funcionario),
+                joinedload(Equipe.membros).joinedload(EquipeMembro.funcao),
+            )
+            .filter(Equipe.is_active == True)  # noqa: E712
+            .order_by(Equipe.nome)
+            .all()
+        )
+
+        resultado = []
+        for eq in equipes:
+            membros = []
+            disponiveis = 0
+            for m in sorted(eq.membros, key=lambda x: x.funcionario.nome):
+                if not m.funcionario.ativo:
+                    continue
+                motivo = motivo_por_funcionario.get(m.funcionario_id)
+                if motivo is None:
+                    disponiveis += 1
+                membros.append({
+                    "funcionario": m.funcionario,
+                    "funcao": m.funcao,
+                    "folga_motivo": motivo,
+                })
+            resultado.append({
+                "equipe": eq,
+                "membros": membros,
+                "disponiveis": disponiveis,
+                "total": len(membros),
+            })
+        return resultado
