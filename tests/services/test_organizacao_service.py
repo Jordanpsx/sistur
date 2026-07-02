@@ -544,3 +544,73 @@ class TestEquipesDoDia:
             resultado = OrganizacaoService.equipes_do_dia(date(2026, 7, 2))
             assert len(resultado) == 1
             assert resultado[0]["total"] == 2
+
+
+# ---------------------------------------------------------------------------
+# Alertas de disponibilidade (2.9l) — read-only
+# ---------------------------------------------------------------------------
+
+class TestAlertasDisponibilidade:
+
+    def test_membro_de_outra_equipe_sinalizado(self, app, db):
+        from datetime import date
+        with app.app_context():
+            f = _func("Carlos Souza", "52998224725")
+            eq = OrganizacaoService.criar_equipe("Equipe A", ator_id=None)
+            OrganizacaoService.adicionar_membro(eq.id, f.id, ator_id=None)
+            alertas = OrganizacaoService.alertas_disponibilidade(date(2026, 7, 2))
+            assert any("Equipe A" in a for a in alertas.get(f.id, []))
+
+    def test_propria_equipe_nao_sinaliza(self, app, db):
+        from datetime import date
+        with app.app_context():
+            f = _func("Carlos Souza", "52998224725")
+            eq = OrganizacaoService.criar_equipe("Equipe A", ator_id=None)
+            OrganizacaoService.adicionar_membro(eq.id, f.id, ator_id=None)
+            alertas = OrganizacaoService.alertas_disponibilidade(date(2026, 7, 2), equipe_id=eq.id)
+            assert not any(a.startswith("Já em") for a in alertas.get(f.id, []))
+
+    def test_equipe_inativa_nao_sinaliza(self, app, db):
+        from datetime import date
+        with app.app_context():
+            f = _func("Carlos Souza", "52998224725")
+            eq = OrganizacaoService.criar_equipe("Equipe A", ator_id=None)
+            OrganizacaoService.adicionar_membro(eq.id, f.id, ator_id=None)
+            OrganizacaoService.desativar_equipe(eq.id, ator_id=None)
+            alertas = OrganizacaoService.alertas_disponibilidade(date(2026, 7, 2))
+            assert not any(a.startswith("Já em") for a in alertas.get(f.id, []))
+
+    def test_diarista_sem_diaria_sinalizado(self, app, db):
+        from datetime import date
+        with app.app_context():
+            f = _func("Diarista Um", "52998224725")
+            f.tipo_contrato = "DIARISTA"
+            f.valor_diaria = None
+            _db.session.flush()
+            alertas = OrganizacaoService.alertas_disponibilidade(date(2026, 7, 2))
+            assert "Diarista sem diária cadastrada" in alertas.get(f.id, [])
+
+    def test_diarista_com_diaria_nao_sinaliza(self, app, db):
+        from datetime import date
+        from decimal import Decimal
+        with app.app_context():
+            f = _func("Diarista Dois", "52998224725")
+            f.tipo_contrato = "DIARISTA"
+            f.valor_diaria = Decimal("150.00")
+            _db.session.flush()
+            alertas = OrganizacaoService.alertas_disponibilidade(date(2026, 7, 2))
+            assert "Diarista sem diária cadastrada" not in alertas.get(f.id, [])
+
+    def test_ausencia_aprovada_sinalizada(self, app, db):
+        from datetime import date
+        from app.models.avisos import AusenciaJustificada, TipoAusencia
+        with app.app_context():
+            f = _func("Ausente Hoje", "52998224725")
+            dia = date(2026, 7, 2)
+            _db.session.add(AusenciaJustificada(
+                funcionario_id=f.id, data=dia,
+                tipo=TipoAusencia.ATESTADO, aprovado=True,
+            ))
+            _db.session.flush()
+            alertas = OrganizacaoService.alertas_disponibilidade(dia)
+            assert any("Atestado" in a for a in alertas.get(f.id, []))

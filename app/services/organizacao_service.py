@@ -678,3 +678,57 @@ class OrganizacaoService(BaseService):
                 "total": len(membros),
             })
         return resultado
+
+    @staticmethod
+    def alertas_disponibilidade(data, equipe_id: int | None = None) -> dict[int, list[str]]:
+        """Alertas de disponibilidade por funcionário para a montagem de equipe.
+
+        Consolida três verificações que evitam descobrir o problema só no dia:
+          1. **Folga/ausência na data** — via ``RHService.funcionarios_de_folga``;
+          2. **Já alocado em outra equipe ativa** (exclui a própria equipe em edição);
+          3. **Diarista sem ``valor_diaria``** — quebra o custo operacional (2.5).
+
+        Somente leitura — sem auditoria e sem mutação.
+
+        Args:
+            data:      Data de referência (normalmente hoje).
+            equipe_id: Equipe em edição, para não acusar "já alocado" nela mesma.
+
+        Returns:
+            Dict ``{funcionario_id: [avisos]}`` — só funcionários com ao menos
+            um aviso aparecem.
+        """
+        from app.models.funcionario import Funcionario
+        from app.services.rh_service import RHService
+
+        alertas: dict[int, list[str]] = {}
+
+        def _add(fid: int, aviso: str) -> None:
+            alertas.setdefault(fid, []).append(aviso)
+
+        for item in RHService.funcionarios_de_folga(data):
+            _add(item["funcionario"].id, f"{item['motivo']} hoje")
+
+        outras = (
+            db.session.query(EquipeMembro, Equipe.nome)
+            .join(Equipe, EquipeMembro.equipe_id == Equipe.id)
+            .filter(Equipe.is_active == True)  # noqa: E712
+        )
+        if equipe_id is not None:
+            outras = outras.filter(Equipe.id != equipe_id)
+        for membro, equipe_nome in outras.all():
+            _add(membro.funcionario_id, f"Já em: {equipe_nome}")
+
+        diaristas_sem_diaria = (
+            db.session.query(Funcionario.id)
+            .filter(
+                Funcionario.ativo == True,  # noqa: E712
+                Funcionario.tipo_contrato == "DIARISTA",
+                Funcionario.valor_diaria.is_(None),
+            )
+            .all()
+        )
+        for (fid,) in diaristas_sem_diaria:
+            _add(fid, "Diarista sem diária cadastrada")
+
+        return alertas

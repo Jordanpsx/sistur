@@ -9,6 +9,8 @@ Permissões: equipes.[view|create|edit|delete], funcoes.[view|create|edit|delete
 
 from __future__ import annotations
 
+from datetime import date
+
 from flask import Blueprint, flash, redirect, render_template, request, url_for
 
 from app.blueprints.portal.routes import login_required
@@ -220,6 +222,7 @@ def editar_equipe(equipe_id: int):
         .all()
     )
     funcoes_ativas = OrganizacaoService.listar_funcoes(apenas_ativas=True)
+    alertas_disp = OrganizacaoService.alertas_disponibilidade(date.today(), equipe_id=equipe_id)
 
     if request.method == "GET":
         return render_template(
@@ -228,6 +231,7 @@ def editar_equipe(equipe_id: int):
             areas=_areas(),
             funcionarios=funcionarios_ativos,
             funcoes=funcoes_ativas,
+            alertas_disp=alertas_disp,
         )
 
     ator_id = _get_ator_id()
@@ -247,6 +251,7 @@ def editar_equipe(equipe_id: int):
             areas=_areas(),
             funcionarios=funcionarios_ativos,
             funcoes=funcoes_ativas,
+            alertas_disp=alertas_disp,
         ), 400
 
     # Sincroniza membros: remove os que não vieram no form, adiciona/atualiza os que vieram
