@@ -550,3 +550,95 @@ class TestPresencaDia:
             resultado = EscalaService.presenca_dia(_DIA_PASSADO, area_id=a1.id)
         assert len(resultado) == 1
         assert resultado[0]["funcionario"].id == f1.id
+
+
+# ---------------------------------------------------------------------------
+# Notificação via Aviso (publicar → notificar)
+# ---------------------------------------------------------------------------
+
+def _avisos_de(funcionario_id):
+    from app.models.avisos import Aviso
+    return _db.session.query(Aviso).filter_by(destinatario_id=funcionario_id).all()
+
+
+class TestNotificacaoEscala:
+
+    def test_registrar_novo_dia_notifica(self, app, db):
+        with app.app_context():
+            f = _func()
+            EscalaService.registrar(f.id, _DATA, "NORMAL", ["MANHA"], ator_id=None)
+            avisos = _avisos_de(f.id)
+            assert len(avisos) == 1
+            assert "15/06/2026" in avisos[0].mensagem
+            assert "Manhã" in avisos[0].mensagem
+
+    def test_atualizar_com_mudanca_notifica(self, app, db):
+        with app.app_context():
+            f = _func()
+            EscalaService.registrar(f.id, _DATA, "NORMAL", ["MANHA"], ator_id=None)
+            EscalaService.registrar(f.id, _DATA, "FOLGA", ator_id=None)
+            avisos = _avisos_de(f.id)
+            assert len(avisos) == 2
+            assert "Folga" in avisos[-1].mensagem
+
+    def test_atualizar_sem_mudanca_nao_notifica(self, app, db):
+        """Re-salvar o mesmo estado não gera aviso duplicado."""
+        with app.app_context():
+            f = _func()
+            EscalaService.registrar(f.id, _DATA, "NORMAL", ["MANHA"], ator_id=None)
+            EscalaService.registrar(f.id, _DATA, "NORMAL", ["MANHA"], ator_id=None)
+            assert len(_avisos_de(f.id)) == 1
+
+    def test_registrar_notificar_false_silencioso(self, app, db):
+        with app.app_context():
+            f = _func()
+            EscalaService.registrar(f.id, _DATA, "NORMAL", notificar=False, ator_id=None)
+            assert _avisos_de(f.id) == []
+
+    def test_remover_notifica(self, app, db):
+        with app.app_context():
+            f = _func()
+            EscalaService.registrar(f.id, _DATA, "NORMAL", notificar=False, ator_id=None)
+            EscalaService.remover(f.id, _DATA, ator_id=None)
+            avisos = _avisos_de(f.id)
+            assert len(avisos) == 1
+            assert "removida" in avisos[0].mensagem
+
+    def test_lote_gera_um_resumo_por_funcionario(self, app, db):
+        with app.app_context():
+            f = _func()
+            datas = [date(2026, 6, 15), date(2026, 6, 16), date(2026, 6, 17)]
+            EscalaService.registrar_lote([f.id], datas, "FOLGA", ator_id=None)
+            avisos = _avisos_de(f.id)
+            assert len(avisos) == 1
+            assert "15/06" in avisos[0].mensagem
+            assert "17/06" in avisos[0].mensagem
+
+    def test_gerar_do_padrao_um_resumo_por_funcionario(self, app, db):
+        with app.app_context():
+            f = _func_com_jornada()
+            EscalaService.gerar_a_partir_do_padrao(2026, 6, ator_id=None)
+            avisos = _avisos_de(f.id)
+            assert len(avisos) == 1
+            assert "06/2026" in avisos[0].mensagem
+            assert "dia(s) de trabalho" in avisos[0].mensagem
+
+    def test_gerar_sem_escritas_nao_notifica(self, app, db):
+        """Segunda geração sem sobrescrever não escreve nada → sem novo aviso."""
+        with app.app_context():
+            f = _func_com_jornada()
+            EscalaService.gerar_a_partir_do_padrao(2026, 6, ator_id=None)
+            EscalaService.gerar_a_partir_do_padrao(2026, 6, ator_id=None)
+            assert len(_avisos_de(f.id)) == 1
+
+    def test_destinatario_inativo_nao_quebra(self, app, db):
+        """Falha na notificação nunca impede o registro da escala."""
+        with app.app_context():
+            f = _func()
+            f.ativo = False
+            _db.session.flush()
+            # registrar exige funcionário existente, mas o aviso falharia
+            # (destinatário inativo) — deve ser engolido silenciosamente.
+            entrada = EscalaService.registrar(f.id, _DATA, "NORMAL", ator_id=None)
+            assert entrada.id is not None
+            assert _avisos_de(f.id) == []
