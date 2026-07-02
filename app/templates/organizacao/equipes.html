@@ -19,7 +19,7 @@
   </div>
 
   <!-- Filtros -->
-  <form method="get" class="flex flex-col sm:flex-row gap-3 mb-6">
+  <form method="get" class="flex flex-col sm:flex-row gap-3 mb-2">
     <select name="area_id" onchange="this.form.submit()"
             class="flex-1 px-4 py-2.5 rounded-xl border border-line bg-surface text-sm text-content
                    focus:outline-none focus:ring-2 focus:ring-primary/30 focus:border-primary">
@@ -36,6 +36,13 @@
       <option value="todos"   {% if status_filtro == 'todos' %}selected{% endif %}>Todas</option>
     </select>
   </form>
+
+  <div class="flex justify-end mb-4">
+    <a href="{{ url_for('organizacao.listar_areas') }}"
+       class="text-xs text-content-muted hover:text-primary">
+      Gerenciar áreas →
+    </a>
+  </div>
 
   {% with msgs = get_flashed_messages(with_categories=true) %}
   {% for cat, msg in msgs %}
