@@ -37,7 +37,9 @@
     {% for a in areas %}
     <div class="flex items-center justify-between px-4 py-3 bg-surface rounded-xl border border-line">
       <div>
-        <p class="text-sm font-semibold text-content">{{ a.name }}</p>
+        <p class="text-sm font-semibold text-content flex items-center gap-2">
+          <span class="area-dot area-c{{ a.id % 8 }}"></span>{{ a.name }}
+        </p>
         <p class="text-xs text-content-muted">
           slug: <span class="font-mono">{{ a.slug }}</span>
           {% if a.description %}&nbsp;· {{ a.description }}{% endif %}

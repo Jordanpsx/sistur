@@ -47,7 +47,13 @@
           <p class="text-sm font-semibold text-content">{{ eq.nome }}
             {% if not eq.is_active %}<span class="ml-2 text-xs text-red-500 font-medium">Inativa</span>{% endif %}
           </p>
-          <p class="text-xs text-content-muted mt-0.5">{{ eq.area.name if eq.area else '— Sem área —' }}</p>
+          <p class="text-xs text-content-muted mt-1">
+            {% if eq.area %}
+            <span class="area-chip area-c{{ eq.area.id % 8 }}">{{ eq.area.name }}</span>
+            {% else %}
+            — Sem área —
+            {% endif %}
+          </p>
 
           <!-- Membros (chips) -->
           {% if eq.membros %}

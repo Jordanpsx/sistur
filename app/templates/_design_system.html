@@ -364,6 +364,39 @@
   .dark .dark\:hover\:text-teal-300:hover { color: #5eead4 !important; }
 
   /* ============================================================
+     CORES CATEGÓRICAS POR ÁREA (2.9m)
+     Cor estável derivada do id: classe .area-cN, onde N = area.id mod 8.
+     Uso: chip (.area-chip .area-cN) ou dot (.area-dot .area-cN).
+     São cores de categorização de dados, não de marca — hex permitido.
+     ============================================================ */
+  .area-chip {
+    display: inline-flex; align-items: center; gap: .25rem;
+    padding: .1rem .55rem; border-radius: 999px;
+    border: 1px solid; font-size: .7rem; font-weight: 600;
+    white-space: nowrap;
+  }
+  .area-dot {
+    display: inline-block; width: .6rem; height: .6rem;
+    border-radius: 999px; border: 1px solid; flex-shrink: 0;
+  }
+  .area-c0 { background: #ccfbf1; color: #0f766e; border-color: #99f6e4; }
+  .area-c1 { background: #dbeafe; color: #1d4ed8; border-color: #bfdbfe; }
+  .area-c2 { background: #ede9fe; color: #6d28d9; border-color: #ddd6fe; }
+  .area-c3 { background: #fef3c7; color: #b45309; border-color: #fde68a; }
+  .area-c4 { background: #ffe4e6; color: #be123c; border-color: #fecdd3; }
+  .area-c5 { background: #dcfce7; color: #15803d; border-color: #bbf7d0; }
+  .area-c6 { background: #cffafe; color: #0e7490; border-color: #a5f3fc; }
+  .area-c7 { background: #ffedd5; color: #c2410c; border-color: #fdba74; }
+  .dark .area-c0 { background: #134e4a; color: #5eead4; border-color: #115e59; }
+  .dark .area-c1 { background: #1e3a8a; color: #93c5fd; border-color: #1e40af; }
+  .dark .area-c2 { background: #4c1d95; color: #c4b5fd; border-color: #5b21b6; }
+  .dark .area-c3 { background: #78350f; color: #fcd34d; border-color: #92400e; }
+  .dark .area-c4 { background: #881337; color: #fda4af; border-color: #9f1239; }
+  .dark .area-c5 { background: #14532d; color: #86efac; border-color: #166534; }
+  .dark .area-c6 { background: #155e75; color: #67e8f9; border-color: #0e7490; }
+  .dark .area-c7 { background: #7c2d12; color: #fdba74; border-color: #9a3412; }
+
+  /* ============================================================
      COMPONENTES TOKEN-DRIVEN (.ds-*) — reutilizáveis e dark-ready
      ============================================================ */
 

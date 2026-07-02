@@ -139,7 +139,7 @@
 
                 <!-- Área -->
                 <td class="px-5 py-4 text-content-muted hidden lg:table-cell">
-                  {{ f.area.name if f.area else '—' }}
+                  {% if f.area %}<span class="area-chip area-c{{ f.area.id % 8 }}">{{ f.area.name }}</span>{% else %}—{% endif %}
                 </td>
 
                 <!-- Role -->

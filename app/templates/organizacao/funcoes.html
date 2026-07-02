@@ -46,8 +46,13 @@
     <div class="flex items-center justify-between px-4 py-3 bg-surface rounded-xl border border-line">
       <div>
         <p class="text-sm font-semibold text-content">{{ f.nome }}</p>
-        <p class="text-xs text-content-muted">{{ f.area.name if f.area else '— Sem área —' }}
-          {% if not f.is_active %}<span class="ml-2 text-red-500 font-medium">Inativa</span>{% endif %}
+        <p class="text-xs text-content-muted flex items-center gap-1.5 mt-0.5">
+          {% if f.area %}
+          <span class="area-chip area-c{{ f.area.id % 8 }}">{{ f.area.name }}</span>
+          {% else %}
+          <span>— Sem área —</span>
+          {% endif %}
+          {% if not f.is_active %}<span class="text-red-500 font-medium">Inativa</span>{% endif %}
         </p>
       </div>
       <div class="flex gap-2">
