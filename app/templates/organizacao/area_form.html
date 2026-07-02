@@ -28,7 +28,9 @@
              placeholder="Ex.: Recepção, Bar, Limpeza, Salva-vidas"
              class="w-full px-4 py-2.5 rounded-xl border border-line text-sm text-content
                     focus:outline-none focus:ring-2 focus:ring-primary/30 focus:border-primary" />
-      <p class="mt-1 text-xs text-content-muted">O slug é gerado automaticamente ao salvar.</p>
+      {% if not area %}
+      <p class="mt-1 text-xs text-content-muted">O slug é gerado automaticamente ao salvar e não muda após a criação.</p>
+      {% endif %}
     </div>
 
     <div>

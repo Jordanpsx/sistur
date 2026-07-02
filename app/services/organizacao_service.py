@@ -521,7 +521,8 @@ class OrganizacaoService(BaseService):
     ) -> Area:
         """Atualiza nome e descrição de uma área.
 
-        O slug é regenerado a partir do novo nome se ele mudou.
+        O slug NÃO é alterado ao mudar o nome — serve como identificador estável
+        para referências externas (integrações, configurações, n8n, etc.).
 
         Args:
             area_id:  PK da área.
@@ -550,15 +551,6 @@ class OrganizacaoService(BaseService):
             raise ValueError(f"Já existe uma área com o nome '{nome}'.")
 
         snap = BaseService._snapshot(area, _AUDIT_AREA)
-
-        if nome.lower() != area.name.lower():
-            slug_base = _slugify(nome)
-            slug = slug_base
-            contador = 1
-            while db.session.query(Area).filter(Area.slug == slug, Area.id != area_id).first():
-                slug = f"{slug_base}-{contador}"
-                contador += 1
-            area.slug = slug
 
         area.name = nome
         area.description = descricao or None

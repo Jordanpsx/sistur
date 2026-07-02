@@ -423,14 +423,16 @@ class TestListarAreas:
 
 class TestAtualizarArea:
 
-    def test_atualiza_nome_e_slug(self, app, db):
+    def test_atualiza_nome_mantem_slug(self, app, db):
+        """Mudar o nome não altera o slug — slug é identificador estável."""
         with app.app_context():
             a = OrganizacaoService.criar_area("Recepcao", ator_id=None)
             a_id = a.id
+            slug_original = a.slug
             OrganizacaoService.atualizar_area(a_id, "Bar e Bebidas", ator_id=None)
             atualizada = _db.session.get(Area, a_id)
             assert atualizada.name == "Bar e Bebidas"
-            assert atualizada.slug == "bar-e-bebidas"
+            assert atualizada.slug == slug_original
 
     def test_audit_update(self, app, db):
         with app.app_context():
