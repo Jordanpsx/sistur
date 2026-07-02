@@ -160,6 +160,85 @@ class AvisoService(BaseService):
         return resultado
 
     @staticmethod
+    def encerrar_por_referencia(
+        referencia_tipo: str,
+        referencia_id: int,
+        ator_id: int | None = None,
+        desfecho_titulo: str | None = None,
+        desfecho_mensagem: str | None = None,
+        excluir_destinatarios: set[int] | None = None,
+    ) -> int:
+        """Encerra os avisos-irmãos de uma solicitação resolvida (2.11).
+
+        Quando uma solicitação enviada a vários aprovadores é resolvida por um
+        deles, os avisos pendentes dos demais são marcados como lidos — e,
+        opcionalmente, cada um recebe um aviso de desfecho ("aprovada por
+        Fulano") para saber o resultado sem procurar.
+
+        Args:
+            referencia_tipo:  Tipo da solicitação de origem (ex.: 'ajuste_ponto').
+            referencia_id:    PK da solicitação de origem.
+            ator_id:          Quem resolveu (auditoria; excluído do desfecho).
+            desfecho_titulo:  Título do aviso de desfecho. None = sem desfecho.
+            desfecho_mensagem: Corpo do aviso de desfecho.
+            excluir_destinatarios: IDs que não devem receber o desfecho
+                (ex.: o solicitante, que recebe o aviso pessoal de resultado).
+
+        Returns:
+            Número de avisos encerrados (marcados como lidos).
+        """
+        from app.models.avisos import Aviso, TipoAviso
+
+        pendentes = (
+            db.session.query(Aviso)
+            .filter_by(
+                referencia_tipo=referencia_tipo,
+                referencia_id=referencia_id,
+                is_lido=False,
+            )
+            .all()
+        )
+        if not pendentes:
+            return 0
+
+        excluidos = excluir_destinatarios or set()
+        if ator_id is not None:
+            excluidos = excluidos | {ator_id}
+
+        destinatarios_desfecho = []
+        for aviso in pendentes:
+            aviso.is_lido = True
+            if aviso.destinatario_id not in excluidos:
+                destinatarios_desfecho.append(aviso.destinatario_id)
+        db.session.flush()
+
+        AuditService.log_update(
+            "avisos",
+            entity_id=referencia_id,
+            previous_state={
+                "action": "encerrar_por_referencia",
+                "referencia_tipo": referencia_tipo,
+                "pendentes_antes": len(pendentes),
+            },
+            new_state={"encerrados": len(pendentes)},
+            actor_id=ator_id,
+        )
+
+        if desfecho_titulo and desfecho_mensagem:
+            for dest_id in set(destinatarios_desfecho):
+                db.session.add(Aviso(
+                    destinatario_id=dest_id,
+                    remetente_id=ator_id,
+                    titulo=desfecho_titulo,
+                    mensagem=desfecho_mensagem,
+                    tipo=TipoAviso.SISTEMA,
+                ))
+            db.session.flush()
+
+        db.session.commit()
+        return len(pendentes)
+
+    @staticmethod
     def deletar(aviso_id: int, ator_id: int) -> None:
         """Remove um aviso e registra a exclusão no log de auditoria.
 

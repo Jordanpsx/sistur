@@ -235,10 +235,7 @@ class AjustePontoService(BaseService):
             raise ValueError(f"Solicitação de ajuste {ajuste_id} não encontrada.")
 
         if req.status != StatusAjuste.PENDENTE:
-            raise ValueError(
-                f"Solicitação já resolvida com status '{req.status.value}'. "
-                "Apenas solicitações PENDENTE podem ser aprovadas."
-            )
+            raise ValueError(AjustePontoService._msg_ja_resolvida(req))
 
         supervisor = db.session.get(Funcionario, supervisor_id)
         if not supervisor or not supervisor.ativo:
@@ -289,8 +286,21 @@ class AjustePontoService(BaseService):
         )
         db.session.commit()
 
-        # Notifica o colaborador
+        # 2.11 — Encerra o aviso pendente dos demais aprovadores e informa o desfecho.
         colaborador = db.session.get(Funcionario, req.funcionario_id)
+        from app.services.aviso_service import AvisoService
+        AvisoService.encerrar_por_referencia(
+            "ajuste_ponto", req.id,
+            ator_id=supervisor_id,
+            desfecho_titulo="Pedido de ajuste resolvido",
+            desfecho_mensagem=(
+                f"A solicitação de ajuste de {colaborador.nome} "
+                f"({req.data_solicitada.strftime('%d/%m/%Y')}) foi aprovada por {supervisor.nome}."
+            ),
+            excluir_destinatarios={req.funcionario_id},
+        )
+
+        # Notifica o colaborador
         aviso = Aviso(
             destinatario_id=req.funcionario_id,
             remetente_id=supervisor_id,
@@ -342,10 +352,7 @@ class AjustePontoService(BaseService):
             raise ValueError(f"Solicitação de ajuste {ajuste_id} não encontrada.")
 
         if req.status != StatusAjuste.PENDENTE:
-            raise ValueError(
-                f"Solicitação já resolvida com status '{req.status.value}'. "
-                "Apenas solicitações PENDENTE podem ser rejeitadas."
-            )
+            raise ValueError(AjustePontoService._msg_ja_resolvida(req))
 
         supervisor = db.session.get(Funcionario, supervisor_id)
         if not supervisor or not supervisor.ativo:
@@ -373,6 +380,20 @@ class AjustePontoService(BaseService):
         )
         db.session.commit()
 
+        # 2.11 — Encerra o aviso pendente dos demais aprovadores e informa o desfecho.
+        colaborador = db.session.get(Funcionario, req.funcionario_id)
+        from app.services.aviso_service import AvisoService
+        AvisoService.encerrar_por_referencia(
+            "ajuste_ponto", req.id,
+            ator_id=supervisor_id,
+            desfecho_titulo="Pedido de ajuste resolvido",
+            desfecho_mensagem=(
+                f"A solicitação de ajuste de {colaborador.nome} "
+                f"({req.data_solicitada.strftime('%d/%m/%Y')}) foi rejeitada por {supervisor.nome}."
+            ),
+            excluir_destinatarios={req.funcionario_id},
+        )
+
         # Notifica o colaborador
         aviso = Aviso(
             destinatario_id=req.funcionario_id,
@@ -394,6 +415,16 @@ class AjustePontoService(BaseService):
     # -----------------------------------------------------------------------
     # Helpers privados
     # -----------------------------------------------------------------------
+
+    @staticmethod
+    def _msg_ja_resolvida(req) -> str:
+        """Mensagem amigável de concorrência: quem resolveu primeiro vence (2.11)."""
+        from app.models.funcionario import Funcionario
+
+        resolvedor = db.session.get(Funcionario, req.supervisor_id) if req.supervisor_id else None
+        quem = f" por {resolvedor.nome}" if resolvedor else ""
+        acao = "aprovada" if req.status.value == "APROVADO" else "rejeitada"
+        return f"Esta solicitação já foi {acao}{quem}."
 
     @staticmethod
     def _notificar_supervisores(req, funcionario_solicitante):
@@ -465,6 +496,10 @@ class AjustePontoService(BaseService):
                 ),
                 tipo=TipoAviso.AJUSTE_PONTO,
                 ajuste_ponto_id=req.id,
+                # Vínculo genérico (2.11): permite encerrar estes avisos em
+                # todos os aprovadores quando um deles resolver.
+                referencia_tipo="ajuste_ponto",
+                referencia_id=req.id,
             )
             db.session.add(aviso)
 

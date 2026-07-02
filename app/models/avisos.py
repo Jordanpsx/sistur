@@ -97,6 +97,13 @@ class Aviso(db.Model):
         nullable=True,
     )
 
+    # Vínculo polimórfico com a solicitação de origem (2.11 — aprovações
+    # compartilhadas): permite encerrar os avisos-irmãos de todos os
+    # aprovadores quando um deles resolve. Serve ajuste_ponto hoje e
+    # troca de turno / tarefas (2.10) no futuro, sem nova coluna por tipo.
+    referencia_tipo = db.Column(db.String(30), nullable=True, index=True)
+    referencia_id = db.Column(db.Integer, nullable=True, index=True)
+
     criado_em = db.Column(
         db.DateTime,
         default=lambda: datetime.now(timezone.utc),
