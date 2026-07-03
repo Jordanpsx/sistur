@@ -1,0 +1,118 @@
+# Copyright (c) 2026 Jordan Barbosa Machado — All Rights Reserved
+
+"""
+Testes de integração das rotas de Tarefas (2.10 + isolamento 2.10a).
+
+Cobre: acesso (sessão/permissão), escopo do quadro por equipe do usuário,
+guard de IDOR nas mutações e visão completa via tarefas.view_all.
+"""
+
+from __future__ import annotations
+
+from app.extensions import db as _db
+from app.models.funcionario import Funcionario
+from app.models.role import Role, RolePermission
+from app.models.tarefa import StatusTarefa, Tarefa
+from app.services.organizacao_service import OrganizacaoService
+from app.services.tarefa_service import TarefaService
+
+
+def _role(nome: str, acoes: tuple[str, ...]) -> Role:
+    role = Role(nome=nome, descricao=nome, is_super_admin=False, ativo=True)
+    _db.session.add(role)
+    _db.session.flush()
+    for acao in acoes:
+        _db.session.add(RolePermission(role_id=role.id, modulo="tarefas", acao=acao))
+    return role
+
+
+def _cenario_duas_equipes():
+    """Membro A (equipe A) escopado + tarefa em cada equipe. Retorna ids."""
+    # Super admin existente desliga o bootstrap mode de permissões
+    _db.session.add(Role(nome="root", descricao="x", is_super_admin=True, ativo=True))
+    role_scoped = _role("op_tarefas", ("view", "create", "edit", "atribuir", "concluir", "delete"))
+
+    membro_a = Funcionario(nome="Membro A", cpf="52998224725", ativo=True, role_id=role_scoped.id)
+    membro_b = Funcionario(nome="Membro B", cpf="11144477735", ativo=True)
+    _db.session.add_all([membro_a, membro_b])
+    _db.session.flush()
+
+    eq_a = OrganizacaoService.criar_equipe("Equipe A", ator_id=None)
+    eq_b = OrganizacaoService.criar_equipe("Equipe B", ator_id=None)
+    OrganizacaoService.adicionar_membro(eq_a.id, membro_a.id, ator_id=None)
+    OrganizacaoService.adicionar_membro(eq_b.id, membro_b.id, ator_id=None)
+
+    t_a = TarefaService.criar("Tarefa Alfa", equipe_id=eq_a.id, ator_id=None)
+    t_b = TarefaService.criar("Tarefa Beta", equipe_id=eq_b.id, ator_id=None)
+    _db.session.commit()
+    return membro_a.id, t_a.id, t_b.id
+
+
+def _login(client, funcionario_id: int) -> None:
+    with client.session_transaction() as sess:
+        sess["funcionario_id"] = funcionario_id
+
+
+class TestQuadroEscopado:
+
+    def test_sem_sessao_redireciona(self, app, db, client):
+        assert client.get("/tarefas/").status_code == 302
+
+    def test_quadro_mostra_so_tarefas_do_escopo(self, app, db, client):
+        with app.app_context():
+            membro_a_id, t_a_id, t_b_id = _cenario_duas_equipes()
+        _login(client, membro_a_id)
+        resp = client.get("/tarefas/")
+        assert resp.status_code == 200
+        assert "Tarefa Alfa".encode() in resp.data
+        assert "Tarefa Beta".encode() not in resp.data
+
+    def test_view_all_ve_tudo(self, app, db, client):
+        with app.app_context():
+            membro_a_id, t_a_id, t_b_id = _cenario_duas_equipes()
+            role_all = _role("gestor_tarefas", ("view", "view_all"))
+            gestor = Funcionario(nome="Gestor", cpf="98765432100", ativo=True, role_id=role_all.id)
+            _db.session.add(gestor)
+            _db.session.commit()
+            gestor_id = gestor.id
+        _login(client, gestor_id)
+        resp = client.get("/tarefas/")
+        assert resp.status_code == 200
+        assert "Tarefa Alfa".encode() in resp.data
+        assert "Tarefa Beta".encode() in resp.data
+
+
+class TestGuardIDOR:
+
+    def test_status_fora_do_escopo_nao_muda(self, app, db, client):
+        with app.app_context():
+            membro_a_id, _, t_b_id = _cenario_duas_equipes()
+        _login(client, membro_a_id)
+        resp = client.post(f"/tarefas/{t_b_id}/status", data={"status": "CONCLUIDA"})
+        assert resp.status_code == 302
+        with app.app_context():
+            assert _db.session.get(Tarefa, t_b_id).status == StatusTarefa.ABERTA
+
+    def test_editar_fora_do_escopo_redireciona(self, app, db, client):
+        with app.app_context():
+            membro_a_id, _, t_b_id = _cenario_duas_equipes()
+        _login(client, membro_a_id)
+        resp = client.get(f"/tarefas/{t_b_id}/editar", follow_redirects=False)
+        assert resp.status_code == 302
+
+    def test_deletar_fora_do_escopo_nao_deleta(self, app, db, client):
+        with app.app_context():
+            membro_a_id, _, t_b_id = _cenario_duas_equipes()
+        _login(client, membro_a_id)
+        client.post(f"/tarefas/{t_b_id}/deletar")
+        with app.app_context():
+            assert _db.session.get(Tarefa, t_b_id).deleted_at is None
+
+    def test_dentro_do_escopo_funciona(self, app, db, client):
+        with app.app_context():
+            membro_a_id, t_a_id, _ = _cenario_duas_equipes()
+        _login(client, membro_a_id)
+        resp = client.post(f"/tarefas/{t_a_id}/status", data={"status": "EM_ANDAMENTO"})
+        assert resp.status_code == 302
+        with app.app_context():
+            assert _db.session.get(Tarefa, t_a_id).status == StatusTarefa.EM_ANDAMENTO

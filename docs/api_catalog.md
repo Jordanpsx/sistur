@@ -2225,6 +2225,13 @@ Quadro kanban (Não iniciada | Em andamento | Concluída) com filtros.
 
 **Auth required:** `tarefas.view`
 
+**Escopo de visibilidade (2.10a):** com `tarefas.view`, o quadro mostra apenas tarefas
+das equipes em que o usuário é membro + tarefas em que é responsável + tarefas soltas
+que ele criou; o filtro de equipes lista só as equipes dele. Com `tarefas.view_all`
+(ou super admin), o quadro é completo. O mesmo escopo vale como guard de IDOR nas
+mutações (`/editar`, `/status`, `/deletar`): tarefa fora do escopo responde como
+"não encontrada".
+
 **Query params:** `area_id` (int), `equipe_id` (int), `responsavel_id` (int) — todos opcionais.
 
 ### `GET+POST /tarefas/nova`

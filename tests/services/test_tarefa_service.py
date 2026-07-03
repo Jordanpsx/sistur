@@ -234,3 +234,78 @@ class TestListarDeletar:
             TarefaService.deletar(t.id, ator_id=None)
             with pytest.raises(ValueError, match="não encontrada"):
                 TarefaService.mudar_status(t.id, "CONCLUIDA", ator_id=None)
+
+
+# ---------------------------------------------------------------------------
+# 2.10a — Isolamento de visibilidade (escopo por visor)
+# ---------------------------------------------------------------------------
+
+class TestIsolamentoVisibilidade:
+
+    def _cenario(self):
+        """Duas equipes com um membro cada + tarefa em cada equipe."""
+        from app.services.organizacao_service import OrganizacaoService
+        membro_a = _func("Membro A", "52998224725")
+        membro_b = _func("Membro B", "11144477735")
+        eq_a = OrganizacaoService.criar_equipe("Equipe A", ator_id=None)
+        eq_b = OrganizacaoService.criar_equipe("Equipe B", ator_id=None)
+        OrganizacaoService.adicionar_membro(eq_a.id, membro_a.id, ator_id=None)
+        OrganizacaoService.adicionar_membro(eq_b.id, membro_b.id, ator_id=None)
+        t_a = TarefaService.criar("Tarefa da A", equipe_id=eq_a.id, ator_id=None)
+        t_b = TarefaService.criar("Tarefa da B", equipe_id=eq_b.id, ator_id=None)
+        return membro_a, membro_b, t_a, t_b
+
+    def test_membro_ve_tarefa_da_propria_equipe(self, app, db):
+        with app.app_context():
+            membro_a, _, t_a, _ = self._cenario()
+            ids = [t.id for t in TarefaService.listar(visor_id=membro_a.id)]
+            assert t_a.id in ids
+
+    def test_membro_nao_ve_tarefa_de_outra_equipe(self, app, db):
+        with app.app_context():
+            membro_a, _, _, t_b = self._cenario()
+            ids = [t.id for t in TarefaService.listar(visor_id=membro_a.id)]
+            assert t_b.id not in ids
+
+    def test_responsavel_ve_mesmo_sem_ser_membro(self, app, db):
+        with app.app_context():
+            membro_a, _, _, t_b = self._cenario()
+            TarefaService.atribuir_responsavel(t_b.id, membro_a.id, ator_id=None)
+            ids = [t.id for t in TarefaService.listar(visor_id=membro_a.id)]
+            assert t_b.id in ids
+
+    def test_criador_ve_tarefa_solta(self, app, db):
+        with app.app_context():
+            membro_a, membro_b, _, _ = self._cenario()
+            solta = TarefaService.criar("Solta minha", ator_id=membro_a.id)
+            ids_a = [t.id for t in TarefaService.listar(visor_id=membro_a.id)]
+            ids_b = [t.id for t in TarefaService.listar(visor_id=membro_b.id)]
+            assert solta.id in ids_a
+            assert solta.id not in ids_b
+
+    def test_visor_none_ve_tudo(self, app, db):
+        with app.app_context():
+            _, _, t_a, t_b = self._cenario()
+            ids = [t.id for t in TarefaService.listar(visor_id=None)]
+            assert t_a.id in ids and t_b.id in ids
+
+    def test_visivel_para_membro(self, app, db):
+        with app.app_context():
+            membro_a, membro_b, t_a, t_b = self._cenario()
+            assert TarefaService.visivel_para(t_a.id, membro_a.id) is True
+            assert TarefaService.visivel_para(t_b.id, membro_a.id) is False
+
+    def test_visivel_para_criador_e_responsavel(self, app, db):
+        with app.app_context():
+            membro_a, membro_b, _, t_b = self._cenario()
+            solta = TarefaService.criar("Solta", ator_id=membro_a.id)
+            assert TarefaService.visivel_para(solta.id, membro_a.id) is True
+            assert TarefaService.visivel_para(solta.id, membro_b.id) is False
+            TarefaService.atribuir_responsavel(solta.id, membro_b.id, ator_id=None)
+            assert TarefaService.visivel_para(solta.id, membro_b.id) is True
+
+    def test_visivel_para_deletada_false(self, app, db):
+        with app.app_context():
+            membro_a, _, t_a, _ = self._cenario()
+            TarefaService.deletar(t_a.id, ator_id=None)
+            assert TarefaService.visivel_para(t_a.id, membro_a.id) is False

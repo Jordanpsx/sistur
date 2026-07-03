@@ -395,18 +395,30 @@ class TarefaService(BaseService):
         equipe_id: int | None = None,
         responsavel_id: int | None = None,
         incluir_encerradas: bool = False,
+        visor_id: int | None = None,
     ) -> list[Tarefa]:
-        """Lista tarefas ativas com filtros combináveis.
+        """Lista tarefas ativas com filtros combináveis e escopo por visor.
+
+        Isolamento de visibilidade (2.10a): quando `visor_id` é fornecido, o
+        resultado é restrito ao que aquele funcionário pode ver —
+          1. tarefas de equipes em que ele é **membro**;
+          2. tarefas em que ele é **responsável** (mesmo de outra equipe);
+          3. tarefas que ele **criou**.
+        Com `visor_id=None` (supervisão com `tarefas.view_all` / uso interno),
+        nenhum escopo é aplicado. A policy vive aqui no service — o blueprint
+        só decide se passa o visor conforme o RBAC.
 
         Args:
             status: Filtra por um status específico (opcional).
             modulo/area_id/equipe_id/responsavel_id: Filtros opcionais.
             incluir_encerradas: Se False (padrão), oculta CONCLUIDA/CANCELADA —
                 exceto quando `status` pede explicitamente uma delas.
+            visor_id: Funcionário cujo escopo de visibilidade limita o resultado.
 
         Returns:
             Lista ordenada por prioridade (URGENTE primeiro) e prazo.
         """
+        from sqlalchemy import or_
         from sqlalchemy.orm import joinedload
 
         q = (
@@ -418,6 +430,25 @@ class TarefaService(BaseService):
             )
             .filter(Tarefa.deleted_at.is_(None))
         )
+
+        if visor_id is not None:
+            from app.models.organizacao import EquipeMembro
+
+            minhas_equipes = (
+                db.session.query(EquipeMembro.equipe_id)
+                .filter(EquipeMembro.funcionario_id == visor_id)
+                .scalar_subquery()
+            )
+            minhas_responsabilidades = (
+                db.session.query(TarefaResponsavel.tarefa_id)
+                .filter(TarefaResponsavel.funcionario_id == visor_id)
+                .scalar_subquery()
+            )
+            q = q.filter(or_(
+                Tarefa.equipe_id.in_(minhas_equipes),
+                Tarefa.id.in_(minhas_responsabilidades),
+                Tarefa.criado_por_id == visor_id,
+            ))
 
         status_filtro = _parse_enum(status, StatusTarefa, "status")
         if status_filtro is not None:
@@ -472,6 +503,36 @@ class TarefaService(BaseService):
         )
         db.session.commit()
         return tarefa
+
+    @staticmethod
+    def visivel_para(tarefa_id: int, funcionario_id: int) -> bool:
+        """Verifica se a tarefa está no escopo de visibilidade do funcionário (2.10a).
+
+        Mesma regra do escopo de `listar`: criador, responsável ou membro da
+        equipe vinculada. Usada como guard de IDOR nas mutações — quem não vê
+        a tarefa também não pode agir sobre ela.
+
+        Args:
+            tarefa_id: PK da tarefa.
+            funcionario_id: Funcionário a verificar.
+
+        Returns:
+            True se visível; False se fora do escopo, inexistente ou deletada.
+        """
+        tarefa = db.session.get(Tarefa, tarefa_id)
+        if not tarefa or tarefa.deleted_at is not None:
+            return False
+        if tarefa.criado_por_id == funcionario_id:
+            return True
+        if any(r.funcionario_id == funcionario_id for r in tarefa.responsaveis):
+            return True
+        if tarefa.equipe_id is not None:
+            from app.models.organizacao import EquipeMembro
+
+            return db.session.query(EquipeMembro).filter_by(
+                equipe_id=tarefa.equipe_id, funcionario_id=funcionario_id
+            ).first() is not None
+        return False
 
     # ------------------------------------------------------------------
     # Helpers privados

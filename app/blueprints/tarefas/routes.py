@@ -15,7 +15,7 @@ from flask import Blueprint, flash, redirect, render_template, request, session,
 
 from app.blueprints.portal.routes import login_required
 from app.core.models import Area
-from app.core.permissions import require_permission
+from app.core.permissions import has_permission, require_permission
 from app.extensions import db
 from app.models.funcionario import Funcionario
 from app.models.tarefa import StatusTarefa, Tarefa
@@ -27,6 +27,19 @@ bp = Blueprint("tarefas", __name__)
 
 def _get_ator_id() -> int:
     return session["funcionario_id"]
+
+
+def _visor_id() -> int | None:
+    """Escopo de visibilidade (2.10a): None = enxerga tudo (`tarefas.view_all`);
+    senão o próprio id, que restringe o quadro às equipes/tarefas do usuário."""
+    fid = session["funcionario_id"]
+    return None if has_permission(fid, "tarefas", "view_all") else fid
+
+
+def _fora_do_escopo(tarefa_id: int) -> bool:
+    """Guard de IDOR: True se o usuário escopado não pode ver/agir na tarefa."""
+    visor = _visor_id()
+    return visor is not None and not TarefaService.visivel_para(tarefa_id, visor)
 
 
 def _contexto_form() -> dict:
@@ -68,12 +81,15 @@ def quadro():
     equipe_id = int(request.args["equipe_id"]) if request.args.get("equipe_id", "").isdigit() else None
     responsavel_id = int(request.args["responsavel_id"]) if request.args.get("responsavel_id", "").isdigit() else None
 
+    visor = _visor_id()
     ativas = TarefaService.listar(
-        area_id=area_id, equipe_id=equipe_id, responsavel_id=responsavel_id
+        area_id=area_id, equipe_id=equipe_id, responsavel_id=responsavel_id,
+        visor_id=visor,
     )
     concluidas = TarefaService.listar(
         status=StatusTarefa.CONCLUIDA,
         area_id=area_id, equipe_id=equipe_id, responsavel_id=responsavel_id,
+        visor_id=visor,
     )
 
     colunas = {
@@ -82,6 +98,16 @@ def quadro():
         "CONCLUIDA": concluidas[:30],
     }
 
+    contexto = _contexto_form()
+    # Usuário escopado filtra apenas entre as próprias equipes
+    if visor is not None:
+        from app.models.organizacao import EquipeMembro
+        minhas = {
+            m.equipe_id for m in
+            db.session.query(EquipeMembro.equipe_id).filter_by(funcionario_id=visor).all()
+        }
+        contexto["equipes"] = [eq for eq in contexto["equipes"] if eq.id in minhas]
+
     return render_template(
         "tarefas/quadro.html",
         colunas=colunas,
@@ -89,7 +115,7 @@ def quadro():
         equipe_id_filtro=equipe_id,
         responsavel_id_filtro=responsavel_id,
         hoje=date.today(),
-        **_contexto_form(),
+        **contexto,
     )
 
 
@@ -138,7 +164,7 @@ def editar_tarefa(tarefa_id: int):
         observacao (str): Se preenchida, é acrescentada ao histórico do coordenador.
     """
     tarefa = db.session.get(Tarefa, tarefa_id)
-    if not tarefa or tarefa.deleted_at is not None:
+    if not tarefa or tarefa.deleted_at is not None or _fora_do_escopo(tarefa_id):
         flash("Tarefa não encontrada.", "erro")
         return redirect(url_for("tarefas.quadro"))
 
@@ -194,6 +220,9 @@ def mudar_status(tarefa_id: int):
     Form fields:
         status (str): ABERTA | EM_ANDAMENTO | CONCLUIDA | CANCELADA.
     """
+    if _fora_do_escopo(tarefa_id):
+        flash("Tarefa não encontrada.", "erro")
+        return redirect(url_for("tarefas.quadro"))
     try:
         TarefaService.mudar_status(tarefa_id, request.form.get("status", ""), ator_id=_get_ator_id())
     except ValueError as exc:
@@ -206,6 +235,9 @@ def mudar_status(tarefa_id: int):
 @require_permission("tarefas", "delete")
 def deletar_tarefa(tarefa_id: int):
     """Exclui (soft-delete) uma tarefa."""
+    if _fora_do_escopo(tarefa_id):
+        flash("Tarefa não encontrada.", "erro")
+        return redirect(url_for("tarefas.quadro"))
     try:
         TarefaService.deletar(tarefa_id, ator_id=_get_ator_id())
         flash("Tarefa excluída.", "sucesso")

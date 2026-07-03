@@ -26,7 +26,9 @@ PERMISSOES_DO_SISTEMA: dict[str, list[str]] = {
     "escala": ["view", "edit"],
     "ajuste_ponto": ["aprovar"],
     "avisos": ["view", "receber_alertas"],
-    "tarefas": ["view", "create", "edit", "atribuir", "concluir", "delete"],
+    # view = quadro escopado (equipes do usuário + responsável + criadas por ele);
+    # view_all = enxerga todos os quadros (padrão audit.view/view_all)
+    "tarefas": ["view", "view_all", "create", "edit", "atribuir", "concluir", "delete"],
     "roles": [
         "manage_reservas",
         "manage_rh",
