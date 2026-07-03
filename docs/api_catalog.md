@@ -2261,3 +2261,19 @@ status retorna erro amigável via flash.
 ### `POST /tarefas/<id>/deletar`
 
 Exclui (soft-delete). **Auth:** `tarefas.delete`
+
+### `POST /tarefas/<id>/comentar`
+
+Adiciona comentário à tarefa (2.10b). **Auth:** `tarefas.view` + escopo (2.10a).
+
+**Form fields:** `texto` (obrigatório). `@nome` (primeiro ou último nome,
+sem distinção de acentos/caixa) menciona um colaborador ativo, que recebe
+Aviso com `referencia_tipo='tarefa'`; o autor nunca é notificado; token sem
+correspondência é ignorado.
+
+### `POST /tarefas/comentarios/<id>/deletar`
+
+Exclui (soft-delete) um comentário. **Auth:** `tarefas.view` + escopo.
+Autor exclui o próprio; terceiros precisam de `tarefas.edit` (moderação).
+
+**Form fields:** `tarefa_id` (int — retorno à tela de edição).

@@ -10,6 +10,8 @@ reaproveitam o módulo Avisos (melhor esforço — nunca bloqueiam a operação)
 
 from __future__ import annotations
 
+import re
+import unicodedata
 from datetime import date, datetime, timezone
 
 from app.core.audit import AuditService
@@ -19,6 +21,7 @@ from app.models.tarefa import (
     PrioridadeTarefa,
     StatusTarefa,
     Tarefa,
+    TarefaComentario,
     TarefaResponsavel,
 )
 from app.services.base import BaseService
@@ -419,7 +422,7 @@ class TarefaService(BaseService):
             Lista ordenada por prioridade (URGENTE primeiro) e prazo.
         """
         from sqlalchemy import or_
-        from sqlalchemy.orm import joinedload
+        from sqlalchemy.orm import joinedload, selectinload
 
         q = (
             db.session.query(Tarefa)
@@ -427,6 +430,7 @@ class TarefaService(BaseService):
                 joinedload(Tarefa.responsaveis).joinedload(TarefaResponsavel.funcionario),
                 joinedload(Tarefa.area),
                 joinedload(Tarefa.equipe),
+                selectinload(Tarefa.comentarios),
             )
             .filter(Tarefa.deleted_at.is_(None))
         )
@@ -503,6 +507,141 @@ class TarefaService(BaseService):
         )
         db.session.commit()
         return tarefa
+
+    # ------------------------------------------------------------------
+    # Comentários + @menções (2.10b)
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def comentar(tarefa_id: int, texto: str, autor_id: int) -> TarefaComentario:
+        """Adiciona um comentário à tarefa e notifica os @mencionados.
+
+        Menção: `@nome` no texto (primeiro ou último nome, sem distinção de
+        acentos/caixa). Cada colaborador ativo mencionado recebe um Aviso —
+        exceto o próprio autor. Token sem correspondência é ignorado sem erro.
+
+        Args:
+            tarefa_id: PK da tarefa (não deletada).
+            texto: Corpo do comentário — obrigatório e não vazio.
+            autor_id: Funcionário autor (ativo).
+
+        Returns:
+            TarefaComentario persistido.
+
+        Raises:
+            ValueError: Se tarefa/autor não encontrados ou texto vazio.
+        """
+        from app.models.funcionario import Funcionario
+
+        texto = (texto or "").strip()
+        BaseService._require(texto, "comentario")
+
+        tarefa = TarefaService._get_ativa(tarefa_id)
+        autor = db.session.get(Funcionario, autor_id)
+        if not autor or not autor.ativo:
+            raise ValueError("Autor não encontrado ou inativo.")
+
+        comentario = TarefaComentario(tarefa_id=tarefa.id, autor_id=autor_id, texto=texto)
+        db.session.add(comentario)
+        db.session.flush()
+
+        AuditService.log_create(
+            "tarefas",
+            entity_id=tarefa.id,
+            new_state={"comentario_id": comentario.id, "autor_id": autor_id},
+            actor_id=autor_id,
+        )
+
+        resumo = texto if len(texto) <= 120 else f"{texto[:117]}..."
+        for mencionado in TarefaService._mencionados(texto, excluir_id=autor_id):
+            _notificar(
+                mencionado.id,
+                "Você foi mencionado em uma tarefa",
+                f"{autor.nome} mencionou você na tarefa '{tarefa.titulo}': \"{resumo}\"",
+                tarefa.id,
+                autor_id,
+            )
+
+        db.session.commit()
+        return comentario
+
+    @staticmethod
+    def deletar_comentario(
+        comentario_id: int,
+        ator_id: int,
+        pode_moderar: bool = False,
+    ) -> TarefaComentario:
+        """Exclui (soft-delete) um comentário.
+
+        O autor pode excluir o próprio comentário; terceiros precisam de
+        moderação (`pode_moderar=True`, decidido pelo blueprint via RBAC).
+
+        Args:
+            comentario_id: PK do comentário (não deletado).
+            ator_id: Quem está excluindo.
+            pode_moderar: True permite excluir comentário de outra pessoa.
+
+        Returns:
+            TarefaComentario com deleted_at preenchido.
+
+        Raises:
+            ValueError: Se não encontrado ou sem permissão.
+        """
+        comentario = db.session.get(TarefaComentario, comentario_id)
+        if not comentario or comentario.deleted_at is not None:
+            raise ValueError("Comentário não encontrado.")
+        if comentario.autor_id != ator_id and not pode_moderar:
+            raise ValueError("Sem permissão para excluir este comentário.")
+
+        comentario.deleted_at = datetime.now(timezone.utc)
+        db.session.flush()
+
+        AuditService.log_update(
+            "tarefas",
+            entity_id=comentario.tarefa_id,
+            previous_state={"comentario_id": comentario.id, "texto": comentario.texto},
+            new_state={"comentario_excluido": comentario.id},
+            actor_id=ator_id,
+        )
+        db.session.commit()
+        return comentario
+
+    @staticmethod
+    def _normalizar(texto: str) -> str:
+        """Remove acentos e baixa a caixa para comparação de menções."""
+        return "".join(
+            c for c in unicodedata.normalize("NFD", texto)
+            if unicodedata.category(c) != "Mn"
+        ).lower()
+
+    @staticmethod
+    def _mencionados(texto: str, excluir_id: int | None = None) -> list:
+        """Resolve os tokens `@nome` do texto em funcionários ativos.
+
+        Compara cada token (sem acentos/caixa) com o primeiro e o último
+        nome de cada colaborador ativo. Tokens ambíguos notificam todos os
+        correspondentes; tokens sem correspondência são ignorados.
+        """
+        from app.models.funcionario import Funcionario
+
+        tokens = {
+            TarefaService._normalizar(t)
+            for t in re.findall(r"@([A-Za-zÀ-ÖØ-öø-ÿ]+)", texto)
+        }
+        if not tokens:
+            return []
+
+        achados = []
+        for f in db.session.query(Funcionario).filter_by(ativo=True).all():
+            if f.id == excluir_id:
+                continue
+            partes = f.nome.split()
+            candidatos = {TarefaService._normalizar(partes[0])}
+            if len(partes) > 1:
+                candidatos.add(TarefaService._normalizar(partes[-1]))
+            if candidatos & tokens:
+                achados.append(f)
+        return achados
 
     @staticmethod
     def visivel_para(tarefa_id: int, funcionario_id: int) -> bool:

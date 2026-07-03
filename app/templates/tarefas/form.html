@@ -186,7 +186,60 @@
     </div>
 
   </form>
+
+  <!-- Comentários (2.10b) — fora do form principal (forms não aninham) -->
+  {% if tarefa %}
+  {% set comentarios_ativos = tarefa.comentarios | rejectattr('deleted_at') | list %}
+  <div id="comentarios" class="mt-4 bg-surface p-5 rounded-2xl border border-line shadow-sm">
+    <h2 class="text-sm font-semibold text-content mb-3">
+      Comentários
+      {% if comentarios_ativos %}<span class="text-content-muted font-normal">({{ comentarios_ativos | length }})</span>{% endif %}
+    </h2>
+
+    {% if comentarios_ativos %}
+    <div class="space-y-3 mb-4">
+      {% for c in comentarios_ativos %}
+      <div class="px-4 py-3 rounded-xl bg-surface-2 border border-line">
+        <div class="flex items-center justify-between gap-2 mb-1">
+          <span class="text-xs font-semibold text-content">
+            {{ c.autor.nome if c.autor else '— removido —' }}
+          </span>
+          <span class="flex items-center gap-2">
+            <span class="text-xs text-content-muted">{{ c.criado_em.strftime('%d/%m/%Y %H:%M') }}</span>
+            <form method="post" action="{{ url_for('tarefas.deletar_comentario', comentario_id=c.id) }}">
+              <input type="hidden" name="tarefa_id" value="{{ tarefa.id }}" />
+              <button type="button"
+                      data-confirm-titulo="Excluir comentário?"
+                      data-confirm-msg="O comentário de {{ (c.autor.nome if c.autor else 'autor removido') | e }} será excluído."
+                      onclick="abrirConfirm(this)"
+                      class="text-xs text-content-muted hover:text-red-500"
+                      style="min-height:32px;min-width:32px;" aria-label="Excluir comentário">✕</button>
+            </form>
+          </span>
+        </div>
+        <p class="text-sm text-content" style="margin:0;white-space:pre-wrap;">{{ c.texto }}</p>
+      </div>
+      {% endfor %}
+    </div>
+    {% else %}
+    <p class="text-xs text-content-muted mb-4">Nenhum comentário ainda.</p>
+    {% endif %}
+
+    <form method="post" action="{{ url_for('tarefas.comentar', tarefa_id=tarefa.id) }}">
+      <textarea name="texto" rows="2" required
+                placeholder="Escreva um comentário… use @nome para mencionar e notificar"
+                oninput="this.style.height='auto';this.style.height=(this.scrollHeight)+'px';"
+                class="w-full px-4 py-2.5 rounded-xl border border-line text-sm text-content resize-none
+                       focus:outline-none focus:ring-2 focus:ring-primary/30 focus:border-primary"></textarea>
+      <div class="flex justify-end mt-2">
+        <button type="submit" class="ds-btn ds-btn-primary" style="min-height:44px;">Comentar</button>
+      </div>
+    </form>
+  </div>
+  {% endif %}
 </div>
+
+{% include '_confirm_modal.html' %}
 
 <script>
   // ── Recorrência: revelação progressiva do campo de referência ──

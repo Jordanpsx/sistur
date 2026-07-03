@@ -309,3 +309,124 @@ class TestIsolamentoVisibilidade:
             membro_a, _, t_a, _ = self._cenario()
             TarefaService.deletar(t_a.id, ator_id=None)
             assert TarefaService.visivel_para(t_a.id, membro_a.id) is False
+
+
+# ---------------------------------------------------------------------------
+# 2.10b — Comentários + @menções
+# ---------------------------------------------------------------------------
+
+class TestComentarios:
+
+    def test_comentar_happy_path(self, app, db):
+        from app.models.tarefa import TarefaComentario
+        with app.app_context():
+            autor = _func("Autor Um")
+            t = TarefaService.criar("Tarefa", ator_id=autor.id)
+            c = TarefaService.comentar(t.id, "Primeiro comentário", autor_id=autor.id)
+            assert c.id is not None
+            assert _db.session.get(TarefaComentario, c.id).texto == "Primeiro comentário"
+
+    def test_comentar_audita(self, app, db):
+        with app.app_context():
+            autor = _func("Autor Um")
+            t = TarefaService.criar("Tarefa", ator_id=autor.id)
+            c = TarefaService.comentar(t.id, "Nota", autor_id=autor.id)
+            log = _db.session.query(AuditLog).filter_by(
+                action=AuditAction.create, entity_id=t.id, module="tarefas"
+            ).order_by(AuditLog.id.desc()).first()
+            assert log.new_state["comentario_id"] == c.id
+
+    def test_comentar_vazio_levanta(self, app, db):
+        with app.app_context():
+            autor = _func("Autor Um")
+            t = TarefaService.criar("Tarefa", ator_id=autor.id)
+            with pytest.raises(ValueError):
+                TarefaService.comentar(t.id, "   ", autor_id=autor.id)
+
+    def test_comentar_tarefa_inexistente_levanta(self, app, db):
+        with app.app_context():
+            autor = _func("Autor Um")
+            with pytest.raises(ValueError, match="não encontrada"):
+                TarefaService.comentar(99999, "Oi", autor_id=autor.id)
+
+    def test_mencao_notifica_mencionado(self, app, db):
+        with app.app_context():
+            autor = _func("Autor Um", "52998224725")
+            jose = _func("José Carlos", "11144477735")
+            t = TarefaService.criar("Tarefa", ator_id=autor.id)
+            TarefaService.comentar(t.id, "Confere isso @jose por favor", autor_id=autor.id)
+            avisos = _db.session.query(Aviso).filter_by(
+                destinatario_id=jose.id, referencia_tipo="tarefa", referencia_id=t.id
+            ).all()
+            assert len(avisos) == 1
+            assert "mencionou você" in avisos[0].mensagem
+
+    def test_mencao_por_sobrenome_e_acento_insensivel(self, app, db):
+        with app.app_context():
+            autor = _func("Autor Um", "52998224725")
+            ana = _func("Ana Gonçalves", "11144477735")
+            t = TarefaService.criar("Tarefa", ator_id=autor.id)
+            TarefaService.comentar(t.id, "Falar com @goncalves hoje", autor_id=autor.id)
+            assert _db.session.query(Aviso).filter_by(destinatario_id=ana.id).count() == 1
+
+    def test_automencao_nao_notifica(self, app, db):
+        with app.app_context():
+            autor = _func("Autor Um")
+            t = TarefaService.criar("Tarefa", ator_id=autor.id)
+            TarefaService.comentar(t.id, "Anotado por @autor mesmo", autor_id=autor.id)
+            assert _db.session.query(Aviso).filter_by(destinatario_id=autor.id).count() == 0
+
+    def test_mencao_inexistente_ignorada(self, app, db):
+        with app.app_context():
+            autor = _func("Autor Um")
+            t = TarefaService.criar("Tarefa", ator_id=autor.id)
+            c = TarefaService.comentar(t.id, "Oi @ninguemconhecido", autor_id=autor.id)
+            assert c.id is not None
+            assert _db.session.query(Aviso).count() == 0
+
+    def test_mencionado_inativo_nao_notifica(self, app, db):
+        with app.app_context():
+            autor = _func("Autor Um", "52998224725")
+            ex = _func("Pedro Silva", "11144477735")
+            ex.ativo = False
+            _db.session.flush()
+            t = TarefaService.criar("Tarefa", ator_id=autor.id)
+            TarefaService.comentar(t.id, "cadê o @pedro?", autor_id=autor.id)
+            assert _db.session.query(Aviso).filter_by(destinatario_id=ex.id).count() == 0
+
+    def test_autor_deleta_proprio_comentario(self, app, db):
+        from app.models.tarefa import TarefaComentario
+        with app.app_context():
+            autor = _func("Autor Um")
+            t = TarefaService.criar("Tarefa", ator_id=autor.id)
+            c = TarefaService.comentar(t.id, "vou apagar", autor_id=autor.id)
+            TarefaService.deletar_comentario(c.id, ator_id=autor.id)
+            assert _db.session.get(TarefaComentario, c.id).deleted_at is not None
+
+    def test_terceiro_sem_moderacao_levanta(self, app, db):
+        with app.app_context():
+            autor = _func("Autor Um", "52998224725")
+            outro = _func("Outro Cara", "11144477735")
+            t = TarefaService.criar("Tarefa", ator_id=autor.id)
+            c = TarefaService.comentar(t.id, "meu comentário", autor_id=autor.id)
+            with pytest.raises(ValueError, match="Sem permissão"):
+                TarefaService.deletar_comentario(c.id, ator_id=outro.id)
+
+    def test_terceiro_com_moderacao_deleta(self, app, db):
+        from app.models.tarefa import TarefaComentario
+        with app.app_context():
+            autor = _func("Autor Um", "52998224725")
+            mod = _func("Moderador", "11144477735")
+            t = TarefaService.criar("Tarefa", ator_id=autor.id)
+            c = TarefaService.comentar(t.id, "impróprio", autor_id=autor.id)
+            TarefaService.deletar_comentario(c.id, ator_id=mod.id, pode_moderar=True)
+            assert _db.session.get(TarefaComentario, c.id).deleted_at is not None
+
+    def test_deletar_duas_vezes_levanta(self, app, db):
+        with app.app_context():
+            autor = _func("Autor Um")
+            t = TarefaService.criar("Tarefa", ator_id=autor.id)
+            c = TarefaService.comentar(t.id, "x", autor_id=autor.id)
+            TarefaService.deletar_comentario(c.id, ator_id=autor.id)
+            with pytest.raises(ValueError, match="não encontrado"):
+                TarefaService.deletar_comentario(c.id, ator_id=autor.id)

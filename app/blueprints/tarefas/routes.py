@@ -18,7 +18,7 @@ from app.core.models import Area
 from app.core.permissions import has_permission, require_permission
 from app.extensions import db
 from app.models.funcionario import Funcionario
-from app.models.tarefa import StatusTarefa, Tarefa
+from app.models.tarefa import StatusTarefa, Tarefa, TarefaComentario
 from app.services.organizacao_service import OrganizacaoService
 from app.services.tarefa_service import TarefaService
 
@@ -257,4 +257,53 @@ def deletar_tarefa(tarefa_id: int):
         flash("Tarefa excluída.", "sucesso")
     except ValueError as exc:
         flash(str(exc), "erro")
+    return _redirect_quadro()
+
+
+@bp.route("/<int:tarefa_id>/comentar", methods=["POST"])
+@login_required
+@require_permission("tarefas", "view")
+def comentar(tarefa_id: int):
+    """Adiciona um comentário à tarefa (2.10b).
+
+    Form fields:
+        texto (str): Obrigatório. `@nome` menciona e notifica o colaborador.
+    """
+    if _fora_do_escopo(tarefa_id):
+        flash("Tarefa não encontrada.", "erro")
+        return _redirect_quadro()
+    try:
+        TarefaService.comentar(tarefa_id, request.form.get("texto", ""), autor_id=_get_ator_id())
+        flash("Comentário adicionado.", "sucesso")
+    except ValueError as exc:
+        flash(str(exc), "erro")
+    if has_permission(session["funcionario_id"], "tarefas", "edit"):
+        return redirect(url_for("tarefas.editar_tarefa", tarefa_id=tarefa_id) + "#comentarios")
+    return _redirect_quadro()
+
+
+@bp.route("/comentarios/<int:comentario_id>/deletar", methods=["POST"])
+@login_required
+@require_permission("tarefas", "view")
+def deletar_comentario(comentario_id: int):
+    """Exclui (soft-delete) um comentário — autor ou moderação (tarefas.edit).
+
+    Form fields:
+        tarefa_id (int): Para retornar à tela de edição da tarefa.
+    """
+    comentario = db.session.get(TarefaComentario, comentario_id)
+    if not comentario or comentario.deleted_at is not None or _fora_do_escopo(comentario.tarefa_id):
+        flash("Comentário não encontrado.", "erro")
+        return _redirect_quadro()
+
+    pode_moderar = has_permission(session["funcionario_id"], "tarefas", "edit")
+    try:
+        TarefaService.deletar_comentario(comentario_id, ator_id=_get_ator_id(), pode_moderar=pode_moderar)
+        flash("Comentário excluído.", "sucesso")
+    except ValueError as exc:
+        flash(str(exc), "erro")
+
+    tarefa_volta = request.form.get("tarefa_id", "")
+    if tarefa_volta.isdigit() and pode_moderar:
+        return redirect(url_for("tarefas.editar_tarefa", tarefa_id=int(tarefa_volta)) + "#comentarios")
     return _redirect_quadro()

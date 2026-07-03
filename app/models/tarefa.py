@@ -126,6 +126,13 @@ class Tarefa(db.Model):
         cascade="all, delete-orphan",
         lazy="select",
     )
+    comentarios = db.relationship(
+        "TarefaComentario",
+        back_populates="tarefa",
+        cascade="all, delete-orphan",
+        order_by="TarefaComentario.criado_em",
+        lazy="select",
+    )
 
 
 class TarefaResponsavel(db.Model):
@@ -158,3 +165,36 @@ class TarefaResponsavel(db.Model):
     __table_args__ = (
         db.UniqueConstraint("tarefa_id", "funcionario_id", name="uq_tarefa_responsavel"),
     )
+
+
+class TarefaComentario(db.Model):
+    """Comentário de uma tarefa (2.10b) — detalhes profundos ficam no modal.
+
+    Suporta @menções no texto: quem é mencionado recebe Aviso. Soft-delete
+    preserva o histórico da conversa para auditoria.
+    """
+
+    __tablename__ = "sistur_tarefa_comentarios"
+
+    id = db.Column(db.Integer, primary_key=True)
+    tarefa_id = db.Column(
+        db.Integer,
+        db.ForeignKey("sistur_tarefas.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    autor_id = db.Column(
+        db.Integer,
+        db.ForeignKey("sistur_funcionarios.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    texto = db.Column(db.Text, nullable=False)
+    deleted_at = db.Column(db.DateTime, nullable=True)
+    criado_em = db.Column(
+        db.DateTime,
+        default=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
+
+    tarefa = db.relationship("Tarefa", back_populates="comentarios")
+    autor = db.relationship("Funcionario", foreign_keys=[autor_id], lazy="select")
