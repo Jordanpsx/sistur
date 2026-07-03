@@ -4,6 +4,68 @@
 {% block content %}
 <div class="max-w-2xl mx-auto px-4 py-6">
 
+  <style>
+    /* Hierarquia clara de ações: primária sólida, secundária discreta */
+    .tf-btn-primario {
+      flex: 1; min-height: 48px; border: none; cursor: pointer;
+      border-radius: var(--radius-md); font-size: .9rem; font-weight: 700;
+      background: var(--c-primary); color: #ffffff;
+      box-shadow: var(--shadow-md);
+      transition: background .15s, transform .1s;
+    }
+    .tf-btn-primario:hover { background: var(--c-primary-dark); }
+    .tf-btn-primario:active { transform: scale(.99); }
+    .tf-btn-cancelar {
+      display: inline-flex; align-items: center; justify-content: center;
+      min-height: 48px; padding: 0 1.25rem;
+      font-size: .85rem; font-weight: 500; color: var(--c-text-muted);
+      text-decoration: none; border-radius: var(--radius-md);
+    }
+    .tf-btn-cancelar:hover { color: var(--c-text); background: var(--c-surface-2); }
+
+    /* Tag input de responsáveis (uma linha, expande conforme pílulas) */
+    .tf-tags {
+      display: flex; flex-wrap: wrap; align-items: center; gap: .35rem;
+      width: 100%; min-height: 48px; padding: .4rem .6rem; cursor: text;
+      border: 1px solid var(--c-border); border-radius: 12px;
+      background: var(--c-surface);
+    }
+    .tf-tags:focus-within {
+      border-color: var(--c-primary);
+      box-shadow: 0 0 0 3px color-mix(in srgb, var(--c-primary) 25%, transparent);
+    }
+    .tf-pilula {
+      display: inline-flex; align-items: center; gap: .35rem;
+      padding: .2rem .3rem .2rem .65rem; border-radius: 999px;
+      background: var(--c-primary-light); color: var(--c-primary-dark);
+      font-size: .75rem; font-weight: 600; white-space: nowrap;
+    }
+    .tf-pilula button {
+      border: none; background: none; cursor: pointer; color: inherit;
+      width: 20px; height: 20px; border-radius: 999px; line-height: 1;
+      display: inline-flex; align-items: center; justify-content: center;
+      font-size: .8rem;
+    }
+    .tf-pilula button:hover { background: color-mix(in srgb, currentColor 18%, transparent); }
+    #resp-input {
+      flex: 1; min-width: 140px; border: none; outline: none;
+      background: transparent; font-size: .85rem; color: var(--c-text);
+      padding: .25rem 0;
+    }
+    .tf-sugestoes {
+      position: absolute; z-index: 30; margin-top: .25rem;
+      background: var(--c-surface); border: 1px solid var(--c-border);
+      border-radius: var(--radius-md); box-shadow: var(--shadow-lg);
+      max-height: 210px; overflow-y: auto; width: 100%;
+    }
+    .tf-sugestao {
+      display: flex; width: 100%; text-align: left; border: none; cursor: pointer;
+      background: none; padding: .6rem .8rem; min-height: 44px; align-items: center;
+      font-size: .85rem; color: var(--c-text);
+    }
+    .tf-sugestao:hover, .tf-sugestao--ativa { background: var(--c-surface-2); }
+  </style>
+
   <a href="{{ url_for('tarefas.quadro') }}" class="text-sm text-content-muted hover:text-primary">&larr; Tarefas</a>
   <h1 class="text-xl font-bold text-content mt-1 mb-6">
     {{ 'Editar Tarefa' if tarefa else 'Nova Tarefa' }}
@@ -17,9 +79,9 @@
   {% endfor %}
   {% endwith %}
 
-  <form method="post" class="space-y-5">
+  <form method="post" class="space-y-4">
 
-    <div class="bg-surface p-6 rounded-2xl border border-line shadow-sm space-y-4">
+    <div class="bg-surface p-5 rounded-2xl border border-line shadow-sm space-y-4">
       <div>
         <label for="titulo" class="block text-sm font-medium text-content mb-1">
           Título <span class="text-red-500">*</span>
@@ -33,8 +95,9 @@
 
       <div>
         <label for="descricao" class="block text-sm font-medium text-content mb-1">Descrição (opcional)</label>
-        <textarea id="descricao" name="descricao" rows="3"
-                  class="w-full px-4 py-2.5 rounded-xl border border-line text-sm text-content
+        <textarea id="descricao" name="descricao" rows="2"
+                  oninput="this.style.height='auto';this.style.height=(this.scrollHeight)+'px';"
+                  class="w-full px-4 py-2.5 rounded-xl border border-line text-sm text-content resize-none
                          focus:outline-none focus:ring-2 focus:ring-primary/30 focus:border-primary">{{ tarefa.descricao if tarefa and tarefa.descricao else '' }}</textarea>
       </div>
 
@@ -82,72 +145,162 @@
         </div>
       </div>
 
+      <!-- Recorrência: o campo de referência só aparece quando se repete -->
       <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
         <div>
-          <label for="periodo_tipo" class="block text-sm font-medium text-content mb-1">Checklist por período (opcional)</label>
-          <select id="periodo_tipo" name="periodo_tipo"
+          <label for="periodo_tipo" class="block text-sm font-medium text-content mb-1">Recorrência</label>
+          <select id="periodo_tipo" name="periodo_tipo" onchange="alternarReferencia()"
                   class="w-full px-4 py-2.5 rounded-xl border border-line bg-surface text-sm text-content">
-            <option value="">— Não se repete —</option>
-            <option value="DIA" {% if tarefa and tarefa.periodo_tipo and tarefa.periodo_tipo.value == 'DIA' %}selected{% endif %}>Do dia</option>
-            <option value="SEMANA" {% if tarefa and tarefa.periodo_tipo and tarefa.periodo_tipo.value == 'SEMANA' %}selected{% endif %}>Da semana</option>
+            <option value="">Não se repete</option>
+            <option value="DIA" {% if tarefa and tarefa.periodo_tipo and tarefa.periodo_tipo.value == 'DIA' %}selected{% endif %}>Diária</option>
+            <option value="SEMANA" {% if tarefa and tarefa.periodo_tipo and tarefa.periodo_tipo.value == 'SEMANA' %}selected{% endif %}>Semanal</option>
           </select>
         </div>
-        <div>
-          <label for="periodo_referencia" class="block text-sm font-medium text-content mb-1">Dia / início da semana</label>
+        <div id="campo-referencia" hidden>
+          <label for="periodo_referencia" class="block text-sm font-medium text-content mb-1">
+            <span id="rotulo-referencia">Dia de referência</span>
+          </label>
           <input type="date" id="periodo_referencia" name="periodo_referencia"
                  value="{{ tarefa.periodo_referencia.isoformat() if tarefa and tarefa.periodo_referencia else '' }}"
                  class="w-full px-4 py-2.5 rounded-xl border border-line bg-surface text-sm text-content" />
         </div>
       </div>
-    </div>
 
-    <!-- Responsáveis -->
-    <div class="bg-surface p-6 rounded-2xl border border-line shadow-sm">
-      <h2 class="text-sm font-semibold text-content mb-3">Responsáveis</h2>
-      {% set ids_atuais = tarefa.responsaveis | map(attribute='funcionario_id') | list if tarefa else [] %}
-      <div class="space-y-2 max-h-56 overflow-y-auto pr-1">
-        {% for f in funcionarios %}
-        <div class="flex items-center gap-3 py-1">
-          <input type="checkbox" name="responsaveis" value="{{ f.id }}" id="r_{{ f.id }}"
-                 {% if f.id in ids_atuais %}checked{% endif %}
-                 class="w-4 h-4 rounded border-line" style="accent-color:var(--primary)" />
-          <label for="r_{{ f.id }}" class="flex-1 text-sm text-content cursor-pointer">{{ f.nome }}</label>
+      <!-- Responsáveis: tag input com autocompletar -->
+      <div style="position:relative;">
+        <label class="block text-sm font-medium text-content mb-1">Responsáveis</label>
+        <div class="tf-tags" id="resp-box" onclick="document.getElementById('resp-input').focus()">
+          <input type="text" id="resp-input" placeholder="Digite um nome…" autocomplete="off" />
         </div>
-        {% endfor %}
+        <div class="tf-sugestoes" id="resp-sugestoes" hidden></div>
+        <p class="mt-1 text-xs text-content-muted">Cada responsável adicionado é notificado via aviso.</p>
       </div>
-      <p class="mt-2 text-xs text-content-muted">Cada responsável adicionado é notificado via aviso.</p>
     </div>
 
     <!-- Observações do coordenador (só na edição) -->
     {% if tarefa %}
-    <div class="bg-surface p-6 rounded-2xl border border-line shadow-sm">
+    <div class="bg-surface p-5 rounded-2xl border border-line shadow-sm">
       <h2 class="text-sm font-semibold text-content mb-1">Observações do coordenador</h2>
       <p class="text-xs text-content-muted mb-3">
         Registros acumulados com data — alimentam os relatórios da equipe.
       </p>
       {% if tarefa.observacoes_coordenacao %}
       <pre class="text-xs text-content bg-surface-2 border border-line rounded-xl p-3 mb-3"
-           style="white-space:pre-wrap;font-family:inherit;">{{ tarefa.observacoes_coordenacao }}</pre>
+           style="white-space:pre-wrap;font-family:inherit;max-height:130px;overflow-y:auto;">{{ tarefa.observacoes_coordenacao }}</pre>
       {% endif %}
       <textarea name="observacao" rows="2" placeholder="Nova observação (opcional)"
-                class="w-full px-4 py-2.5 rounded-xl border border-line text-sm text-content
+                oninput="this.style.height='auto';this.style.height=(this.scrollHeight)+'px';"
+                class="w-full px-4 py-2.5 rounded-xl border border-line text-sm text-content resize-none
                        focus:outline-none focus:ring-2 focus:ring-primary/30 focus:border-primary"></textarea>
     </div>
     {% endif %}
 
-    <div class="flex gap-3">
-      <button type="submit"
-              class="flex-1 py-2.5 rounded-xl text-sm font-semibold text-white"
-              style="background:var(--primary);min-height:44px">
+    <!-- Ações: primária sólida em destaque, cancelar discreto -->
+    <div class="flex items-center gap-3">
+      <button type="submit" class="tf-btn-primario">
         {{ 'Salvar alterações' if tarefa else 'Criar tarefa' }}
       </button>
-      <a href="{{ url_for('tarefas.quadro') }}"
-         class="flex-1 py-2.5 rounded-xl text-sm font-semibold text-content-muted border border-line
-                text-center hover:bg-surface-2 flex items-center justify-center" style="min-height:44px">
-        Cancelar
-      </a>
+      <a href="{{ url_for('tarefas.quadro') }}" class="tf-btn-cancelar">Cancelar</a>
     </div>
 
   </form>
 </div>
+
+<script>
+  // ── Recorrência: revelação progressiva do campo de referência ──
+  function alternarReferencia() {
+    var tipo = document.getElementById('periodo_tipo').value;
+    var campo = document.getElementById('campo-referencia');
+    var rotulo = document.getElementById('rotulo-referencia');
+    campo.hidden = !tipo;
+    if (!tipo) document.getElementById('periodo_referencia').value = '';
+    rotulo.textContent = tipo === 'SEMANA' ? 'Início da semana (segunda-feira)' : 'Dia de referência';
+  }
+  alternarReferencia();
+
+  // ── Responsáveis: multi-select com pílulas e autocompletar ──
+  (function () {
+    var FUNCIONARIOS = [
+      {% for f in funcionarios %}{ id: {{ f.id }}, nome: {{ f.nome | tojson }} },
+      {% endfor %}
+    ];
+    var selecionados = new Set({{ ((tarefa.responsaveis | map(attribute='funcionario_id') | list) if tarefa else []) | tojson }});
+
+    var form = document.querySelector('form[method="post"]');
+    var caixa = document.getElementById('resp-box');
+    var entrada = document.getElementById('resp-input');
+    var sugestoes = document.getElementById('resp-sugestoes');
+
+    function normalizar(s) {
+      return s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+    }
+
+    function sincronizarHidden() {
+      form.querySelectorAll('input[name="responsaveis"]').forEach(function (el) { el.remove(); });
+      selecionados.forEach(function (id) {
+        var h = document.createElement('input');
+        h.type = 'hidden'; h.name = 'responsaveis'; h.value = id;
+        form.appendChild(h);
+      });
+    }
+
+    function renderPilulas() {
+      caixa.querySelectorAll('.tf-pilula').forEach(function (el) { el.remove(); });
+      Array.from(selecionados).forEach(function (id) {
+        var f = FUNCIONARIOS.find(function (x) { return x.id === id; });
+        if (!f) return;
+        var pil = document.createElement('span');
+        pil.className = 'tf-pilula';
+        pil.appendChild(document.createTextNode(f.nome.split(' ')[0] + ' ' +
+          (f.nome.split(' ').length > 1 ? f.nome.split(' ').pop() : '')));
+        var btn = document.createElement('button');
+        btn.type = 'button'; btn.textContent = '×';
+        btn.setAttribute('aria-label', 'Remover ' + f.nome);
+        btn.onclick = function (e) { e.stopPropagation(); selecionados.delete(id); atualizar(); };
+        pil.appendChild(btn);
+        caixa.insertBefore(pil, entrada);
+      });
+    }
+
+    function renderSugestoes() {
+      var termo = normalizar(entrada.value.trim());
+      sugestoes.innerHTML = '';
+      if (!termo) { sugestoes.hidden = true; return; }
+      var achados = FUNCIONARIOS.filter(function (f) {
+        return !selecionados.has(f.id) && normalizar(f.nome).indexOf(termo) !== -1;
+      }).slice(0, 6);
+      if (!achados.length) { sugestoes.hidden = true; return; }
+      achados.forEach(function (f, i) {
+        var b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'tf-sugestao' + (i === 0 ? ' tf-sugestao--ativa' : '');
+        b.textContent = f.nome;
+        b.onclick = function () { selecionados.add(f.id); entrada.value = ''; atualizar(); entrada.focus(); };
+        sugestoes.appendChild(b);
+      });
+      sugestoes.hidden = false;
+    }
+
+    function atualizar() { renderPilulas(); sincronizarHidden(); renderSugestoes(); }
+
+    entrada.addEventListener('input', renderSugestoes);
+    entrada.addEventListener('keydown', function (e) {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        var primeira = sugestoes.querySelector('.tf-sugestao');
+        if (primeira && !sugestoes.hidden) primeira.click();
+      } else if (e.key === 'Backspace' && !entrada.value) {
+        var ultimo = Array.from(selecionados).pop();
+        if (ultimo !== undefined) { selecionados.delete(ultimo); atualizar(); }
+      } else if (e.key === 'Escape') {
+        sugestoes.hidden = true;
+      }
+    });
+    document.addEventListener('click', function (e) {
+      if (!caixa.contains(e.target) && !sugestoes.contains(e.target)) sugestoes.hidden = true;
+    });
+
+    atualizar();
+  })();
+</script>
 {% endblock %}
