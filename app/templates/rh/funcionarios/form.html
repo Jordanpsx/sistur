@@ -442,12 +442,10 @@
 
       <!-- Botões -->
       <div class="flex flex-col-reverse sm:flex-row sm:items-center sm:justify-between gap-3">
-        <a href="{{ url_for('rh.listar_funcionarios') }}" class="w-full sm:w-auto text-center px-5 py-2.5 rounded-xl border border-line text-sm font-medium
-                  text-content-muted bg-surface hover:bg-surface-2 transition-colors">
+        <a href="{{ url_for('rh.listar_funcionarios') }}" class="ds-btn ds-btn-quiet w-full sm:w-auto">
           Cancelar
         </a>
-        <button type="submit" class="w-full sm:w-auto px-6 py-2.5 rounded-xl bg-primary text-white text-sm font-semibold
-                       hover:bg-primary-dark transition-colors shadow-sm">
+        <button type="submit" class="ds-btn ds-btn-primary w-full sm:w-auto">
           {% if funcionario %}Salvar alterações{% else %}Cadastrar funcionário{% endif %}
         </button>
       </div>
@@ -548,11 +546,10 @@
 
           <div class="mt-6 flex justify-end gap-3 pt-4 border-t border-line">
             <button type="button" onclick="document.getElementById('modalReprocessar').classList.add('hidden')"
-              class="px-4 py-2 text-sm font-medium text-content-muted bg-surface border border-line rounded-xl hover:bg-surface-2 transition-colors">
+              class="ds-btn ds-btn-quiet">
               Cancelar
             </button>
-            <button type="submit"
-              class="px-4 py-2 text-sm font-semibold text-white bg-primary rounded-xl hover:bg-primary-dark transition-colors shadow-sm">
+            <button type="submit" class="ds-btn ds-btn-primary">
               Iniciar Reprocessamento
             </button>
           </div>

@@ -417,12 +417,19 @@
     cursor: pointer; border: 1px solid transparent;
     transition: background-color .15s ease, color .15s ease, border-color .15s ease, opacity .15s ease;
   }
-  .ds-btn-primary { background: var(--c-primary); color: #fff; }
+  .ds-btn-primary {
+    background: var(--c-primary); color: #fff;
+    font-weight: 700; box-shadow: var(--shadow-md);
+  }
   .ds-btn-primary:hover { background: var(--c-primary-dark); }
   .ds-btn-secondary {
     background: var(--c-surface); color: var(--c-text); border-color: var(--c-border);
   }
   .ds-btn-secondary:hover { background: var(--c-surface-2); }
+  /* Ação de menor peso (ex.: Cancelar ao lado de um CTA primário) —
+     texto discreto, sem borda, para nunca competir com a ação principal. */
+  .ds-btn-quiet { background: none; color: var(--c-text-muted); }
+  .ds-btn-quiet:hover { background: var(--c-surface-2); color: var(--c-text); }
   .ds-btn:disabled { opacity: .5; cursor: not-allowed; }
 
   /* Inputs / labels */

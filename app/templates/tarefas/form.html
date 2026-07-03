@@ -5,24 +5,6 @@
 <div class="max-w-2xl mx-auto px-4 py-6">
 
   <style>
-    /* Hierarquia clara de ações: primária sólida, secundária discreta */
-    .tf-btn-primario {
-      flex: 1; min-height: 48px; border: none; cursor: pointer;
-      border-radius: var(--radius-md); font-size: .9rem; font-weight: 700;
-      background: var(--c-primary); color: #ffffff;
-      box-shadow: var(--shadow-md);
-      transition: background .15s, transform .1s;
-    }
-    .tf-btn-primario:hover { background: var(--c-primary-dark); }
-    .tf-btn-primario:active { transform: scale(.99); }
-    .tf-btn-cancelar {
-      display: inline-flex; align-items: center; justify-content: center;
-      min-height: 48px; padding: 0 1.25rem;
-      font-size: .85rem; font-weight: 500; color: var(--c-text-muted);
-      text-decoration: none; border-radius: var(--radius-md);
-    }
-    .tf-btn-cancelar:hover { color: var(--c-text); background: var(--c-surface-2); }
-
     /* Tag input de responsáveis (uma linha, expande conforme pílulas) */
     .tf-tags {
       display: flex; flex-wrap: wrap; align-items: center; gap: .35rem;
@@ -197,10 +179,10 @@
 
     <!-- Ações: primária sólida em destaque, cancelar discreto -->
     <div class="flex items-center gap-3">
-      <button type="submit" class="tf-btn-primario">
+      <button type="submit" class="ds-btn ds-btn-primary flex-1">
         {{ 'Salvar alterações' if tarefa else 'Criar tarefa' }}
       </button>
-      <a href="{{ url_for('tarefas.quadro') }}" class="tf-btn-cancelar">Cancelar</a>
+      <a href="{{ url_for('tarefas.quadro') }}" class="ds-btn ds-btn-quiet">Cancelar</a>
     </div>
 
   </form>

@@ -83,15 +83,11 @@
     </p>
     {% endif %}
 
-    <div class="flex gap-3 pt-2">
-      <button type="submit"
-              class="flex-1 py-2.5 rounded-xl text-sm font-semibold text-white"
-              style="background:var(--primary);min-height:44px">
+    <div class="flex items-center gap-3 pt-2">
+      <button type="submit" class="ds-btn ds-btn-primary flex-1">
         {{ 'Salvar alterações' if area else 'Criar área' }}
       </button>
-      <a href="{{ url_for('organizacao.listar_areas') }}"
-         class="flex-1 py-2.5 rounded-xl text-sm font-semibold text-content-muted border border-line
-                text-center hover:bg-surface-2 flex items-center justify-center" style="min-height:44px">
+      <a href="{{ url_for('organizacao.listar_areas') }}" class="ds-btn ds-btn-quiet">
         Cancelar
       </a>
     </div>
