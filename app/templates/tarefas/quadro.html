@@ -118,6 +118,18 @@
     }
     .kb-menu__item:hover { background: var(--c-surface-2); }
     .kb-menu__item--perigo { color: var(--c-danger-fg); }
+
+    /* Ações de status dirigidas pelo data-status do card — assim o menu
+       continua correto quando o card muda de raia sem recarregar a página */
+    .kb-acao-status { display: none; }
+    .kb-card[data-status="ABERTA"] .kb-acao-iniciar { display: block; }
+    .kb-card[data-status="ABERTA"] .kb-acao-concluir,
+    .kb-card[data-status="EM_ANDAMENTO"] .kb-acao-concluir { display: block; }
+    .kb-card[data-status="CONCLUIDA"] .kb-acao-reabrir { display: block; }
+    /* Prazo vencido deixa de gritar quando a tarefa é concluída */
+    .kb-card[data-status="CONCLUIDA"] .kb-data--atrasada {
+      color: var(--c-text-muted); font-weight: 400;
+    }
   </style>
 
   <!-- Cabeçalho: só título + ação (navegação fica no topbar) -->
@@ -235,23 +247,21 @@
             <summary aria-label="Ações da tarefa">⋮</summary>
             <div class="kb-menu__itens">
               {% if pode_concluir %}
-              {% if chave == 'ABERTA' %}
-              <form method="post" action="{{ url_for('tarefas.mudar_status', tarefa_id=t.id) }}">
+              <form method="post" action="{{ url_for('tarefas.mudar_status', tarefa_id=t.id) }}"
+                    class="kb-acao-status kb-acao-iniciar">
                 <input type="hidden" name="status" value="EM_ANDAMENTO" />
                 <button type="submit" class="kb-menu__item">▶ Iniciar</button>
               </form>
-              {% endif %}
-              {% if chave != 'CONCLUIDA' %}
-              <form method="post" action="{{ url_for('tarefas.mudar_status', tarefa_id=t.id) }}">
+              <form method="post" action="{{ url_for('tarefas.mudar_status', tarefa_id=t.id) }}"
+                    class="kb-acao-status kb-acao-concluir">
                 <input type="hidden" name="status" value="CONCLUIDA" />
                 <button type="submit" class="kb-menu__item">✓ Concluir</button>
               </form>
-              {% else %}
-              <form method="post" action="{{ url_for('tarefas.mudar_status', tarefa_id=t.id) }}">
+              <form method="post" action="{{ url_for('tarefas.mudar_status', tarefa_id=t.id) }}"
+                    class="kb-acao-status kb-acao-reabrir">
                 <input type="hidden" name="status" value="ABERTA" />
                 <button type="submit" class="kb-menu__item">↩ Reabrir</button>
               </form>
-              {% endif %}
               {% endif %}
               {% if pode_editar %}
               <a href="{{ url_for('tarefas.editar_tarefa', tarefa_id=t.id) }}" class="kb-menu__item">✎ Editar</a>
@@ -319,18 +329,39 @@
         lane.classList.remove('kb-lane--over');
         if (!arrastando || arrastando.dataset.status === lane.dataset.status) return;
         e.preventDefault();
-        var form = document.createElement('form');
-        form.method = 'POST';
-        form.action = '/tarefas/' + arrastando.dataset.tarefaId + '/status';
-        var campo = document.createElement('input');
-        campo.type = 'hidden';
-        campo.name = 'status';
-        campo.value = lane.dataset.status;
-        form.appendChild(campo);
-        document.body.appendChild(form);
-        form.submit();
+        var card = arrastando;
+        // Sem reload: POST via fetch e o card muda de raia direto no DOM,
+        // preservando os filtros ativos na URL.
+        fetch('/tarefas/' + card.dataset.tarefaId + '/status', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+          body: 'status=' + encodeURIComponent(lane.dataset.status)
+        }).then(function (r) {
+          if (r.ok) moverCard(card, lane);
+          else alert('Não foi possível mover a tarefa. Recarregue a página.');
+        }).catch(function () {
+          alert('Falha de conexão ao mover a tarefa.');
+        });
       });
     });
+
+    function moverCard(card, laneDestino) {
+      var laneOrigem = card.closest('.kb-lane');
+      laneDestino.querySelectorAll('.kb-dropzone').forEach(function (z) { z.remove(); });
+      laneDestino.appendChild(card);
+      card.dataset.status = laneDestino.dataset.status;
+      [laneOrigem, laneDestino].forEach(function (lane) {
+        var total = lane.querySelectorAll('.kb-card').length;
+        var contador = lane.parentElement.querySelector('.kb-col__titulo span:last-child');
+        if (contador) contador.textContent = total;
+        if (total === 0 && !lane.querySelector('.kb-dropzone')) {
+          var zona = document.createElement('div');
+          zona.className = 'kb-dropzone';
+          zona.setAttribute('aria-hidden', 'true');
+          lane.appendChild(zona);
+        }
+      });
+    }
   })();
 </script>
 {% endblock %}

@@ -42,6 +42,20 @@ def _fora_do_escopo(tarefa_id: int) -> bool:
     return visor is not None and not TarefaService.visivel_para(tarefa_id, visor)
 
 
+def _redirect_quadro():
+    """Volta ao quadro preservando os filtros ativos (querystring do referrer).
+
+    Só confia no referrer quando ele aponta para o próprio quadro nesta
+    aplicação; qualquer outro caso cai no quadro sem filtros.
+    """
+    from urllib.parse import urlparse
+
+    partes = urlparse(request.referrer or "")
+    if partes.path.startswith("/tarefas") and partes.netloc in ("", request.host):
+        return redirect(partes.path + (f"?{partes.query}" if partes.query else ""))
+    return redirect(url_for("tarefas.quadro"))
+
+
 def _contexto_form() -> dict:
     """Listas de apoio dos formulários (áreas, equipes, funcionários ativos)."""
     return {
@@ -222,12 +236,12 @@ def mudar_status(tarefa_id: int):
     """
     if _fora_do_escopo(tarefa_id):
         flash("Tarefa não encontrada.", "erro")
-        return redirect(url_for("tarefas.quadro"))
+        return _redirect_quadro()
     try:
         TarefaService.mudar_status(tarefa_id, request.form.get("status", ""), ator_id=_get_ator_id())
     except ValueError as exc:
         flash(str(exc), "erro")
-    return redirect(url_for("tarefas.quadro"))
+    return _redirect_quadro()
 
 
 @bp.route("/<int:tarefa_id>/deletar", methods=["POST"])
@@ -237,10 +251,10 @@ def deletar_tarefa(tarefa_id: int):
     """Exclui (soft-delete) uma tarefa."""
     if _fora_do_escopo(tarefa_id):
         flash("Tarefa não encontrada.", "erro")
-        return redirect(url_for("tarefas.quadro"))
+        return _redirect_quadro()
     try:
         TarefaService.deletar(tarefa_id, ator_id=_get_ator_id())
         flash("Tarefa excluída.", "sucesso")
     except ValueError as exc:
         flash(str(exc), "erro")
-    return redirect(url_for("tarefas.quadro"))
+    return _redirect_quadro()
