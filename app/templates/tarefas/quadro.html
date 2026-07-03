@@ -298,6 +298,19 @@
 
 </div>
 
+<!-- Modal do card (2.10d) — corpo carregado via fetch de /tarefas/<id>/detalhe -->
+<div id="modal-tarefa" hidden style="position:fixed;inset:0;z-index:60;">
+  <div id="modal-tarefa-fundo" style="position:absolute;inset:0;background:rgba(2,6,23,.55);"></div>
+  <div style="position:relative;height:100%;display:flex;align-items:flex-start;justify-content:center;
+              padding:1rem;overflow-y:auto;">
+    <div id="modal-tarefa-painel"
+         style="background:var(--c-surface);border:1px solid var(--c-border);border-radius:var(--radius-lg);
+                box-shadow:var(--shadow-lg);width:100%;max-width:560px;margin-top:4vh;margin-bottom:2rem;">
+      <div id="modal-tarefa-corpo"></div>
+    </div>
+  </div>
+</div>
+
 {% include '_confirm_modal.html' %}
 
 <script>
@@ -308,9 +321,60 @@
     });
   });
 
+  // ── Modal do card (2.10d): clique abre detalhes + comentários ──
+  (function () {
+    var modal = document.getElementById('modal-tarefa');
+    var corpo = document.getElementById('modal-tarefa-corpo');
+    var fundo = document.getElementById('modal-tarefa-fundo');
+    var tarefaAberta = null;
+
+    window.abrirDetalhe = function (id) {
+      tarefaAberta = id;
+      fetch('/tarefas/' + id + '/detalhe')
+        .then(function (r) { return r.ok ? r.text() : Promise.reject(); })
+        .then(function (html) {
+          corpo.innerHTML = html;
+          modal.hidden = false;
+          document.body.style.overflow = 'hidden';
+        })
+        .catch(function () { alert('Não foi possível abrir a tarefa.'); });
+    };
+
+    function fecharDetalhe() {
+      modal.hidden = true;
+      corpo.innerHTML = '';
+      tarefaAberta = null;
+      document.body.style.overflow = '';
+    }
+
+    fundo.addEventListener('click', fecharDetalhe);
+    document.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape' && !modal.hidden) fecharDetalhe();
+    });
+    corpo.addEventListener('click', function (e) {
+      if (e.target.closest('[data-fechar-modal]')) fecharDetalhe();
+    });
+
+    // Submits dentro do modal (comentar / excluir comentário) sem reload:
+    // POST via fetch e o fragmento é recarregado com o conteúdo novo.
+    corpo.addEventListener('submit', function (e) {
+      var form = e.target;
+      if (!form.matches('form')) return;
+      e.preventDefault();
+      if (form.dataset.confirm && !window.confirm(form.dataset.confirm)) return;
+      fetch(form.action, { method: 'POST', body: new FormData(form) })
+        .then(function (r) {
+          if (!r.ok) return Promise.reject();
+          if (tarefaAberta) window.abrirDetalhe(tarefaAberta);
+        })
+        .catch(function () { alert('Falha ao salvar. Tente novamente.'); });
+    });
+  })();
+
   // Drag and drop entre raias → POST /tarefas/<id>/status
   (function () {
     var arrastando = null;
+    var fimDoDrag = 0;
 
     document.querySelectorAll('.kb-card[draggable="true"]').forEach(function (card) {
       card.addEventListener('dragstart', function (e) {
@@ -322,6 +386,16 @@
       card.addEventListener('dragend', function () {
         card.classList.remove('kb-card--arrastando');
         arrastando = null;
+        fimDoDrag = Date.now();
+      });
+    });
+
+    // Clique no card (fora de menu/botões/links e não logo após um drag) abre o modal
+    document.querySelectorAll('.kb-card').forEach(function (card) {
+      card.addEventListener('click', function (e) {
+        if (e.target.closest('.kb-menu, a, button, form')) return;
+        if (Date.now() - fimDoDrag < 250) return;
+        window.abrirDetalhe(card.dataset.tarefaId);
       });
     });
 

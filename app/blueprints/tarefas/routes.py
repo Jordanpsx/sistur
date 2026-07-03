@@ -260,6 +260,28 @@ def deletar_tarefa(tarefa_id: int):
     return _redirect_quadro()
 
 
+@bp.route("/<int:tarefa_id>/detalhe")
+@login_required
+@require_permission("tarefas", "view")
+def detalhe_tarefa(tarefa_id: int):
+    """Fragmento HTML do modal do card (2.10d): detalhes + comentários.
+
+    Consumido via fetch pelo quadro — não é uma página completa.
+    """
+    tarefa = db.session.get(Tarefa, tarefa_id)
+    if not tarefa or tarefa.deleted_at is not None or _fora_do_escopo(tarefa_id):
+        return "Tarefa não encontrada.", 404
+
+    fid = session["funcionario_id"]
+    return render_template(
+        "tarefas/_detalhe.html",
+        tarefa=tarefa,
+        pode_editar=has_permission(fid, "tarefas", "edit"),
+        pode_moderar=has_permission(fid, "tarefas", "edit"),
+        hoje=date.today(),
+    )
+
+
 @bp.route("/<int:tarefa_id>/comentar", methods=["POST"])
 @login_required
 @require_permission("tarefas", "view")

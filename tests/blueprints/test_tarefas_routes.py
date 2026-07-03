@@ -116,3 +116,36 @@ class TestGuardIDOR:
         assert resp.status_code == 302
         with app.app_context():
             assert _db.session.get(Tarefa, t_a_id).status == StatusTarefa.EM_ANDAMENTO
+
+
+class TestDetalheModal:
+
+    def test_detalhe_em_escopo_200_com_composer(self, app, db, client):
+        with app.app_context():
+            membro_a_id, t_a_id, _ = _cenario_duas_equipes()
+        _login(client, membro_a_id)
+        resp = client.get(f"/tarefas/{t_a_id}/detalhe")
+        assert resp.status_code == 200
+        assert b"Tarefa Alfa" in resp.data
+        assert b'name="texto"' in resp.data  # composer de comentário presente
+
+    def test_detalhe_fora_do_escopo_404(self, app, db, client):
+        with app.app_context():
+            membro_a_id, _, t_b_id = _cenario_duas_equipes()
+        _login(client, membro_a_id)
+        assert client.get(f"/tarefas/{t_b_id}/detalhe").status_code == 404
+
+    def test_detalhe_inexistente_404(self, app, db, client):
+        with app.app_context():
+            membro_a_id, _, _ = _cenario_duas_equipes()
+        _login(client, membro_a_id)
+        assert client.get("/tarefas/99999/detalhe").status_code == 404
+
+    def test_comentar_e_ver_no_detalhe(self, app, db, client):
+        with app.app_context():
+            membro_a_id, t_a_id, _ = _cenario_duas_equipes()
+        _login(client, membro_a_id)
+        resp = client.post(f"/tarefas/{t_a_id}/comentar", data={"texto": "primeiro!"})
+        assert resp.status_code == 302
+        detalhe = client.get(f"/tarefas/{t_a_id}/detalhe")
+        assert b"primeiro!" in detalhe.data

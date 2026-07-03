@@ -2277,3 +2277,10 @@ Exclui (soft-delete) um comentário. **Auth:** `tarefas.view` + escopo.
 Autor exclui o próprio; terceiros precisam de `tarefas.edit` (moderação).
 
 **Form fields:** `tarefa_id` (int — retorno à tela de edição).
+
+### `GET /tarefas/<id>/detalhe`
+
+Fragmento HTML do modal do card (2.10d) — detalhes, responsáveis, observações
+e comentários com composer. Consumido via fetch pelo quadro; não é página
+completa. **Auth:** `tarefas.view` + escopo (2.10a). 404 se inexistente,
+deletada ou fora do escopo.
