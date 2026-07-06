@@ -432,6 +432,7 @@ const LS_QUEUE = "pdv_queue_v1";
 const LS_DEV   = "pdv_device_id";
 const IDB_NAME = "pdv";
 const IDB_VERSION = 2;
+const SHELL_CACHE = "pdv-shell-v1";
 const CART_TTL_MS = 4 * 60 * 60 * 1000;   // 4h — um turno
 
 /* ── Estado global ─────────────────────────────────────────────── */
@@ -635,7 +636,20 @@ async function registerPdvServiceWorker() {
       if (event.data?.type === "PDV_QUEUE_CHANGED") queueRefresh();
       if (event.data?.type === "PDV_QUEUE_DRAIN") drainQueue();
     });
+    warmPdvShellCache();
     if (reg.active) reg.active.postMessage({ type: "PDV_QUEUE_DRAIN" });
+    if (reg.active) reg.active.postMessage({ type: "PDV_CACHE_SHELL" });
+  } catch {}
+}
+
+async function warmPdvShellCache() {
+  if (!("caches" in window) || !online()) return;
+  try {
+    const res = await fetch("/reservas/pdv", { credentials: "same-origin", cache: "reload" });
+    if (res.ok && res.headers.get("content-type")?.includes("text/html")) {
+      const cache = await caches.open(SHELL_CACHE);
+      await cache.put("/reservas/pdv", res.clone());
+    }
   } catch {}
 }
 

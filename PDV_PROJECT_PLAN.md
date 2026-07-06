@@ -13,7 +13,7 @@
 |---|---|---|
 | **Phase 1 — Backend & API** | ✅ Done | `6843bea` (models/service/routes/tests/migration `9794af438eb5`), `8bb8ede` (support endpoints `/shifts/current`, `/sources`) |
 | **Phase 2 — SPA (online)** | ✅ Done | `8bb8ede` (initial SPA), `4da5e51` (premium POS layout redesign), `89d032f` (theming fix — semantic tokens) |
-| **Phase 3 — Recoverable offline sync** | 🟡 Foundation implemented, validation pending | `5e12563` adds IndexedDB `sync_queue`, migration from legacy `localStorage`, service worker registration, Background Sync when available, and `online`/30s fallback. Still needs real-terminal recovery validation and manager reconciliation UX. AES-GCM remains optional hardening after recovery is proven. |
+| **Phase 3 — Recoverable offline sync** | 🟡 Foundation implemented, validation pending | `5e12563` adds IndexedDB `sync_queue`, migration from legacy `localStorage`, service worker registration, Background Sync when available, and `online`/30s fallback. Follow-up fix adds app-shell caching for F5 offline. Still needs real-terminal recovery validation and manager reconciliation UX. AES-GCM remains optional hardening after recovery is proven. |
 
 Test coverage: 36 tests in `tests/services/test_pdv_service.py`; full suite green (1160 passed) as of the last run. Migration applied to the staging Postgres DB.
 
@@ -401,6 +401,7 @@ Already present before the dedicated Phase 3 pass:
 
 - [x] Service worker registration, Background Sync API integration (with polling fallback for unsupported browsers)
 - [x] IndexedDB `sync_queue` store + drain-on-reconnect logic (§4.1), including migration from legacy `localStorage` queue
+- [x] App shell cache for `/reservas/pdv`, so F5 while offline can reload the PDV after the page was opened once online
 - [ ] Queue recovery verification: pending sales survive F5 while offline, full browser close/reopen, OS restart, and service-worker-only sync
 - [ ] Offline queue UI: persistent pending counter, last sync attempt, retry-now action, and warning before closing shift with pending sales
 

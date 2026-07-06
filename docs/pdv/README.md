@@ -194,13 +194,14 @@ Espelho servidor best-effort (o hold primário é localStorage na SPA):
 | Carrinhos suspensos | `localStorage` + espelho best-effort `POST /held-carts` | `pdv_held_v1` |
 | Catálogo por venue | `IndexedDB` (db `pdv`, store `catalog`) com ETag → 304 | key = source_id |
 | Fila offline de vendas | `IndexedDB` (db `pdv`, store `sync_queue`) com migração automática do legado `localStorage` | key = `client_sale_uuid` |
+| App shell do PDV | Cache Storage via service worker | `pdv-shell-v1` → `/reservas/pdv` |
 | ID do terminal | `localStorage` (gerado uma vez) | `pdv_device_id` |
 
 Valores monetários em **centavos (int)** em todo o client-side.
 
 ### Fluxos implementados
 
-- **Boot:** `GET /shifts/current` → sem turno = tela de abertura (`GET /sources`); com turno = POS direto. Catálogo lido do IndexedDB e revalidado por ETag; funciona offline com cache.
+- **Boot:** `GET /shifts/current` → sem turno = tela de abertura (`GET /sources`); com turno = POS direto. O app shell `/reservas/pdv` é cacheado pelo service worker para F5 offline; catálogo é lido do IndexedDB e revalidado por ETag quando há rede.
 - **Busca 0ms:** índice em memória (nome+slug+id normalizados, sem acentos); filtro por keystroke sem rede.
 - **Contrato de foco:** a busca recupera foco após toda ação; digitar fora de um campo redireciona o foco para ela.
 - **Atalhos:** `Enter` adiciona · `↑↓` navega · `+`/`−` qtd da última linha · `Del` remove · `F4` segurar · `F6` retomar · `F7` comanda · `F8` pagamento · `1-5` método · `Esc` volta.
@@ -212,7 +213,7 @@ Valores monetários em **centavos (int)** em todo o client-side.
 
 ### Pendências para a Fase 3
 
-Validar a recuperabilidade da fila em terminal real (F5 offline, fechar/reabrir navegador, reiniciar sistema, sync sem aba aberta), melhorar a UI de reconciliação/pendências, implementar override gerencial com PIN para itens 🔴 offline e avaliar AES-GCM apenas como hardening opcional depois que a fila recuperável estiver provada.
+Validar a recuperabilidade em terminal real (F5 offline com app shell cacheado, fechar/reabrir navegador, reiniciar sistema, sync sem aba aberta), melhorar a UI de reconciliação/pendências, implementar override gerencial com PIN para itens 🔴 offline e avaliar AES-GCM apenas como hardening opcional depois que a fila recuperável estiver provada.
 
 ---
 
