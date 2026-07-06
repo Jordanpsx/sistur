@@ -13,9 +13,9 @@
 |---|---|---|
 | **Phase 1 — Backend & API** | ✅ Done | `6843bea` (models/service/routes/tests/migration `9794af438eb5`), `8bb8ede` (support endpoints `/shifts/current`, `/sources`) |
 | **Phase 2 — SPA (online)** | ✅ Done | `8bb8ede` (initial SPA), `4da5e51` (premium POS layout redesign), `89d032f` (theming fix — semantic tokens) |
-| **Phase 3 — Recoverable offline sync** | 🟡 Foundation implemented, validation pending | `5e12563` adds IndexedDB `sync_queue`, migration from legacy `localStorage`, service worker registration, Background Sync when available, and `online`/30s fallback. Follow-up work adds app-shell caching plus visible queue status/sync controls, but F5 offline still failed in staging validation and remains open. Still needs real-terminal recovery validation and manager reconciliation UX. AES-GCM remains optional hardening after recovery is proven. |
+| **Phase 3 — Recoverable offline sync** | 🟡 Foundation + reconciliation/override backend implemented, validation pending | `5e12563` adds IndexedDB `sync_queue`, migration from legacy `localStorage`, service worker registration, Background Sync when available, and `online`/30s fallback. Follow-up work adds app-shell caching, visible queue status/sync controls, manager reconciliation inbox/API for `PdvOfflineSyncLog`, and the backend guardrail for manager-authorized overbooking overrides; F5 offline still failed in staging validation and remains open. Still needs real-terminal recovery validation, offline override UX, and recovery E2E tests. AES-GCM remains optional hardening after recovery is proven. |
 
-Test coverage: 36 tests in `tests/services/test_pdv_service.py`; full suite green (1160 passed) as of the last run. Migration applied to the staging Postgres DB.
+Test coverage: 44 tests in `tests/services/test_pdv_service.py` (includes manager-override authorization coverage); full suite green (1168 passed) as of the last run. Migration applied to the staging Postgres DB.
 
 **Notable deviations from the original plan, and why** (kept here so future edits don't "fix" them back to the original spec by mistake):
 
@@ -407,7 +407,9 @@ Already present before the dedicated Phase 3 pass:
 
 #### Phase 3B — Business reconciliation
 
-- [ ] Manager-override flow (PIN/login gate + mandatory reason + `AuditLog` entry)
+- [x] Manager-facing sync inbox: `GET /reservas/pdv/reconciliacao` + `GET /api/v1/pdv/sync-logs`, backed by compact `PdvOfflineSyncLog` snapshots without raw payload exposure
+- [x] Backend manager-override guardrail: `POST /api/v1/pdv/manager-override/authorize` validates CPF/senha + `pdv.manage_shift`, `POST /sale` requires `manager_override` for `force_overbooking`, and usage writes a dedicated `AuditLog` with manager/reason
+- [ ] Offline limited-stock override UX: allow a manager-authorized one-time add of 🔴 item while offline without setting server-side `force_overbooking`, so live stock can still reject on sync
 - [ ] End-to-end test: simulate offline queueing of a Green Light cash sale, reconnect, verify single `Reserva`/`PdvSale` created and queue entry cleared
 - [ ] End-to-end test: simulate a stale-cache Red Light override sale that the server correctly rejects at sync time via the existing `_verificar_estoque()` lock, verify it surfaces as a manager alert rather than being silently dropped
 - [ ] Load/concurrency test: fire simultaneous PDV + WordPress + WhatsApp-bot bookings against the same limited resource, confirm the shared `FOR UPDATE` lock prevents overbooking regardless of channel

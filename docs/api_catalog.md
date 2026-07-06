@@ -2304,6 +2304,10 @@ Fecha turno com conferência de gaveta (esperado = fundo + Σ CASH). Body: `clos
 Vendas do turno agrupadas por método de pagamento.
 **Auth:** `pdv.view_reports`. 200 · 404.
 
+### `GET /api/v1/pdv/sync-logs?outcome=&limit=`
+Lista tentativas recentes da fila offline (`sistur_pdv_offline_sync_log`) para reconciliação gerencial. Retorna status, terminal, UUID da venda e resumo operacional do payload, sem expor o JSON bruto.
+**Auth:** `pdv.view_reports`. 200 · 400.
+
 ### `GET /api/v1/pdv/catalog?source_id=`
 Catálogo do venue com flag `pdv_offline_allowed` por item (🟢 consumível / 🔴 recurso finito). Cacheável via ETag/`If-None-Match` → 304.
 **Auth:** `pdv.operate`. 200 · 304 · 400 · 404.
@@ -2312,8 +2316,12 @@ Catálogo do venue com flag `pdv_offline_allowed` por item (🟢 consumível / �
 Cotação autoritativa server-side (ReservaPricingService). Body: `source_id`, `items`, `manual_discount_percent?`, `check_in?`, `check_out?`, `category_id?`.
 **Auth:** `pdv.operate`. 200 · 400.
 
+### `POST /api/v1/pdv/manager-override/authorize`
+Valida CPF/senha de funcionário com `pdv.manage_shift` e motivo obrigatório para uso pontual em `POST /sale.manager_override`.
+**Auth:** `pdv.operate`. 200 · 403.
+
 ### `POST /api/v1/pdv/sale`
-Venda avulsa de balcão — **idempotente por `client_sale_uuid`**. CASH/EXTERNAL_CARD_TERMINAL → Reserva nasce PAID; MP_PIX/MP_CARD → PENDING (webhook MP). Suporta `synced_offline`+`device_id` (trilha em `sistur_pdv_offline_sync_log`) e `force_overbooking`.
+Venda avulsa de balcão — **idempotente por `client_sale_uuid`**. CASH/EXTERNAL_CARD_TERMINAL → Reserva nasce PAID; MP_PIX/MP_CARD → PENDING (webhook MP). Suporta `synced_offline`+`device_id` (trilha em `sistur_pdv_offline_sync_log`) e `force_overbooking` apenas com `manager_override` auditado.
 **Auth:** `pdv.operate`. 201 · 200 (duplicata) · 400 · 409 (OverbookingError com detalhe de conflito).
 
 ### `POST /api/v1/pdv/sale/comanda-append`
@@ -2339,3 +2347,7 @@ Venues ativos para abertura de turno. `{"sources": [{"id","name"}]}`.
 ### `GET /reservas/pdv`
 SPA do caixa (Fase 2) — página única com turno, busca 0ms, carrinho anti-F5, venda suspensa, pagamento com troco e comanda. Ver `docs/pdv/README.md`.
 **Auth:** `pdv.operate`. 200.
+
+### `GET /reservas/pdv/reconciliacao`
+Tela gerencial de triagem dos syncs offline aceitos/rejeitados, com filtro por outcome.
+**Auth:** `pdv.view_reports`. 200.

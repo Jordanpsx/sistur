@@ -115,6 +115,34 @@ Request: `{"source_id": 1, "items": [{"item_id": 7, "quantity": 2}], "manual_dis
 (check_in/check_out default: agora — venda de balcão imediata)
 Response 200: formato completo de `ReservaPricingService.calculate` (items_breakdown, subtotal, discount, service_fee, total).
 
+### `POST /api/v1/pdv/manager-override/authorize` — permissão `pdv.operate`
+
+Valida CPF/senha de um funcionário com `pdv.manage_shift` para autorizar um
+override pontual do PDV.
+
+Request:
+```json
+{
+  "cpf": "529.982.247-25",
+  "senha": "******",
+  "reason": "Motivo operacional com pelo menos 10 caracteres"
+}
+```
+
+Response 200:
+```json
+{
+  "manager_override": {
+    "manager_id": 12,
+    "manager_name": "Gerente PDV",
+    "reason": "Motivo operacional com pelo menos 10 caracteres"
+  }
+}
+```
+
+O retorno deve ser enviado no `POST /sale` quando houver override. O backend
+revalida `manager_id` e registra `AuditLog` quando o override é usado.
+
 ### `POST /api/v1/pdv/sale` — permissão `pdv.operate`
 
 Venda avulsa. **Idempotente por `client_sale_uuid`.**
@@ -133,6 +161,7 @@ Request:
   "amount_tendered": 100.0,
   "manual_discount_percent": 0,
   "force_overbooking": false,
+  "manager_override": null,
   "synced_offline": false,
   "device_id": "terminal-01"
 }
@@ -142,7 +171,9 @@ Request:
 - `amount_tendered` (CASH): servidor valida ≥ total e grava o troco.
 - `synced_offline: true` + `device_id`: marca a venda como vinda da fila
   offline e registra a tentativa em `sistur_pdv_offline_sync_log`.
-- `force_overbooking`: override gerencial — sujeito à re-checagem do lock.
+- `force_overbooking: true` exige `manager_override` autorizado por
+  `POST /manager-override/authorize`; o uso gera `AuditLog` separado com
+  gerente, motivo, `client_sale_uuid` e flag `synced_offline`.
 
 Responses:
 - **201**: `{"sale": {...}, "reserva_id": 123, "pricing": {...}, "duplicate": false}`
@@ -233,14 +264,24 @@ Resultados possíveis já suportados pelo backend nesta fase:
 | `REJECTED_STOCK` | Conflito de estoque descoberto no sync — vira alerta gerencial (dinheiro já coletado) |
 | `REJECTED_VALIDATION` | Payload inválido (ex.: item deletado desde o cache) |
 
+### Reconciliação gerencial
+
+- `GET /api/v1/pdv/sync-logs?outcome=&limit=` — permissão `pdv.view_reports`.
+  Lista as tentativas recentes em `sistur_pdv_offline_sync_log`, com limite
+  máximo de 200 linhas e resumo operacional do payload (`shift_id`, venue,
+  método de pagamento, quantidade de itens), sem expor o JSON bruto da venda.
+- `GET /reservas/pdv/reconciliacao` — tela HTML densa para triagem de syncs
+  aceitos, duplicados e rejeitados. Ela é apenas uma inbox de reconciliação;
+  a resolução operacional/contábil continua fora desta primeira entrega.
+
 ---
 
 ## Testes
 
-`tests/services/test_pdv_service.py` — 36 testes: happy paths, AuditLog,
+`tests/services/test_pdv_service.py` — happy paths, AuditLog,
 idempotência, PAID imediato p/ CASH, troco, PENDING p/ MP_PIX, walk-in
 "Balcão N", OverbookingError em recurso finito, trilha de sync, flags
-offline do catálogo, conferência de gaveta.
+offline do catálogo, conferência de gaveta e listagem de reconciliação.
 
 ```bash
 docker exec sistur-teste-sistur-flask-1 python -m pytest tests/services/test_pdv_service.py -q

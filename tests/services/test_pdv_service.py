@@ -22,6 +22,8 @@ from app.models.pdv import (
     PdvShiftStatus,
     PdvSyncOutcome,
 )
+from app.models.funcionario import Funcionario
+from app.models.role import Role, RolePermission
 from app.models.reservas import (
     Reserva,
     ReservaCategory,
@@ -101,6 +103,45 @@ def _venda_kwargs(catalogo_pdv, turno, **overrides):
     )
     base.update(overrides)
     return base
+
+
+def _gerente_pdv(db, *, cpf="52998224725", senha="senha-segura"):
+    """Funcionário com permissão gerencial de PDV para testes de override."""
+    from werkzeug.security import generate_password_hash
+
+    role = Role(nome=f"Gerente PDV {cpf}", is_super_admin=False, ativo=True)
+    db.session.add(role)
+    db.session.flush()
+    db.session.add(RolePermission(role_id=role.id, modulo="pdv", acao="manage_shift"))
+    gerente = Funcionario(
+        nome="Gerente PDV",
+        cpf=cpf,
+        ativo=True,
+        role_id=role.id,
+        senha_hash=generate_password_hash(senha),
+    )
+    db.session.add(gerente)
+    db.session.commit()
+    return gerente
+
+
+def _funcionario_sem_override(db, *, cpf="12345678909", senha="senha-segura"):
+    """Funcionário ativo, com senha, mas sem pdv.manage_shift."""
+    from werkzeug.security import generate_password_hash
+
+    role = Role(nome=f"Operador sem override {cpf}", is_super_admin=False, ativo=True)
+    db.session.add(role)
+    db.session.flush()
+    funcionario = Funcionario(
+        nome="Operador sem override",
+        cpf=cpf,
+        ativo=True,
+        role_id=role.id,
+        senha_hash=generate_password_hash(senha),
+    )
+    db.session.add(funcionario)
+    db.session.commit()
+    return funcionario
 
 
 class TestAbrirTurno:
@@ -261,6 +302,78 @@ class TestRegistrarVenda:
         with pytest.raises(OverbookingError):
             PdvService.registrar_venda(**kwargs2)
 
+    def test_autorizar_manager_override(self, db):
+        gerente = _gerente_pdv(db)
+
+        override = PdvService.autorizar_manager_override(
+            cpf="529.982.247-25",
+            senha="senha-segura",
+            reason="Cliente autorizado pela gerência",
+        )
+
+        assert override == {
+            "manager_id": gerente.id,
+            "manager_name": "Gerente PDV",
+            "reason": "Cliente autorizado pela gerência",
+        }
+
+    def test_autorizar_manager_override_rejeita_senha_invalida(self, db):
+        _gerente_pdv(db)
+
+        with pytest.raises(ValueError, match="Credenciais de gerente inválidas"):
+            PdvService.autorizar_manager_override(
+                cpf="52998224725",
+                senha="errada",
+                reason="Cliente autorizado pela gerência",
+            )
+
+    def test_force_overbooking_exige_override_gerencial(self, db, catalogo_pdv, turno):
+        with pytest.raises(ValueError, match="Override gerencial obrigatório"):
+            PdvService.registrar_venda(
+                **_venda_kwargs(catalogo_pdv, turno, force_overbooking=True)
+            )
+
+    def test_force_overbooking_rejeita_funcionario_sem_permissao(self, db, catalogo_pdv, turno):
+        operador = _funcionario_sem_override(db)
+
+        with pytest.raises(ValueError, match="sem permissão gerencial"):
+            PdvService.registrar_venda(
+                **_venda_kwargs(
+                    catalogo_pdv,
+                    turno,
+                    force_overbooking=True,
+                    manager_override={
+                        "manager_id": operador.id,
+                        "reason": "Cliente autorizado pela gerência",
+                    },
+                )
+            )
+
+    def test_force_overbooking_com_override_audita(self, db, catalogo_pdv, turno):
+        gerente = _gerente_pdv(db)
+        resultado = PdvService.registrar_venda(
+            **_venda_kwargs(
+                catalogo_pdv,
+                turno,
+                force_overbooking=True,
+                manager_override={
+                    "manager_id": gerente.id,
+                    "reason": "Cliente autorizado pela gerência",
+                },
+            )
+        )
+
+        sale = db.session.query(PdvSale).filter_by(id=resultado["sale"]["id"]).one()
+        log = db.session.query(AuditLog).filter_by(
+            action=AuditAction.update,
+            module="pdv",
+            entity_id=sale.id,
+        ).one()
+        assert log.new_state["action"] == "manager_override"
+        assert log.new_state["manager_id"] == gerente.id
+        assert log.new_state["reason"] == "Cliente autorizado pela gerência"
+        assert log.new_state["force_overbooking"] is True
+
     def test_sync_log_offline_aceita(self, db, catalogo_pdv, turno):
         PdvService.registrar_venda(
             **_venda_kwargs(
@@ -279,6 +392,41 @@ class TestRegistrarVenda:
         PdvService.registrar_venda(**dict(kwargs, device_id="terminal-01"))
         log = db.session.query(PdvOfflineSyncLog).one()
         assert log.outcome == PdvSyncOutcome.REJECTED_DUPLICATE
+
+    def test_listar_sync_logs_resume_sem_payload_bruto(self, db, catalogo_pdv, turno):
+        PdvService.registrar_venda(
+            **_venda_kwargs(
+                catalogo_pdv, turno, synced_offline=True, device_id="terminal-01"
+            )
+        )
+
+        logs = PdvService.listar_sync_logs()
+
+        assert len(logs) == 1
+        assert logs[0]["outcome"] == "ACCEPTED"
+        assert logs[0]["device_id"] == "terminal-01"
+        assert "payload_snapshot" not in logs[0]
+        assert logs[0]["payload_summary"] == {
+            "shift_id": turno.id,
+            "source_name": "Cachoeira",
+            "payment_method": "CASH",
+            "item_count": 1,
+            "total_quantity": 2,
+        }
+
+    def test_listar_sync_logs_filtra_outcome(self, db, catalogo_pdv, turno):
+        kwargs = _venda_kwargs(catalogo_pdv, turno)
+        PdvService.registrar_venda(**dict(kwargs, synced_offline=True, device_id="terminal-01"))
+        PdvService.registrar_venda(**dict(kwargs, device_id="terminal-01"))
+
+        logs = PdvService.listar_sync_logs(outcome="REJECTED_DUPLICATE")
+
+        assert len(logs) == 1
+        assert logs[0]["outcome"] == "REJECTED_DUPLICATE"
+
+    def test_listar_sync_logs_rejeita_outcome_invalido(self, db):
+        with pytest.raises(ValueError, match="Outcome de sync inválido"):
+            PdvService.listar_sync_logs(outcome="INVALIDO")
 
 
 class TestAnexarComanda:

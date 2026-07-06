@@ -10,8 +10,10 @@ Prefixo: /api/v1/pdv (registrado em app/__init__.py).
 | /shifts/open                      | POST   | pdv.manage_shift   |
 | /shifts/<id>/close                | POST   | pdv.manage_shift   |
 | /shifts/<id>/report               | GET    | pdv.view_reports   |
+| /sync-logs                        | GET    | pdv.view_reports   |
 | /catalog                          | GET    | pdv.operate        |
 | /quote                            | POST   | pdv.operate        |
+| /manager-override/authorize       | POST   | pdv.operate        |
 | /sale                             | POST   | pdv.operate        |
 | /sale/comanda-append              | POST   | pdv.operate        |
 | /customer-lookup                  | GET    | pdv.operate        |
@@ -144,6 +146,24 @@ def relatorio_turno(shift_id: int):
         return _erro(str(exc), 404)
 
 
+@bp.route("/sync-logs", methods=["GET"])
+@login_required
+@require_permission("pdv", "view_reports")
+def listar_sync_logs():
+    """Lista tentativas de sync offline para reconciliação gerencial.
+
+    Query params: outcome (opcional), limit (opcional, máximo 200).
+    """
+    try:
+        logs = PdvService.listar_sync_logs(
+            outcome=request.args.get("outcome") or None,
+            limit=request.args.get("limit", default=100, type=int) or 100,
+        )
+    except ValueError as exc:
+        return _erro(str(exc))
+    return jsonify({"sync_logs": logs})
+
+
 # ---------------------------------------------------------------------------
 # Catálogo & cotação
 # ---------------------------------------------------------------------------
@@ -217,6 +237,26 @@ def cotacao():
 # ---------------------------------------------------------------------------
 
 
+@bp.route("/manager-override/authorize", methods=["POST"])
+@login_required
+@require_permission("pdv", "operate")
+def autorizar_manager_override():
+    """Valida credenciais de gerente para override pontual do PDV.
+
+    Body JSON: cpf, senha, reason.
+    """
+    data = request.get_json(silent=True) or {}
+    try:
+        override = PdvService.autorizar_manager_override(
+            cpf=data.get("cpf") or "",
+            senha=data.get("senha") or "",
+            reason=data.get("reason") or "",
+        )
+    except ValueError as exc:
+        return _erro(str(exc), 403)
+    return jsonify({"manager_override": override})
+
+
 @bp.route("/sale", methods=["POST"])
 @login_required
 @require_permission("pdv", "operate")
@@ -227,7 +267,8 @@ def registrar_venda():
     items [{item_id, quantity, resource_id?}], payment_method
     (CASH | EXTERNAL_CARD_TERMINAL | MP_PIX | MP_CARD),
     customer_name?, customer_document?, amount_tendered?,
-    manual_discount_percent?, force_overbooking?, synced_offline?, device_id?.
+    manual_discount_percent?, force_overbooking?, manager_override?,
+    synced_offline?, device_id?.
 
     Respostas: 201 criada · 200 duplicata idempotente · 400 validação ·
     409 conflito de estoque (OverbookingError).
@@ -246,6 +287,7 @@ def registrar_venda():
             amount_tendered=data.get("amount_tendered"),
             manual_discount_percent=float(data.get("manual_discount_percent", 0) or 0),
             force_overbooking=bool(data.get("force_overbooking", False)),
+            manager_override=data.get("manager_override"),
             synced_offline=bool(data.get("synced_offline", False)),
             device_id=data.get("device_id"),
             ator_id=_ator_id(),

@@ -80,6 +80,7 @@ from app.services.resource_notice_service import ResourceNoticeService
 from app.services.analytics_service import AnalyticsService
 from app.services.blacklist_service import BlacklistService, ClientBlacklistedError
 from app.services.configuracao_service import ConfiguracaoService
+from app.services.pdv_service import PdvService
 from app.services.reserva_pricing_service import ReservaPricingService
 from app.services.reserva_service import OverbookingError, ReservaService, SecurityDepositService
 
@@ -1916,6 +1917,32 @@ def pdv_caixa():
     consumida está em /api/v1/pdv (ver docs/pdv/README.md).
     """
     return render_template("reservas/pdv.html")
+
+
+@bp.route("/pdv/reconciliacao", methods=["GET"])
+@login_required
+@require_permission("pdv", "view_reports")
+def pdv_reconciliacao():
+    """Tela gerencial para revisar tentativas de sync offline do PDV."""
+    outcome = request.args.get("outcome") or None
+    try:
+        logs = PdvService.listar_sync_logs(outcome=outcome, limit=100)
+    except ValueError as exc:
+        flash(str(exc), "error")
+        outcome = None
+        logs = PdvService.listar_sync_logs(limit=100)
+    return render_template(
+        "reservas/pdv_sync_logs.html",
+        logs=logs,
+        outcome=outcome,
+        outcomes=[
+            ("", "Todos"),
+            ("ACCEPTED", "Aceitas"),
+            ("REJECTED_STOCK", "Estoque"),
+            ("REJECTED_DUPLICATE", "Duplicadas"),
+            ("REJECTED_VALIDATION", "Validação"),
+        ],
+    )
 
 
 @bp.route("/pdv-sw.js", methods=["GET"])

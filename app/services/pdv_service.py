@@ -21,7 +21,9 @@ from decimal import Decimal
 
 from app.core.audit import AuditService
 from app.core.models import AuditAction
+from app.core.permissions import has_permission
 from app.extensions import db
+from app.models.funcionario import Funcionario, validar_cpf
 from app.models.pdv import (
     PdvHeldCart,
     PdvOfflineSyncLog,
@@ -277,6 +279,75 @@ class PdvService(BaseService):
             "sales_count": int(sum(t["count"] for t in totals)),
         }
 
+    @classmethod
+    def listar_sync_logs(
+        cls,
+        *,
+        outcome: str | PdvSyncOutcome | None = None,
+        limit: int = 100,
+    ) -> list[dict]:
+        """Lista tentativas de sincronização offline para reconciliação gerencial.
+
+        O retorno evita expor o payload bruto; a tela gerencial precisa de
+        status, identificadores e um resumo operacional da venda.
+        """
+        try:
+            safe_limit = max(1, min(int(limit or 100), 200))
+        except (TypeError, ValueError):
+            safe_limit = 100
+
+        query = db.session.query(PdvOfflineSyncLog)
+        if outcome:
+            try:
+                parsed_outcome = (
+                    outcome if isinstance(outcome, PdvSyncOutcome)
+                    else PdvSyncOutcome(str(outcome))
+                )
+            except ValueError as exc:
+                raise ValueError("Outcome de sync inválido.") from exc
+            query = query.filter(PdvOfflineSyncLog.outcome == parsed_outcome)
+
+        logs = query.order_by(
+            PdvOfflineSyncLog.processed_at.desc(),
+            PdvOfflineSyncLog.id.desc(),
+        ).limit(safe_limit).all()
+        return [cls._snapshot_sync_log(log) for log in logs]
+
+    @classmethod
+    def autorizar_manager_override(
+        cls,
+        *,
+        cpf: str,
+        senha: str,
+        reason: str,
+    ) -> dict:
+        """Valida credenciais de gerente para um override pontual do PDV."""
+        from werkzeug.security import check_password_hash
+
+        motivo = (reason or "").strip()
+        if len(motivo) < 10:
+            raise ValueError("Informe um motivo com pelo menos 10 caracteres.")
+        if not senha:
+            raise ValueError("Senha do gerente é obrigatória.")
+
+        cpf_limpo = validar_cpf(cpf or "")
+        gerente = db.session.query(Funcionario).filter(
+            Funcionario.cpf == cpf_limpo,
+            Funcionario.ativo.is_(True),
+        ).first()
+        if not gerente or not gerente.senha_hash:
+            raise ValueError("Credenciais de gerente inválidas.")
+        if not check_password_hash(gerente.senha_hash, senha):
+            raise ValueError("Credenciais de gerente inválidas.")
+        if not has_permission(gerente.id, "pdv", "manage_shift"):
+            raise ValueError("Funcionário sem permissão gerencial para override PDV.")
+
+        return {
+            "manager_id": gerente.id,
+            "manager_name": gerente.nome,
+            "reason": motivo,
+        }
+
     # ------------------------------------------------------------------
     # Vendas
     # ------------------------------------------------------------------
@@ -296,6 +367,7 @@ class PdvService(BaseService):
         amount_tendered: float | None = None,
         manual_discount_percent: float = 0.0,
         force_overbooking: bool = False,
+        manager_override: dict | None = None,
         synced_offline: bool = False,
         device_id: str | None = None,
         ator_id: int | None = None,
@@ -327,6 +399,7 @@ class PdvService(BaseService):
             amount_tendered: Valor entregue em dinheiro (para cálculo de troco).
             manual_discount_percent: Desconto manual do operador (0-100).
             force_overbooking: Override gerencial de conflito de estoque.
+            manager_override: Dict retornado por autorizar_manager_override().
             synced_offline: True se a venda veio da fila offline.
             device_id: Identificador estável do terminal (obrigatório se
                 synced_offline=True, para a trilha PdvOfflineSyncLog).
@@ -350,6 +423,16 @@ class PdvService(BaseService):
             raise ValueError(
                 "Método COMANDA deve usar anexar_comanda(), não registrar_venda()."
             )
+        override_details = cls._validar_manager_override(
+            manager_override,
+            required=force_overbooking,
+        )
+        sync_payload = {
+            "shift_id": shift_id,
+            "source_name": source_name,
+            "payment_method": method.value,
+            "items": items,
+        }
 
         # 1. Idempotência — reenvio da fila offline é no-op
         existente = db.session.query(PdvSale).filter(
@@ -358,7 +441,7 @@ class PdvService(BaseService):
         if existente:
             if device_id:
                 cls._log_sync(
-                    client_sale_uuid, device_id, {"items": items},
+                    client_sale_uuid, device_id, sync_payload,
                     PdvSyncOutcome.REJECTED_DUPLICATE,
                     "Venda já registrada — retorno idempotente.",
                 )
@@ -393,7 +476,7 @@ class PdvService(BaseService):
             if device_id:
                 db.session.rollback()
                 cls._log_sync(
-                    client_sale_uuid, device_id, {"items": items},
+                    client_sale_uuid, device_id, sync_payload,
                     PdvSyncOutcome.REJECTED_VALIDATION, str(exc),
                 )
                 db.session.commit()
@@ -429,7 +512,7 @@ class PdvService(BaseService):
             if device_id:
                 db.session.rollback()
                 cls._log_sync(
-                    client_sale_uuid, device_id, {"items": items},
+                    client_sale_uuid, device_id, sync_payload,
                     PdvSyncOutcome.REJECTED_STOCK, str(exc),
                 )
                 db.session.commit()
@@ -438,7 +521,7 @@ class PdvService(BaseService):
             if device_id:
                 db.session.rollback()
                 cls._log_sync(
-                    client_sale_uuid, device_id, {"items": items},
+                    client_sale_uuid, device_id, sync_payload,
                     PdvSyncOutcome.REJECTED_VALIDATION, str(exc),
                 )
                 db.session.commit()
@@ -481,9 +564,25 @@ class PdvService(BaseService):
             new_state=cls._snapshot(sale, _SALE_SNAPSHOT_FIELDS),
             actor_id=ator_id,
         )
+        if override_details:
+            AuditService.log(
+                AuditAction.update,
+                _MODULE,
+                entity_id=sale.id,
+                previous_state=None,
+                new_state={
+                    "action": "manager_override",
+                    "client_sale_uuid": client_sale_uuid,
+                    "manager_id": override_details["manager_id"],
+                    "reason": override_details["reason"],
+                    "force_overbooking": force_overbooking,
+                    "synced_offline": synced_offline,
+                },
+                actor_id=ator_id,
+            )
         if device_id:
             cls._log_sync(
-                client_sale_uuid, device_id, {"items": items},
+                client_sale_uuid, device_id, sync_payload,
                 PdvSyncOutcome.ACCEPTED, None,
             )
         db.session.commit()
@@ -908,3 +1007,59 @@ class PdvService(BaseService):
                 error_detail=error_detail,
             )
         )
+
+    @staticmethod
+    def _validar_manager_override(
+        manager_override: dict | None,
+        *,
+        required: bool,
+    ) -> dict | None:
+        """Valida e normaliza um override gerencial já autorizado."""
+        if not manager_override:
+            if required:
+                raise ValueError("Override gerencial obrigatório para forçar overbooking.")
+            return None
+
+        try:
+            manager_id = int(manager_override.get("manager_id") or 0)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("Gerente do override inválido.") from exc
+        reason = (manager_override.get("reason") or "").strip()
+        if not manager_id:
+            raise ValueError("Gerente do override inválido.")
+        if len(reason) < 10:
+            raise ValueError("Informe um motivo com pelo menos 10 caracteres.")
+        if not has_permission(manager_id, "pdv", "manage_shift"):
+            raise ValueError("Funcionário sem permissão gerencial para override PDV.")
+
+        return {"manager_id": manager_id, "reason": reason}
+
+    @staticmethod
+    def _snapshot_sync_log(log: PdvOfflineSyncLog) -> dict:
+        """Snapshot compacto e não sensível do log de sync offline."""
+        payload = log.payload_snapshot or {}
+        items = payload.get("items") or []
+        total_quantity = 0
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            try:
+                total_quantity += int(item.get("quantity") or 0)
+            except (TypeError, ValueError):
+                continue
+
+        return {
+            "id": log.id,
+            "client_sale_uuid": log.client_sale_uuid,
+            "device_id": log.device_id,
+            "outcome": log.outcome.value if hasattr(log.outcome, "value") else str(log.outcome),
+            "error_detail": log.error_detail,
+            "processed_at": log.processed_at.isoformat() if log.processed_at else None,
+            "payload_summary": {
+                "shift_id": payload.get("shift_id"),
+                "source_name": payload.get("source_name"),
+                "payment_method": payload.get("payment_method"),
+                "item_count": len(items),
+                "total_quantity": total_quantity,
+            },
+        }
