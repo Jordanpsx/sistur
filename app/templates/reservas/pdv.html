@@ -6,8 +6,14 @@
 
   Layout premium POS: 65/35 (catálogo | carrinho), busca grande sticky com
   pills de categoria, itens em cards, carrinho com rodapé fixo (subtotal,
-  métodos rápidos e botão COBRAR). Painel direito tem fundo distinto do
-  catálogo nos dois temas.
+  métodos rápidos e botão COBRAR).
+
+  TEMA: todo o styling usa os tokens semânticos do _design_system.html
+  (--c-surface, --c-text, --c-border, ...) que trocam sob .dark — NUNCA
+  utilitários dark: do Tailwind nem hex cru. Motivo: grande parte do markup
+  é injetado via JS (innerHTML) e classes geradas dinamicamente não são
+  estilizadas de forma confiável pelo Tailwind Play CDN; tokens em CSS
+  próprio funcionam nos dois temas sem depender do JIT.
 
   Zero recargas: turno, catálogo (IndexedDB + índice em memória), carrinho
   (localStorage anti-F5), venda suspensa, pagamento com troco instantâneo e
@@ -21,130 +27,186 @@
 {% block html_title %}PDV (Caixa){% endblock %}
 {% block page_title %}PDV (Caixa){% endblock %}
 {% block page_subtitle %}
-  <p class="text-sm text-slate-500 dark:text-slate-400 mt-0.5">Venda rápida de balcão — operação por teclado</p>
+  <p class="text-sm mt-0.5" style="color:var(--c-text-muted)">Venda rápida de balcão — operação por teclado</p>
 {% endblock %}
 
 {% block main_class %}flex-1 p-0 flex flex-col min-h-0{% endblock %}
 
 {% block reservas_content %}
 <style>
-  /* ── Micro-feedback (<100ms) ─────────────────────────────────── */
-  @keyframes pdv-pulse { 0% { background-color: var(--c-primary-light); } 100% { background-color: transparent; } }
+  /* ════════════════════════════════════════════════════════════════
+     PDV — componentes 100% via tokens semânticos (claro + escuro).
+     ════════════════════════════════════════════════════════════════ */
+
+  /* ── Micro-feedback (<100ms) ── */
+  @keyframes pdv-pulse { 0% { background-color: var(--c-primary-light); } 100% { background-color: var(--c-surface); } }
   .pdv-line-flash { animation: pdv-pulse .5s ease-out; }
   @keyframes pdv-pop { 0% { transform: scale(.97); } 100% { transform: scale(1); } }
   .pdv-card:active { animation: pdv-pop .12s ease-out; }
 
   #pdv-app kbd {
     font-size: 10px; padding: 1px 5px; border-radius: 4px;
-    border: 1px solid rgb(148 163 184 / .5); background: rgb(148 163 184 / .12);
+    border: 1px solid var(--c-border); background: var(--c-surface-2);
+    color: var(--c-text-muted);
+  }
+  .pdv-checkout kbd { border-color: rgba(255,255,255,.5); background: rgba(255,255,255,.15); color: #fff; }
+
+  /* ── Painéis ── */
+  .pdv-panel { background: var(--c-surface); border: 1px solid var(--c-border); }
+  .pdv-cart-panel { background: var(--c-surface-2); border: 1px solid var(--c-border); }
+  .pdv-footer { background: var(--c-surface); border-top: 1px solid var(--c-border); }
+  .pdv-divide { border-color: var(--c-border) !important; }
+
+  /* ── Tipografia semântica ── */
+  .pdv-title { color: var(--c-text); }
+  .pdv-muted { color: var(--c-text-muted); }
+
+  /* ── Inputs / select ── */
+  .pdv-input {
+    width: 100%; border-radius: 12px; font-size: 14px;
+    background: var(--c-surface); color: var(--c-text);
+    border: 1.5px solid var(--c-border);
+  }
+  .pdv-input:focus { border-color: var(--c-primary); outline: none; box-shadow: none; }
+  .pdv-input::placeholder { color: var(--c-text-muted); }
+
+  /* ── Busca grande ── */
+  #pdv-search {
+    min-height: 60px; padding-left: 48px; padding-right: 16px;
+    border-radius: 16px; font-size: 18px; font-weight: 500;
+    border-width: 2px;
   }
 
-  /* ── Cards de item (catálogo) ────────────────────────────────── */
-  .pdv-card {
-    display: flex; align-items: center; justify-content: space-between; gap: 12px;
-    min-height: 64px; padding: 12px 16px; border-radius: 14px; cursor: pointer;
-    border: 1px solid rgb(226 232 240); background: #fff;
-    transition: border-color .12s, box-shadow .12s, transform .12s;
-  }
-  .dark .pdv-card { border-color: rgb(51 65 85); background: rgb(30 41 59); }
-  .pdv-card:hover { border-color: var(--c-primary); box-shadow: 0 2px 10px rgb(0 0 0 / .07); }
-  .pdv-card.active {
-    border-color: var(--c-primary); box-shadow: 0 0 0 2px var(--c-primary);
-    background: var(--c-primary-light);
-  }
-  .dark .pdv-card.active { background: rgb(13 148 136 / .18); }
-  .pdv-card.blocked { opacity: .45; cursor: not-allowed; }
-
-  /* ── Pills de categoria ──────────────────────────────────────── */
+  /* ── Pills de categoria ── */
   .pdv-pill {
     min-height: 38px; padding: 0 16px; border-radius: 999px;
     font-size: 13px; font-weight: 600; white-space: nowrap;
-    border: 1.5px solid rgb(203 213 225); color: rgb(71 85 105); background: transparent;
-    transition: all .12s;
+    border: 1.5px solid var(--c-border); color: var(--c-text-muted);
+    background: transparent; transition: all .12s;
   }
-  .dark .pdv-pill { border-color: rgb(71 85 105); color: rgb(148 163 184); }
   .pdv-pill:hover { border-color: var(--c-primary); color: var(--c-primary); }
   .pdv-pill.sel { background: var(--c-primary); border-color: var(--c-primary); color: #fff; }
 
-  /* ── Botões auxiliares / métodos ─────────────────────────────── */
+  /* ── Cards de item (catálogo) ── */
+  .pdv-card {
+    display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    min-height: 64px; padding: 12px 16px; border-radius: 14px; cursor: pointer;
+    border: 1px solid var(--c-border); background: var(--c-surface);
+    transition: border-color .12s, box-shadow .12s;
+  }
+  .pdv-card:hover { border-color: var(--c-primary); box-shadow: var(--shadow-sm); }
+  .pdv-card.active { border-color: var(--c-primary); box-shadow: 0 0 0 2px var(--c-primary); }
+  .pdv-card.blocked { opacity: .45; cursor: not-allowed; }
+  .pdv-card .nm { font-size: 15px; font-weight: 700; color: var(--c-text); line-height: 1.25;
+                  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .pdv-card .meta { font-size: 11.5px; color: var(--c-text-muted); opacity: .8; margin-top: 2px;
+                    overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .pdv-card .pr { font-size: 15px; font-weight: 800; color: var(--c-text); white-space: nowrap; }
+
+  /* ── Linhas do carrinho ── */
+  .pdv-cartline {
+    display: flex; align-items: center; gap: 8px;
+    padding: 10px 12px; border-radius: 12px; margin-bottom: 6px;
+    background: var(--c-surface); border: 1px solid var(--c-border);
+  }
+  .pdv-cartline .nm { font-size: 13.5px; font-weight: 700; color: var(--c-text);
+                      overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .pdv-cartline .un { font-size: 11px; color: var(--c-text-muted); }
+  .pdv-cartline .tt { width: 80px; text-align: right; font-size: 13.5px; font-weight: 800; color: var(--c-text); }
+  .pdv-qty { width: 32px; text-align: center; font-size: 15px; font-weight: 800; color: var(--c-text); }
+  .pdv-qty-btn {
+    width: 40px; height: 40px; border-radius: 12px; flex: none;
+    border: 1.5px solid var(--c-border); color: var(--c-text);
+    font-size: 18px; font-weight: 700; line-height: 1; transition: all .12s;
+  }
+  .pdv-qty-btn:hover { border-color: var(--c-primary); color: var(--c-primary); }
+
+  /* ── Botões auxiliares / métodos ── */
   .pdv-btn-sec {
     min-height: 44px; border-radius: 12px; font-size: 12.5px; font-weight: 600;
-    border: 1.5px solid rgb(203 213 225); color: rgb(71 85 105);
+    border: 1.5px solid var(--c-border); color: var(--c-text-muted);
     display: inline-flex; align-items: center; justify-content: center; gap: 6px;
-    transition: all .12s;
+    transition: all .12s; background: var(--c-surface);
   }
-  .dark .pdv-btn-sec { border-color: rgb(71 85 105); color: rgb(148 163 184); }
   .pdv-btn-sec:hover { border-color: var(--c-primary); color: var(--c-primary); }
 
   .pdv-fastpay {
     min-height: 52px; border-radius: 12px; font-size: 13px; font-weight: 700;
-    border: 1.5px solid rgb(203 213 225); color: inherit;
+    border: 1.5px solid var(--c-border); color: var(--c-text); background: var(--c-surface);
     display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
     transition: all .12s;
   }
-  .dark .pdv-fastpay { border-color: rgb(71 85 105); }
   .pdv-fastpay:hover:not(:disabled) { border-color: var(--c-primary); color: var(--c-primary); }
   .pdv-fastpay:disabled { opacity: .35; cursor: not-allowed; }
   .pdv-fastpay .ico { font-size: 18px; line-height: 1; }
 
   .pdv-method-btn {
     min-height: 54px; border-radius: 12px; font-size: 14px; font-weight: 700;
-    border: 2px solid rgb(203 213 225); text-align: left; padding: 0 16px;
-    display: flex; align-items: center; gap: 10px; color: inherit; transition: all .12s;
+    border: 2px solid var(--c-border); text-align: left; padding: 0 16px;
+    display: flex; align-items: center; gap: 10px; color: var(--c-text);
+    background: var(--c-surface); transition: all .12s;
   }
-  .dark .pdv-method-btn { border-color: rgb(71 85 105); }
-  .pdv-method-btn.sel { border-color: var(--c-primary); background: var(--c-primary-light); color: var(--c-primary-dark); }
+  .pdv-method-btn.sel { border-color: var(--c-primary); background: var(--c-primary-light); }
   .pdv-method-btn:disabled { opacity: .35; cursor: not-allowed; }
 
   .pdv-quick-btn {
     min-height: 46px; border-radius: 12px; font-size: 13px; font-weight: 700;
-    border: 1.5px solid rgb(203 213 225); color: inherit; transition: all .12s;
+    border: 1.5px solid var(--c-border); color: var(--c-text); background: var(--c-surface);
+    transition: all .12s;
   }
-  .dark .pdv-quick-btn { border-color: rgb(71 85 105); }
   .pdv-quick-btn:hover { border-color: var(--c-primary); color: var(--c-primary); }
 
-  /* ── Botão COBRAR ────────────────────────────────────────────── */
+  /* ── Botão COBRAR ── */
   .pdv-checkout {
     width: 100%; min-height: 60px; border-radius: 16px;
     font-size: 17px; font-weight: 800; letter-spacing: .01em; color: #fff;
     background: linear-gradient(135deg, var(--c-primary), var(--c-primary-dark));
-    box-shadow: 0 4px 14px rgb(13 148 136 / .35);
+    box-shadow: var(--shadow-md);
     transition: transform .1s, box-shadow .12s, opacity .12s;
   }
-  .pdv-checkout:hover:not(:disabled) { transform: translateY(-1px); box-shadow: 0 6px 18px rgb(13 148 136 / .45); }
+  .pdv-checkout:hover:not(:disabled) { transform: translateY(-1px); box-shadow: var(--shadow-lg); }
   .pdv-checkout:active:not(:disabled) { transform: translateY(0); }
   .pdv-checkout:disabled { opacity: .35; box-shadow: none; cursor: not-allowed; }
 
-  /* ── Painel direito: fundo distinto ──────────────────────────── */
-  .pdv-cart-panel { background: rgb(248 250 252); border: 1px solid rgb(226 232 240); }
-  .dark .pdv-cart-panel { background: rgb(15 23 42); border-color: rgb(51 65 85); }
+  /* ── Estados / avisos ── */
+  .pdv-err  { background: var(--c-danger-bg);  color: var(--c-danger-fg);  border: 1px solid var(--c-danger-bd);  border-radius: 12px; font-size: 12px; padding: 12px; }
+  .pdv-warn { background: var(--c-warning-bg); color: var(--c-warning-fg); border: 1px solid var(--c-warning-bd); border-radius: 12px; font-size: 12px; padding: 12px; }
+  .pdv-troco { background: var(--c-primary-light); border-radius: 12px; }
+  .pdv-troco * { color: var(--c-primary-dark); }
+  .dark .pdv-troco * { color: var(--c-primary); }
 
-  .pdv-offline-tint { background: #b45309 !important; }
+  /* ── Modal ── */
+  .pdv-modal { background: var(--c-surface); border: 1px solid var(--c-border); }
+  .pdv-modal-row { border-radius: 12px; transition: background .12s; }
+  .pdv-modal-row:hover { background: var(--c-surface-2); }
+
+  /* ── Barra de status (fixa escura como a sidebar, nos dois temas) ── */
+  #status-bar { background: #0f172a; color: #cbd5e1; }
+  .pdv-offline-tint { background: #b45309 !important; color: #fff !important; }
 </style>
 
 <div id="pdv-app" class="flex flex-col flex-1 min-h-0" style="min-height: calc(100vh - 140px);">
 
   <!-- ══════════════ VIEW: LOADING ══════════════ -->
-  <div id="view-loading" class="flex-1 flex items-center justify-center text-slate-400 text-sm p-10">
+  <div id="view-loading" class="flex-1 flex items-center justify-center text-sm p-10 pdv-muted">
     Carregando PDV…
   </div>
 
   <!-- ══════════════ VIEW: ABRIR TURNO ══════════════ -->
   <div id="view-shift" class="hidden flex-1 items-start justify-center p-6">
-    <div class="w-full max-w-md bg-white dark:bg-slate-800 rounded-2xl shadow-sm border border-slate-200 dark:border-slate-700 p-6 mt-8">
-      <h2 class="text-lg font-bold text-slate-800 dark:text-white mb-1">Abrir turno de caixa</h2>
-      <p class="text-sm text-slate-500 dark:text-slate-400 mb-5">Informe o venue e o fundo de troco na gaveta.</p>
+    <div class="pdv-panel w-full max-w-md rounded-2xl p-6 mt-8" style="box-shadow:var(--shadow-sm)">
+      <h2 class="text-lg font-bold pdv-title mb-1">Abrir turno de caixa</h2>
+      <p class="text-sm pdv-muted mb-5">Informe o venue e o fundo de troco na gaveta.</p>
 
-      <div id="shift-report" class="hidden mb-5 rounded-xl border border-slate-200 dark:border-slate-600 p-4 text-sm"></div>
+      <div id="shift-report" class="hidden mb-5 rounded-xl p-4 text-sm pdv-title" style="border:1px solid var(--c-border)"></div>
 
-      <label class="block text-xs font-semibold text-slate-500 uppercase tracking-wide mb-1.5">Local (venue)</label>
-      <select id="shift-source" class="w-full mb-4 rounded-lg border-slate-300 dark:border-slate-600 dark:bg-slate-700 dark:text-white text-sm" style="min-height:44px"></select>
+      <label class="block text-xs font-semibold pdv-muted uppercase tracking-wide mb-1.5">Local (venue)</label>
+      <select id="shift-source" class="pdv-input mb-4" style="min-height:44px"></select>
 
-      <label class="block text-xs font-semibold text-slate-500 uppercase tracking-wide mb-1.5">Fundo de troco (R$)</label>
-      <input id="shift-float" type="number" min="0" step="0.01" value="0"
-             class="w-full mb-5 rounded-lg border-slate-300 dark:border-slate-600 dark:bg-slate-700 dark:text-white text-sm" style="min-height:44px" />
+      <label class="block text-xs font-semibold pdv-muted uppercase tracking-wide mb-1.5">Fundo de troco (R$)</label>
+      <input id="shift-float" type="number" min="0" step="0.01" value="0" class="pdv-input mb-5" style="min-height:44px" />
 
-      <div id="shift-error" class="hidden mb-4 text-sm text-red-600 dark:text-red-400"></div>
+      <div id="shift-error" class="hidden pdv-err mb-4"></div>
 
       <button id="btn-open-shift" class="pdv-checkout" style="min-height:52px;font-size:15px">
         Abrir turno e iniciar vendas
@@ -157,30 +219,26 @@
     <div class="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-[65fr_35fr] gap-4 p-4">
 
       <!-- ════ PAINEL ESQUERDO: busca + filtros + catálogo (65%) ════ -->
-      <div class="flex flex-col min-h-0 bg-white dark:bg-slate-800 rounded-2xl border border-slate-200 dark:border-slate-700 overflow-hidden">
+      <div class="pdv-panel flex flex-col min-h-0 rounded-2xl overflow-hidden">
 
         <!-- Busca grande, sticky -->
-        <div class="shrink-0 p-4 pb-3 border-b border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 space-y-3">
+        <div class="shrink-0 p-4 pb-3 space-y-3 border-b pdv-divide">
           <div class="relative">
-            <svg class="absolute left-4 top-1/2 -translate-y-1/2 w-5 h-5 text-slate-400 pointer-events-none"
+            <svg class="absolute left-4 top-1/2 -translate-y-1/2 w-5 h-5 pointer-events-none" style="color:var(--c-text-muted)"
                  viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
               <circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>
             </svg>
             <input id="pdv-search" type="text" autocomplete="off" spellcheck="false"
-                   placeholder="Buscar item por nome, ID ou slug…"
-                   class="w-full pl-12 pr-4 rounded-2xl border-2 border-slate-200 dark:border-slate-600 dark:bg-slate-700 dark:text-white text-lg font-medium
-                          focus:border-[var(--c-primary)] focus:ring-0"
-                   style="min-height:60px" />
+                   placeholder="Buscar item por nome, ID ou slug…" class="pdv-input" />
           </div>
           <!-- Pills de categoria -->
           <div id="pdv-filters" class="flex gap-2 overflow-x-auto pb-0.5 -mb-0.5"></div>
         </div>
 
         <!-- Grid de cards -->
-        <div id="pdv-results" class="flex-1 overflow-y-auto p-3 grid content-start gap-2
-                                     grid-cols-1 xl:grid-cols-2"></div>
+        <div id="pdv-results" class="flex-1 overflow-y-auto p-3 grid content-start gap-2 grid-cols-1 xl:grid-cols-2"></div>
 
-        <div class="shrink-0 px-4 py-2 border-t border-slate-200 dark:border-slate-700 flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-slate-400">
+        <div class="shrink-0 px-4 py-2 border-t pdv-divide flex flex-wrap gap-x-4 gap-y-1 text-[11px] pdv-muted">
           <span><kbd>Enter</kbd> adicionar</span><span><kbd>↑↓</kbd> navegar</span>
           <span><kbd>+</kbd>/<kbd>−</kbd> qtd</span><span><kbd>Del</kbd> remover</span>
           <span><kbd>F4</kbd> segurar</span><span><kbd>F6</kbd> retomar</span>
@@ -195,8 +253,8 @@
         <div id="panel-cart" class="flex flex-col flex-1 min-h-0">
 
           <!-- Header: vincular cliente + retomar -->
-          <div class="shrink-0 p-3 border-b border-slate-200 dark:border-slate-700 flex gap-2">
-            <button data-action="comanda" id="btn-link-customer" class="pdv-btn-sec flex-1 !justify-start px-3">
+          <div class="shrink-0 p-3 border-b pdv-divide flex gap-2">
+            <button data-action="comanda" id="btn-link-customer" class="pdv-btn-sec flex-1 px-3" style="justify-content:flex-start">
               <svg class="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                 <path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/>
               </svg>
@@ -214,18 +272,18 @@
           <!-- Linhas do carrinho -->
           <div id="cart-lines" class="flex-1 overflow-y-auto p-2"></div>
 
-          <div id="cart-error" class="hidden shrink-0 mx-3 mb-2 rounded-xl bg-red-50 dark:bg-red-900/30 border border-red-200 dark:border-red-700 text-red-700 dark:text-red-300 text-xs p-3"></div>
+          <div id="cart-error" class="hidden shrink-0 mx-3 mb-2 pdv-err"></div>
 
           <!-- ── RODAPÉ FIXO ── -->
-          <div class="shrink-0 border-t border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800/60 p-4 space-y-3">
+          <div class="pdv-footer shrink-0 p-4 space-y-3">
             <div class="flex items-center justify-between text-sm">
-              <span class="text-slate-500 dark:text-slate-400 font-medium">Subtotal</span>
-              <span id="ft-subtotal" class="font-bold text-slate-800 dark:text-white">R$ 0,00</span>
+              <span class="pdv-muted font-medium">Subtotal</span>
+              <span id="ft-subtotal" class="font-bold pdv-title">R$ 0,00</span>
             </div>
             <div class="flex items-center justify-between gap-2">
-              <label class="text-xs text-slate-500 dark:text-slate-400">Desconto (%)</label>
+              <label class="text-xs pdv-muted">Desconto (%)</label>
               <input id="cart-discount" type="number" min="0" max="100" step="0.5" value="0"
-                     class="w-20 rounded-lg border-slate-300 dark:border-slate-600 dark:bg-slate-700 dark:text-white text-sm text-right" style="min-height:38px" />
+                     class="pdv-input" style="width:80px;min-height:38px;text-align:right" />
             </div>
 
             <!-- Métodos rápidos -->
@@ -237,7 +295,7 @@
 
             <!-- COBRAR -->
             <button data-action="pay" id="btn-pay" class="pdv-checkout" disabled>
-              COBRAR <span id="ft-total">R$ 0,00</span>&nbsp;<kbd style="border-color:rgba(255,255,255,.5);background:rgba(255,255,255,.15)">F8</kbd>
+              COBRAR <span id="ft-total">R$ 0,00</span>&nbsp;<kbd>F8</kbd>
             </button>
 
             <button data-action="hold" class="pdv-btn-sec w-full" style="min-height:40px">
@@ -248,32 +306,32 @@
 
         <!-- ── Painel pagamento (substitui o carrinho, Esc volta) ── -->
         <div id="panel-pay" class="hidden flex-col flex-1 min-h-0">
-          <div class="shrink-0 px-4 py-3 border-b border-slate-200 dark:border-slate-700 flex items-center justify-between">
-            <h3 class="font-bold text-slate-800 dark:text-white text-sm">Pagamento</h3>
-            <button data-action="back" class="text-xs text-slate-500 hover:text-slate-700 dark:hover:text-slate-300" style="min-height:44px">← Voltar <kbd>Esc</kbd></button>
+          <div class="shrink-0 px-4 py-3 border-b pdv-divide flex items-center justify-between">
+            <h3 class="font-bold pdv-title text-sm">Pagamento</h3>
+            <button data-action="back" class="text-xs pdv-muted" style="min-height:44px">← Voltar <kbd>Esc</kbd></button>
           </div>
           <div class="flex-1 overflow-y-auto p-4 space-y-4">
             <div class="text-center">
-              <div class="text-xs font-semibold text-slate-500 uppercase tracking-wide">Total a cobrar</div>
-              <div id="pay-total" class="text-4xl font-extrabold text-slate-900 dark:text-white mt-1">—</div>
-              <div id="pay-quote-note" class="text-[11px] text-slate-400 mt-1"></div>
+              <div class="text-xs font-semibold pdv-muted uppercase tracking-wide">Total a cobrar</div>
+              <div id="pay-total" class="text-4xl font-extrabold pdv-title mt-1">—</div>
+              <div id="pay-quote-note" class="text-[11px] pdv-muted mt-1"></div>
             </div>
             <div id="pay-methods" class="grid grid-cols-1 gap-2"></div>
             <!-- Dinheiro: troco -->
             <div id="pay-cash" class="hidden space-y-3">
               <div class="grid grid-cols-4 gap-2" id="pay-quick"></div>
               <input id="pay-tendered" type="number" min="0" step="0.01" placeholder="Valor recebido (R$)"
-                     class="w-full rounded-xl border-slate-300 dark:border-slate-600 dark:bg-slate-700 dark:text-white text-lg text-right font-bold" style="min-height:50px" />
-              <div class="flex items-center justify-between rounded-xl px-4 py-3" style="background:var(--c-primary-light)">
-                <span class="text-sm font-bold" style="color:var(--c-primary-dark)">TROCO</span>
-                <span id="pay-change" class="text-2xl font-extrabold" style="color:var(--c-primary-dark)">—</span>
+                     class="pdv-input" style="min-height:50px;text-align:right;font-size:18px;font-weight:700" />
+              <div class="pdv-troco flex items-center justify-between px-4 py-3">
+                <span class="text-sm font-bold">TROCO</span>
+                <span id="pay-change" class="text-2xl font-extrabold">—</span>
               </div>
             </div>
-            <div id="pay-error" class="hidden rounded-xl bg-red-50 dark:bg-red-900/30 border border-red-200 dark:border-red-700 text-red-700 dark:text-red-300 text-xs p-3"></div>
+            <div id="pay-error" class="hidden pdv-err"></div>
           </div>
-          <div class="shrink-0 border-t border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800/60 p-4">
+          <div class="pdv-footer shrink-0 p-4">
             <button id="btn-confirm" disabled class="pdv-checkout">
-              Confirmar venda&nbsp;<kbd style="border-color:rgba(255,255,255,.5);background:rgba(255,255,255,.15)">Enter</kbd>
+              Confirmar venda&nbsp;<kbd>Enter</kbd>
             </button>
           </div>
         </div>
@@ -281,22 +339,22 @@
     </div>
 
     <!-- ── Barra de status ── -->
-    <div id="status-bar" class="shrink-0 mx-4 mb-4 rounded-xl bg-slate-900 text-slate-200 text-xs px-4 py-2.5 flex flex-wrap items-center gap-x-5 gap-y-1">
+    <div id="status-bar" class="shrink-0 mx-4 mb-4 rounded-xl text-xs px-4 py-2.5 flex flex-wrap items-center gap-x-5 gap-y-1">
       <span class="flex items-center gap-1.5"><span id="st-dot" class="w-2 h-2 rounded-full bg-emerald-400"></span><span id="st-conn">online</span></span>
       <span id="st-shift">—</span>
       <span id="st-queue" class="hidden text-amber-300 font-semibold"></span>
       <span class="flex-1"></span>
-      <button id="btn-close-shift" class="text-slate-400 hover:text-white underline underline-offset-2" style="min-height:32px">Fechar turno</button>
+      <button id="btn-close-shift" class="underline underline-offset-2" style="min-height:32px;color:inherit">Fechar turno</button>
     </div>
   </div>
 
   <!-- ══════════════ MODAIS ══════════════ -->
   <div id="modal-overlay" class="hidden fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
-    <div id="modal-box" class="w-full max-w-md bg-white dark:bg-slate-800 rounded-2xl shadow-xl border border-slate-200 dark:border-slate-700 max-h-[80vh] flex flex-col overflow-hidden"></div>
+    <div id="modal-box" class="pdv-modal w-full max-w-md rounded-2xl max-h-[80vh] flex flex-col overflow-hidden" style="box-shadow:var(--shadow-lg)"></div>
   </div>
 
   <!-- Toast -->
-  <div id="toast" class="hidden fixed bottom-6 left-1/2 -translate-x-1/2 z-50 px-5 py-3 rounded-xl text-white text-sm font-semibold shadow-lg"></div>
+  <div id="toast" class="hidden fixed bottom-6 left-1/2 -translate-x-1/2 z-50 px-5 py-3 rounded-xl text-white text-sm font-semibold" style="box-shadow:var(--shadow-lg)"></div>
 </div>
 {% endblock %}
 
@@ -306,6 +364,8 @@
 /* ════════════════════════════════════════════════════════════════════
    PDV SPA — estado, cache de catálogo, carrinho anti-F5, pagamento.
    Dinheiro em CENTAVOS (int) em todo o client-side.
+   Markup injetado usa APENAS classes próprias (.pdv-*) + utilitários
+   layout já presentes no HTML estático — nada de cores Tailwind em JS.
    ════════════════════════════════════════════════════════════════════ */
 (function () {
 
@@ -365,7 +425,7 @@ async function api(path, opts = {}) {
 function toast(msg, bad = false) {
   const t = $("toast");
   t.textContent = msg;
-  t.style.background = bad ? "#dc2626" : "var(--c-primary)";
+  t.style.background = bad ? "var(--c-danger-fg)" : "var(--c-primary)";
   t.classList.remove("hidden");
   clearTimeout(t._h);
   t._h = setTimeout(() => t.classList.add("hidden"), 2600);
@@ -456,13 +516,13 @@ function renderResults() {
     const blocked = off && !it.offline_ok;
     return `
     <div data-ridx="${i}" class="pdv-card ${i === S.hi ? "active" : ""} ${blocked ? "blocked" : ""}">
-      <div class="min-w-0">
-        <div class="text-base font-bold text-slate-800 dark:text-white truncate leading-tight">${esc(it.name)} ${blocked ? "🔒" : ""}</div>
-        <div class="text-xs text-slate-500 dark:text-slate-400 truncate mt-0.5" style="opacity:.6">${esc(it.category)}${it.slug ? " · " + esc(it.slug) : ""} · #${it.id}</div>
+      <div style="min-width:0">
+        <div class="nm">${esc(it.name)} ${blocked ? "🔒" : ""}</div>
+        <div class="meta">${esc(it.category)}${it.slug ? " · " + esc(it.slug) : ""} · #${it.id}</div>
       </div>
-      <div class="text-base font-extrabold whitespace-nowrap text-slate-800 dark:text-white">${fmt(it.price_c)}</div>
+      <div class="pr">${fmt(it.price_c)}</div>
     </div>`;
-  }).join("") || `<div class="col-span-full p-8 text-center text-sm text-slate-400">Nenhum item encontrado.</div>`;
+  }).join("") || `<div class="pdv-muted" style="grid-column:1/-1;padding:32px;text-align:center;font-size:14px">Nenhum item encontrado.</div>`;
 }
 
 /* ── Carrinho ──────────────────────────────────────────────────── */
@@ -504,19 +564,17 @@ function localTotalC() {
 function renderCart() {
   const box = $("cart-lines");
   box.innerHTML = S.cart.lines.map((l) => `
-    <div data-line="${l.item_id}" class="flex items-center gap-2 px-3 py-2.5 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 mb-1.5 ${S.cart.lastTouched === l.item_id ? "pdv-line-flash" : ""}">
-      <div class="flex-1 min-w-0">
-        <div class="text-sm font-bold text-slate-800 dark:text-white truncate">${esc(l.name)}</div>
-        <div class="text-[11px] text-slate-400">${fmt(l.price_c)} un.</div>
+    <div data-line="${l.item_id}" class="pdv-cartline ${S.cart.lastTouched === l.item_id ? "pdv-line-flash" : ""}">
+      <div style="flex:1;min-width:0">
+        <div class="nm">${esc(l.name)}</div>
+        <div class="un">${fmt(l.price_c)} un.</div>
       </div>
-      <div class="flex items-center gap-1">
-        <button data-qty="-1" data-item="${l.item_id}" class="w-10 h-10 rounded-xl border-1.5 border-slate-300 dark:border-slate-600 font-bold text-lg leading-none hover:border-[var(--c-primary)] hover:text-[var(--c-primary)]" style="border-width:1.5px">−</button>
-        <span class="w-8 text-center text-base font-extrabold text-slate-800 dark:text-white">${l.qty}</span>
-        <button data-qty="1" data-item="${l.item_id}" class="w-10 h-10 rounded-xl border-1.5 border-slate-300 dark:border-slate-600 font-bold text-lg leading-none hover:border-[var(--c-primary)] hover:text-[var(--c-primary)]" style="border-width:1.5px">+</button>
-      </div>
-      <div class="w-20 text-right text-sm font-extrabold text-slate-800 dark:text-white">${fmt(l.qty * l.price_c)}</div>
+      <button data-qty="-1" data-item="${l.item_id}" class="pdv-qty-btn">−</button>
+      <span class="pdv-qty">${l.qty}</span>
+      <button data-qty="1" data-item="${l.item_id}" class="pdv-qty-btn">+</button>
+      <div class="tt">${fmt(l.qty * l.price_c)}</div>
     </div>`).join("") ||
-    `<div class="p-8 text-center text-sm text-slate-400">Carrinho vazio.<br/>Busque um item e pressione <kbd>Enter</kbd>.</div>`;
+    `<div class="pdv-muted" style="padding:32px;text-align:center;font-size:14px">Carrinho vazio.<br/>Busque um item e pressione <kbd>Enter</kbd>.</div>`;
 
   const total = localTotalC();
   $("ft-subtotal").textContent = fmt(subtotalC());
@@ -555,13 +613,13 @@ function holdCart() {
 function openHeldModal() {
   if (!S.held.length) { toast("Nenhum carrinho suspenso."); return; }
   openModal(`
-    <div class="px-5 py-4 border-b border-slate-200 dark:border-slate-700 font-bold text-slate-800 dark:text-white text-sm">Retomar carrinho suspenso</div>
+    <div class="px-5 py-4 border-b pdv-divide font-bold pdv-title text-sm">Retomar carrinho suspenso</div>
     <div class="overflow-y-auto p-2">
       ${S.held.map((h, i) => `
-        <button data-held="${i}" class="w-full flex items-center justify-between gap-3 px-4 py-3 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-700 text-left" style="min-height:56px">
-          <div><div class="text-sm font-bold text-slate-800 dark:text-white">${esc(h.label)}</div>
-          <div class="text-[11px] text-slate-400">${h.cart.lines.length} itens · ${new Date(h.heldAt).toLocaleTimeString("pt-BR")}</div></div>
-          <div class="text-sm font-extrabold">${fmt(h.cart.lines.reduce((a, l) => a + l.qty * l.price_c, 0))}</div>
+        <button data-held="${i}" class="pdv-modal-row w-full flex items-center justify-between gap-3 px-4 py-3 text-left" style="min-height:56px">
+          <div><div class="text-sm font-bold pdv-title">${esc(h.label)}</div>
+          <div class="text-[11px] pdv-muted">${h.cart.lines.length} itens · ${new Date(h.heldAt).toLocaleTimeString("pt-BR")}</div></div>
+          <div class="text-sm font-extrabold pdv-title">${fmt(h.cart.lines.reduce((a, l) => a + l.qty * l.price_c, 0))}</div>
         </button>`).join("")}
     </div>`);
 }
@@ -577,12 +635,12 @@ function restoreHeld(i) {
 /* ── Comanda (F7): vincular hóspede ────────────────────────────── */
 function openComandaModal() {
   openModal(`
-    <div class="px-5 py-4 border-b border-slate-200 dark:border-slate-700 font-bold text-slate-800 dark:text-white text-sm">Vincular à comanda do hóspede</div>
+    <div class="px-5 py-4 border-b pdv-divide font-bold pdv-title text-sm">Vincular à comanda do hóspede</div>
     <div class="p-4">
       <input id="cm-q" type="text" placeholder="CPF ou nome (mín. 3 caracteres)…" autocomplete="off"
-             class="w-full rounded-xl border-slate-300 dark:border-slate-600 dark:bg-slate-700 dark:text-white text-sm" style="min-height:48px" />
+             class="pdv-input" style="min-height:48px" />
       <div id="cm-results" class="mt-2 max-h-64 overflow-y-auto"></div>
-      ${S.cart.customer ? `<button id="cm-unlink" class="mt-3 w-full pdv-btn-sec" style="color:#dc2626;border-color:#fca5a5">Desvincular ${esc(S.cart.customer.name)}</button>` : ""}
+      ${S.cart.customer ? `<button id="cm-unlink" class="pdv-btn-sec mt-3 w-full" style="color:var(--c-danger-fg);border-color:var(--c-danger-bd)">Desvincular ${esc(S.cart.customer.name)}</button>` : ""}
     </div>`);
   const q = $("cm-q");
   q.focus();
@@ -595,10 +653,10 @@ function openComandaModal() {
       const list = res.ok ? res.body.results : [];
       $("cm-results").innerHTML = list.map((r) => `
         <button data-cust='${esc(JSON.stringify({ reserva_id: r.reserva_id, name: r.customer_name }))}'
-                class="w-full text-left px-3 py-2.5 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-700" style="min-height:50px">
-          <div class="text-sm font-bold text-slate-800 dark:text-white">${esc(r.customer_name)}</div>
-          <div class="text-[11px] text-slate-400">#${r.reserva_id} · ${esc(r.status)} · ${esc(r.customer_document || "sem doc.")}</div>
-        </button>`).join("") || `<div class="p-4 text-center text-xs text-slate-400">Nada encontrado.</div>`;
+                class="pdv-modal-row w-full text-left px-3 py-2.5" style="min-height:50px">
+          <div class="text-sm font-bold pdv-title">${esc(r.customer_name)}</div>
+          <div class="text-[11px] pdv-muted">#${r.reserva_id} · ${esc(r.status)} · ${esc(r.customer_document || "sem doc.")}</div>
+        </button>`).join("") || `<div class="pdv-muted" style="padding:16px;text-align:center;font-size:12px">Nada encontrado.</div>`;
     }, 300);
   });
   const unlink = $("cm-unlink");
@@ -827,12 +885,12 @@ function updateStatusBar() {
 /* ── Fechar turno ──────────────────────────────────────────────── */
 function openCloseShiftModal() {
   openModal(`
-    <div class="px-5 py-4 border-b border-slate-200 dark:border-slate-700 font-bold text-slate-800 dark:text-white text-sm">Fechar turno #${S.shift.shift_id}</div>
+    <div class="px-5 py-4 border-b pdv-divide font-bold pdv-title text-sm">Fechar turno #${S.shift.shift_id}</div>
     <div class="p-4 space-y-3">
-      ${S.queue.length ? `<div class="rounded-xl bg-amber-50 dark:bg-amber-900/30 border border-amber-300 text-amber-800 dark:text-amber-200 text-xs p-3"><b>${S.queue.length} venda(s) na fila offline.</b> Sincronize antes de fechar — a conferência de gaveta ficará incorreta.</div>` : ""}
-      <label class="block text-xs font-semibold text-slate-500 uppercase tracking-wide">Dinheiro contado na gaveta (R$)</label>
-      <input id="cs-counted" type="number" min="0" step="0.01" class="w-full rounded-xl border-slate-300 dark:border-slate-600 dark:bg-slate-700 dark:text-white text-lg text-right font-bold" style="min-height:48px" />
-      <div id="cs-error" class="hidden text-xs text-red-600"></div>
+      ${S.queue.length ? `<div class="pdv-warn"><b>${S.queue.length} venda(s) na fila offline.</b> Sincronize antes de fechar — a conferência de gaveta ficará incorreta.</div>` : ""}
+      <label class="block text-xs font-semibold pdv-muted uppercase tracking-wide">Dinheiro contado na gaveta (R$)</label>
+      <input id="cs-counted" type="number" min="0" step="0.01" class="pdv-input" style="min-height:48px;text-align:right;font-size:18px;font-weight:700" />
+      <div id="cs-error" class="hidden pdv-err"></div>
       <button id="cs-confirm" class="pdv-checkout" style="min-height:50px;font-size:15px">Fechar turno</button>
     </div>`);
   $("cs-counted").focus();
@@ -845,10 +903,10 @@ function openCloseShiftModal() {
     const r = res.body;
     const diffC = Math.round(r.difference * 100);
     $("shift-report").innerHTML = `
-      <div class="font-bold text-slate-800 dark:text-white mb-2">Turno #${r.shift_id} fechado</div>
-      <div class="flex justify-between"><span>Esperado na gaveta</span><b>${fmt(Math.round(r.closing_expected_amount * 100))}</b></div>
-      <div class="flex justify-between"><span>Contado</span><b>${fmt(Math.round(r.closing_counted_amount * 100))}</b></div>
-      <div class="flex justify-between ${diffC === 0 ? "text-emerald-600" : "text-red-600"}"><span>Diferença</span><b>${fmt(diffC)}</b></div>`;
+      <div class="font-bold pdv-title mb-2">Turno #${r.shift_id} fechado</div>
+      <div class="flex justify-between"><span class="pdv-muted">Esperado na gaveta</span><b>${fmt(Math.round(r.closing_expected_amount * 100))}</b></div>
+      <div class="flex justify-between"><span class="pdv-muted">Contado</span><b>${fmt(Math.round(r.closing_counted_amount * 100))}</b></div>
+      <div class="flex justify-between" style="color:${diffC === 0 ? "var(--c-success-fg)" : "var(--c-danger-fg)"}"><span>Diferença</span><b>${fmt(diffC)}</b></div>`;
     $("shift-report").classList.remove("hidden");
     S.shift = null;
     showView("shift"); loadSources();
