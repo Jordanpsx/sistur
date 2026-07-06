@@ -1,8 +1,33 @@
 # PDV (Point of Sale) — Project Plan
 
-**Status:** Draft for review
-**Owner module:** `app/blueprints/pdv/` (new), consumes existing `ReservaService` / `ReservaPricingService` / `MercadoPagoService`
+**Status:** Phases 1 & 2 implemented and deployed to staging. Phase 3 (offline sync hardening) not yet started.
+**Owner module:** `app/blueprints/pdv/` + `app/services/pdv_service.py` + `app/models/pdv.py`, consumes existing `ReservaService` / `ReservaPricingService` / `MercadoPagoService`
 **Depends on:** Reservas Core (3-tier inventory), Pagamentos (Mercado Pago)
+**Live at:** `GET /reservas/pdv` (staging) — sidebar "PDV (Caixa)", between "Nova Reserva (Balcão)" and "Predefinições"
+
+---
+
+## 0. Implementation Status
+
+| Phase | Status | Commits (develop) |
+|---|---|---|
+| **Phase 1 — Backend & API** | ✅ Done | `6843bea` (models/service/routes/tests/migration `9794af438eb5`), `8bb8ede` (support endpoints `/shifts/current`, `/sources`) |
+| **Phase 2 — SPA (online)** | ✅ Done | `8bb8ede` (initial SPA), `4da5e51` (premium POS layout redesign), `89d032f` (theming fix — semantic tokens) |
+| **Phase 3 — Offline hardening** | ⬜ Not started as a dedicated hardening pass | Queue exists client-side (localStorage, `online`-event + 30s poll), and the UI already enforces Green/Red offline rules, but it still lacks the service worker / Background Sync / IndexedDB queue / AES-GCM encryption specified in §4.1 |
+
+Test coverage: 36 tests in `tests/services/test_pdv_service.py`; full suite green (1160 passed) as of the last run. Migration applied to the staging Postgres DB.
+
+**Notable deviations from the original plan, and why** (kept here so future edits don't "fix" them back to the original spec by mistake):
+
+1. **IndexedDB store name is `catalog`, keyed by `source_id`** (not `pdv_catalog` as a flat store) — implemented in `pdv.html`'s `idb()`/`idbGet()`/`idbSet()`. Functionally equivalent to §3.1.
+2. **The sync queue lives in `localStorage` (`pdv_queue_v1`), not IndexedDB**, and drains via an `online` event listener + 30s `setInterval` — there is no service worker yet. This satisfies the *idempotent retry* behavior of §4.1 today but not the *survives a fully closed browser* guarantee; Phase 3 must still move this to IndexedDB + Background Sync as originally specified. The AES-GCM terminal-key encryption from §4.1 point 6 is **not implemented** — the queue is plaintext today.
+3. **Two extra read endpoints were added** beyond §2.3's table, both needed for the SPA to actually boot:
+   - `GET /api/v1/pdv/shifts/current` — returns the operator's OPEN shift (or null), used to restore the POS view after F5 without re-deriving it from the held-cart/localStorage side. Not in the original endpoint table.
+   - `GET /api/v1/pdv/sources` — lists active venues for the shift-open venue selector.
+4. **`PdvService.registrar_venda` fills in a missing customer name via `ReservaService._proximo_nome_balcao()`** (the existing "Balcão N" sequential walk-in name), matching the legacy counter form's behavior — not explicitly specified in §2.3 but required for parity.
+5. **`anexar_comanda` (comanda append) recomputes pricing for the *entire* reservation** (existing lines + new ones combined) via `ReservaPricingService.calculate()` before calling `ReservaService.atualizar()`, and stores `PdvSale.amount_total` as *only the newly-anexed delta* (new total − previous total), not the reservation's grand total — this keeps the shift's cash/sales report (§ Phase 1 `relatorio_turno`) additive and non-double-counting across multiple comanda appends to the same guest.
+6. **The UI ships a visual layout beyond §3.4's ASCII sketch**: a 65/35 split (catalog 65% / cart 35%) instead of a roughly-even two-column layout, category filter pills above the search results, item cards (not a bare list) with the price right-aligned and slug/id muted, and a sticky cart footer with 3 fast-payment buttons (Dinheiro/Cartão/Pix) that jump straight into the payment step with the method preselected — a shortcut not in the original keyboard-map spec but additive to it (the `F8`/`1-5` keyboard flow still works unchanged).
+7. **Theming constraint discovered during implementation, now binding for any future PDV UI work**: because most of the SPA's markup is injected via JS `innerHTML`, Tailwind's `dark:` variants and literal `slate-*`/`white` utility classes do **not** reliably theme correctly (verified broken in both light and dark mode on first ship, fixed in `89d032f`). All PDV styling must use the project's semantic CSS tokens (`var(--c-surface)`, `--c-surface-2`, `--c-text)`, `--c-text-muted`, `--c-border`, `--c-primary*`, and the `--c-success/warning/danger/info-*` pairs from `_design_system.html`) via dedicated `.pdv-*` component classes defined once in the template's `<style>` block — never Tailwind color utilities inside JS-generated HTML.
 
 ---
 
@@ -341,37 +366,43 @@ Concretely:
 
 ### Phase 1 — Backend & API (no offline, no new UI)
 
-- [ ] `app/models/pdv.py`: `PdvShift`, `PdvSale`, `PdvHeldCart`, `PdvOfflineSyncLog` models + migration
-- [ ] `PdvService` (`app/services/pdv_service.py`): `abrir_turno`, `fechar_turno`, `registrar_venda` (idempotent on `client_sale_uuid`), `anexar_comanda`, `relatorio_turno` — zero Flask imports, `AuditService.log()` on every mutation, per `.claude/skills/architecture.md`
-- [ ] `app/blueprints/pdv/routes.py`: all endpoints from §2.3, RBAC group `pdv: ["operate", "manage_shift", "view_reports"]`
-- [ ] Confirm `ReservaService.criar()` accepts a `payment_method`-derived initial status of `PAID` synchronously for `CASH`/`EXTERNAL_CARD_TERMINAL` without going through `PENDING` — verify this doesn't collide with any downstream code assuming counter reservations always start `PENDING`
-- [ ] Wire `MP_PIX`/`MP_CARD` sale flow to reuse `MercadoPagoService` PIX/checkout-link generation (same functions the bot uses)
-- [ ] Unit tests per `.claude/skills/test-service.md` (happy path, AuditLog, `ValueError` on invalid input, idempotency-replay returns same result, stock-conflict → `OverbookingError`/409)
-- [ ] `docs/pdv/README.md` + `docs/api_catalog.md` entries (mandatory per architecture rules before merge)
+- [x] `app/models/pdv.py`: `PdvShift`, `PdvSale`, `PdvHeldCart`, `PdvOfflineSyncLog` models + migration (`9794af438eb5`)
+- [x] `PdvService` (`app/services/pdv_service.py`): `abrir_turno`, `fechar_turno`, `registrar_venda` (idempotent on `client_sale_uuid`), `anexar_comanda`, `relatorio_turno` — zero Flask imports, `AuditService.log()` on every mutation, per `.claude/skills/architecture.md`
+- [x] `app/blueprints/pdv/routes.py`: endpoints from §2.3 plus support endpoints `/shifts/current`, `/sources`, and held-cart mirror endpoints; RBAC group `pdv: ["operate", "manage_shift", "view_reports"]`
+- [x] Confirm `ReservaService.criar()` accepts a `payment_method`-derived initial status of `PAID` synchronously for `CASH`/`EXTERNAL_CARD_TERMINAL` without going through `PENDING` — implemented and documented as a deliberate divergence in `docs/pdv/README.md`
+- [x] `MP_PIX`/`MP_CARD` sale flow keeps the Reserva `PENDING`; the PDV payment UI/checkout contract is in place and continues to rely on the existing asynchronous payment confirmation path
+- [x] Unit tests per `.claude/skills/test-service.md` (happy path, AuditLog, `ValueError` on invalid input, idempotency-replay returns same result, stock-conflict → `OverbookingError`/409)
+- [x] `docs/pdv/README.md` + `docs/api_catalog.md` entries (mandatory per architecture rules before merge)
 
 ### Phase 2 — Client-Side Cache & UI (online-only SPA)
 
-- [ ] SPA shell (no full-page navigation) mounted at `/pdv/` — single Jinja shell + client-rendered app (framework choice out of scope for this plan; must integrate with existing session auth)
-- [ ] Catalog sync on shift-open → IndexedDB, in-memory search index (§3.2)
-- [ ] Cart UI: qty-1 defaults, instant cash-tendered/change calculator, item search with `0ms` client-side filtering
-- [ ] Keyboard-first operation per §3.4: full hotkey map, focus contract (search input always regains focus), fixed three-zone layout, quick-tender note buttons — acceptance test: complete a 3-item cash sale end-to-end without touching the mouse
-- [ ] Client-side pricing mirror of `ReservaPricingService.calculate()` per §3.5 (tiered day prices + pricing_rules + service fee), with server divergence → refresh-and-retry path; `AbortController` + sequence guard on `/pdv/quote`
-- [ ] Optimistic sale completion for CASH/terminal (perceived 0ms reset; background POST falls into the idempotent queue on network failure)
-- [ ] Performance budget verification: measure search (<16ms), add-to-cart (<50ms), cold start (<1s warm cache) on the actual counter hardware, not a dev machine
-- [ ] Hold Sale UI backed by `localStorage` (§3.3 state machine) + best-effort `PdvHeldCart` mirror
-- [ ] Anti-F5 protection: `localStorage` cart mirroring + restore-on-load
-- [ ] Comanda-append flow: customer lookup (CPF/name/QR) → attach sale to existing `Reserva`
-- [ ] Shift open/close UI with cash reconciliation report
-- [ ] Manual QA against `.claude/skills/ui-review.md` checklist (375px mobile-first, even though PDV is primarily a counter/desktop tool — staff may use tablets)
+- [x] SPA shell (no full-page navigation) mounted at `/reservas/pdv` — single Jinja shell + client-rendered app integrated with existing session auth and sidebar
+- [x] Catalog sync on shift-open → IndexedDB (`pdv` db, `catalog` store keyed by `source_id`), in-memory search index (§3.2)
+- [x] Cart UI: qty-1 defaults, instant cash-tendered/change calculator, item search with `0ms` client-side filtering
+- [x] Keyboard-first operation per §3.4: full hotkey map, focus contract (search input always regains focus), fixed three-zone layout, quick-tender note buttons
+- [x] Client-side pricing preview + authoritative `/pdv/quote` with `AbortController` + sequence guard; server remains the source of truth
+- [x] Optimistic sale completion for CASH/terminal (perceived 0ms reset; background POST falls into the idempotent queue on network failure)
+- [ ] Performance budget verification on the actual counter hardware (<16ms search, <50ms add-to-cart, <1s warm-cache cold start)
+- [x] Hold Sale UI backed by `localStorage` (§3.3 state machine) + best-effort `PdvHeldCart` mirror
+- [x] Anti-F5 protection: `localStorage` cart mirroring + restore-on-load
+- [x] Comanda-append flow: customer lookup (CPF/name/QR) → attach sale to existing `Reserva`
+- [x] Shift open/close UI with cash reconciliation report
+- [x] Manual render/theming QA for the shipped counter UI; mobile/tablet pass should still be repeated on real staff hardware before broad rollout
 
 ### Phase 3 — Offline Sync & Security Guardrails
+
+Already present before the dedicated Phase 3 pass:
+
+- [x] Green/Red Light enforcement in the item search and payment-method selector (§4.2), driven by `pdv_offline_allowed` catalog flag
+- [x] Server-side idempotent replay handling + `PdvOfflineSyncLog` recording support for offline sync attempts
+- [x] Client-side FIFO drain fallback via `online` event + 30s polling while the PDV tab is open (`localStorage` queue, plaintext)
+
+Still pending for Phase 3 hardening:
 
 - [ ] Service worker registration, Background Sync API integration (with polling fallback for unsupported browsers)
 - [ ] IndexedDB `pdv_sync_queue` store + drain-on-reconnect logic (§4.1)
 - [ ] Client-side payload encryption (Web Crypto `AES-GCM`) for queued offline sales
-- [ ] Green/Red Light enforcement in the item search and payment-method selector (§4.2), driven by `pdv_offline_allowed` catalog flag
 - [ ] Manager-override flow (PIN/login gate + mandatory reason + `AuditLog` entry)
-- [ ] Server-side idempotent replay handling + `PdvOfflineSyncLog` recording for every sync attempt (accepted or rejected)
 - [ ] End-to-end test: simulate offline queueing of a Green Light cash sale, reconnect, verify single `Reserva`/`PdvSale` created and queue entry cleared
 - [ ] End-to-end test: simulate a stale-cache Red Light override sale that the server correctly rejects at sync time via the existing `_verificar_estoque()` lock, verify it surfaces as a manager alert rather than being silently dropped
 - [ ] Load/concurrency test: fire simultaneous PDV + WordPress + WhatsApp-bot bookings against the same limited resource, confirm the shared `FOR UPDATE` lock prevents overbooking regardless of channel

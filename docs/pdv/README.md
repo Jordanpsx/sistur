@@ -233,7 +233,7 @@ backend nesta fase:
 
 ## Testes
 
-`tests/services/test_pdv_service.py` — 32 testes: happy paths, AuditLog,
+`tests/services/test_pdv_service.py` — 36 testes: happy paths, AuditLog,
 idempotência, PAID imediato p/ CASH, troco, PENDING p/ MP_PIX, walk-in
 "Balcão N", OverbookingError em recurso finito, trilha de sync, flags
 offline do catálogo, conferência de gaveta.
