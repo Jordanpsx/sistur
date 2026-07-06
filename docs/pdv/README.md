@@ -207,13 +207,14 @@ Valores monetários em **centavos (int)** em todo o client-side.
 - **Atalhos:** `Enter` adiciona · `↑↓` navega · `+`/`−` qtd da última linha · `Del` remove · `F4` segurar · `F6` retomar · `F7` comanda · `F8` pagamento · `1-5` método · `Esc` volta.
 - **Pagamento:** total local instantâneo + cotação autoritativa via `/quote` (AbortController + sequence guard contra resposta fora de ordem). Dinheiro: botões de cédulas ≥ total + troco calculado a cada tecla.
 - **Confirmação otimista:** carrinho limpa e foco volta à busca imediatamente; `POST /sale` roda em background. Erro HTTP (400/409) restaura o carrinho e mostra banner inline (409 com nome do recurso em conflito). Falha de **rede** com itens 🟢 + CASH/maquininha → fila offline IndexedDB (`synced_offline: true` + `device_id`), drenada em FIFO pelo service worker/Background Sync quando disponível e pelo fallback da aba (`online` + 30s).
+- **Fila offline operacional:** barra inferior exibe vendas pendentes, última tentativa/erro e botão "Sincronizar agora"; o modal de fechamento do turno repete o alerta e oferece retry antes da conferência de gaveta.
 - **Regras semáforo na UI:** offline → itens 🔴 (`pdv_offline_allowed: false`) ficam com cadeado e não entram no carrinho; métodos MP e Comanda desabilitados; barra de status fica âmbar.
 - **Comanda (F7):** lookup por CPF/nome → vincula hóspede ao carrinho → método 5 no pagamento faz `POST /sale/comanda-append`.
 - **Fechar turno:** modal com valor contado → exibe esperado/contado/diferença; avisa se há vendas na fila offline antes de fechar.
 
 ### Pendências para a Fase 3
 
-Validar a recuperabilidade em terminal real (F5 offline com app shell cacheado, fechar/reabrir navegador, reiniciar sistema, sync sem aba aberta), melhorar a UI de reconciliação/pendências, implementar override gerencial com PIN para itens 🔴 offline e avaliar AES-GCM apenas como hardening opcional depois que a fila recuperável estiver provada.
+Corrigir e validar F5 offline em staging/terminal real (o app-shell cache já existe, mas ainda falhou na validação reportada), validar fechar/reabrir navegador, reiniciar sistema e sync sem aba aberta, melhorar a UI gerencial de reconciliação/pendências, implementar override gerencial com PIN para itens 🔴 offline e avaliar AES-GCM apenas como hardening opcional depois que a fila recuperável estiver provada.
 
 ---
 

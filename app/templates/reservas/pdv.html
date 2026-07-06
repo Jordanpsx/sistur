@@ -149,6 +149,14 @@
     transition: all .12s; background: var(--c-surface);
   }
   .pdv-btn-sec:hover { border-color: var(--c-primary); color: var(--c-primary); }
+  .pdv-sync-btn {
+    min-height: 32px; border-radius: 10px; padding: 0 10px;
+    border: 1px solid color-mix(in srgb, var(--c-warning-bd) 80%, var(--c-border) 20%);
+    background: var(--c-warning-bg); color: var(--c-warning-fg);
+    font-size: 11px; font-weight: 800; transition: all .12s;
+  }
+  .pdv-sync-btn:hover:not(:disabled) { border-color: var(--c-primary); color: var(--c-primary); }
+  .pdv-sync-btn:disabled { opacity: .45; cursor: not-allowed; }
 
   .pdv-fastpay {
     min-height: 52px; border-radius: 12px; font-size: 13px; font-weight: 700;
@@ -399,6 +407,8 @@
       <span class="flex items-center gap-1.5"><span id="st-dot" class="w-2 h-2 rounded-full bg-emerald-400"></span><span id="st-conn">online</span></span>
       <span id="st-shift">—</span>
       <span id="st-queue" class="hidden text-amber-300 font-semibold"></span>
+      <span id="st-queue-meta" class="hidden pdv-muted"></span>
+      <button id="btn-sync-now" class="hidden pdv-sync-btn" type="button">Sincronizar agora</button>
       <span class="flex-1"></span>
       <button id="btn-close-shift" class="underline underline-offset-2" style="min-height:32px;color:inherit">Fechar turno</button>
     </div>
@@ -429,6 +439,7 @@ const API = "/api/v1/pdv";
 const LS_CART  = "pdv_cart_v1";
 const LS_HELD  = "pdv_held_v1";
 const LS_QUEUE = "pdv_queue_v1";
+const LS_QUEUE_META = "pdv_queue_meta_v1";
 const LS_DEV   = "pdv_device_id";
 const IDB_NAME = "pdv";
 const IDB_VERSION = 2;
@@ -446,6 +457,7 @@ const S = {
   cart: newCart(),
   held: loadJSON(LS_HELD, []),
   queue: [],
+  queueMeta: loadJSON(LS_QUEUE_META, { lastAttemptAt: null, lastStatus: null, lastError: null }),
   paying: false,
   payMethod: null,
   quote: null,          // resposta autoritativa de /quote
@@ -457,6 +469,11 @@ const S = {
 function newCart() { return { lines: [], discount: 0, customer: null, createdAt: Date.now() }; }
 function loadJSON(k, fb) { try { return JSON.parse(localStorage.getItem(k)) ?? fb; } catch { return fb; } }
 function saveJSON(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} }
+function setQueueMeta(status, error = null) {
+  S.queueMeta = { lastAttemptAt: Date.now(), lastStatus: status, lastError: error };
+  saveJSON(LS_QUEUE_META, S.queueMeta);
+  updateStatusBar();
+}
 function deviceId() {
   let d = localStorage.getItem(LS_DEV);
   if (!d) { d = "term-" + crypto.randomUUID().slice(0, 8); localStorage.setItem(LS_DEV, d); }
@@ -466,6 +483,7 @@ function deviceId() {
 /* ── Utilidades ────────────────────────────────────────────────── */
 const $ = (id) => document.getElementById(id);
 const fmt = (c) => (c / 100).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
+const fmtTime = (ts) => ts ? new Date(ts).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" }) : "";
 const norm = (s) => (s || "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "");
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (m) => ({ "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;" }[m]));
 const online = () => navigator.onLine;
@@ -589,6 +607,7 @@ async function queueAdd(path, payload) {
     saveJSON(LS_QUEUE, S.queue);
     updateStatusBar();
   }
+  setQueueMeta("pending", null);
   await registerPdvSync();
   return job;
 }
@@ -1057,25 +1076,44 @@ function restoreSnapshot() {
 
 /* ── Fila offline: drenagem FIFO ───────────────────────────────── */
 let draining = false;
-async function drainQueue() {
+async function drainQueue(manual = false) {
   await queueRefresh();
-  if (draining || !online() || !S.queue.length) return;
+  if (draining) return;
+  if (!S.queue.length) {
+    if (manual) toast("Fila offline vazia.");
+    return;
+  }
+  if (!online()) {
+    setQueueMeta("offline", "sem conexão");
+    if (manual) toast("Sem internet — fila mantida.", true);
+    return;
+  }
   draining = true;
+  setQueueMeta("running", null);
   try {
     while (S.queue.length) {
       const job = S.queue[0];
       let res;
       try { res = await api(job.path, { method: "POST", body: JSON.stringify(job.payload) }); }
-      catch { break; }   // ainda sem rede — tenta depois
+      catch {
+        setQueueMeta("offline", "falha de rede");
+        break;
+      }
       if (!res.ok && ![400, 409].includes(res.status)) {
+        setQueueMeta("error", `HTTP ${res.status}`);
         toast(`Fila offline mantida — sync recebeu HTTP ${res.status}.`, true);
         break;
       }
       // ok, duplicata (200) ou rejeição definitiva (400/409): remove da fila.
       // Rejeições definitivas ficam auditadas no servidor p/ reconciliação.
       await queueDelete(job.id);
-      if (res.ok) toast(`Venda offline sincronizada — Reserva #${res.body.reserva_id}`);
-      else toast(`Venda offline rejeitada (${res.status}) — ver log de sincronização.`, true);
+      if (res.ok) {
+        setQueueMeta("synced", null);
+        toast(`Venda offline sincronizada — Reserva #${res.body.reserva_id}`);
+      } else {
+        setQueueMeta("rejected", `HTTP ${res.status}`);
+        toast(`Venda offline rejeitada (${res.status}) — ver log de sincronização.`, true);
+      }
     }
   } finally {
     draining = false; await queueRefresh();
@@ -1093,22 +1131,50 @@ function updateStatusBar() {
   $("status-bar").classList.toggle("pdv-offline-tint", !on);
   if (S.shift) $("st-shift").textContent = `turno #${S.shift.shift_id} · ${S.shift.source_name} · fundo ${fmt(Math.round(S.shift.opening_float_amount * 100))}`;
   const q = $("st-queue");
-  if (S.queue.length) { q.textContent = `⏳ ${S.queue.length} venda(s) na fila offline`; q.classList.remove("hidden"); }
+  const qm = $("st-queue-meta");
+  const syncBtn = $("btn-sync-now");
+  if (S.queue.length) { q.textContent = `⏳ ${S.queue.length} venda(s) pendente(s)`; q.classList.remove("hidden"); }
   else q.classList.add("hidden");
+  if (S.queueMeta?.lastAttemptAt) {
+    const statusLabel = {
+      pending: "pendente",
+      running: "sincronizando",
+      synced: "sincronizado",
+      rejected: "rejeição registrada",
+      offline: "sem rede",
+      error: "erro",
+    }[S.queueMeta.lastStatus] || S.queueMeta.lastStatus;
+    qm.textContent = `última tentativa ${fmtTime(S.queueMeta.lastAttemptAt)} · ${statusLabel}${S.queueMeta.lastError ? " · " + S.queueMeta.lastError : ""}`;
+    qm.classList.remove("hidden");
+  } else {
+    qm.classList.add("hidden");
+  }
+  syncBtn.classList.toggle("hidden", S.queue.length === 0);
+  syncBtn.disabled = !S.queue.length || !on || draining;
+  syncBtn.textContent = draining ? "Sincronizando..." : "Sincronizar agora";
 }
 
 /* ── Fechar turno ──────────────────────────────────────────────── */
 function openCloseShiftModal() {
+  const queueMeta = S.queueMeta?.lastAttemptAt
+    ? `<div class="text-[11px] pdv-muted">Última tentativa: ${fmtTime(S.queueMeta.lastAttemptAt)}${S.queueMeta.lastError ? " · " + esc(S.queueMeta.lastError) : ""}</div>`
+    : "";
   openModal(`
     <div class="px-5 py-4 border-b pdv-divide font-bold pdv-title text-sm">Fechar turno #${S.shift.shift_id}</div>
     <div class="p-4 space-y-3">
-      ${S.queue.length ? `<div class="pdv-warn"><b>${S.queue.length} venda(s) na fila offline.</b> Sincronize antes de fechar — a conferência de gaveta ficará incorreta.</div>` : ""}
+      ${S.queue.length ? `<div class="pdv-warn"><b>${S.queue.length} venda(s) na fila offline.</b> Sincronize antes de fechar — a conferência de gaveta ficará incorreta.${queueMeta}<button id="cs-sync-now" class="pdv-sync-btn mt-3" type="button">Sincronizar agora</button></div>` : ""}
       <label class="block text-xs font-semibold pdv-muted uppercase tracking-wide">Dinheiro contado na gaveta (R$)</label>
       <input id="cs-counted" type="number" min="0" step="0.01" class="pdv-input" style="min-height:48px;text-align:right;font-size:18px;font-weight:700" />
       <div id="cs-error" class="hidden pdv-err"></div>
       <button id="cs-confirm" class="pdv-checkout" style="min-height:50px;font-size:15px">Fechar turno</button>
     </div>`);
   $("cs-counted").focus();
+  const modalSync = $("cs-sync-now");
+  if (modalSync) modalSync.addEventListener("click", async () => {
+    await drainQueue(true);
+    closeModal();
+    openCloseShiftModal();
+  });
   $("cs-confirm").addEventListener("click", async () => {
     const counted = Number($("cs-counted").value);
     if (Number.isNaN(counted)) { $("cs-error").textContent = "Informe o valor contado."; $("cs-error").classList.remove("hidden"); return; }
@@ -1213,6 +1279,7 @@ document.addEventListener("click", (e) => {
 
 $("btn-open-shift").addEventListener("click", openShift);
 $("btn-close-shift").addEventListener("click", openCloseShiftModal);
+$("btn-sync-now").addEventListener("click", () => drainQueue(true));
 $("btn-confirm").addEventListener("click", confirmSale);
 $("pay-tendered").addEventListener("input", updateChange);
 $("cart-discount").addEventListener("input", () => { renderCart(); });
