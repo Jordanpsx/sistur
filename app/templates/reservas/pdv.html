@@ -430,6 +430,8 @@ const LS_CART  = "pdv_cart_v1";
 const LS_HELD  = "pdv_held_v1";
 const LS_QUEUE = "pdv_queue_v1";
 const LS_DEV   = "pdv_device_id";
+const IDB_NAME = "pdv";
+const IDB_VERSION = 2;
 const CART_TTL_MS = 4 * 60 * 60 * 1000;   // 4h — um turno
 
 /* ── Estado global ─────────────────────────────────────────────── */
@@ -442,7 +444,7 @@ const S = {
   hi: 0,                // índice destacado nos resultados
   cart: newCart(),
   held: loadJSON(LS_HELD, []),
-  queue: loadJSON(LS_QUEUE, []),
+  queue: [],
   paying: false,
   payMethod: null,
   quote: null,          // resposta autoritativa de /quote
@@ -492,10 +494,15 @@ function focusSearch() { const el = $("pdv-search"); if (el && !el.disabled) { e
 /* ── IndexedDB — cache do catálogo ─────────────────────────────── */
 function idb() {
   return new Promise((resolve, reject) => {
-    const req = indexedDB.open("pdv", 1);
-    req.onupgradeneeded = () => req.result.createObjectStore("catalog");
+    const req = indexedDB.open(IDB_NAME, IDB_VERSION);
+    req.onupgradeneeded = () => {
+      const db = req.result;
+      if (!db.objectStoreNames.contains("catalog")) db.createObjectStore("catalog");
+      if (!db.objectStoreNames.contains("sync_queue")) db.createObjectStore("sync_queue", { keyPath: "id" });
+    };
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error);
+    req.onblocked = () => reject(new Error("IndexedDB upgrade blocked"));
   });
 }
 async function idbGet(key) {
@@ -512,6 +519,123 @@ async function idbSet(key, val) {
   try {
     const db = await idb();
     db.transaction("catalog", "readwrite").objectStore("catalog").put(val, key);
+  } catch {}
+}
+
+/* ── IndexedDB — fila offline recuperável ──────────────────────── */
+async function queueAll() {
+  try {
+    const db = await idb();
+    return await new Promise((resolve) => {
+      const r = db.transaction("sync_queue").objectStore("sync_queue").getAll();
+      r.onsuccess = () => resolve((r.result || []).sort((a, b) => (a.enqueued_at || 0) - (b.enqueued_at || 0)));
+      r.onerror = () => resolve([]);
+    });
+  } catch {
+    return loadJSON(LS_QUEUE, [])
+      .map((job, idx) => ({ ...job, id: job.id || job.payload?.client_sale_uuid || `legacy-${idx}` }))
+      .sort((a, b) => (a.enqueued_at || 0) - (b.enqueued_at || 0));
+  }
+}
+
+async function queuePut(job) {
+  try {
+    const db = await idb();
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction("sync_queue", "readwrite");
+      tx.objectStore("sync_queue").put(job);
+      tx.oncomplete = resolve;
+      tx.onerror = () => reject(tx.error);
+    });
+    await queueRefresh();
+    return true;
+  } catch { return false; }
+}
+
+async function queueDelete(id) {
+  try {
+    const db = await idb();
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction("sync_queue", "readwrite");
+      tx.objectStore("sync_queue").delete(id);
+      tx.oncomplete = resolve;
+      tx.onerror = () => reject(tx.error);
+    });
+  } catch {
+    const legacy = loadJSON(LS_QUEUE, []).filter((job) => job.id !== id && job.payload?.client_sale_uuid !== id);
+    saveJSON(LS_QUEUE, legacy);
+  }
+  await queueRefresh();
+}
+
+async function queueRefresh() {
+  S.queue = await queueAll();
+  updateStatusBar();
+}
+
+async function queueAdd(path, payload) {
+  const job = {
+    id: payload.client_sale_uuid || crypto.randomUUID(),
+    path,
+    payload,
+    enqueued_at: Date.now(),
+    attempts: 0,
+    last_error: null,
+  };
+  const ok = await queuePut(job);
+  if (!ok) {
+    S.queue.push(job);
+    saveJSON(LS_QUEUE, S.queue);
+    updateStatusBar();
+  }
+  await registerPdvSync();
+  return job;
+}
+
+async function migrateLegacyQueue() {
+  const legacy = loadJSON(LS_QUEUE, []);
+  if (!legacy.length) {
+    await queueRefresh();
+    return;
+  }
+  let migrated = true;
+  for (const [idx, job] of legacy.entries()) {
+    const ok = await queuePut({
+      id: job.payload?.client_sale_uuid || `legacy-${Date.now()}-${idx}`,
+      path: job.path,
+      payload: job.payload,
+      enqueued_at: job.enqueued_at || Date.now() + idx,
+      attempts: job.attempts || 0,
+      last_error: job.last_error || null,
+    });
+    migrated = migrated && ok;
+  }
+  if (migrated) localStorage.removeItem(LS_QUEUE);
+  await queueRefresh();
+}
+
+async function registerPdvSync() {
+  if (!("serviceWorker" in navigator)) return;
+  try {
+    const reg = await Promise.race([
+      navigator.serviceWorker.ready,
+      new Promise((resolve) => setTimeout(() => resolve(null), 1000)),
+    ]);
+    if (!reg) return;
+    if ("sync" in reg) await reg.sync.register("pdv-sale-sync");
+    else reg.active?.postMessage({ type: "PDV_QUEUE_DRAIN" });
+  } catch {}
+}
+
+async function registerPdvServiceWorker() {
+  if (!("serviceWorker" in navigator)) return;
+  try {
+    const reg = await navigator.serviceWorker.register("/reservas/pdv-sw.js", { scope: "/reservas/" });
+    navigator.serviceWorker.addEventListener("message", (event) => {
+      if (event.data?.type === "PDV_QUEUE_CHANGED") queueRefresh();
+      if (event.data?.type === "PDV_QUEUE_DRAIN") drainQueue();
+    });
+    if (reg.active) reg.active.postMessage({ type: "PDV_QUEUE_DRAIN" });
   } catch {}
 }
 
@@ -898,9 +1022,7 @@ async function confirmSale() {
         showCartError("Sem rede e o carrinho contém itens de estoque limitado — venda não enfileirada.");
         toast("Sem rede — venda bloqueada (item de estoque limitado).", true);
       } else {
-        S.queue.push({ path, payload: { ...payload, synced_offline: true, device_id: deviceId() } });
-        saveJSON(LS_QUEUE, S.queue);
-        updateStatusBar();
+        await queueAdd(path, { ...payload, synced_offline: true, device_id: deviceId() });
         toast("Sem rede — venda salva na fila e será sincronizada.");
         S.lastSnapshot = null;
       }
@@ -922,6 +1044,7 @@ function restoreSnapshot() {
 /* ── Fila offline: drenagem FIFO ───────────────────────────────── */
 let draining = false;
 async function drainQueue() {
+  await queueRefresh();
   if (draining || !online() || !S.queue.length) return;
   draining = true;
   try {
@@ -930,14 +1053,18 @@ async function drainQueue() {
       let res;
       try { res = await api(job.path, { method: "POST", body: JSON.stringify(job.payload) }); }
       catch { break; }   // ainda sem rede — tenta depois
+      if (!res.ok && ![400, 409].includes(res.status)) {
+        toast(`Fila offline mantida — sync recebeu HTTP ${res.status}.`, true);
+        break;
+      }
       // ok, duplicata (200) ou rejeição definitiva (400/409): remove da fila.
-      // Rejeições ficam auditadas no servidor (PdvOfflineSyncLog) p/ reconciliação.
-      S.queue.shift(); saveJSON(LS_QUEUE, S.queue);
+      // Rejeições definitivas ficam auditadas no servidor p/ reconciliação.
+      await queueDelete(job.id);
       if (res.ok) toast(`Venda offline sincronizada — Reserva #${res.body.reserva_id}`);
       else toast(`Venda offline rejeitada (${res.status}) — ver log de sincronização.`, true);
     }
   } finally {
-    draining = false; updateStatusBar();
+    draining = false; await queueRefresh();
   }
 }
 setInterval(drainQueue, 30000);
@@ -1129,6 +1256,8 @@ document.addEventListener("keydown", (e) => {
 
 /* ── Boot ──────────────────────────────────────────────────────── */
 (async function init() {
+  await registerPdvServiceWorker();
+  await migrateLegacyQueue();
   updateStatusBar();
   await bootPos();
 })();

@@ -48,7 +48,7 @@ import json
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 
-from flask import Blueprint, Response, abort, flash, jsonify, redirect, render_template, request, session, url_for
+from flask import Blueprint, Response, abort, current_app, flash, jsonify, redirect, render_template, request, send_from_directory, session, url_for
 from sqlalchemy.orm import selectinload
 
 from app.blueprints.portal.routes import login_required
@@ -1916,6 +1916,19 @@ def pdv_caixa():
     consumida está em /api/v1/pdv (ver docs/pdv/README.md).
     """
     return render_template("reservas/pdv.html")
+
+
+@bp.route("/pdv-sw.js", methods=["GET"])
+def pdv_service_worker():
+    """Serve o service worker do PDV com escopo em /reservas/.
+
+    O arquivo precisa sair de uma URL abaixo de /reservas/ para controlar a SPA
+    em /reservas/pdv. A lógica de autenticação continua no backend: o service
+    worker só reenvia chamadas para /api/v1/pdv com os cookies da sessão.
+    """
+    response = send_from_directory(current_app.static_folder, "pdv-sw.js", mimetype="application/javascript")
+    response.headers["Cache-Control"] = "no-cache"
+    return response
 
 
 # ---------------------------------------------------------------------------

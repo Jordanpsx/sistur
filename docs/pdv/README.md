@@ -193,7 +193,7 @@ Espelho servidor best-effort (o hold primário é localStorage na SPA):
 | Carrinho ativo (anti-F5) | `localStorage`, debounce 150ms, TTL 4h | `pdv_cart_v1` |
 | Carrinhos suspensos | `localStorage` + espelho best-effort `POST /held-carts` | `pdv_held_v1` |
 | Catálogo por venue | `IndexedDB` (db `pdv`, store `catalog`) com ETag → 304 | key = source_id |
-| Fila offline de vendas | `localStorage`, drenagem FIFO serial | `pdv_queue_v1` |
+| Fila offline de vendas | `IndexedDB` (db `pdv`, store `sync_queue`) com migração automática do legado `localStorage` | key = `client_sale_uuid` |
 | ID do terminal | `localStorage` (gerado uma vez) | `pdv_device_id` |
 
 Valores monetários em **centavos (int)** em todo o client-side.
@@ -205,22 +205,24 @@ Valores monetários em **centavos (int)** em todo o client-side.
 - **Contrato de foco:** a busca recupera foco após toda ação; digitar fora de um campo redireciona o foco para ela.
 - **Atalhos:** `Enter` adiciona · `↑↓` navega · `+`/`−` qtd da última linha · `Del` remove · `F4` segurar · `F6` retomar · `F7` comanda · `F8` pagamento · `1-5` método · `Esc` volta.
 - **Pagamento:** total local instantâneo + cotação autoritativa via `/quote` (AbortController + sequence guard contra resposta fora de ordem). Dinheiro: botões de cédulas ≥ total + troco calculado a cada tecla.
-- **Confirmação otimista:** carrinho limpa e foco volta à busca imediatamente; `POST /sale` roda em background. Erro HTTP (400/409) restaura o carrinho e mostra banner inline (409 com nome do recurso em conflito). Falha de **rede** com itens 🟢 + CASH/maquininha → fila offline (`synced_offline: true` + `device_id`), drenada em FIFO no evento `online` e a cada 30s.
+- **Confirmação otimista:** carrinho limpa e foco volta à busca imediatamente; `POST /sale` roda em background. Erro HTTP (400/409) restaura o carrinho e mostra banner inline (409 com nome do recurso em conflito). Falha de **rede** com itens 🟢 + CASH/maquininha → fila offline IndexedDB (`synced_offline: true` + `device_id`), drenada em FIFO pelo service worker/Background Sync quando disponível e pelo fallback da aba (`online` + 30s).
 - **Regras semáforo na UI:** offline → itens 🔴 (`pdv_offline_allowed: false`) ficam com cadeado e não entram no carrinho; métodos MP e Comanda desabilitados; barra de status fica âmbar.
 - **Comanda (F7):** lookup por CPF/nome → vincula hóspede ao carrinho → método 5 no pagamento faz `POST /sale/comanda-append`.
 - **Fechar turno:** modal com valor contado → exibe esperado/contado/diferença; avisa se há vendas na fila offline antes de fechar.
 
 ### Pendências para a Fase 3
 
-Service worker + Background Sync API (a fila atual usa `online` event + polling 30s na aba aberta), fila em IndexedDB com criptografia AES-GCM (hoje `localStorage` em claro), override gerencial com PIN para itens 🔴 offline.
+Validar a recuperabilidade da fila em terminal real (F5 offline, fechar/reabrir navegador, reiniciar sistema, sync sem aba aberta), melhorar a UI de reconciliação/pendências, implementar override gerencial com PIN para itens 🔴 offline e avaliar AES-GCM apenas como hardening opcional depois que a fila recuperável estiver provada.
 
 ---
 
 ## Fila offline — contrato Fase 3 (referência)
 
-A SPA (Fase 2/3) drena a fila IndexedDB em FIFO, um POST por vez, sempre com
-`synced_offline: true` + `device_id`. Resultados possíveis já suportados pelo
-backend nesta fase:
+A SPA/Service Worker drenam a fila IndexedDB em FIFO, um POST por vez, sempre
+com `synced_offline: true` + `device_id`. Sucesso, duplicata e rejeições
+definitivas (`400`/`409`) removem a entrada; erros temporários como sessão,
+permissão ou `5xx` preservam a fila para nova tentativa/reconciliação.
+Resultados possíveis já suportados pelo backend nesta fase:
 
 | Outcome (`sistur_pdv_offline_sync_log`) | Significado |
 |---|---|
