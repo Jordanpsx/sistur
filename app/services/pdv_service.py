@@ -1,0 +1,868 @@
+# Copyright (c) 2026 Jordan Barbosa Machado — All Rights Reserved
+
+"""
+PdvService — lógica de negócio do módulo PDV (Ponto de Venda de balcão).
+
+Regras de arquitetura (ver PDV_PROJECT_PLAN.md):
+- NUNCA toca ReservaResource/ReservaItemLink diretamente. Toda mutação de
+  estoque passa por ReservaService.criar()/atualizar(), herdando o lock
+  pessimista (SELECT ... FOR UPDATE) de _verificar_estoque().
+- Idempotência via client_sale_uuid: reenvio da fila offline é no-op.
+- CASH/EXTERNAL_CARD_TERMINAL → Reserva nasce PAID (dinheiro já coletado);
+  MP_PIX/MP_CARD → PENDING (fluxo webhook Mercado Pago existente);
+  COMANDA → itens anexados à reserva do hóspede, pagos no check-out.
+- Zero imports de Flask (Cython-ready).
+"""
+
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from decimal import Decimal
+
+from app.core.audit import AuditService
+from app.core.models import AuditAction
+from app.extensions import db
+from app.models.pdv import (
+    PdvHeldCart,
+    PdvOfflineSyncLog,
+    PdvPaymentMethod,
+    PdvSale,
+    PdvSaleType,
+    PdvShift,
+    PdvShiftStatus,
+    PdvSyncOutcome,
+)
+from app.models.reservas import (
+    Reserva,
+    ReservaSource,
+    ReservaStatus,
+    ReservaStatusConfig,
+)
+from app.services.base import BaseService
+from app.services.reserva_pricing_service import ReservaPricingService
+from app.services.reserva_service import OverbookingError, ReservaService
+
+_MODULE = "pdv"
+
+_SHIFT_SNAPSHOT_FIELDS = [
+    "id", "source_id", "operador_id", "opening_float_amount",
+    "closing_counted_amount", "closing_expected_amount", "status",
+    "opened_at", "closed_at",
+]
+
+_SALE_SNAPSHOT_FIELDS = [
+    "id", "shift_id", "reserva_id", "client_sale_uuid", "sale_type",
+    "payment_method", "amount_total", "amount_tendered", "amount_change",
+    "synced_offline",
+]
+
+
+class PdvService(BaseService):
+    """Serviço de turnos de caixa e vendas de balcão do PDV."""
+
+    # ------------------------------------------------------------------
+    # Turnos (caixa)
+    # ------------------------------------------------------------------
+
+    @classmethod
+    def abrir_turno(
+        cls,
+        source_id: int,
+        operador_id: int,
+        opening_float_amount: float = 0.0,
+        *,
+        ator_id: int | None = None,
+    ) -> PdvShift:
+        """Abre um turno de caixa para o operador no venue informado.
+
+        Args:
+            source_id: ID da ReservaSource (venue) onde o caixa opera.
+            operador_id: ID do Funcionario operador do caixa.
+            opening_float_amount: Fundo de troco inicial na gaveta (R$).
+            ator_id: ID do usuário executando a ação (auditoria).
+
+        Returns:
+            PdvShift persistido com status OPEN.
+
+        Raises:
+            ValueError: Se o venue não existir, o valor de fundo for negativo
+                ou já houver turno OPEN para este operador neste venue.
+        """
+        source = db.session.query(ReservaSource).filter(
+            ReservaSource.id == source_id,
+            ReservaSource.deleted_at.is_(None),
+        ).first()
+        if not source:
+            raise ValueError(f"Venue {source_id} não encontrado.")
+
+        if opening_float_amount is None or float(opening_float_amount) < 0:
+            raise ValueError("Fundo de troco não pode ser negativo.")
+
+        aberto = db.session.query(PdvShift).filter(
+            PdvShift.source_id == source_id,
+            PdvShift.operador_id == operador_id,
+            PdvShift.status == PdvShiftStatus.OPEN,
+            PdvShift.deleted_at.is_(None),
+        ).first()
+        if aberto:
+            raise ValueError(
+                f"Operador já possui turno aberto (#{aberto.id}) neste venue. "
+                "Feche o turno atual antes de abrir outro."
+            )
+
+        shift = PdvShift(
+            source_id=source_id,
+            operador_id=operador_id,
+            opening_float_amount=Decimal(str(opening_float_amount)),
+        )
+        db.session.add(shift)
+        db.session.flush()
+
+        AuditService.log(
+            AuditAction.create,
+            _MODULE,
+            entity_id=shift.id,
+            new_state=cls._snapshot(shift, _SHIFT_SNAPSHOT_FIELDS),
+            actor_id=ator_id,
+        )
+        db.session.commit()
+        return shift
+
+    @classmethod
+    def fechar_turno(
+        cls,
+        shift_id: int,
+        closing_counted_amount: float,
+        *,
+        ator_id: int | None = None,
+    ) -> PdvShift:
+        """Fecha um turno de caixa e calcula o valor esperado na gaveta.
+
+        O valor esperado é `opening_float_amount + soma das vendas CASH` do
+        turno. Vendas em maquininha/PIX/comanda não passam pela gaveta.
+
+        Args:
+            shift_id: ID do turno a fechar.
+            closing_counted_amount: Dinheiro contado fisicamente na gaveta.
+            ator_id: ID do usuário executando a ação (auditoria).
+
+        Returns:
+            PdvShift atualizado (status CLOSED, valores de fechamento).
+
+        Raises:
+            ValueError: Se o turno não for encontrado ou já estiver fechado.
+        """
+        shift = db.session.query(PdvShift).filter(
+            PdvShift.id == shift_id,
+            PdvShift.deleted_at.is_(None),
+        ).first()
+        if not shift:
+            raise ValueError("Turno não encontrado.")
+        if shift.status == PdvShiftStatus.CLOSED:
+            raise ValueError("Turno já está fechado.")
+
+        previous = cls._snapshot(shift, _SHIFT_SNAPSHOT_FIELDS)
+
+        total_cash = db.session.query(
+            db.func.coalesce(db.func.sum(PdvSale.amount_total), 0)
+        ).filter(
+            PdvSale.shift_id == shift.id,
+            PdvSale.payment_method == PdvPaymentMethod.CASH,
+            PdvSale.deleted_at.is_(None),
+        ).scalar() or Decimal("0")
+
+        shift.closing_expected_amount = (
+            Decimal(shift.opening_float_amount or 0) + Decimal(total_cash)
+        )
+        shift.closing_counted_amount = Decimal(str(closing_counted_amount))
+        shift.status = PdvShiftStatus.CLOSED
+        shift.closed_at = datetime.now(timezone.utc)
+
+        AuditService.log(
+            AuditAction.update,
+            _MODULE,
+            entity_id=shift.id,
+            previous_state=previous,
+            new_state=cls._snapshot(shift, _SHIFT_SNAPSHOT_FIELDS),
+            actor_id=ator_id,
+        )
+        db.session.commit()
+        return shift
+
+    @classmethod
+    def relatorio_turno(cls, shift_id: int) -> dict:
+        """Relatório de vendas do turno agrupado por método de pagamento.
+
+        Args:
+            shift_id: ID do turno.
+
+        Returns:
+            Dict com shift (dados básicos), totals_by_method (lista de
+            {method, count, total}) e grand_total.
+
+        Raises:
+            ValueError: Se o turno não for encontrado.
+        """
+        shift = db.session.query(PdvShift).filter(
+            PdvShift.id == shift_id,
+            PdvShift.deleted_at.is_(None),
+        ).first()
+        if not shift:
+            raise ValueError("Turno não encontrado.")
+
+        rows = db.session.query(
+            PdvSale.payment_method,
+            db.func.count(PdvSale.id),
+            db.func.coalesce(db.func.sum(PdvSale.amount_total), 0),
+        ).filter(
+            PdvSale.shift_id == shift.id,
+            PdvSale.deleted_at.is_(None),
+        ).group_by(PdvSale.payment_method).all()
+
+        totals = [
+            {
+                "method": method.value if hasattr(method, "value") else str(method),
+                "count": int(count),
+                "total": float(total),
+            }
+            for method, count, total in rows
+        ]
+
+        return {
+            "shift": cls._snapshot(shift, _SHIFT_SNAPSHOT_FIELDS),
+            "totals_by_method": totals,
+            "grand_total": float(sum(t["total"] for t in totals)),
+            "sales_count": int(sum(t["count"] for t in totals)),
+        }
+
+    # ------------------------------------------------------------------
+    # Vendas
+    # ------------------------------------------------------------------
+
+    @classmethod
+    def registrar_venda(
+        cls,
+        *,
+        client_sale_uuid: str,
+        shift_id: int,
+        source_name: str,
+        category_name: str,
+        items: list[dict],
+        payment_method: str | PdvPaymentMethod,
+        customer_name: str | None = None,
+        customer_document: str | None = None,
+        amount_tendered: float | None = None,
+        manual_discount_percent: float = 0.0,
+        force_overbooking: bool = False,
+        synced_offline: bool = False,
+        device_id: str | None = None,
+        ator_id: int | None = None,
+    ) -> dict:
+        """Registra uma venda avulsa de balcão (cria Reserva + PdvSale).
+
+        Fluxo:
+        1. Idempotência: se já existe PdvSale com este client_sale_uuid,
+           retorna o resultado original sem criar nada (reenvio offline).
+        2. Preço autoritativo via ReservaPricingService.calculate() —
+           o total do cliente é apenas preview, nunca é confiado.
+        3. ReservaService.criar(origin=BALCAO) — herda o lock pessimista
+           de estoque; nenhum bypass.
+        4. CASH/EXTERNAL_CARD_TERMINAL → status PAID imediato (dinheiro já
+           coletado no balcão). MP_PIX/MP_CARD → permanece PENDING para o
+           fluxo webhook Mercado Pago existente.
+        5. PdvSale gravada com troco calculado; tentativa registrada em
+           PdvOfflineSyncLog quando device_id é fornecido.
+
+        Args:
+            client_sale_uuid: UUID v4 gerado no cliente — chave de idempotência.
+            shift_id: ID do turno OPEN do operador.
+            source_name: Nome do venue (ReservaSource).
+            category_name: Categoria primária da venda (categoria do 1º item).
+            items: Lista de dicts {"item_id", "quantity", "resource_id"?}.
+            payment_method: CASH | EXTERNAL_CARD_TERMINAL | MP_PIX | MP_CARD.
+            customer_name: Nome do cliente (opcional — walk-in gera "Balcão N").
+            customer_document: CPF/CNPJ (opcional).
+            amount_tendered: Valor entregue em dinheiro (para cálculo de troco).
+            manual_discount_percent: Desconto manual do operador (0-100).
+            force_overbooking: Override gerencial de conflito de estoque.
+            synced_offline: True se a venda veio da fila offline.
+            device_id: Identificador estável do terminal (obrigatório se
+                synced_offline=True, para a trilha PdvOfflineSyncLog).
+            ator_id: ID do usuário executando a ação (auditoria).
+
+        Returns:
+            Dict {"sale", "reserva_id", "pricing", "duplicate": bool}.
+
+        Raises:
+            ValueError: Validação, turno fechado, ou item não encontrado.
+            OverbookingError: Conflito de estoque (exceto force_overbooking).
+        """
+        cls._require(client_sale_uuid, "client_sale_uuid")
+        cls._require(source_name, "source_name")
+        cls._require(category_name, "category_name")
+        if not items:
+            raise ValueError("A venda deve conter ao menos um item.")
+
+        method = cls._parse_payment_method(payment_method)
+        if method == PdvPaymentMethod.COMANDA:
+            raise ValueError(
+                "Método COMANDA deve usar anexar_comanda(), não registrar_venda()."
+            )
+
+        # 1. Idempotência — reenvio da fila offline é no-op
+        existente = db.session.query(PdvSale).filter(
+            PdvSale.client_sale_uuid == client_sale_uuid,
+        ).first()
+        if existente:
+            if device_id:
+                cls._log_sync(
+                    client_sale_uuid, device_id, {"items": items},
+                    PdvSyncOutcome.REJECTED_DUPLICATE,
+                    "Venda já registrada — retorno idempotente.",
+                )
+                db.session.commit()
+            return {
+                "sale": cls._snapshot(existente, _SALE_SNAPSHOT_FIELDS),
+                "reserva_id": existente.reserva_id,
+                "pricing": None,
+                "duplicate": True,
+            }
+
+        shift = cls._shift_aberto(shift_id)
+
+        # 2. Preço autoritativo server-side
+        source = db.session.query(ReservaSource).filter(
+            db.func.lower(ReservaSource.name) == source_name.lower(),
+            ReservaSource.deleted_at.is_(None),
+        ).first()
+        if not source:
+            raise ValueError(f"Venue '{source_name}' não encontrado.")
+
+        agora = datetime.now(timezone.utc).replace(tzinfo=None)
+        try:
+            pricing = ReservaPricingService.calculate(
+                source_id=source.id,
+                check_in_date=agora,
+                check_out_date=agora,
+                items=items,
+                manual_discount_percent=manual_discount_percent,
+            )
+        except ValueError as exc:
+            if device_id:
+                db.session.rollback()
+                cls._log_sync(
+                    client_sale_uuid, device_id, {"items": items},
+                    PdvSyncOutcome.REJECTED_VALIDATION, str(exc),
+                )
+                db.session.commit()
+            raise
+
+        items_payload = cls._distribuir_price_override(pricing, items)
+
+        # Walk-in sem nome → sequencial "Balcão N" (mesmo padrão do form balcão)
+        nome_efetivo = (customer_name or "").strip() or ReservaService._proximo_nome_balcao()
+
+        # 3. Criar reserva pelo caminho único (lock de estoque incluído)
+        try:
+            reserva = ReservaService.criar(
+                source_name=source.name,
+                category_name=category_name,
+                customer_name=nome_efetivo,
+                customer_document=customer_document,
+                origin="BALCAO",
+                check_in_date=agora,
+                check_out_date=None,
+                items_payload=items_payload,
+                metadata_info={
+                    "origem_pdv": True,
+                    "pdv_shift_id": shift.id,
+                    "pdv_payment_method": method.value,
+                    "synced_offline": synced_offline,
+                },
+                manual_discount_percent=manual_discount_percent,
+                force_overbooking=force_overbooking,
+                ator_id=ator_id,
+            )
+        except OverbookingError as exc:
+            if device_id:
+                db.session.rollback()
+                cls._log_sync(
+                    client_sale_uuid, device_id, {"items": items},
+                    PdvSyncOutcome.REJECTED_STOCK, str(exc),
+                )
+                db.session.commit()
+            raise
+        except ValueError as exc:
+            if device_id:
+                db.session.rollback()
+                cls._log_sync(
+                    client_sale_uuid, device_id, {"items": items},
+                    PdvSyncOutcome.REJECTED_VALIDATION, str(exc),
+                )
+                db.session.commit()
+            raise
+
+        # 4. Status inicial derivado do método de pagamento
+        if method in (PdvPaymentMethod.CASH, PdvPaymentMethod.EXTERNAL_CARD_TERMINAL):
+            reserva.status = cls._status_pago()
+        # MP_PIX/MP_CARD: permanece PENDING — webhook MP confirma depois.
+
+        # 5. Troco + registro da venda
+        total = Decimal(str(pricing["total"]))
+        tendered = Decimal(str(amount_tendered)) if amount_tendered is not None else None
+        change = None
+        if method == PdvPaymentMethod.CASH and tendered is not None:
+            if tendered < total:
+                raise ValueError(
+                    f"Valor entregue (R$ {tendered}) menor que o total (R$ {total})."
+                )
+            change = tendered - total
+
+        sale = PdvSale(
+            shift_id=shift.id,
+            reserva_id=reserva.id,
+            client_sale_uuid=client_sale_uuid,
+            sale_type=PdvSaleType.STANDALONE,
+            payment_method=method,
+            amount_total=total,
+            amount_tendered=tendered,
+            amount_change=change,
+            synced_offline=synced_offline,
+        )
+        db.session.add(sale)
+        db.session.flush()
+
+        AuditService.log(
+            AuditAction.create,
+            _MODULE,
+            entity_id=sale.id,
+            new_state=cls._snapshot(sale, _SALE_SNAPSHOT_FIELDS),
+            actor_id=ator_id,
+        )
+        if device_id:
+            cls._log_sync(
+                client_sale_uuid, device_id, {"items": items},
+                PdvSyncOutcome.ACCEPTED, None,
+            )
+        db.session.commit()
+
+        return {
+            "sale": cls._snapshot(sale, _SALE_SNAPSHOT_FIELDS),
+            "reserva_id": reserva.id,
+            "pricing": pricing,
+            "duplicate": False,
+        }
+
+    @classmethod
+    def anexar_comanda(
+        cls,
+        *,
+        client_sale_uuid: str,
+        shift_id: int,
+        reserva_id: int,
+        items: list[dict],
+        ator_id: int | None = None,
+    ) -> dict:
+        """Anexa itens à comanda de uma reserva ativa (pagos no check-out).
+
+        Cria uma nova versão da Reserva via ReservaService.atualizar() com os
+        itens existentes + novos. Se a reserva estava PAID e o total mudou, o
+        próprio atualizar() rebaixa para PENDING (hóspede deve a diferença) —
+        semântica correta de comanda.
+
+        Args:
+            client_sale_uuid: UUID v4 de idempotência gerado no cliente.
+            shift_id: ID do turno OPEN do operador.
+            reserva_id: ID da versão atual da reserva do hóspede.
+            items: Novos itens {"item_id", "quantity"} a anexar.
+            ator_id: ID do usuário executando a ação (auditoria).
+
+        Returns:
+            Dict {"sale", "reserva_id" (nova versão), "duplicate": bool}.
+
+        Raises:
+            ValueError: Reserva não encontrada/arquivada, turno fechado.
+        """
+        cls._require(client_sale_uuid, "client_sale_uuid")
+        if not items:
+            raise ValueError("A comanda deve conter ao menos um item.")
+
+        existente = db.session.query(PdvSale).filter(
+            PdvSale.client_sale_uuid == client_sale_uuid,
+        ).first()
+        if existente:
+            return {
+                "sale": cls._snapshot(existente, _SALE_SNAPSHOT_FIELDS),
+                "reserva_id": existente.reserva_id,
+                "duplicate": True,
+            }
+
+        shift = cls._shift_aberto(shift_id)
+
+        reserva = db.session.query(Reserva).filter(
+            Reserva.id == reserva_id,
+            Reserva.deleted_at.is_(None),
+        ).first()
+        if not reserva:
+            raise ValueError("Reserva não encontrada.")
+        if reserva.status == ReservaStatus.ARCHIVED_VERSION:
+            raise ValueError("Reserva é uma versão arquivada — use a versão atual.")
+
+        # Combinar itens existentes (ativos) com os novos
+        combinado: dict[int, int] = {}
+        total_anterior = Decimal(str(reserva.total_amount or 0))
+        for link in reserva.items:
+            if link.deleted_at is None and link.item_id is not None:
+                combinado[link.item_id] = combinado.get(link.item_id, 0) + link.quantity
+        for entry in items:
+            item_id = entry.get("item_id")
+            if not item_id:
+                raise ValueError("Cada item deve ter 'item_id'.")
+            combinado[item_id] = combinado.get(item_id, 0) + int(entry.get("quantity", 1))
+
+        # Recalcular preço da reserva completa para distribuir price_override
+        pricing = ReservaPricingService.calculate(
+            source_id=reserva.source_id,
+            check_in_date=reserva.check_in_date,
+            check_out_date=reserva.check_out_date or reserva.check_in_date,
+            items=[{"item_id": i, "quantity": q} for i, q in combinado.items()],
+            category_id=reserva.category_id,
+            manual_discount_percent=float(reserva.desconto_percentual_manual or 0),
+        )
+        items_payload = cls._distribuir_price_override(
+            pricing,
+            [{"item_id": i, "quantity": q} for i, q in combinado.items()],
+        )
+
+        nova_versao = ReservaService.atualizar(
+            reserva.id,
+            items_payload=items_payload,
+            ator_id=ator_id,
+        )
+
+        valor_anexado = Decimal(str(pricing["total"])) - total_anterior
+
+        sale = PdvSale(
+            shift_id=shift.id,
+            reserva_id=nova_versao.id,
+            client_sale_uuid=client_sale_uuid,
+            sale_type=PdvSaleType.COMANDA_APPEND,
+            payment_method=PdvPaymentMethod.COMANDA,
+            amount_total=valor_anexado,
+        )
+        db.session.add(sale)
+        db.session.flush()
+
+        AuditService.log(
+            AuditAction.create,
+            _MODULE,
+            entity_id=sale.id,
+            new_state=cls._snapshot(sale, _SALE_SNAPSHOT_FIELDS),
+            actor_id=ator_id,
+        )
+        db.session.commit()
+
+        return {
+            "sale": cls._snapshot(sale, _SALE_SNAPSHOT_FIELDS),
+            "reserva_id": nova_versao.id,
+            "duplicate": False,
+        }
+
+    # ------------------------------------------------------------------
+    # Carrinhos suspensos (espelho servidor)
+    # ------------------------------------------------------------------
+
+    @classmethod
+    def suspender_carrinho(
+        cls,
+        shift_id: int,
+        cart_json: dict,
+        label: str | None = None,
+        *,
+        ator_id: int | None = None,
+    ) -> PdvHeldCart:
+        """Salva espelho servidor de um carrinho suspenso (best-effort).
+
+        Args:
+            shift_id: ID do turno OPEN.
+            cart_json: Snapshot completo do carrinho client-side.
+            label: Rótulo curto (nome do cliente, "Mesa 3", etc.).
+            ator_id: ID do usuário executando a ação (auditoria).
+
+        Returns:
+            PdvHeldCart persistido.
+
+        Raises:
+            ValueError: Turno não encontrado/fechado ou carrinho vazio.
+        """
+        shift = cls._shift_aberto(shift_id)
+        if not cart_json:
+            raise ValueError("Carrinho vazio não pode ser suspenso.")
+
+        held = PdvHeldCart(shift_id=shift.id, cart_json=cart_json, label=label)
+        db.session.add(held)
+        db.session.flush()
+
+        AuditService.log(
+            AuditAction.create,
+            _MODULE,
+            entity_id=held.id,
+            new_state={"shift_id": shift.id, "label": label},
+            actor_id=ator_id,
+        )
+        db.session.commit()
+        return held
+
+    @classmethod
+    def listar_carrinhos_suspensos(cls, shift_id: int) -> list[PdvHeldCart]:
+        """Lista carrinhos suspensos não resolvidos do turno.
+
+        Args:
+            shift_id: ID do turno.
+
+        Returns:
+            Lista de PdvHeldCart pendentes, mais antigos primeiro.
+        """
+        return db.session.query(PdvHeldCart).filter(
+            PdvHeldCart.shift_id == shift_id,
+            PdvHeldCart.resolved_at.is_(None),
+        ).order_by(PdvHeldCart.held_at.asc()).all()
+
+    @classmethod
+    def resolver_carrinho_suspenso(
+        cls, held_cart_id: int, *, ator_id: int | None = None
+    ) -> PdvHeldCart:
+        """Marca um carrinho suspenso como resolvido (retomado ou descartado).
+
+        Args:
+            held_cart_id: ID do PdvHeldCart.
+            ator_id: ID do usuário executando a ação (auditoria).
+
+        Returns:
+            PdvHeldCart atualizado.
+
+        Raises:
+            ValueError: Se o carrinho não for encontrado.
+        """
+        held = db.session.get(PdvHeldCart, held_cart_id)
+        if not held:
+            raise ValueError("Carrinho suspenso não encontrado.")
+        held.resolved_at = datetime.now(timezone.utc)
+
+        AuditService.log(
+            AuditAction.update,
+            _MODULE,
+            entity_id=held.id,
+            previous_state={"resolved_at": None},
+            new_state={"resolved_at": held.resolved_at.isoformat()},
+            actor_id=ator_id,
+        )
+        db.session.commit()
+        return held
+
+    # ------------------------------------------------------------------
+    # Consulta de cliente / comanda
+    # ------------------------------------------------------------------
+
+    @classmethod
+    def buscar_cliente(cls, query: str, source_id: int | None = None) -> list[dict]:
+        """Busca reservas ativas por CPF/CNPJ ou fragmento de nome.
+
+        Usada pelo lookup de comanda (F7): retorna reservas não arquivadas,
+        não deletadas e não canceladas para vincular a venda ao hóspede.
+
+        Args:
+            query: CPF/CNPJ (somente dígitos) ou fragmento do nome (≥ 3 chars).
+            source_id: Filtro opcional por venue.
+
+        Returns:
+            Lista de dicts {reserva_id, group_id, customer_name,
+            customer_document, status, check_in_date, total_amount}.
+
+        Raises:
+            ValueError: Se a query tiver menos de 3 caracteres.
+        """
+        q = (query or "").strip()
+        if len(q) < 3:
+            raise ValueError("Busca requer ao menos 3 caracteres.")
+
+        base = db.session.query(Reserva).filter(
+            Reserva.deleted_at.is_(None),
+            Reserva.status.notin_([
+                ReservaStatus.ARCHIVED_VERSION,
+                ReservaStatus.CANCELED,
+            ]),
+        )
+        if source_id:
+            base = base.filter(Reserva.source_id == source_id)
+
+        somente_digitos = "".join(ch for ch in q if ch.isdigit())
+        if somente_digitos and len(somente_digitos) >= 3:
+            base = base.filter(Reserva.customer_document.contains(somente_digitos))
+        else:
+            base = base.filter(Reserva.customer_name.ilike(f"%{q}%"))
+
+        reservas = base.order_by(Reserva.criado_em.desc()).limit(20).all()
+        return [
+            {
+                "reserva_id": r.id,
+                "group_id": r.group_id,
+                "customer_name": r.customer_name,
+                "customer_document": r.customer_document,
+                "status": r.status.value if hasattr(r.status, "value") else str(r.status),
+                "check_in_date": r.check_in_date.isoformat() if r.check_in_date else None,
+                "total_amount": float(r.total_amount) if r.total_amount is not None else None,
+            }
+            for r in reservas
+        ]
+
+    # ------------------------------------------------------------------
+    # Catálogo PDV (com flags offline)
+    # ------------------------------------------------------------------
+
+    @classmethod
+    def catalogo_pdv(cls, source_id: int) -> dict:
+        """Catálogo do venue com flags de venda offline por item.
+
+        Estende ReservaService.catalogo() com `pdv_offline_allowed`:
+          - True (🟢): item sem grupo de recursos físicos, ou cujo grupo tem
+            ao menos um recurso ilimitado (stock_quantity IS NULL) — consumível
+            de estoque amplo (gastronomia, lenha, bebidas).
+          - False (🔴): item cujo grupo só tem recursos de estoque finito
+            (Day Use, churrasqueiras, camping) — bloqueado offline para evitar
+            overbooking com vendas concorrentes do site/bot.
+
+        Args:
+            source_id: ID da ReservaSource (venue).
+
+        Returns:
+            Dict {"source", "generated_at"} onde source segue o formato de
+            ReservaService.catalogo() com o campo extra por item.
+
+        Raises:
+            ValueError: Se o venue não existir ou estiver inativo.
+        """
+        from app.models.reservas import ReservaResource
+
+        catalogo = ReservaService.catalogo(source_id=source_id)
+        if not catalogo:
+            raise ValueError(f"Venue {source_id} não encontrado ou inativo.")
+        source_out = catalogo[0]
+
+        # Grupos com ao menos um recurso ilimitado → offline permitido
+        grupos_ilimitados = {
+            gid
+            for (gid,) in db.session.query(ReservaResource.group_id).filter(
+                ReservaResource.source_id == source_id,
+                ReservaResource.deleted_at.is_(None),
+                ReservaResource.stock_quantity.is_(None),
+                ReservaResource.group_id.isnot(None),
+            ).distinct()
+        }
+
+        for category in source_out.get("categories", []):
+            for item in category.get("items", []):
+                group_id = item.get("group_id")
+                item["pdv_offline_allowed"] = (
+                    group_id is None or group_id in grupos_ilimitados
+                )
+
+        return {
+            "source": source_out,
+            "generated_at": datetime.now(timezone.utc).isoformat(),
+        }
+
+    # ------------------------------------------------------------------
+    # Helpers internos
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def _parse_payment_method(value: str | PdvPaymentMethod) -> PdvPaymentMethod:
+        """Converte string em PdvPaymentMethod, com erro pt-BR amigável."""
+        if isinstance(value, PdvPaymentMethod):
+            return value
+        try:
+            return PdvPaymentMethod[str(value).upper()]
+        except KeyError:
+            validos = ", ".join(m.name for m in PdvPaymentMethod)
+            raise ValueError(
+                f"Método de pagamento inválido: '{value}'. Válidos: {validos}."
+            )
+
+    @staticmethod
+    def _shift_aberto(shift_id: int) -> PdvShift:
+        """Retorna o turno se existir e estiver OPEN; senão ValueError."""
+        shift = db.session.query(PdvShift).filter(
+            PdvShift.id == shift_id,
+            PdvShift.deleted_at.is_(None),
+        ).first()
+        if not shift:
+            raise ValueError("Turno não encontrado.")
+        if shift.status != PdvShiftStatus.OPEN:
+            raise ValueError("Turno está fechado — abra um novo turno para vender.")
+        return shift
+
+    @staticmethod
+    def _status_pago() -> str:
+        """Resolve o status 'pago' configurado (ReservaStatusConfig) ou PAID."""
+        config = db.session.query(ReservaStatusConfig).filter_by(
+            internal_name="PAID",
+        ).first()
+        return config.internal_name if config else ReservaStatus.PAID
+
+    @staticmethod
+    def _distribuir_price_override(pricing: dict, items: list[dict]) -> list[dict]:
+        """Distribui price_override por item a partir do pricing autoritativo.
+
+        Distribui o total final proporcionalmente ao item_total de cada item
+        (mesmo algoritmo do formulário de balcão), corrigindo arredondamento
+        no item de maior valor para que sum(price_override) == total exato —
+        a validação anti-fraude de ReservaService.criar() passa com zero
+        divergência.
+        """
+        sim_subtotal = pricing["subtotal"]
+        sim_total = pricing["total"]
+        breakdown = {e["item_id"]: e["item_total"] for e in pricing["items_breakdown"]}
+
+        payload = []
+        for entry in items:
+            item_total = breakdown.get(entry["item_id"], 0)
+            override = (
+                round(item_total / sim_subtotal * sim_total, 2)
+                if sim_subtotal > 0
+                else 0
+            )
+            payload.append({
+                "item_id": entry["item_id"],
+                "quantity": entry.get("quantity", 1),
+                "resource_id": entry.get("resource_id"),
+                "price_override": override,
+            })
+
+        soma = sum(p["price_override"] for p in payload)
+        diff = round(sim_total - soma, 2)
+        if abs(diff) >= 0.01 and payload:
+            maior = max(range(len(payload)), key=lambda i: payload[i]["price_override"])
+            payload[maior]["price_override"] = round(
+                payload[maior]["price_override"] + diff, 2
+            )
+        return payload
+
+    @staticmethod
+    def _log_sync(
+        client_sale_uuid: str,
+        device_id: str,
+        payload: dict,
+        outcome: PdvSyncOutcome,
+        error_detail: str | None,
+    ) -> None:
+        """Adiciona (sem commit) uma linha na trilha de sync offline."""
+        db.session.add(
+            PdvOfflineSyncLog(
+                client_sale_uuid=client_sale_uuid,
+                device_id=device_id,
+                payload_snapshot=payload,
+                outcome=outcome,
+                error_detail=error_detail,
+            )
+        )

@@ -208,6 +208,7 @@ def create_app(config_name: str = "default") -> Flask:
         from app.models import organizacao  # noqa: F401  — sistur_funcoes, sistur_equipes, sistur_equipe_membros
         from app.models import escala  # noqa: F401  — sistur_escala_entradas
         from app.models import tarefa  # noqa: F401  — sistur_tarefas, sistur_tarefa_responsaveis
+        from app.models import pdv  # noqa: F401  — sistur_pdv_shifts, sales, held_carts, offline_sync_log
 
     # Seed padrões de status de reserva se a tabela existir mas estiver vazia.
     # Necessário porque o evento after_create do SQLAlchemy não dispara via Alembic.
@@ -285,6 +286,9 @@ def create_app(config_name: str = "default") -> Flask:
 
     from app.blueprints.bot_api import bp as bot_api_bp
     app.register_blueprint(bot_api_bp, url_prefix="/api/v1/bot")
+
+    from app.blueprints.pdv import bp as pdv_bp
+    app.register_blueprint(pdv_bp, url_prefix="/api/v1/pdv")
 
     # CLI commands
     from app.cli import register_commands

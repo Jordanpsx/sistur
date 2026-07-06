@@ -2284,3 +2284,46 @@ Fragmento HTML do modal do card (2.10d) — detalhes, responsáveis, observaçõ
 e comentários com composer. Consumido via fetch pelo quadro; não é página
 completa. **Auth:** `tarefas.view` + escopo (2.10a). 404 se inexistente,
 deletada ou fora do escopo.
+
+---
+
+## Module: PDV — Ponto de Venda de Balcão (`/api/v1/pdv`)
+
+API JSON da SPA de caixa. Contratos completos: `docs/pdv/README.md`.
+Todas exigem sessão + permissão do grupo `pdv`.
+
+### `POST /api/v1/pdv/shifts/open`
+Abre turno de caixa (operador = sessão). Body: `source_id`, `opening_float_amount?`.
+**Auth:** `pdv.manage_shift`. 201 · 400.
+
+### `POST /api/v1/pdv/shifts/<id>/close`
+Fecha turno com conferência de gaveta (esperado = fundo + Σ CASH). Body: `closing_counted_amount`.
+**Auth:** `pdv.manage_shift`. 200 · 400.
+
+### `GET /api/v1/pdv/shifts/<id>/report`
+Vendas do turno agrupadas por método de pagamento.
+**Auth:** `pdv.view_reports`. 200 · 404.
+
+### `GET /api/v1/pdv/catalog?source_id=`
+Catálogo do venue com flag `pdv_offline_allowed` por item (🟢 consumível / 🔴 recurso finito). Cacheável via ETag/`If-None-Match` → 304.
+**Auth:** `pdv.operate`. 200 · 304 · 400 · 404.
+
+### `POST /api/v1/pdv/quote`
+Cotação autoritativa server-side (ReservaPricingService). Body: `source_id`, `items`, `manual_discount_percent?`, `check_in?`, `check_out?`, `category_id?`.
+**Auth:** `pdv.operate`. 200 · 400.
+
+### `POST /api/v1/pdv/sale`
+Venda avulsa de balcão — **idempotente por `client_sale_uuid`**. CASH/EXTERNAL_CARD_TERMINAL → Reserva nasce PAID; MP_PIX/MP_CARD → PENDING (webhook MP). Suporta `synced_offline`+`device_id` (trilha em `sistur_pdv_offline_sync_log`) e `force_overbooking`.
+**Auth:** `pdv.operate`. 201 · 200 (duplicata) · 400 · 409 (OverbookingError com detalhe de conflito).
+
+### `POST /api/v1/pdv/sale/comanda-append`
+Anexa itens à comanda de reserva ativa (nova versão via atualizar; PAID→PENDING se total mudou). Idempotente.
+**Auth:** `pdv.operate`. 201 · 200 · 400 · 409.
+
+### `GET /api/v1/pdv/customer-lookup?q=&source_id=?`
+Busca reservas ativas por CPF/CNPJ ou nome (≥ 3 chars, máx. 20).
+**Auth:** `pdv.operate`. 200 · 400.
+
+### `GET /api/v1/pdv/held-carts?shift_id=` · `POST /api/v1/pdv/held-carts` · `POST /api/v1/pdv/held-carts/<id>/resolve`
+Espelho servidor de carrinhos suspensos (primário é localStorage na SPA).
+**Auth:** `pdv.operate`. 200/201 · 400 · 404.

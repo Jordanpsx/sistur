@@ -47,6 +47,7 @@ PERMISSOES_DO_SISTEMA: dict[str, list[str]] = {
         "export",
     ],
     "bot_intelligence": ["view", "test", "draft", "publish", "version"],
+    "pdv": ["operate", "manage_shift", "view_reports"],
 }
 
 _LABELS_ACAO: dict[str, str] = {
@@ -77,6 +78,9 @@ _LABELS_ACAO: dict[str, str] = {
     "draft": "Rascunhar",
     "publish": "Publicar",
     "version": "Versionar",
+    "operate": "Operar Caixa",
+    "manage_shift": "Abrir/Fechar Turno",
+    "view_reports": "Ver Relatórios de Caixa",
 }
 
 _LABELS_MODULO: dict[str, str] = {
@@ -99,6 +103,7 @@ _LABELS_MODULO: dict[str, str] = {
     "roles": "Administração de Permissões",
     "reservas": "Reservas",
     "bot_intelligence": "Bot Intelligence",
+    "pdv": "PDV (Balcão)",
 }
 
 

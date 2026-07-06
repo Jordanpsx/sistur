@@ -1,0 +1,411 @@
+# Copyright (c) 2026 Jordan Barbosa Machado — All Rights Reserved
+
+"""
+Testes para o PdvService (módulo PDV — Ponto de Venda de balcão).
+
+Cobertura mínima por método de mutação (skills/test-service.md):
+happy path, AuditLog criado, input inválido, entidade não encontrada,
+mais os invariantes específicos do PDV: idempotência por client_sale_uuid,
+status PAID imediato para CASH, troco, conflito de estoque (OverbookingError)
+e trilha PdvOfflineSyncLog.
+"""
+
+import uuid
+
+import pytest
+
+from app.core.models import AuditAction, AuditLog
+from app.models.pdv import (
+    PdvOfflineSyncLog,
+    PdvPaymentMethod,
+    PdvSale,
+    PdvShiftStatus,
+    PdvSyncOutcome,
+)
+from app.models.reservas import (
+    Reserva,
+    ReservaCategory,
+    ReservaGroup,
+    ReservaItem,
+    ReservaResource,
+    ReservaSource,
+    ReservaStatus,
+)
+from app.services.pdv_service import PdvService
+from app.services.reserva_service import OverbookingError
+
+
+@pytest.fixture
+def catalogo_pdv(db):
+    """Venue com item ilimitado (Lenha) e item de recurso finito (Day Use)."""
+    source = ReservaSource(name="Cachoeira")
+    cat_loja = ReservaCategory(name="Loja", source=source)
+    cat_dayuse = ReservaCategory(name="Day Use", source=source)
+
+    lenha = ReservaItem(
+        name="Lenha (fardo)",
+        billing_type="FIXED",
+        price=30.00,
+        requires_deposit=False,
+        category=cat_loja,
+    )
+
+    grupo = ReservaGroup(name="Acessos", source=source)
+    db.session.add(grupo)
+    db.session.flush()
+    recurso = ReservaResource(
+        name="Capacidade Day Use", stock_quantity=1, source=source, group_id=grupo.id
+    )
+    dayuse = ReservaItem(
+        name="Day Use Inteira",
+        billing_type="FIXED",
+        price=60.00,
+        requires_deposit=False,
+        category=cat_dayuse,
+        group_id=grupo.id,
+    )
+
+    db.session.add_all([cat_loja, cat_dayuse, lenha, recurso, dayuse])
+    db.session.commit()
+    return {
+        "source": source,
+        "lenha": lenha,
+        "dayuse": dayuse,
+        "recurso": recurso,
+    }
+
+
+@pytest.fixture
+def turno(db, catalogo_pdv):
+    """Turno de caixa aberto no venue de teste."""
+    return PdvService.abrir_turno(
+        source_id=catalogo_pdv["source"].id,
+        operador_id=1,
+        opening_float_amount=100.0,
+        ator_id=1,
+    )
+
+
+def _venda_kwargs(catalogo_pdv, turno, **overrides):
+    """Payload base de venda CASH de 2 fardos de lenha."""
+    base = dict(
+        client_sale_uuid=str(uuid.uuid4()),
+        shift_id=turno.id,
+        source_name="Cachoeira",
+        category_name="Loja",
+        items=[{"item_id": catalogo_pdv["lenha"].id, "quantity": 2}],
+        payment_method="CASH",
+        customer_name="Maria Souza",
+        amount_tendered=100.0,
+        ator_id=1,
+    )
+    base.update(overrides)
+    return base
+
+
+class TestAbrirTurno:
+    def test_happy_path(self, db, catalogo_pdv):
+        shift = PdvService.abrir_turno(
+            source_id=catalogo_pdv["source"].id,
+            operador_id=1,
+            opening_float_amount=50.0,
+            ator_id=1,
+        )
+        assert shift.id is not None
+        assert shift.status == PdvShiftStatus.OPEN
+        assert float(shift.opening_float_amount) == 50.0
+
+    def test_audit_log_created(self, db, catalogo_pdv):
+        shift = PdvService.abrir_turno(
+            source_id=catalogo_pdv["source"].id, operador_id=1, ator_id=1
+        )
+        count = db.session.query(AuditLog).filter_by(
+            action=AuditAction.create, module="pdv", entity_id=shift.id
+        ).count()
+        assert count == 1
+
+    def test_turno_duplicado(self, db, catalogo_pdv, turno):
+        with pytest.raises(ValueError, match="turno aberto"):
+            PdvService.abrir_turno(
+                source_id=catalogo_pdv["source"].id, operador_id=1, ator_id=1
+            )
+
+    def test_venue_nao_encontrado(self, db):
+        with pytest.raises(ValueError, match="não encontrado"):
+            PdvService.abrir_turno(source_id=9999, operador_id=1, ator_id=1)
+
+    def test_fundo_negativo(self, db, catalogo_pdv):
+        with pytest.raises(ValueError, match="negativo"):
+            PdvService.abrir_turno(
+                source_id=catalogo_pdv["source"].id,
+                operador_id=1,
+                opening_float_amount=-10.0,
+            )
+
+
+class TestFecharTurno:
+    def test_happy_path_com_conferencia(self, db, catalogo_pdv, turno):
+        PdvService.registrar_venda(**_venda_kwargs(catalogo_pdv, turno))
+        fechado = PdvService.fechar_turno(
+            turno.id, closing_counted_amount=160.0, ator_id=1
+        )
+        assert fechado.status == PdvShiftStatus.CLOSED
+        # esperado = fundo 100 + venda CASH 60 (2 × 30)
+        assert float(fechado.closing_expected_amount) == 160.0
+        assert fechado.closed_at is not None
+
+    def test_ja_fechado(self, db, turno):
+        PdvService.fechar_turno(turno.id, closing_counted_amount=100.0, ator_id=1)
+        with pytest.raises(ValueError, match="fechado"):
+            PdvService.fechar_turno(turno.id, closing_counted_amount=100.0, ator_id=1)
+
+    def test_nao_encontrado(self, db):
+        with pytest.raises(ValueError, match="não encontrado"):
+            PdvService.fechar_turno(9999, closing_counted_amount=0.0)
+
+
+class TestRegistrarVenda:
+    def test_happy_path_cash_paid_imediato(self, db, catalogo_pdv, turno):
+        resultado = PdvService.registrar_venda(**_venda_kwargs(catalogo_pdv, turno))
+        assert resultado["duplicate"] is False
+        assert resultado["pricing"]["total"] == 60.0
+
+        sale = db.session.query(PdvSale).one()
+        assert sale.payment_method == PdvPaymentMethod.CASH
+        assert float(sale.amount_total) == 60.0
+        assert float(sale.amount_change) == 40.0  # entregue 100 − total 60
+
+        reserva = db.session.get(Reserva, resultado["reserva_id"])
+        assert reserva is not None
+        assert reserva.status == ReservaStatus.PAID
+        assert reserva.metadata_info.get("origem_pdv") is True
+
+    def test_audit_log_created(self, db, catalogo_pdv, turno):
+        resultado = PdvService.registrar_venda(**_venda_kwargs(catalogo_pdv, turno))
+        logs = db.session.query(AuditLog).filter_by(
+            action=AuditAction.create,
+            module="pdv",
+            entity_id=resultado["sale"]["id"],
+        ).all()
+        # entity_id pode colidir com o log do turno (ids independentes);
+        # filtra pelo snapshot que só a venda possui (client_sale_uuid).
+        logs_venda = [
+            log for log in logs
+            if (log.new_state or {}).get("client_sale_uuid")
+            == resultado["sale"]["client_sale_uuid"]
+        ]
+        assert len(logs_venda) == 1
+
+    def test_idempotencia_reenvio(self, db, catalogo_pdv, turno):
+        kwargs = _venda_kwargs(catalogo_pdv, turno)
+        primeiro = PdvService.registrar_venda(**kwargs)
+        segundo = PdvService.registrar_venda(**kwargs)
+        assert segundo["duplicate"] is True
+        assert segundo["reserva_id"] == primeiro["reserva_id"]
+        assert db.session.query(PdvSale).count() == 1
+        assert db.session.query(Reserva).count() == 1
+
+    def test_mp_pix_permanece_pending(self, db, catalogo_pdv, turno):
+        resultado = PdvService.registrar_venda(
+            **_venda_kwargs(
+                catalogo_pdv, turno, payment_method="MP_PIX", amount_tendered=None
+            )
+        )
+        reserva = db.session.get(Reserva, resultado["reserva_id"])
+        assert reserva.status == ReservaStatus.PENDING
+
+    def test_walkin_sem_nome_gera_balcao_n(self, db, catalogo_pdv, turno):
+        resultado = PdvService.registrar_venda(
+            **_venda_kwargs(catalogo_pdv, turno, customer_name=None)
+        )
+        reserva = db.session.get(Reserva, resultado["reserva_id"])
+        assert reserva.customer_name.startswith("Balcão ")
+
+    def test_troco_insuficiente(self, db, catalogo_pdv, turno):
+        with pytest.raises(ValueError, match="menor que o total"):
+            PdvService.registrar_venda(
+                **_venda_kwargs(catalogo_pdv, turno, amount_tendered=10.0)
+            )
+
+    def test_turno_fechado(self, db, catalogo_pdv, turno):
+        PdvService.fechar_turno(turno.id, closing_counted_amount=100.0, ator_id=1)
+        with pytest.raises(ValueError, match="fechado"):
+            PdvService.registrar_venda(**_venda_kwargs(catalogo_pdv, turno))
+
+    def test_sem_itens(self, db, catalogo_pdv, turno):
+        with pytest.raises(ValueError, match="ao menos um item"):
+            PdvService.registrar_venda(**_venda_kwargs(catalogo_pdv, turno, items=[]))
+
+    def test_metodo_invalido(self, db, catalogo_pdv, turno):
+        with pytest.raises(ValueError, match="inválido"):
+            PdvService.registrar_venda(
+                **_venda_kwargs(catalogo_pdv, turno, payment_method="CHEQUE")
+            )
+
+    def test_overbooking_recurso_finito(self, db, catalogo_pdv, turno):
+        """Recurso com stock=1: segunda venda do mesmo dia deve conflitar."""
+        kwargs = _venda_kwargs(
+            catalogo_pdv,
+            turno,
+            category_name="Day Use",
+            items=[{
+                "item_id": catalogo_pdv["dayuse"].id,
+                "quantity": 1,
+                "resource_id": catalogo_pdv["recurso"].id,
+            }],
+            amount_tendered=100.0,
+        )
+        PdvService.registrar_venda(**kwargs)
+
+        kwargs2 = dict(kwargs, client_sale_uuid=str(uuid.uuid4()))
+        with pytest.raises(OverbookingError):
+            PdvService.registrar_venda(**kwargs2)
+
+    def test_sync_log_offline_aceita(self, db, catalogo_pdv, turno):
+        PdvService.registrar_venda(
+            **_venda_kwargs(
+                catalogo_pdv, turno, synced_offline=True, device_id="terminal-01"
+            )
+        )
+        log = db.session.query(PdvOfflineSyncLog).one()
+        assert log.outcome == PdvSyncOutcome.ACCEPTED
+        assert log.device_id == "terminal-01"
+        sale = db.session.query(PdvSale).one()
+        assert sale.synced_offline is True
+
+    def test_sync_log_duplicata(self, db, catalogo_pdv, turno):
+        kwargs = _venda_kwargs(catalogo_pdv, turno)
+        PdvService.registrar_venda(**kwargs)
+        PdvService.registrar_venda(**dict(kwargs, device_id="terminal-01"))
+        log = db.session.query(PdvOfflineSyncLog).one()
+        assert log.outcome == PdvSyncOutcome.REJECTED_DUPLICATE
+
+
+class TestAnexarComanda:
+    def _reserva_hospede(self, catalogo_pdv, turno):
+        """Cria a reserva original do hóspede via venda PDV."""
+        resultado = PdvService.registrar_venda(**_venda_kwargs(catalogo_pdv, turno))
+        return resultado["reserva_id"]
+
+    def test_happy_path(self, db, catalogo_pdv, turno):
+        reserva_id = self._reserva_hospede(catalogo_pdv, turno)
+        resultado = PdvService.anexar_comanda(
+            client_sale_uuid=str(uuid.uuid4()),
+            shift_id=turno.id,
+            reserva_id=reserva_id,
+            items=[{"item_id": catalogo_pdv["lenha"].id, "quantity": 1}],
+            ator_id=1,
+        )
+        assert resultado["duplicate"] is False
+        # Nova versão criada (versionamento imutável)
+        assert resultado["reserva_id"] != reserva_id
+        sale = db.session.query(PdvSale).filter_by(
+            client_sale_uuid=resultado["sale"]["client_sale_uuid"]
+        ).one()
+        assert sale.payment_method == PdvPaymentMethod.COMANDA
+        # Valor anexado = total novo (90) − total anterior (60)
+        assert float(sale.amount_total) == 30.0
+
+    def test_idempotencia(self, db, catalogo_pdv, turno):
+        reserva_id = self._reserva_hospede(catalogo_pdv, turno)
+        chave = str(uuid.uuid4())
+        PdvService.anexar_comanda(
+            client_sale_uuid=chave,
+            shift_id=turno.id,
+            reserva_id=reserva_id,
+            items=[{"item_id": catalogo_pdv["lenha"].id, "quantity": 1}],
+        )
+        segundo = PdvService.anexar_comanda(
+            client_sale_uuid=chave,
+            shift_id=turno.id,
+            reserva_id=reserva_id,
+            items=[{"item_id": catalogo_pdv["lenha"].id, "quantity": 1}],
+        )
+        assert segundo["duplicate"] is True
+
+    def test_reserva_nao_encontrada(self, db, catalogo_pdv, turno):
+        with pytest.raises(ValueError, match="não encontrada"):
+            PdvService.anexar_comanda(
+                client_sale_uuid=str(uuid.uuid4()),
+                shift_id=turno.id,
+                reserva_id=9999,
+                items=[{"item_id": catalogo_pdv["lenha"].id, "quantity": 1}],
+            )
+
+
+class TestCarrinhosSuspensos:
+    def test_suspender_listar_resolver(self, db, catalogo_pdv, turno):
+        held = PdvService.suspender_carrinho(
+            turno.id,
+            cart_json={"items": [{"item_id": 1, "quantity": 2}]},
+            label="Mesa 3",
+            ator_id=1,
+        )
+        pendentes = PdvService.listar_carrinhos_suspensos(turno.id)
+        assert [c.id for c in pendentes] == [held.id]
+
+        PdvService.resolver_carrinho_suspenso(held.id, ator_id=1)
+        assert PdvService.listar_carrinhos_suspensos(turno.id) == []
+
+    def test_carrinho_vazio(self, db, turno):
+        with pytest.raises(ValueError, match="vazio"):
+            PdvService.suspender_carrinho(turno.id, cart_json={}, ator_id=1)
+
+    def test_resolver_nao_encontrado(self, db):
+        with pytest.raises(ValueError, match="não encontrado"):
+            PdvService.resolver_carrinho_suspenso(9999)
+
+
+class TestBuscarCliente:
+    def test_por_nome_e_documento(self, db, catalogo_pdv, turno):
+        PdvService.registrar_venda(
+            **_venda_kwargs(catalogo_pdv, turno, customer_document="52998224725")
+        )
+        por_nome = PdvService.buscar_cliente("Maria")
+        assert len(por_nome) == 1
+        assert por_nome[0]["customer_name"] == "Maria Souza"
+
+        por_cpf = PdvService.buscar_cliente("529.982.247-25")
+        assert len(por_cpf) == 1
+
+    def test_query_curta(self, db):
+        with pytest.raises(ValueError, match="3 caracteres"):
+            PdvService.buscar_cliente("ab")
+
+
+class TestCatalogoPdv:
+    def test_flags_offline(self, db, catalogo_pdv):
+        payload = PdvService.catalogo_pdv(catalogo_pdv["source"].id)
+        itens = {
+            item["name"]: item
+            for cat in payload["source"]["categories"]
+            for item in cat["items"]
+        }
+        assert itens["Lenha (fardo)"]["pdv_offline_allowed"] is True   # 🟢 sem recurso
+        assert itens["Day Use Inteira"]["pdv_offline_allowed"] is False  # 🔴 stock=1
+
+    def test_venue_inexistente(self, db):
+        with pytest.raises(ValueError, match="não encontrado"):
+            PdvService.catalogo_pdv(9999)
+
+
+class TestRelatorioTurno:
+    def test_totais_por_metodo(self, db, catalogo_pdv, turno):
+        PdvService.registrar_venda(**_venda_kwargs(catalogo_pdv, turno))
+        PdvService.registrar_venda(
+            **_venda_kwargs(
+                catalogo_pdv,
+                turno,
+                payment_method="EXTERNAL_CARD_TERMINAL",
+                amount_tendered=None,
+            )
+        )
+        rel = PdvService.relatorio_turno(turno.id)
+        assert rel["sales_count"] == 2
+        assert rel["grand_total"] == 120.0
+        metodos = {t["method"]: t["total"] for t in rel["totals_by_method"]}
+        assert metodos == {"CASH": 60.0, "EXTERNAL_CARD_TERMINAL": 60.0}
+
+    def test_nao_encontrado(self, db):
+        with pytest.raises(ValueError, match="não encontrado"):
+            PdvService.relatorio_turno(9999)
