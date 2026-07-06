@@ -114,6 +114,25 @@ def fechar_turno(shift_id: int):
     })
 
 
+@bp.route("/shifts/current", methods=["GET"])
+@login_required
+@require_permission("pdv", "operate")
+def turno_atual():
+    """Turno OPEN do operador em sessão, para restauração da SPA pós-F5.
+
+    Response: {"shift": {...}} ou {"shift": null}.
+    """
+    return jsonify({"shift": PdvService.turno_atual(_ator_id())})
+
+
+@bp.route("/sources", methods=["GET"])
+@login_required
+@require_permission("pdv", "operate")
+def listar_venues():
+    """Venues ativos para o seletor de abertura de turno."""
+    return jsonify({"sources": PdvService.listar_venues()})
+
+
 @bp.route("/shifts/<int:shift_id>/report", methods=["GET"])
 @login_required
 @require_permission("pdv", "view_reports")

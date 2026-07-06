@@ -2327,3 +2327,15 @@ Busca reservas ativas por CPF/CNPJ ou nome (≥ 3 chars, máx. 20).
 ### `GET /api/v1/pdv/held-carts?shift_id=` · `POST /api/v1/pdv/held-carts` · `POST /api/v1/pdv/held-carts/<id>/resolve`
 Espelho servidor de carrinhos suspensos (primário é localStorage na SPA).
 **Auth:** `pdv.operate`. 200/201 · 400 · 404.
+
+### `GET /api/v1/pdv/shifts/current`
+Turno OPEN do operador em sessão (restauração da SPA pós-F5). `{"shift": {...}|null}`.
+**Auth:** `pdv.operate`. 200.
+
+### `GET /api/v1/pdv/sources`
+Venues ativos para abertura de turno. `{"sources": [{"id","name"}]}`.
+**Auth:** `pdv.operate`. 200.
+
+### `GET /reservas/pdv`
+SPA do caixa (Fase 2) — página única com turno, busca 0ms, carrinho anti-F5, venda suspensa, pagamento com troco e comanda. Ver `docs/pdv/README.md`.
+**Auth:** `pdv.operate`. 200.

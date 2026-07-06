@@ -1901,6 +1901,24 @@ def _load_recursos_json() -> tuple[dict, list]:
 
 
 # ---------------------------------------------------------------------------
+# Admin HTML Routes — PDV (Caixa)
+# ---------------------------------------------------------------------------
+
+
+@bp.route("/pdv", methods=["GET"])
+@login_required
+@require_permission("pdv", "operate")
+def pdv_caixa():
+    """Renderiza a SPA do PDV (caixa de balcão).
+
+    Shell único sem recargas de página: turno, busca de itens, carrinho,
+    pagamento com troco e comanda vivem em client-side state. Toda a API
+    consumida está em /api/v1/pdv (ver docs/pdv/README.md).
+    """
+    return render_template("reservas/pdv.html")
+
+
+# ---------------------------------------------------------------------------
 # Admin HTML Routes — Nova Reserva (Balcão)
 # ---------------------------------------------------------------------------
 

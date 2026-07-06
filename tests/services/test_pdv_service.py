@@ -389,6 +389,28 @@ class TestCatalogoPdv:
             PdvService.catalogo_pdv(9999)
 
 
+class TestTurnoAtual:
+    def test_retorna_turno_aberto(self, db, catalogo_pdv, turno):
+        atual = PdvService.turno_atual(operador_id=1)
+        assert atual is not None
+        assert atual["shift_id"] == turno.id
+        assert atual["source_name"] == "Cachoeira"
+        assert atual["opening_float_amount"] == 100.0
+
+    def test_sem_turno_aberto(self, db, catalogo_pdv, turno):
+        PdvService.fechar_turno(turno.id, closing_counted_amount=100.0, ator_id=1)
+        assert PdvService.turno_atual(operador_id=1) is None
+
+    def test_operador_diferente(self, db, catalogo_pdv, turno):
+        assert PdvService.turno_atual(operador_id=99) is None
+
+
+class TestListarVenues:
+    def test_lista_ativos(self, db, catalogo_pdv):
+        venues = PdvService.listar_venues()
+        assert venues == [{"id": catalogo_pdv["source"].id, "name": "Cachoeira"}]
+
+
 class TestRelatorioTurno:
     def test_totais_por_metodo(self, db, catalogo_pdv, turno):
         PdvService.registrar_venda(**_venda_kwargs(catalogo_pdv, turno))

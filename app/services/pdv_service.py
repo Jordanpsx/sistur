@@ -190,6 +190,48 @@ class PdvService(BaseService):
         return shift
 
     @classmethod
+    def turno_atual(cls, operador_id: int) -> dict | None:
+        """Retorna o turno OPEN mais recente do operador, ou None.
+
+        Usado pela SPA para restaurar a sessão de caixa após F5/crash sem
+        exigir que o operador reabra o turno.
+
+        Args:
+            operador_id: ID do Funcionario operador.
+
+        Returns:
+            Dict {shift_id, source_id, source_name, opening_float_amount,
+            opened_at} ou None se não houver turno aberto.
+        """
+        shift = db.session.query(PdvShift).filter(
+            PdvShift.operador_id == operador_id,
+            PdvShift.status == PdvShiftStatus.OPEN,
+            PdvShift.deleted_at.is_(None),
+        ).order_by(PdvShift.opened_at.desc()).first()
+        if not shift:
+            return None
+        return {
+            "shift_id": shift.id,
+            "source_id": shift.source_id,
+            "source_name": shift.source.name if shift.source else None,
+            "opening_float_amount": float(shift.opening_float_amount or 0),
+            "opened_at": shift.opened_at.isoformat(),
+        }
+
+    @staticmethod
+    def listar_venues() -> list[dict]:
+        """Lista venues ativos para o seletor de abertura de turno.
+
+        Returns:
+            Lista de dicts {id, name} de ReservaSource ativas, por nome.
+        """
+        sources = db.session.query(ReservaSource).filter(
+            ReservaSource.deleted_at.is_(None),
+            ReservaSource.is_active == True,  # noqa: E712
+        ).order_by(ReservaSource.name).all()
+        return [{"id": s.id, "name": s.name} for s in sources]
+
+    @classmethod
     def relatorio_turno(cls, shift_id: int) -> dict:
         """Relatório de vendas do turno agrupado por método de pagamento.
 

@@ -1,4 +1,4 @@
-# Módulo PDV (Ponto de Venda) — Fase 1: Backend & API
+# Módulo PDV (Ponto de Venda) — Fases 1 (Backend & API) e 2 (SPA)
 
 Prefixo: `/api/v1/pdv` · Blueprint: `app/blueprints/pdv/routes.py` · Service: `app/services/pdv_service.py` · Models: `app/models/pdv.py`
 
@@ -76,6 +76,16 @@ Fecha o turno. `closing_expected_amount = fundo + Σ vendas CASH` (maquininha/PI
 
 Request: `{"closing_counted_amount": 480.0}`
 Response 200: `{"shift_id", "status": "CLOSED", "closing_expected_amount", "closing_counted_amount", "difference"}`
+
+### `GET /api/v1/pdv/shifts/current` — permissão `pdv.operate`
+
+Turno OPEN do operador em sessão (restauração da SPA pós-F5).
+Response 200: `{"shift": {"shift_id", "source_id", "source_name", "opening_float_amount", "opened_at"}}` ou `{"shift": null}`.
+
+### `GET /api/v1/pdv/sources` — permissão `pdv.operate`
+
+Venues ativos para o seletor de abertura de turno.
+Response 200: `{"sources": [{"id", "name"}]}`.
 
 ### `GET /api/v1/pdv/shifts/<id>/report` — permissão `pdv.view_reports`
 
@@ -167,6 +177,42 @@ Espelho servidor best-effort (o hold primário é localStorage na SPA):
 - `GET /held-carts?shift_id=` → `{"held_carts": [{"id", "label", "cart_json", "held_at"}]}` (pendentes, mais antigos primeiro)
 - `POST /held-carts` com `{"shift_id", "cart_json", "label"?}` → 201 `{"held_cart_id"}`
 - `POST /held-carts/<id>/resolve` → 200 (retomado ou descartado) · 404
+
+---
+
+## Fase 2 — SPA do Caixa (`GET /reservas/pdv`)
+
+**Rota:** `GET /reservas/pdv` (blueprint `reservas`, endpoint `reservas.pdv_caixa`) — `@login_required` + `pdv.operate`.
+**Template:** `app/templates/reservas/pdv.html` (autocontido: HTML + CSS + JS inline, padrão do módulo).
+**Sidebar:** item "PDV (Caixa)" na seção *PDV / Operacional*, entre "Nova Reserva (Balcão)" e "Predefinições" (`reservas_base.html`).
+
+### Arquitetura client-side
+
+| Dado | Armazenamento | Chave |
+|---|---|---|
+| Carrinho ativo (anti-F5) | `localStorage`, debounce 150ms, TTL 4h | `pdv_cart_v1` |
+| Carrinhos suspensos | `localStorage` + espelho best-effort `POST /held-carts` | `pdv_held_v1` |
+| Catálogo por venue | `IndexedDB` (db `pdv`, store `catalog`) com ETag → 304 | key = source_id |
+| Fila offline de vendas | `localStorage`, drenagem FIFO serial | `pdv_queue_v1` |
+| ID do terminal | `localStorage` (gerado uma vez) | `pdv_device_id` |
+
+Valores monetários em **centavos (int)** em todo o client-side.
+
+### Fluxos implementados
+
+- **Boot:** `GET /shifts/current` → sem turno = tela de abertura (`GET /sources`); com turno = POS direto. Catálogo lido do IndexedDB e revalidado por ETag; funciona offline com cache.
+- **Busca 0ms:** índice em memória (nome+slug+id normalizados, sem acentos); filtro por keystroke sem rede.
+- **Contrato de foco:** a busca recupera foco após toda ação; digitar fora de um campo redireciona o foco para ela.
+- **Atalhos:** `Enter` adiciona · `↑↓` navega · `+`/`−` qtd da última linha · `Del` remove · `F4` segurar · `F6` retomar · `F7` comanda · `F8` pagamento · `1-5` método · `Esc` volta.
+- **Pagamento:** total local instantâneo + cotação autoritativa via `/quote` (AbortController + sequence guard contra resposta fora de ordem). Dinheiro: botões de cédulas ≥ total + troco calculado a cada tecla.
+- **Confirmação otimista:** carrinho limpa e foco volta à busca imediatamente; `POST /sale` roda em background. Erro HTTP (400/409) restaura o carrinho e mostra banner inline (409 com nome do recurso em conflito). Falha de **rede** com itens 🟢 + CASH/maquininha → fila offline (`synced_offline: true` + `device_id`), drenada em FIFO no evento `online` e a cada 30s.
+- **Regras semáforo na UI:** offline → itens 🔴 (`pdv_offline_allowed: false`) ficam com cadeado e não entram no carrinho; métodos MP e Comanda desabilitados; barra de status fica âmbar.
+- **Comanda (F7):** lookup por CPF/nome → vincula hóspede ao carrinho → método 5 no pagamento faz `POST /sale/comanda-append`.
+- **Fechar turno:** modal com valor contado → exibe esperado/contado/diferença; avisa se há vendas na fila offline antes de fechar.
+
+### Pendências para a Fase 3
+
+Service worker + Background Sync API (a fila atual usa `online` event + polling 30s na aba aberta), fila em IndexedDB com criptografia AES-GCM (hoje `localStorage` em claro), override gerencial com PIN para itens 🔴 offline.
 
 ---
 
