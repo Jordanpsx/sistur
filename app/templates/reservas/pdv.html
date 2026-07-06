@@ -90,16 +90,36 @@
   /* ── Cards de item (catálogo) ── */
   .pdv-card {
     display: flex; align-items: center; justify-content: space-between; gap: 12px;
-    min-height: 64px; padding: 12px 16px; border-radius: 14px; cursor: pointer;
-    border: 1px solid var(--c-border); background: var(--c-surface);
-    transition: border-color .12s, box-shadow .12s;
+    min-height: 68px; padding: 12px 16px; border-radius: 10px; cursor: pointer;
+    border: 1px solid color-mix(in srgb, var(--c-border) 78%, transparent);
+    background: color-mix(in srgb, var(--c-surface-2) 88%, var(--c-text) 6%);
+    box-shadow: inset 0 1px 0 color-mix(in srgb, var(--c-surface) 70%, transparent);
+    transition: border-color .12s, box-shadow .12s, background .12s, transform .12s;
   }
-  .pdv-card:hover { border-color: var(--c-primary); box-shadow: var(--shadow-sm); }
-  .pdv-card.active { border-color: var(--c-primary); box-shadow: 0 0 0 2px var(--c-primary); }
+  .pdv-card:hover {
+    border-color: var(--c-primary);
+    background: color-mix(in srgb, var(--c-surface-2) 76%, var(--c-primary) 8%);
+    box-shadow: var(--shadow-sm);
+  }
+  .pdv-card.active {
+    border-color: var(--c-primary);
+    background: color-mix(in srgb, var(--c-surface-2) 70%, var(--c-primary) 14%);
+    box-shadow: 0 0 0 2px var(--c-primary);
+  }
   .pdv-card.blocked { opacity: .45; cursor: not-allowed; }
-  .pdv-card .nm { font-size: 15px; font-weight: 700; color: var(--c-text); line-height: 1.25;
-                  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .pdv-card .meta { font-size: 11.5px; color: var(--c-text-muted); opacity: .8; margin-top: 2px;
+  .pdv-card .nm {
+    display: flex; align-items: center; gap: 7px;
+    font-size: 15px; font-weight: 750; color: var(--c-text); line-height: 1.25;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .pdv-card .stock-dot {
+    width: 8px; height: 8px; border-radius: 999px; flex: none;
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--c-surface) 78%, transparent);
+  }
+  .pdv-card .stock-dot.free { background: var(--c-success-fg); }
+  .pdv-card .stock-dot.limited { background: var(--c-warning-fg); }
+  .pdv-card .item-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .pdv-card .meta { font-size: 11.5px; color: var(--c-text-muted); opacity: .92; margin-top: 3px;
                     overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .pdv-card .pr { font-size: 15px; font-weight: 800; color: var(--c-text); white-space: nowrap; }
 
@@ -132,22 +152,49 @@
 
   .pdv-fastpay {
     min-height: 52px; border-radius: 12px; font-size: 13px; font-weight: 700;
-    border: 1.5px solid var(--c-border); color: var(--c-text); background: var(--c-surface);
+    border: 1.5px solid color-mix(in srgb, var(--c-border) 70%, var(--c-text) 12%);
+    color: var(--c-text);
+    background: color-mix(in srgb, var(--c-surface-2) 76%, var(--c-text) 10%);
     display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
     transition: all .12s;
   }
-  .pdv-fastpay:hover:not(:disabled) { border-color: var(--c-primary); color: var(--c-primary); }
+  .pdv-fastpay:hover:not(:disabled),
+  .pdv-fastpay.sel {
+    border-color: var(--c-primary);
+    color: var(--c-primary);
+    background: color-mix(in srgb, var(--c-primary-light) 78%, var(--c-surface) 22%);
+    box-shadow: 0 0 0 1px var(--c-primary);
+  }
   .pdv-fastpay:disabled { opacity: .35; cursor: not-allowed; }
-  .pdv-fastpay .ico { font-size: 18px; line-height: 1; }
+  .pdv-pay-icon {
+    width: 18px; height: 18px; flex: none; stroke: currentColor;
+    stroke-width: 2; stroke-linecap: round; stroke-linejoin: round;
+  }
 
   .pdv-method-btn {
     min-height: 54px; border-radius: 12px; font-size: 14px; font-weight: 700;
-    border: 2px solid var(--c-border); text-align: left; padding: 0 16px;
+    border: 2px solid color-mix(in srgb, var(--c-border) 70%, var(--c-text) 12%);
+    text-align: left; padding: 0 16px;
     display: flex; align-items: center; gap: 10px; color: var(--c-text);
-    background: var(--c-surface); transition: all .12s;
+    background: color-mix(in srgb, var(--c-surface-2) 76%, var(--c-text) 10%);
+    transition: all .12s;
   }
-  .pdv-method-btn.sel { border-color: var(--c-primary); background: var(--c-primary-light); }
+  .pdv-method-btn:hover:not(:disabled) {
+    border-color: var(--c-primary);
+    color: var(--c-primary);
+  }
+  .pdv-method-btn.sel {
+    border-color: var(--c-primary);
+    color: var(--c-primary);
+    background: color-mix(in srgb, var(--c-primary-light) 82%, var(--c-surface) 18%);
+    box-shadow: 0 0 0 1px var(--c-primary);
+  }
   .pdv-method-btn:disabled { opacity: .35; cursor: not-allowed; }
+  .pdv-method-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .pdv-empty-cart {
+    padding: 32px; text-align: center; font-size: 14px;
+    color: color-mix(in srgb, var(--c-text-muted) 70%, var(--c-text) 30%);
+  }
 
   .pdv-quick-btn {
     min-height: 46px; border-radius: 12px; font-size: 13px; font-weight: 700;
@@ -288,9 +335,18 @@
 
             <!-- Métodos rápidos -->
             <div class="grid grid-cols-3 gap-2">
-              <button data-fastpay="CASH" class="pdv-fastpay"><span class="ico">💵</span>Dinheiro</button>
-              <button data-fastpay="EXTERNAL_CARD_TERMINAL" class="pdv-fastpay"><span class="ico">💳</span>Cartão</button>
-              <button data-fastpay="MP_PIX" class="pdv-fastpay"><span class="ico">💠</span>Pix</button>
+              <button data-fastpay="CASH" class="pdv-fastpay">
+                <svg class="pdv-pay-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="3" y="6" width="18" height="12" rx="2"/><circle cx="12" cy="12" r="2.5"/><path d="M6 9h1.5M16.5 15H18"/></svg>
+                Dinheiro
+              </button>
+              <button data-fastpay="EXTERNAL_CARD_TERMINAL" class="pdv-fastpay">
+                <svg class="pdv-pay-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 10h18M7 15h4"/></svg>
+                Cartão
+              </button>
+              <button data-fastpay="MP_PIX" class="pdv-fastpay">
+                <svg class="pdv-pay-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 3 21 12 12 21 3 12 12 3Z"/><path d="M8 12h8M12 8v8"/></svg>
+                Pix
+              </button>
             </div>
 
             <!-- COBRAR -->
@@ -514,11 +570,13 @@ function renderResults() {
   const off = !online();
   $("pdv-results").innerHTML = S.results.map((it, i) => {
     const blocked = off && !it.offline_ok;
+    const stockClass = it.offline_ok ? "free" : "limited";
+    const stockTitle = it.offline_ok ? "Sem limite físico" : "Estoque limitado";
     return `
     <div data-ridx="${i}" class="pdv-card ${i === S.hi ? "active" : ""} ${blocked ? "blocked" : ""}">
       <div style="min-width:0">
-        <div class="nm">${esc(it.name)} ${blocked ? "🔒" : ""}</div>
-        <div class="meta">${esc(it.category)}${it.slug ? " · " + esc(it.slug) : ""} · #${it.id}</div>
+        <div class="nm"><span class="stock-dot ${stockClass}" title="${stockTitle}"></span><span class="item-name">${esc(it.name)}</span>${blocked ? " 🔒" : ""}</div>
+        <div class="meta">${esc(it.category)} · Cód: ${it.id}</div>
       </div>
       <div class="pr">${fmt(it.price_c)}</div>
     </div>`;
@@ -574,7 +632,7 @@ function renderCart() {
       <button data-qty="1" data-item="${l.item_id}" class="pdv-qty-btn">+</button>
       <div class="tt">${fmt(l.qty * l.price_c)}</div>
     </div>`).join("") ||
-    `<div class="pdv-muted" style="padding:32px;text-align:center;font-size:14px">Carrinho vazio.<br/>Busque um item e pressione <kbd>Enter</kbd>.</div>`;
+    `<div class="pdv-empty-cart">Carrinho vazio.<br/>Busque um item e pressione <kbd>Enter</kbd>.</div>`;
 
   const total = localTotalC();
   $("ft-subtotal").textContent = fmt(subtotalC());
@@ -664,12 +722,26 @@ function openComandaModal() {
 }
 
 /* ── Pagamento (F8) ────────────────────────────────────────────── */
+function payIcon(key) {
+  const attrs = 'class="pdv-pay-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true"';
+  if (key === "CASH") {
+    return `<svg ${attrs}><rect x="3" y="6" width="18" height="12" rx="2"/><circle cx="12" cy="12" r="2.5"/><path d="M6 9h1.5M16.5 15H18"/></svg>`;
+  }
+  if (key === "EXTERNAL_CARD_TERMINAL" || key === "MP_CARD") {
+    return `<svg ${attrs}><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 10h18M7 15h4"/></svg>`;
+  }
+  if (key === "MP_PIX") {
+    return `<svg ${attrs}><path d="M12 3 21 12 12 21 3 12 12 3Z"/><path d="M8 12h8M12 8v8"/></svg>`;
+  }
+  return `<svg ${attrs}><path d="M5 7h14v10H5z"/><path d="M8 10h8M8 14h5"/></svg>`;
+}
+
 const METHODS = [
-  { key: "CASH", label: "💵 Dinheiro", num: 1, needsNet: false },
-  { key: "EXTERNAL_CARD_TERMINAL", label: "💳 Cartão (maquininha)", num: 2, needsNet: false },
-  { key: "MP_PIX", label: "💠 PIX (Mercado Pago)", num: 3, needsNet: true },
-  { key: "MP_CARD", label: "💳 Cartão (link MP)", num: 4, needsNet: true },
-  { key: "COMANDA", label: "🏷️ Comanda do hóspede", num: 5, needsNet: true, needsCustomer: true },
+  { key: "CASH", label: "Dinheiro", num: 1, needsNet: false },
+  { key: "EXTERNAL_CARD_TERMINAL", label: "Cartão (maquininha)", num: 2, needsNet: false },
+  { key: "MP_PIX", label: "PIX (Mercado Pago)", num: 3, needsNet: true },
+  { key: "MP_CARD", label: "Cartão (link MP)", num: 4, needsNet: true },
+  { key: "COMANDA", label: "Comanda do hóspede", num: 5, needsNet: true, needsCustomer: true },
 ];
 
 function enterPayment(preselect = null) {
@@ -700,8 +772,10 @@ function renderMethods() {
     const disabled = (m.needsNet && !online()) || (m.needsCustomer && !S.cart.customer);
     return `<button data-method="${m.key}" ${disabled ? "disabled" : ""}
               class="pdv-method-btn ${S.payMethod === m.key ? "sel" : ""}">
-              <kbd>${m.num}</kbd> ${m.label}${m.needsCustomer && !S.cart.customer ? " (vincule via F7)" : ""}
-              ${m.needsNet && !online() ? " — requer internet" : ""}
+              <kbd>${m.num}</kbd>
+              ${payIcon(m.key)}
+              <span class="pdv-method-label">${m.label}${m.needsCustomer && !S.cart.customer ? " (vincule via F7)" : ""}
+              ${m.needsNet && !online() ? " — requer internet" : ""}</span>
             </button>`;
   }).join("");
 }
