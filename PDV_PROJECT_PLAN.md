@@ -1,6 +1,6 @@
 # PDV (Point of Sale) — Project Plan
 
-**Status:** Phases 1 & 2 implemented and deployed to staging. Phase 3 (offline sync hardening) not yet started.
+**Status:** Phases 1 & 2 implemented and deployed to staging. Phase 3A (recoverable offline sync foundation) implemented in code; terminal recovery validation still pending.
 **Owner module:** `app/blueprints/pdv/` + `app/services/pdv_service.py` + `app/models/pdv.py`, consumes existing `ReservaService` / `ReservaPricingService` / `MercadoPagoService`
 **Depends on:** Reservas Core (3-tier inventory), Pagamentos (Mercado Pago)
 **Live at:** `GET /reservas/pdv` (staging) — sidebar "PDV (Caixa)", between "Nova Reserva (Balcão)" and "Predefinições"
@@ -13,14 +13,14 @@
 |---|---|---|
 | **Phase 1 — Backend & API** | ✅ Done | `6843bea` (models/service/routes/tests/migration `9794af438eb5`), `8bb8ede` (support endpoints `/shifts/current`, `/sources`) |
 | **Phase 2 — SPA (online)** | ✅ Done | `8bb8ede` (initial SPA), `4da5e51` (premium POS layout redesign), `89d032f` (theming fix — semantic tokens) |
-| **Phase 3 — Offline hardening** | ⬜ Not started as a dedicated hardening pass | Queue exists client-side (localStorage, `online`-event + 30s poll), and the UI already enforces Green/Red offline rules, but it still lacks the service worker / Background Sync / IndexedDB queue / AES-GCM encryption specified in §4.1 |
+| **Phase 3 — Recoverable offline sync** | 🟡 Foundation implemented, validation pending | `5e12563` adds IndexedDB `sync_queue`, migration from legacy `localStorage`, service worker registration, Background Sync when available, and `online`/30s fallback. Still needs real-terminal recovery validation and manager reconciliation UX. AES-GCM remains optional hardening after recovery is proven. |
 
 Test coverage: 36 tests in `tests/services/test_pdv_service.py`; full suite green (1160 passed) as of the last run. Migration applied to the staging Postgres DB.
 
 **Notable deviations from the original plan, and why** (kept here so future edits don't "fix" them back to the original spec by mistake):
 
 1. **IndexedDB store name is `catalog`, keyed by `source_id`** (not `pdv_catalog` as a flat store) — implemented in `pdv.html`'s `idb()`/`idbGet()`/`idbSet()`. Functionally equivalent to §3.1.
-2. **The sync queue lives in `localStorage` (`pdv_queue_v1`), not IndexedDB**, and drains via an `online` event listener + 30s `setInterval` — there is no service worker yet. This satisfies the *idempotent retry* behavior of §4.1 today but not the *survives a fully closed browser* guarantee; Phase 3 must still move this to IndexedDB + Background Sync as originally specified. The AES-GCM terminal-key encryption from §4.1 point 6 is **not implemented** — the queue is plaintext today.
+2. **The sync queue now lives in IndexedDB (`pdv.sync_queue`)**, with automatic migration from the legacy `localStorage` key (`pdv_queue_v1`). It drains via service worker/Background Sync when available and still has the `online` event + 30s polling fallback while the tab is open. Queue encryption is deliberately **not** an MVP blocker: the operational priority is never losing a real counter sale already paid in cash.
 3. **Two extra read endpoints were added** beyond §2.3's table, both needed for the SPA to actually boot:
    - `GET /api/v1/pdv/shifts/current` — returns the operator's OPEN shift (or null), used to restore the POS view after F5 without re-deriving it from the held-cart/localStorage side. Not in the original endpoint table.
    - `GET /api/v1/pdv/sources` — lists active venues for the shift-open venue selector.
@@ -333,11 +333,11 @@ Explicit budgets and the design decisions that meet them — this is where the P
 3. **Sync** (service worker, on `sync` event or fallback): drain the queue in FIFO order (oldest sale first — matters for `_proximo_nome_balcao`-style sequential numbering and for cash-drawer chronology), POST each to `/api/v1/pdv/sale` one at a time (not parallel — avoids the server seeing a burst of concurrent `FOR UPDATE` waits for the same resource from the same terminal).
 4. **Server idempotency**: because `client_sale_uuid` is unique (§2.3 step 1), a sale that partially succeeded (e.g., server committed but the response was lost to a flaky connection) will not be double-created on retry — the server detects the existing `PdvSale` row and returns the original result.
 5. **Reconcile UI**: once a queued sale syncs successfully, remove it from the queue and clear its "pending sync" badge. If the server rejects it (see §4.2 Red Light enforcement below, or a genuine stock conflict discovered only at sync time — possible for a Yellow-ish case, see note), surface a manager-facing alert (`PdvOfflineSyncLog.outcome = REJECTED_*`) rather than silently dropping the sale; the transaction and cash are already real-world facts by the time this is discovered, so this becomes a reconciliation/accounting task, not a UI error for the original operator.
-6. **Encryption at rest**: the requirement calls for an "encrypted local queue." Browser storage (IndexedDB) has no native encryption; the practical approach is to encrypt the payload client-side before writing it (Web Crypto API, `AES-GCM`). The key must **not** be re-derived per shift-open — a shift-scoped, memory-only key is unrecoverable the instant the browser is closed accidentally (crash, OS update, someone hitting Cmd/Ctrl+Q), which would permanently strand any queued offline sales for that terminal, including real cash already collected. Instead:
-   - **Key lifecycle**: generate one **non-extractable** `CryptoKey` per terminal (device), once, the first time the PDV is opened on that machine — `crypto.subtle.generateKey({name: "AES-GCM", length: 256}, false /* extractable */, ["encrypt", "decrypt"])`. Persist the `CryptoKey` object itself (not raw key bytes) in a dedicated IndexedDB store (`pdv_terminal_key`) — browsers support structured-cloning `CryptoKey` objects directly into IndexedDB, so no export/import step is needed.
-   - **Why this survives an accidental close**: the key lives in the browser profile's on-disk IndexedDB storage, scoped to the origin — not in JS memory, not tied to a shift session. Reopening the PDV (or the whole browser, or the OS) after a crash finds the same key already there and can immediately decrypt/drain the queue with zero operator action — no "re-provisioning" step, no risk of a lost shift-scoped secret.
-   - **Why `extractable: false` still matters**: the key can encrypt/decrypt within that browser profile but can never be read out as raw bytes via JS/devtools, so a copy of *just* the encrypted queue (e.g., a stolen IndexedDB export) is useless without the co-located key store — this is the realistic threat this control is meant to raise the bar against, not a fully offline-hardened secret (an attacker with full disk/profile access has both by definition, same limitation any client-side-only encryption has).
-   - **Key rotation / loss edge case**: if the terminal's browser profile is ever wiped (reinstall, "clear site data") while sales are still queued, those encrypted entries become permanently undecryptable. Mitigate operationally, not cryptographically: the sync-queue UI must show a persistent, hard-to-miss "N sales pending sync" counter and block "clear site data"-adjacent actions (e.g., warn before a manager-triggered cache reset) until the queue is empty — treat an unsynced queue as a blocker for any terminal maintenance, the same way a POS vendor would tell you not to reset a terminal with an open batch.
+6. **Encryption at rest is optional hardening, not an MVP blocker**: the first Phase 3 deliverable is a queue that never strands a real sale already paid at the counter. The IndexedDB queue must be readable after F5 while offline, browser close/reopen, OS restart, and service-worker-only sync. Only after those recovery cases pass on the real terminal should AES-GCM be considered.
+   - **Do not use volatile keys**: never use a memory-only, shift-scoped, or login-prompt-derived key for queued sales. Any key that disappears on reload can permanently strand cash sales.
+   - **If AES-GCM is enabled later**: generate one non-extractable `CryptoKey` per terminal/device and persist the `CryptoKey` object in IndexedDB (`pdv_terminal_key`). The key must survive browser restarts without operator action.
+   - **Fail closed, never delete**: if the queue exists but the key is unavailable/corrupt, the UI must show a manager-facing "offline queue locked on this terminal" alert, block destructive cache reset actions, and preserve every queued payload until manual reconciliation. Do not silently drop or overwrite entries.
+   - **Operational rule**: encryption must not reduce the guarantee that pending offline sales survive terminal maintenance. The persistent queue counter is the source of truth: any terminal with `N > 0` pending sales is not safe to reset, clear, or reprovision.
 
 ### 4.2 Green Light vs. Red Light rules
 
@@ -389,23 +389,33 @@ Concretely:
 - [x] Shift open/close UI with cash reconciliation report
 - [x] Manual render/theming QA for the shipped counter UI; mobile/tablet pass should still be repeated on real staff hardware before broad rollout
 
-### Phase 3 — Offline Sync & Security Guardrails
+### Phase 3 — Recoverable Offline Sync & Security Guardrails
 
 Already present before the dedicated Phase 3 pass:
 
 - [x] Green/Red Light enforcement in the item search and payment-method selector (§4.2), driven by `pdv_offline_allowed` catalog flag
 - [x] Server-side idempotent replay handling + `PdvOfflineSyncLog` recording support for offline sync attempts
-- [x] Client-side FIFO drain fallback via `online` event + 30s polling while the PDV tab is open (`localStorage` queue, plaintext)
+- [x] Client-side FIFO drain fallback via `online` event + 30s polling while the PDV tab is open
 
-Still pending for Phase 3 hardening:
+#### Phase 3A — Recoverable sync first
 
-- [ ] Service worker registration, Background Sync API integration (with polling fallback for unsupported browsers)
-- [ ] IndexedDB `pdv_sync_queue` store + drain-on-reconnect logic (§4.1)
-- [ ] Client-side payload encryption (Web Crypto `AES-GCM`) for queued offline sales
+- [x] Service worker registration, Background Sync API integration (with polling fallback for unsupported browsers)
+- [x] IndexedDB `sync_queue` store + drain-on-reconnect logic (§4.1), including migration from legacy `localStorage` queue
+- [ ] Queue recovery verification: pending sales survive F5 while offline, full browser close/reopen, OS restart, and service-worker-only sync
+- [ ] Offline queue UI: persistent pending counter, last sync attempt, retry-now action, and warning before closing shift with pending sales
+
+#### Phase 3B — Business reconciliation
+
 - [ ] Manager-override flow (PIN/login gate + mandatory reason + `AuditLog` entry)
 - [ ] End-to-end test: simulate offline queueing of a Green Light cash sale, reconnect, verify single `Reserva`/`PdvSale` created and queue entry cleared
 - [ ] End-to-end test: simulate a stale-cache Red Light override sale that the server correctly rejects at sync time via the existing `_verificar_estoque()` lock, verify it surfaces as a manager alert rather than being silently dropped
 - [ ] Load/concurrency test: fire simultaneous PDV + WordPress + WhatsApp-bot bookings against the same limited resource, confirm the shared `FOR UPDATE` lock prevents overbooking regardless of channel
+
+#### Phase 3C — Optional encryption hardening
+
+- [ ] Evaluate whether local queue encryption is required after the recoverable queue is stable in production-like terminals
+- [ ] If required, implement AES-GCM with a terminal-scoped persisted `CryptoKey`; never use memory-only, shift-scoped, or login-derived keys
+- [ ] If key access fails, show a manager alert and preserve the queue for manual reconciliation; never delete encrypted pending sales automatically
 
 ---
 
@@ -415,3 +425,37 @@ Still pending for Phase 3 hardening:
 - **Non-goal:** a second stock-tracking mechanism. The PDV must always resolve to `ReservaService.criar()` / `ReservaService.atualizar()` for anything touching `ReservaItemLink` or `ReservaResource` — duplicating `_verificar_estoque()`'s locking logic anywhere in `pdv_service.py` is a hard blocker at code review.
 - **Risk:** the "pay first, create `PAID` directly" pattern for cash/terminal sales is a deliberate divergence from every existing channel's PENDING-then-reconcile pattern. This must be called out prominently in `docs/pdv/README.md` so a future engineer touching `ReservaStatusConfig` or the Active Defense subsystem in `payment_service.py` doesn't assume all `Reserva` rows pass through `PENDING`.
 - **Risk:** offline manager-override sales create an unavoidable window where the UI says "allowed" but the server later says "rejected" — this is a business process risk (staff must be trained that override ≠ guarantee), not something further engineering can fully close, given SISTUR's derived (non-counter-column) stock model.
+
+---
+
+## 7. Recommended Improvements After Phase 2
+
+These are not blockers for the current PDV launch, but they should guide the next increments so the project improves operator speed, business result, practicality, and daily experience without adding unnecessary architecture.
+
+### 7.1 Agility / operator speed
+
+- **One-keystroke repeat sale**: add a "repeat last sale" shortcut for common consumable-only carts (e.g., firewood + beverage). This should clone the previous completed cart into a fresh cart, not duplicate the previous `client_sale_uuid`.
+- **Top items / favorites row**: pin the 8-12 most sold items for the current venue above search results. Populate from recent `PdvSale` frequency, with a manual override later if needed.
+- **Faster tender flow**: when `CASH` is selected and amount tendered equals total, allow `Enter` to confirm immediately. Keep the existing explicit confirm button for safety.
+- **Receipt/summary shortcut**: after completion, show a tiny non-blocking "Venda # / Reserva #" toast with copy/print action, then immediately return focus to search.
+
+### 7.2 Business result / reconciliation
+
+- **Shift health panel**: show pending offline count, cash expected, card/PIX totals, and rejected-sync count in the shift close modal. Make unresolved rejected syncs a manager task before final close.
+- **Payment method reconciliation export**: add a CSV/export endpoint for shift totals by method and operator. This is higher business value than complex charts in the MVP.
+- **Rejected offline sales inbox**: create a simple manager-facing list for `PdvOfflineSyncLog.outcome = REJECTED_*`, with status, reason, payload snapshot, and resolution notes.
+- **End-of-day operational checklist**: before closing the terminal, require `offline_queue_count = 0` or manager acknowledgement with reason.
+
+### 7.3 Practicality / implementation risk
+
+- **Split the inline SPA JS only when Phase 3 starts**: the current single-template approach is acceptable for Phase 2, but service worker + IndexedDB queue + crypto/key handling will be easier to test if the PDV client code moves into static JS modules.
+- **Introduce a tiny queue adapter**: hide current `localStorage` queue and future IndexedDB queue behind functions like `queueAdd`, `queueListPending`, `queueMarkSynced`, and `queueMarkRejected`. This makes Phase 3A a swap, not a rewrite.
+- **Keep AES-GCM behind a feature flag**: default off until terminal recovery tests pass. Security hardening should never be able to strand a paid sale by surprise.
+- **Measure before optimizing**: add lightweight `performance.mark()` probes for search, add-to-cart, quote latency, and sale completion. Store only aggregate timings in console/dev logs unless a real telemetry table is needed.
+
+### 7.4 UX / counter experience
+
+- **Offline status should be impossible to miss**: keep the amber status bar, but also add a persistent "N pendentes" badge near the checkout/shift close area.
+- **Use direct language for blocked actions**: replace generic errors with operator-actionable copy, e.g. "Sem internet: PIX desativado. Use dinheiro ou maquininha."
+- **Make stock semantics visible but compact**: keep the green/limited dots in item cards and add a small legend in the catalog footer. Avoid modal explanations during rush hours.
+- **Tablet pass before broader rollout**: verify touch targets, scroll behavior, and keyboard fallback at 375px and a common tablet width. Counter staff may not always use the desktop terminal.
