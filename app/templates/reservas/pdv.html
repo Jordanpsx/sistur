@@ -441,6 +441,7 @@ const LS_HELD  = "pdv_held_v1";
 const LS_QUEUE = "pdv_queue_v1";
 const LS_QUEUE_META = "pdv_queue_meta_v1";
 const LS_DEV   = "pdv_device_id";
+const LS_SHIFT = "pdv_shift_v1";   // turno aberto cacheado p/ boot offline (F5 sem rede)
 const IDB_NAME = "pdv";
 const IDB_VERSION = 2;
 const SHELL_CACHE = "pdv-shell-v1";
@@ -1229,6 +1230,7 @@ function openCloseShiftModal() {
       <div class="flex justify-between" style="color:${diffC === 0 ? "var(--c-success-fg)" : "var(--c-danger-fg)"}"><span>Diferença</span><b>${fmt(diffC)}</b></div>`;
     $("shift-report").classList.remove("hidden");
     S.shift = null;
+    localStorage.removeItem(LS_SHIFT);   // turno fechado — não restaurar em boot offline
     showView("shift"); loadSources();
   });
 }
@@ -1248,25 +1250,53 @@ function showView(name) {
 }
 
 async function loadSources() {
-  const res = await api("/sources");
-  const sel = $("shift-source");
-  sel.innerHTML = (res.ok ? res.body.sources : []).map((s) => `<option value="${s.id}">${esc(s.name)}</option>`).join("");
+  try {
+    const res = await api("/sources");
+    const sel = $("shift-source");
+    sel.innerHTML = (res.ok ? res.body.sources : []).map((s) => `<option value="${s.id}">${esc(s.name)}</option>`).join("");
+  } catch {
+    // Offline sem turno cacheado: abrir turno exige rede (POST) — avisa em vez de quebrar.
+    $("shift-error").textContent = "Sem conexão. Abrir turno exige internet — reconecte e recarregue a página.";
+    $("shift-error").classList.remove("hidden");
+  }
 }
 
 async function openShift() {
   $("shift-error").classList.add("hidden");
-  const res = await api("/shifts/open", { method: "POST", body: JSON.stringify({
-    source_id: Number($("shift-source").value),
-    opening_float_amount: Number($("shift-float").value || 0),
-  })});
+  let res;
+  try {
+    res = await api("/shifts/open", { method: "POST", body: JSON.stringify({
+      source_id: Number($("shift-source").value),
+      opening_float_amount: Number($("shift-float").value || 0),
+    })});
+  } catch {
+    $("shift-error").textContent = "Sem conexão — não foi possível abrir o turno.";
+    $("shift-error").classList.remove("hidden");
+    return;
+  }
   if (!res.ok) { $("shift-error").textContent = res.body?.erro || "Erro ao abrir turno."; $("shift-error").classList.remove("hidden"); return; }
   await bootPos();   // relê /shifts/current p/ obter source_name
 }
 
 async function bootPos() {
-  const cur = await api("/shifts/current");
-  if (!cur.ok || !cur.body.shift) { showView("shift"); loadSources(); return; }
-  S.shift = cur.body.shift;
+  // F5 offline: /shifts/current falha com erro de rede — sem o try/catch a
+  // exceção subia sem tratamento e a tela ficava em "Carregando PDV…" para
+  // sempre. Offline, restauramos o turno do cache local (gravado a cada boot
+  // online); o catálogo vem do IndexedDB e a fila continua operante.
+  let shift = null;
+  let offlineBoot = false;
+  try {
+    const cur = await api("/shifts/current");
+    shift = cur.ok ? cur.body.shift : null;
+    if (shift) saveJSON(LS_SHIFT, shift);
+    else localStorage.removeItem(LS_SHIFT);
+  } catch {
+    shift = loadJSON(LS_SHIFT, null);
+    offlineBoot = true;
+  }
+
+  if (!shift) { showView("shift"); loadSources(); return; }
+  S.shift = shift;
   try { await loadCatalog(S.shift.source_id); }
   catch (e) { toast(e.message, true); }
   // Anti-F5: restaura carrinho recente
@@ -1274,6 +1304,7 @@ async function bootPos() {
   if (saved && saved.lines && Date.now() - (saved.createdAt || 0) < CART_TTL_MS) S.cart = saved;
   showView("pos");
   runSearch(); renderCart(); updateStatusBar(); drainQueue(); focusSearch();
+  if (offlineBoot) toast("Sem rede — turno e catálogo restaurados do cache local.");
 }
 
 /* ── Eventos ───────────────────────────────────────────────────── */
