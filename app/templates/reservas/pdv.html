@@ -1221,6 +1221,13 @@ function openCloseShiftModal() {
       ${S.queue.length ? `<div class="pdv-warn"><b>${S.queue.length} venda(s) na fila offline.</b> Sincronize antes de fechar — a conferência de gaveta ficará incorreta.${queueMeta}<button id="cs-sync-now" class="pdv-sync-btn mt-3" type="button">Sincronizar agora</button></div>` : ""}
       <label class="block text-xs font-semibold pdv-muted uppercase tracking-wide">Dinheiro contado na gaveta (R$)</label>
       <input id="cs-counted" type="number" min="0" step="0.01" class="pdv-input" style="min-height:48px;text-align:right;font-size:18px;font-weight:700" />
+      <label class="block text-xs font-semibold pdv-muted uppercase tracking-wide">Saldo PIX para troco (R$)</label>
+      <input id="cs-counted-pix" type="number" min="0" step="0.01" class="pdv-input" style="min-height:44px;text-align:right;font-size:16px;font-weight:700" value="0" />
+      <div id="cs-discrepancy" class="hidden pdv-warn"></div>
+      <div id="cs-reason-wrap" class="hidden space-y-2">
+        <label class="block text-xs font-semibold pdv-muted uppercase tracking-wide">Motivo da quebra de caixa</label>
+        <textarea id="cs-reason" class="pdv-input" rows="3" minlength="10" placeholder="Informe o motivo para enviar à aprovação" style="resize:vertical;min-height:82px;padding:12px"></textarea>
+      </div>
       <div id="cs-error" class="hidden pdv-err"></div>
       <button id="cs-confirm" class="pdv-checkout" style="min-height:50px;font-size:15px">Fechar turno</button>
     </div>`);
@@ -1233,17 +1240,47 @@ function openCloseShiftModal() {
   });
   $("cs-confirm").addEventListener("click", async () => {
     const counted = Number($("cs-counted").value);
+    const countedPix = Number($("cs-counted-pix").value || 0);
     if (Number.isNaN(counted)) { $("cs-error").textContent = "Informe o valor contado."; $("cs-error").classList.remove("hidden"); return; }
-    const res = await api(`/shifts/${S.shift.shift_id}/close`, { method: "POST", body: JSON.stringify({ closing_counted_amount: counted }) });
-    if (!res.ok) { $("cs-error").textContent = res.body?.erro || "Erro ao fechar."; $("cs-error").classList.remove("hidden"); return; }
+    if (Number.isNaN(countedPix)) { $("cs-error").textContent = "Informe o saldo PIX contado."; $("cs-error").classList.remove("hidden"); return; }
+    const reasonEl = $("cs-reason");
+    const reason = reasonEl ? reasonEl.value.trim() : "";
+    const body = { closing_counted_amount: counted, closing_counted_pix: countedPix };
+    if (reason) body.discrepancy_reason = reason;
+    const res = await api(`/shifts/${S.shift.shift_id}/close`, { method: "POST", body: JSON.stringify(body) });
+    if (!res.ok) {
+      if (res.status === 409 && res.body?.detalhe) {
+        const d = res.body.detalhe;
+        $("cs-discrepancy").innerHTML = `
+          <b>Quebra de caixa detectada.</b>
+          <div class="mt-2 text-xs leading-5">
+            Gaveta: esperado ${fmt(Math.round(d.expected_cash * 100))}, contado ${fmt(Math.round(d.counted_cash * 100))}, diferença ${fmt(Math.round(d.diff_cash * 100))}.<br/>
+            PIX: esperado ${fmt(Math.round(d.expected_pix * 100))}, contado ${fmt(Math.round(d.counted_pix * 100))}, diferença ${fmt(Math.round(d.diff_pix * 100))}.
+          </div>`;
+        $("cs-discrepancy").classList.remove("hidden");
+        $("cs-reason-wrap").classList.remove("hidden");
+        $("cs-error").textContent = "Informe o motivo da quebra de caixa para enviar à aprovação.";
+        $("cs-error").classList.remove("hidden");
+        $("cs-confirm").textContent = "Enviar para aprovação";
+        $("cs-reason").focus();
+        return;
+      }
+      $("cs-error").textContent = res.body?.erro || "Erro ao fechar."; $("cs-error").classList.remove("hidden"); return;
+    }
     closeModal();
     const r = res.body;
     const diffC = Math.round(r.difference * 100);
+    const diffPixC = Math.round((r.difference_pix || 0) * 100);
+    const pending = r.status === "PENDING_APPROVAL";
     $("shift-report").innerHTML = `
-      <div class="font-bold pdv-title mb-2">Turno #${r.shift_id} fechado</div>
+      <div class="font-bold pdv-title mb-2">Turno #${r.shift_id} ${pending ? "aguardando aprovação" : "fechado"}</div>
       <div class="flex justify-between"><span class="pdv-muted">Esperado na gaveta</span><b>${fmt(Math.round(r.closing_expected_amount * 100))}</b></div>
-      <div class="flex justify-between"><span class="pdv-muted">Contado</span><b>${fmt(Math.round(r.closing_counted_amount * 100))}</b></div>
-      <div class="flex justify-between" style="color:${diffC === 0 ? "var(--c-success-fg)" : "var(--c-danger-fg)"}"><span>Diferença</span><b>${fmt(diffC)}</b></div>`;
+      <div class="flex justify-between"><span class="pdv-muted">Contado na gaveta</span><b>${fmt(Math.round(r.closing_counted_amount * 100))}</b></div>
+      <div class="flex justify-between" style="color:${diffC === 0 ? "var(--c-success-fg)" : "var(--c-danger-fg)"}"><span>Diferença gaveta</span><b>${fmt(diffC)}</b></div>
+      <div class="flex justify-between mt-2"><span class="pdv-muted">PIX esperado</span><b>${fmt(Math.round((r.closing_expected_pix || 0) * 100))}</b></div>
+      <div class="flex justify-between"><span class="pdv-muted">PIX contado</span><b>${fmt(Math.round((r.closing_counted_pix || 0) * 100))}</b></div>
+      <div class="flex justify-between" style="color:${diffPixC === 0 ? "var(--c-success-fg)" : "var(--c-danger-fg)"}"><span>Diferença PIX</span><b>${fmt(diffPixC)}</b></div>
+      ${pending ? `<div class="pdv-warn mt-3">Fechamento enviado para aprovação de supervisor.</div>` : ""}`;
     $("shift-report").classList.remove("hidden");
     S.shift = null;
     localStorage.removeItem(LS_SHIFT);   // turno fechado — não restaurar em boot offline
