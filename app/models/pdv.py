@@ -30,10 +30,26 @@ def _utcnow() -> datetime:
 
 
 class PdvShiftStatus(str, enum.Enum):
-    """Estado do turno de caixa."""
+    """Estado do turno de caixa.
+
+    PENDING_APPROVAL: fechamento com quebra de caixa (contado ≠ esperado em
+    qualquer das duas fontes de troco) aguardando aprovação de supervisor.
+    """
 
     OPEN = "OPEN"
+    PENDING_APPROVAL = "PENDING_APPROVAL"
     CLOSED = "CLOSED"
+
+
+class PdvChangeSource(str, enum.Enum):
+    """Fonte usada para dar o troco de uma venda em dinheiro.
+
+    CASH: troco saiu da gaveta física.
+    PIX:  operador devolveu o troco via PIX do fundo digital do caixa.
+    """
+
+    CASH = "CASH"
+    PIX = "PIX"
 
 
 class PdvSaleType(str, enum.Enum):
@@ -97,21 +113,34 @@ class PdvShift(db.Model):
         nullable=False,
         index=True,
     )
+    # Fonte física (gaveta) e fonte digital (conta PIX de troco do caixa)
     opening_float_amount = db.Column(db.Numeric(10, 2), nullable=False, default=0)
+    opening_float_pix = db.Column(db.Numeric(10, 2), nullable=False, default=0, server_default="0")
     closing_counted_amount = db.Column(db.Numeric(10, 2), nullable=True)
     closing_expected_amount = db.Column(db.Numeric(10, 2), nullable=True)
+    closing_counted_pix = db.Column(db.Numeric(10, 2), nullable=True)
+    closing_expected_pix = db.Column(db.Numeric(10, 2), nullable=True)
     status = db.Column(
-        db.Enum(PdvShiftStatus, native_enum=False),
+        db.Enum(PdvShiftStatus, native_enum=False, length=20),
         nullable=False,
         default=PdvShiftStatus.OPEN,
         index=True,
     )
+    # Quebra de caixa: justificativa do operador + aprovação do supervisor
+    discrepancy_reason = db.Column(db.Text, nullable=True)
+    approved_by_id = db.Column(
+        db.Integer,
+        db.ForeignKey("sistur_funcionarios.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    approved_at = db.Column(db.DateTime(timezone=True), nullable=True)
     opened_at = db.Column(db.DateTime(timezone=True), nullable=False, default=_utcnow)
     closed_at = db.Column(db.DateTime(timezone=True), nullable=True)
     deleted_at = db.Column(db.DateTime(timezone=True), nullable=True)
 
     source = db.relationship("ReservaSource", foreign_keys=[source_id])
     operador = db.relationship("Funcionario", foreign_keys=[operador_id])
+    approved_by = db.relationship("Funcionario", foreign_keys=[approved_by_id])
     sales = db.relationship("PdvSale", back_populates="shift", lazy="dynamic")
 
     def __repr__(self) -> str:
@@ -160,6 +189,11 @@ class PdvSale(db.Model):
     amount_total = db.Column(db.Numeric(10, 2), nullable=False)
     amount_tendered = db.Column(db.Numeric(10, 2), nullable=True)
     amount_change = db.Column(db.Numeric(10, 2), nullable=True)
+    # De onde saiu o troco (venda CASH): gaveta física ou fundo PIX do caixa
+    change_source = db.Column(
+        db.Enum(PdvChangeSource, native_enum=False, length=10),
+        nullable=True,
+    )
     synced_offline = db.Column(db.Boolean, nullable=False, default=False)
     criado_em = db.Column(db.DateTime(timezone=True), nullable=False, default=_utcnow)
     deleted_at = db.Column(db.DateTime(timezone=True), nullable=True)

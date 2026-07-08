@@ -66,16 +66,31 @@ Migration: `9794af438eb5`.
 
 Abre turno para o operador em sessão.
 
-Request: `{"source_id": 1, "opening_float_amount": 100.0}`
-Response 201: `{"shift_id": 42, "status": "OPEN", "opened_at": "..."}`
+Request: `{"source_id": 1, "opening_float_amount": 100.0, "opening_float_pix": 50.0}`
+Response 201: `{"shift_id": 42, "status": "OPEN", "opening_float_amount": 100.0, "opening_float_pix": 50.0, "opened_at": "..."}`
 Erros 400: venue inexistente · fundo negativo · turno já aberto para este operador/venue.
 
 ### `POST /api/v1/pdv/shifts/<id>/close` — permissão `pdv.manage_shift`
 
-Fecha o turno. `closing_expected_amount = fundo + Σ vendas CASH` (maquininha/PIX/comanda não passam pela gaveta).
+Fecha o turno conferindo duas fontes de troco:
 
-Request: `{"closing_counted_amount": 480.0}`
-Response 200: `{"shift_id", "status": "CLOSED", "closing_expected_amount", "closing_counted_amount", "difference"}`
+- `closing_expected_amount`: fundo físico + vendas CASH, considerando se o troco saiu da gaveta ou via PIX.
+- `closing_expected_pix`: fundo PIX de troco - trocos CASH devolvidos via PIX.
+
+Request: `{"closing_counted_amount": 480.0, "closing_counted_pix": 25.0, "discrepancy_reason": null}`
+Response 200: `{"shift_id", "status", "closing_expected_amount", "closing_counted_amount", "difference", "closing_expected_pix", "closing_counted_pix", "difference_pix"}`
+Response 409: quebra de caixa sem motivo (`{"erro", "detalhe": {"expected_cash", "counted_cash", "diff_cash", "expected_pix", "counted_pix", "diff_pix"}}`).
+Se houver divergência com `discrepancy_reason` (mín. 10 chars), o turno fica `PENDING_APPROVAL` e precisa de aprovação.
+
+### `POST /api/v1/pdv/shifts/<id>/approve-close` — permissão `pdv.manage_shift`
+
+Aprova fechamento em `PENDING_APPROVAL` e conclui o turno (`CLOSED`). O operador
+do turno não pode aprovar a própria quebra.
+
+### `GET /api/v1/pdv/shifts/pending-approval` — permissão `pdv.view_reports`
+
+Lista turnos com quebra de caixa aguardando aprovação, incluindo operador,
+venue, diferenças física/PIX e motivo informado.
 
 ### `GET /api/v1/pdv/shifts/current` — permissão `pdv.operate`
 
@@ -159,6 +174,7 @@ Request:
   "customer_name": "Maria Souza",
   "customer_document": "52998224725",
   "amount_tendered": 100.0,
+  "change_source": "CASH",
   "manual_discount_percent": 0,
   "force_overbooking": false,
   "manager_override": null,
@@ -170,6 +186,9 @@ Request:
 
 - `customer_name` omitido → walk-in "Balcão N" (mesmo padrão do form balcão).
 - `amount_tendered` (CASH): servidor valida ≥ total e grava o troco.
+- `change_source` (CASH): `CASH` quando o troco saiu da gaveta física;
+  `PIX` quando o operador devolveu o troco pela conta PIX de troco. Esse campo
+  alimenta a conferência de fechamento das duas fontes.
 - `synced_offline: true` + `device_id`: marca a venda como vinda da fila
   offline e registra a tentativa em `sistur_pdv_offline_sync_log`.
 - `force_overbooking: true` exige `manager_override` autorizado por

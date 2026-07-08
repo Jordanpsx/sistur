@@ -16,6 +16,7 @@ import pytest
 
 from app.core.models import AuditAction, AuditLog
 from app.models.pdv import (
+    PdvChangeSource,
     PdvOfflineSyncLog,
     PdvPaymentMethod,
     PdvSale,
@@ -33,7 +34,7 @@ from app.models.reservas import (
     ReservaSource,
     ReservaStatus,
 )
-from app.services.pdv_service import PdvService
+from app.services.pdv_service import PdvService, QuebraDeCaixaError
 from app.services.reserva_service import OverbookingError
 
 
@@ -150,11 +151,13 @@ class TestAbrirTurno:
             source_id=catalogo_pdv["source"].id,
             operador_id=1,
             opening_float_amount=50.0,
+            opening_float_pix=25.0,
             ator_id=1,
         )
         assert shift.id is not None
         assert shift.status == PdvShiftStatus.OPEN
         assert float(shift.opening_float_amount) == 50.0
+        assert float(shift.opening_float_pix) == 25.0
 
     def test_audit_log_created(self, db, catalogo_pdv):
         shift = PdvService.abrir_turno(
@@ -183,6 +186,13 @@ class TestAbrirTurno:
                 opening_float_amount=-10.0,
             )
 
+        with pytest.raises(ValueError, match="PIX.*negativo"):
+            PdvService.abrir_turno(
+                source_id=catalogo_pdv["source"].id,
+                operador_id=1,
+                opening_float_pix=-10.0,
+            )
+
 
 class TestFecharTurno:
     def test_happy_path_com_conferencia(self, db, catalogo_pdv, turno):
@@ -193,7 +203,70 @@ class TestFecharTurno:
         assert fechado.status == PdvShiftStatus.CLOSED
         # esperado = fundo 100 + venda CASH 60 (2 × 30)
         assert float(fechado.closing_expected_amount) == 160.0
+        assert float(fechado.closing_expected_pix) == 0.0
         assert fechado.closed_at is not None
+
+    def test_fechamento_com_troco_pix(self, db, catalogo_pdv, turno):
+        turno.opening_float_pix = 50.0
+        db.session.commit()
+        PdvService.registrar_venda(
+            **_venda_kwargs(
+                catalogo_pdv,
+                turno,
+                amount_tendered=100.0,
+                change_source=PdvChangeSource.PIX,
+            )
+        )
+
+        fechado = PdvService.fechar_turno(
+            turno.id,
+            closing_counted_amount=200.0,
+            closing_counted_pix=10.0,
+            ator_id=1,
+        )
+
+        assert fechado.status == PdvShiftStatus.CLOSED
+        assert float(fechado.closing_expected_amount) == 200.0
+        assert float(fechado.closing_expected_pix) == 10.0
+
+    def test_quebra_exige_motivo(self, db, turno):
+        with pytest.raises(QuebraDeCaixaError) as exc:
+            PdvService.fechar_turno(turno.id, closing_counted_amount=90.0, ator_id=1)
+
+        assert exc.value.detalhe["expected_cash"] == 100.0
+        assert exc.value.detalhe["counted_cash"] == 90.0
+
+    def test_quebra_com_motivo_fica_pendente_e_aprova(self, db, turno):
+        PdvService.fechar_turno(
+            turno.id,
+            closing_counted_amount=90.0,
+            discrepancy_reason="Diferença conferida pelo operador",
+            ator_id=1,
+        )
+        assert turno.status == PdvShiftStatus.PENDING_APPROVAL
+        assert turno.closed_at is None
+
+        _funcionario_sem_override(db, cpf="12345678909")
+        aprovador = _gerente_pdv(db, cpf="52998224725")
+        aprovado = PdvService.aprovar_fechamento(
+            turno.id,
+            aprovador_id=aprovador.id,
+            ator_id=aprovador.id,
+        )
+
+        assert aprovado.status == PdvShiftStatus.CLOSED
+        assert aprovado.approved_by_id == aprovador.id
+        assert aprovado.closed_at is not None
+
+    def test_operador_nao_aprova_propria_quebra(self, db, turno):
+        PdvService.fechar_turno(
+            turno.id,
+            closing_counted_amount=90.0,
+            discrepancy_reason="Diferença conferida pelo operador",
+            ator_id=1,
+        )
+        with pytest.raises(ValueError, match="não pode aprovar"):
+            PdvService.aprovar_fechamento(turno.id, aprovador_id=1, ator_id=1)
 
     def test_ja_fechado(self, db, turno):
         PdvService.fechar_turno(turno.id, closing_counted_amount=100.0, ator_id=1)

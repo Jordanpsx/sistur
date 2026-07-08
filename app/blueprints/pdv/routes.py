@@ -9,6 +9,8 @@ Prefixo: /api/v1/pdv (registrado em app/__init__.py).
 |-----------------------------------|--------|--------------------|
 | /shifts/open                      | POST   | pdv.manage_shift   |
 | /shifts/<id>/close                | POST   | pdv.manage_shift   |
+| /shifts/<id>/approve-close        | POST   | pdv.manage_shift   |
+| /shifts/pending-approval          | GET    | pdv.view_reports   |
 | /shifts/<id>/report               | GET    | pdv.view_reports   |
 | /sync-logs                        | GET    | pdv.view_reports   |
 | /catalog                          | GET    | pdv.operate        |
@@ -36,7 +38,7 @@ from flask import jsonify, request, session
 from app.blueprints.pdv import bp
 from app.blueprints.portal.routes import login_required
 from app.core.permissions import require_permission
-from app.services.pdv_service import PdvService
+from app.services.pdv_service import PdvService, QuebraDeCaixaError
 from app.services.reserva_pricing_service import ReservaPricingService
 from app.services.reserva_service import OverbookingError
 
@@ -66,7 +68,8 @@ def _erro(mensagem: str, status: int = 400, **extra):
 def abrir_turno():
     """Abre um turno de caixa.
 
-    Body JSON: source_id (int), opening_float_amount (float, opcional).
+    Body JSON: source_id (int), opening_float_amount (float, opcional),
+    opening_float_pix (float, opcional).
     O operador é o funcionário em sessão.
     """
     data = request.get_json(silent=True) or {}
@@ -75,6 +78,7 @@ def abrir_turno():
             source_id=data.get("source_id"),
             operador_id=_ator_id(),
             opening_float_amount=float(data.get("opening_float_amount", 0) or 0),
+            opening_float_pix=float(data.get("opening_float_pix", 0) or 0),
             ator_id=_ator_id(),
         )
     except (ValueError, TypeError) as exc:
@@ -82,6 +86,8 @@ def abrir_turno():
     return jsonify({
         "shift_id": shift.id,
         "status": shift.status.value,
+        "opening_float_amount": float(shift.opening_float_amount or 0),
+        "opening_float_pix": float(shift.opening_float_pix or 0),
         "opened_at": shift.opened_at.isoformat(),
     }), 201
 
@@ -90,9 +96,10 @@ def abrir_turno():
 @login_required
 @require_permission("pdv", "manage_shift")
 def fechar_turno(shift_id: int):
-    """Fecha um turno de caixa e retorna a conferência de gaveta.
+    """Fecha um turno de caixa e retorna a conferência físico/PIX.
 
-    Body JSON: closing_counted_amount (float, obrigatório).
+    Body JSON: closing_counted_amount (float, obrigatório),
+    closing_counted_pix (float, opcional), discrepancy_reason (opcional).
     """
     data = request.get_json(silent=True) or {}
     if data.get("closing_counted_amount") is None:
@@ -101,19 +108,60 @@ def fechar_turno(shift_id: int):
         shift = PdvService.fechar_turno(
             shift_id,
             closing_counted_amount=float(data["closing_counted_amount"]),
+            closing_counted_pix=float(data.get("closing_counted_pix", 0) or 0),
+            discrepancy_reason=data.get("discrepancy_reason"),
             ator_id=_ator_id(),
         )
+    except QuebraDeCaixaError as exc:
+        return _erro(str(exc), 409, detalhe=exc.detalhe)
     except (ValueError, TypeError) as exc:
         return _erro(str(exc))
-    expected = float(shift.closing_expected_amount or 0)
-    counted = float(shift.closing_counted_amount or 0)
+    expected_cash = float(shift.closing_expected_amount or 0)
+    counted_cash = float(shift.closing_counted_amount or 0)
+    expected_pix = float(shift.closing_expected_pix or 0)
+    counted_pix = float(shift.closing_counted_pix or 0)
     return jsonify({
         "shift_id": shift.id,
         "status": shift.status.value,
-        "closing_expected_amount": expected,
-        "closing_counted_amount": counted,
-        "difference": round(counted - expected, 2),
+        "closing_expected_amount": expected_cash,
+        "closing_counted_amount": counted_cash,
+        "difference": round(counted_cash - expected_cash, 2),
+        "closing_expected_pix": expected_pix,
+        "closing_counted_pix": counted_pix,
+        "difference_pix": round(counted_pix - expected_pix, 2),
+        "discrepancy_reason": shift.discrepancy_reason,
+        "approved_by_id": shift.approved_by_id,
     })
+
+
+@bp.route("/shifts/<int:shift_id>/approve-close", methods=["POST"])
+@login_required
+@require_permission("pdv", "manage_shift")
+def aprovar_fechamento(shift_id: int):
+    """Aprova um fechamento de turno com quebra de caixa."""
+    try:
+        shift = PdvService.aprovar_fechamento(
+            shift_id,
+            aprovador_id=_ator_id(),
+            ator_id=_ator_id(),
+        )
+    except ValueError as exc:
+        return _erro(str(exc))
+    return jsonify({
+        "shift_id": shift.id,
+        "status": shift.status.value,
+        "approved_by_id": shift.approved_by_id,
+        "approved_at": shift.approved_at.isoformat() if shift.approved_at else None,
+        "closed_at": shift.closed_at.isoformat() if shift.closed_at else None,
+    })
+
+
+@bp.route("/shifts/pending-approval", methods=["GET"])
+@login_required
+@require_permission("pdv", "view_reports")
+def listar_turnos_pendentes():
+    """Lista turnos com quebra de caixa aguardando aprovação."""
+    return jsonify({"shifts": PdvService.listar_turnos_pendentes()})
 
 
 @bp.route("/shifts/current", methods=["GET"])
@@ -286,6 +334,7 @@ def registrar_venda():
             customer_name=data.get("customer_name"),
             customer_document=data.get("customer_document"),
             amount_tendered=data.get("amount_tendered"),
+            change_source=data.get("change_source") or "CASH",
             manual_discount_percent=float(data.get("manual_discount_percent", 0) or 0),
             force_overbooking=bool(data.get("force_overbooking", False)),
             manager_override=data.get("manager_override"),

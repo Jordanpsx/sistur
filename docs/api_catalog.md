@@ -2293,12 +2293,20 @@ API JSON da SPA de caixa. Contratos completos: `docs/pdv/README.md`.
 Todas exigem sessão + permissão do grupo `pdv`.
 
 ### `POST /api/v1/pdv/shifts/open`
-Abre turno de caixa (operador = sessão). Body: `source_id`, `opening_float_amount?`.
+Abre turno de caixa (operador = sessão). Body: `source_id`, `opening_float_amount?`, `opening_float_pix?`.
 **Auth:** `pdv.manage_shift`. 201 · 400.
 
 ### `POST /api/v1/pdv/shifts/<id>/close`
-Fecha turno com conferência de gaveta (esperado = fundo + Σ CASH). Body: `closing_counted_amount`.
+Fecha turno com conferência de duas fontes: gaveta física e fundo PIX de troco. Body: `closing_counted_amount`, `closing_counted_pix?`, `discrepancy_reason?`. Divergência sem motivo retorna 409 com detalhe; divergência com motivo fica `PENDING_APPROVAL`.
+**Auth:** `pdv.manage_shift`. 200 · 400 · 409.
+
+### `POST /api/v1/pdv/shifts/<id>/approve-close`
+Aprova fechamento com quebra de caixa (`PENDING_APPROVAL` → `CLOSED`); o operador do turno não pode aprovar a própria quebra.
 **Auth:** `pdv.manage_shift`. 200 · 400.
+
+### `GET /api/v1/pdv/shifts/pending-approval`
+Lista turnos com quebra de caixa aguardando aprovação.
+**Auth:** `pdv.view_reports`. 200.
 
 ### `GET /api/v1/pdv/shifts/<id>/report`
 Vendas do turno agrupadas por método de pagamento.
@@ -2321,7 +2329,7 @@ Valida CPF/senha de funcionário com `pdv.manage_shift` e motivo obrigatório pa
 **Auth:** `pdv.operate`. 200 · 403.
 
 ### `POST /api/v1/pdv/sale`
-Venda avulsa de balcão — **idempotente por `client_sale_uuid`**. CASH/EXTERNAL_CARD_TERMINAL → Reserva nasce PAID; MP_PIX/MP_CARD → PENDING (webhook MP). Suporta `synced_offline`+`device_id` (trilha em `sistur_pdv_offline_sync_log`), `force_overbooking` apenas com `manager_override` auditado (ignora o lock de estoque), e `offline_override_note` ({cpf, reason} — declaração não verificada por senha para item 🔴 adicionado offline; **não** ignora o lock, pode ser rejeitada com 409 no sync).
+Venda avulsa de balcão — **idempotente por `client_sale_uuid`**. CASH/EXTERNAL_CARD_TERMINAL → Reserva nasce PAID; MP_PIX/MP_CARD → PENDING (webhook MP). CASH aceita `change_source` (`CASH` ou `PIX`) para indicar de onde saiu o troco. Suporta `synced_offline`+`device_id` (trilha em `sistur_pdv_offline_sync_log`), `force_overbooking` apenas com `manager_override` auditado (ignora o lock de estoque), e `offline_override_note` ({cpf, reason} — declaração não verificada por senha para item 🔴 adicionado offline; **não** ignora o lock, pode ser rejeitada com 409 no sync).
 **Auth:** `pdv.operate`. 201 · 200 (duplicata) · 400 · 409 (OverbookingError com detalhe de conflito).
 
 ### `POST /api/v1/pdv/sale/comanda-append`

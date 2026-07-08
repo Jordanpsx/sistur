@@ -25,6 +25,7 @@ from app.core.permissions import has_permission
 from app.extensions import db
 from app.models.funcionario import Funcionario, validar_cpf
 from app.models.pdv import (
+    PdvChangeSource,
     PdvHeldCart,
     PdvOfflineSyncLog,
     PdvPaymentMethod,
@@ -47,15 +48,30 @@ from app.services.reserva_service import OverbookingError, ReservaService
 _MODULE = "pdv"
 
 _SHIFT_SNAPSHOT_FIELDS = [
-    "id", "source_id", "operador_id", "opening_float_amount",
-    "closing_counted_amount", "closing_expected_amount", "status",
+    "id", "source_id", "operador_id",
+    "opening_float_amount", "opening_float_pix",
+    "closing_counted_amount", "closing_expected_amount",
+    "closing_counted_pix", "closing_expected_pix",
+    "status", "discrepancy_reason", "approved_by_id", "approved_at",
     "opened_at", "closed_at",
 ]
+
+
+class QuebraDeCaixaError(ValueError):
+    """Fechamento com contado ≠ esperado e sem justificativa do operador.
+
+    Carrega os valores das duas fontes para a UI exibir a divergência e
+    coletar o motivo obrigatório antes de reenviar.
+    """
+
+    def __init__(self, message: str, detalhe: dict) -> None:
+        super().__init__(message)
+        self.detalhe = detalhe
 
 _SALE_SNAPSHOT_FIELDS = [
     "id", "shift_id", "reserva_id", "client_sale_uuid", "sale_type",
     "payment_method", "amount_total", "amount_tendered", "amount_change",
-    "synced_offline",
+    "change_source", "synced_offline",
 ]
 
 
@@ -72,15 +88,17 @@ class PdvService(BaseService):
         source_id: int,
         operador_id: int,
         opening_float_amount: float = 0.0,
+        opening_float_pix: float = 0.0,
         *,
         ator_id: int | None = None,
     ) -> PdvShift:
-        """Abre um turno de caixa para o operador no venue informado.
+        """Abre um turno de caixa declarando as DUAS fontes de troco.
 
         Args:
             source_id: ID da ReservaSource (venue) onde o caixa opera.
             operador_id: ID do Funcionario operador do caixa.
-            opening_float_amount: Fundo de troco inicial na gaveta (R$).
+            opening_float_amount: Fundo de troco físico inicial na gaveta (R$).
+            opening_float_pix: Fundo de troco digital na conta PIX do caixa (R$).
             ator_id: ID do usuário executando a ação (auditoria).
 
         Returns:
@@ -98,7 +116,9 @@ class PdvService(BaseService):
             raise ValueError(f"Venue {source_id} não encontrado.")
 
         if opening_float_amount is None or float(opening_float_amount) < 0:
-            raise ValueError("Fundo de troco não pode ser negativo.")
+            raise ValueError("Fundo de troco físico não pode ser negativo.")
+        if opening_float_pix is None or float(opening_float_pix) < 0:
+            raise ValueError("Fundo de troco PIX não pode ser negativo.")
 
         aberto = db.session.query(PdvShift).filter(
             PdvShift.source_id == source_id,
@@ -116,6 +136,7 @@ class PdvService(BaseService):
             source_id=source_id,
             operador_id=operador_id,
             opening_float_amount=Decimal(str(opening_float_amount)),
+            opening_float_pix=Decimal(str(opening_float_pix)),
         )
         db.session.add(shift)
         db.session.flush()
@@ -131,28 +152,74 @@ class PdvService(BaseService):
         return shift
 
     @classmethod
+    def _esperados_fechamento(cls, shift: PdvShift) -> tuple[Decimal, Decimal]:
+        """Calcula o esperado nas duas fontes de troco ao fechar o turno.
+
+        Física (gaveta):
+          fundo físico
+          + total das vendas CASH cujo troco saiu da gaveta (entra tendered,
+            sai o troco → líquido = amount_total)
+          + tendered integral das vendas CASH cujo troco saiu via PIX
+            (a gaveta recebe tudo e não devolve nada).
+
+        Digital (PIX de troco):
+          fundo PIX
+          − troco devolvido via PIX nas vendas CASH com change_source=PIX.
+
+        Vendas MP_PIX/MP_CARD liquidam na conta Mercado Pago — não passam
+        por nenhuma das duas fontes de troco.
+        """
+        esperado_cash = Decimal(shift.opening_float_amount or 0)
+        esperado_pix = Decimal(shift.opening_float_pix or 0)
+
+        vendas_cash = db.session.query(PdvSale).filter(
+            PdvSale.shift_id == shift.id,
+            PdvSale.payment_method == PdvPaymentMethod.CASH,
+            PdvSale.deleted_at.is_(None),
+        ).all()
+        for venda in vendas_cash:
+            troco = Decimal(venda.amount_change or 0)
+            if venda.change_source == PdvChangeSource.PIX and troco > 0:
+                esperado_cash += Decimal(venda.amount_tendered or venda.amount_total)
+                esperado_pix -= troco
+            else:
+                esperado_cash += Decimal(venda.amount_total or 0)
+        return esperado_cash, esperado_pix
+
+    @classmethod
     def fechar_turno(
         cls,
         shift_id: int,
         closing_counted_amount: float,
+        closing_counted_pix: float = 0.0,
         *,
+        discrepancy_reason: str | None = None,
         ator_id: int | None = None,
     ) -> PdvShift:
-        """Fecha um turno de caixa e calcula o valor esperado na gaveta.
+        """Fecha um turno conferindo as DUAS fontes de troco (física + PIX).
 
-        O valor esperado é `opening_float_amount + soma das vendas CASH` do
-        turno. Vendas em maquininha/PIX/comanda não passam pela gaveta.
+        Fluxo:
+        - Contado == esperado nas duas fontes → status CLOSED direto.
+        - Divergência em qualquer fonte (quebra de caixa):
+          * Sem motivo → levanta QuebraDeCaixaError com o detalhe das duas
+            fontes (a UI exibe e coleta o motivo obrigatório).
+          * Com motivo (≥10 chars) → status PENDING_APPROVAL, notifica os
+            supervisores (Avisos) e aguarda aprovar_fechamento().
 
         Args:
             shift_id: ID do turno a fechar.
-            closing_counted_amount: Dinheiro contado fisicamente na gaveta.
+            closing_counted_amount: Dinheiro físico contado na gaveta.
+            closing_counted_pix: Saldo contado na conta PIX de troco.
+            discrepancy_reason: Relato do operador sobre a quebra (obrigatório
+                quando houver divergência).
             ator_id: ID do usuário executando a ação (auditoria).
 
         Returns:
-            PdvShift atualizado (status CLOSED, valores de fechamento).
+            PdvShift atualizado (CLOSED ou PENDING_APPROVAL).
 
         Raises:
-            ValueError: Se o turno não for encontrado ou já estiver fechado.
+            ValueError: Turno não encontrado / já fechado / aguardando aprovação.
+            QuebraDeCaixaError: Divergência sem motivo informado.
         """
         shift = db.session.query(PdvShift).filter(
             PdvShift.id == shift_id,
@@ -162,23 +229,49 @@ class PdvService(BaseService):
             raise ValueError("Turno não encontrado.")
         if shift.status == PdvShiftStatus.CLOSED:
             raise ValueError("Turno já está fechado.")
+        if shift.status == PdvShiftStatus.PENDING_APPROVAL:
+            raise ValueError(
+                "Turno já aguarda aprovação de supervisor para fechar."
+            )
 
         previous = cls._snapshot(shift, _SHIFT_SNAPSHOT_FIELDS)
 
-        total_cash = db.session.query(
-            db.func.coalesce(db.func.sum(PdvSale.amount_total), 0)
-        ).filter(
-            PdvSale.shift_id == shift.id,
-            PdvSale.payment_method == PdvPaymentMethod.CASH,
-            PdvSale.deleted_at.is_(None),
-        ).scalar() or Decimal("0")
+        esperado_cash, esperado_pix = cls._esperados_fechamento(shift)
+        contado_cash = Decimal(str(closing_counted_amount))
+        contado_pix = Decimal(str(closing_counted_pix or 0))
+        diff_cash = contado_cash - esperado_cash
+        diff_pix = contado_pix - esperado_pix
 
-        shift.closing_expected_amount = (
-            Decimal(shift.opening_float_amount or 0) + Decimal(total_cash)
-        )
-        shift.closing_counted_amount = Decimal(str(closing_counted_amount))
-        shift.status = PdvShiftStatus.CLOSED
-        shift.closed_at = datetime.now(timezone.utc)
+        shift.closing_expected_amount = esperado_cash
+        shift.closing_counted_amount = contado_cash
+        shift.closing_expected_pix = esperado_pix
+        shift.closing_counted_pix = contado_pix
+
+        coerente = diff_cash == 0 and diff_pix == 0
+        detalhe = {
+            "expected_cash": float(esperado_cash),
+            "counted_cash": float(contado_cash),
+            "diff_cash": float(diff_cash),
+            "expected_pix": float(esperado_pix),
+            "counted_pix": float(contado_pix),
+            "diff_pix": float(diff_pix),
+        }
+
+        if coerente:
+            shift.status = PdvShiftStatus.CLOSED
+            shift.closed_at = datetime.now(timezone.utc)
+        else:
+            motivo = (discrepancy_reason or "").strip()
+            if len(motivo) < 10:
+                db.session.rollback()
+                raise QuebraDeCaixaError(
+                    "Quebra de caixa: contado difere do esperado. "
+                    "Informe o motivo (mínimo 10 caracteres) para enviar à aprovação.",
+                    detalhe,
+                )
+            shift.status = PdvShiftStatus.PENDING_APPROVAL
+            shift.discrepancy_reason = motivo
+            cls._notificar_supervisores_quebra(shift, detalhe, motivo)
 
         AuditService.log(
             AuditAction.update,
@@ -190,6 +283,133 @@ class PdvService(BaseService):
         )
         db.session.commit()
         return shift
+
+    @classmethod
+    def aprovar_fechamento(
+        cls,
+        shift_id: int,
+        aprovador_id: int,
+        *,
+        ator_id: int | None = None,
+    ) -> PdvShift:
+        """Aprova o fechamento de um turno com quebra de caixa.
+
+        Regras:
+        - Turno deve estar PENDING_APPROVAL.
+        - O aprovador não pode ser o próprio operador do turno (segregação
+          de funções — a permissão pdv.manage_shift é checada na rota).
+
+        Args:
+            shift_id: ID do turno aguardando aprovação.
+            aprovador_id: ID do Funcionario supervisor que aprova.
+            ator_id: ID do usuário executando a ação (auditoria).
+
+        Returns:
+            PdvShift fechado (CLOSED, approved_by/approved_at preenchidos).
+
+        Raises:
+            ValueError: Turno não encontrado, não pendente, ou auto-aprovação.
+        """
+        shift = db.session.query(PdvShift).filter(
+            PdvShift.id == shift_id,
+            PdvShift.deleted_at.is_(None),
+        ).first()
+        if not shift:
+            raise ValueError("Turno não encontrado.")
+        if shift.status != PdvShiftStatus.PENDING_APPROVAL:
+            raise ValueError("Turno não está aguardando aprovação.")
+        if aprovador_id == shift.operador_id:
+            raise ValueError(
+                "O operador do turno não pode aprovar a própria quebra de caixa."
+            )
+
+        previous = cls._snapshot(shift, _SHIFT_SNAPSHOT_FIELDS)
+        shift.status = PdvShiftStatus.CLOSED
+        shift.approved_by_id = aprovador_id
+        shift.approved_at = datetime.now(timezone.utc)
+        shift.closed_at = shift.approved_at
+
+        AuditService.log(
+            AuditAction.update,
+            _MODULE,
+            entity_id=shift.id,
+            previous_state=previous,
+            new_state=cls._snapshot(shift, _SHIFT_SNAPSHOT_FIELDS),
+            actor_id=ator_id,
+        )
+        db.session.commit()
+        return shift
+
+    @classmethod
+    def listar_turnos_pendentes(cls) -> list[dict]:
+        """Lista turnos em PENDING_APPROVAL para a tela de reconciliação."""
+        shifts = db.session.query(PdvShift).filter(
+            PdvShift.status == PdvShiftStatus.PENDING_APPROVAL,
+            PdvShift.deleted_at.is_(None),
+        ).order_by(PdvShift.opened_at.asc()).all()
+        out = []
+        for s in shifts:
+            snap = cls._snapshot(s, _SHIFT_SNAPSHOT_FIELDS)
+            snap["operador_nome"] = s.operador.nome if s.operador else None
+            snap["source_name"] = s.source.name if s.source else None
+            snap["diff_cash"] = float(
+                Decimal(s.closing_counted_amount or 0) - Decimal(s.closing_expected_amount or 0)
+            )
+            snap["diff_pix"] = float(
+                Decimal(s.closing_counted_pix or 0) - Decimal(s.closing_expected_pix or 0)
+            )
+            out.append(snap)
+        return out
+
+    @classmethod
+    def _notificar_supervisores_quebra(
+        cls, shift: PdvShift, detalhe: dict, motivo: str
+    ) -> None:
+        """Cria Avisos para supervisores pedindo aprovação da quebra de caixa."""
+        from app.models.avisos import TipoAviso
+        from app.models.funcionario import Funcionario as _Func
+        from app.models.role import Role, RolePermission
+        from app.services.aviso_service import AvisoService
+
+        roles_gerentes = {
+            rp.role_id
+            for rp in db.session.query(RolePermission).filter_by(
+                modulo="pdv", acao="manage_shift",
+            )
+        }
+        super_roles = {
+            r.id
+            for r in db.session.query(Role).filter_by(is_super_admin=True, ativo=True)
+        }
+        destinatarios = db.session.query(_Func).filter(
+            _Func.ativo.is_(True),
+            _Func.role_id.in_(roles_gerentes | super_roles) if (roles_gerentes | super_roles) else False,
+            _Func.id != shift.operador_id,
+        ).all()
+
+        operador_nome = shift.operador.nome if shift.operador else f"#{shift.operador_id}"
+        titulo = f"Quebra de caixa — turno #{shift.id} aguarda aprovação"
+        mensagem = (
+            f"O turno #{shift.id} ({operador_nome}) fechou com divergência: "
+            f"físico {detalhe['diff_cash']:+.2f} (contado {detalhe['counted_cash']:.2f} / "
+            f"esperado {detalhe['expected_cash']:.2f}); "
+            f"PIX {detalhe['diff_pix']:+.2f} (contado {detalhe['counted_pix']:.2f} / "
+            f"esperado {detalhe['expected_pix']:.2f}). "
+            f"Motivo do operador: \"{motivo}\". "
+            "Aprove ou trate em Reservas → Reconciliação PDV."
+        )
+        for destinatario in destinatarios:
+            try:
+                AvisoService.criar(
+                    destinatario_id=destinatario.id,
+                    titulo=titulo,
+                    mensagem=mensagem,
+                    tipo=TipoAviso.SISTEMA,
+                    remetente_id=shift.operador_id,
+                    ator_id=shift.operador_id,
+                )
+            except Exception:  # noqa: BLE001 — aviso é best-effort, não pode travar o fechamento
+                continue
 
     @classmethod
     def turno_atual(cls, operador_id: int) -> dict | None:
@@ -365,6 +585,7 @@ class PdvService(BaseService):
         customer_name: str | None = None,
         customer_document: str | None = None,
         amount_tendered: float | None = None,
+        change_source: str | PdvChangeSource = PdvChangeSource.CASH,
         manual_discount_percent: float = 0.0,
         force_overbooking: bool = False,
         manager_override: dict | None = None,
@@ -398,6 +619,9 @@ class PdvService(BaseService):
             customer_name: Nome do cliente (opcional — walk-in gera "Balcão N").
             customer_document: CPF/CNPJ (opcional).
             amount_tendered: Valor entregue em dinheiro (para cálculo de troco).
+            change_source: Fonte do troco em vendas CASH ("CASH" = gaveta
+                física, "PIX" = fundo digital do caixa). Afeta o esperado
+                das duas fontes na conferência de fechamento.
             manual_discount_percent: Desconto manual do operador (0-100).
             force_overbooking: Override gerencial de conflito de estoque.
             manager_override: Dict retornado por autorizar_manager_override().
@@ -550,12 +774,23 @@ class PdvService(BaseService):
         total = Decimal(str(pricing["total"]))
         tendered = Decimal(str(amount_tendered)) if amount_tendered is not None else None
         change = None
+        troco_source = None
         if method == PdvPaymentMethod.CASH and tendered is not None:
             if tendered < total:
                 raise ValueError(
                     f"Valor entregue (R$ {tendered}) menor que o total (R$ {total})."
                 )
             change = tendered - total
+            if change > 0:
+                if isinstance(change_source, PdvChangeSource):
+                    troco_source = change_source
+                else:
+                    try:
+                        troco_source = PdvChangeSource[str(change_source or "CASH").upper()]
+                    except KeyError:
+                        raise ValueError(
+                            f"Fonte de troco inválida: '{change_source}'. Use CASH ou PIX."
+                        )
 
         sale = PdvSale(
             shift_id=shift.id,
@@ -566,6 +801,7 @@ class PdvService(BaseService):
             amount_total=total,
             amount_tendered=tendered,
             amount_change=change,
+            change_source=troco_source,
             synced_offline=synced_offline,
         )
         db.session.add(sale)
