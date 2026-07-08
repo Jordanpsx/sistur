@@ -717,8 +717,58 @@
 
     <!-- ── TAB: APROVAÇÕES DE AJUSTES ──────────────────────────────────────── -->
     {% elif tab == 'aprovacoes' and tem_permissao_aprovar %}
-    {% if ajustes_pendentes %}
+    {% if ajustes_pendentes or pdv_turnos_pendentes %}
     <div class="aviso-list">
+      {% if pdv_turnos_pendentes %}
+      {% for turno in pdv_turnos_pendentes %}
+      <article class="aviso-card tipo-SISTEMA">
+        <div class="aviso-header">
+          <div class="aviso-titulo">
+            <span class="dot-amber" aria-hidden="true"></span>
+            Quebra de Caixa PDV — Turno #{{ turno.id }}
+          </div>
+          <span class="aviso-badge badge-PENDENTE">PENDENTE</span>
+        </div>
+
+        <div class="ajuste-info">
+          <p><strong>Venue:</strong> {{ turno.source_name or '—' }}</p>
+          <p><strong>Operador:</strong> {{ turno.operador_nome or ('#' ~ turno.operador_id) }}</p>
+          <p><strong>Gaveta:</strong>
+            esperado R$ {{ '%.2f'|format(turno.closing_expected_amount or 0) }} ·
+            contado R$ {{ '%.2f'|format(turno.closing_counted_amount or 0) }} ·
+            diferença R$ {{ '%+.2f'|format(turno.diff_cash or 0) }}
+          </p>
+          <p><strong>PIX troco:</strong>
+            esperado R$ {{ '%.2f'|format(turno.closing_expected_pix or 0) }} ·
+            contado R$ {{ '%.2f'|format(turno.closing_counted_pix or 0) }} ·
+            diferença R$ {{ '%+.2f'|format(turno.diff_pix or 0) }}
+          </p>
+          <p><strong>Motivo:</strong> {{ turno.discrepancy_reason }}</p>
+          <p style="margin-top:0.25rem;"><span class="badge-sub">Fechamento aguardando aprovação</span></p>
+        </div>
+
+        <div class="aviso-footer ajuste-footer-border">
+          <span class="aviso-ts">
+            Aberto em {{ turno.opened_at.strftime('%d/%m/%Y às %H:%M') if turno.opened_at else '—' }}
+          </span>
+          {% if tem_permissao_pdv %}
+          <form method="POST" action="{{ url_for('avisos.aprovar_pdv_turno', shift_id=turno.id) }}"
+            onsubmit="return confirm('Deseja aprovar esta quebra de caixa PDV?');">
+            <button type="submit" class="btn-action btn-approve">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none">
+                <path d="M20 6L9 17l-5-5" stroke="currentColor" stroke-width="2" stroke-linecap="round"
+                  stroke-linejoin="round" />
+              </svg>
+              Aprovar Fechamento
+            </button>
+          </form>
+          {% endif %}
+        </div>
+      </article>
+      {% endfor %}
+      {% endif %}
+
+      {% if ajustes_pendentes %}
       {% for ajuste in ajustes_pendentes %}
       <article class="aviso-card tipo-AJUSTE">
         <div class="aviso-header">
@@ -763,6 +813,7 @@
         </div>
       </article>
       {% endfor %}
+      {% endif %}
     </div>
     {% else %}
     <div class="empty">

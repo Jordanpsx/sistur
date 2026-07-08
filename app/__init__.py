@@ -62,8 +62,8 @@ def create_app(config_name: str = "default") -> Flask:
 
         Retorna:
             avisos_nao_lidos      — avisos não lidos do colaborador logado.
-            ajustes_pendentes_count — solicitações de ajuste PENDENTE (apenas para quem tem
-                                       permissão ajuste_ponto.aprovar). Zero para demais.
+            ajustes_pendentes_count — aprovações pendentes (ajustes de ponto e/ou
+                                       quebras de caixa PDV, conforme permissões).
         """
         try:
             from flask import session
@@ -75,7 +75,10 @@ def create_app(config_name: str = "default") -> Flask:
                 pendentes = 0
                 if has_permission(fid, "ajuste_ponto", "aprovar"):
                     from app.services.ajuste_ponto_service import AjustePontoService
-                    pendentes = AjustePontoService.contar_pendentes()
+                    pendentes += AjustePontoService.contar_pendentes()
+                if has_permission(fid, "pdv", "manage_shift"):
+                    from app.services.pdv_service import PdvService
+                    pendentes += len(PdvService.listar_turnos_pendentes())
                 return {
                     "avisos_nao_lidos": nao_lidos,
                     "ajustes_pendentes_count": pendentes,

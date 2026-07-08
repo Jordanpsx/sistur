@@ -11,6 +11,7 @@ POST /avisos/marcar-todos-lidos           -> marcar_todos()    — marca todos c
 POST /avisos/<id>/deletar                 -> deletar()         — exclui aviso (com guarda IDOR)
 POST /avisos/ajuste/<id>/aprovar          -> aprovar_ajuste()  — aprova solicitação de ajuste
 POST /avisos/ajuste/<id>/rejeitar         -> rejeitar_ajuste() — rejeita solicitação de ajuste
+POST /avisos/pdv/turno/<id>/aprovar       -> aprovar_pdv_turno() — aprova quebra de caixa PDV
 
 Todas as rotas exigem sessão ativa (@login_required).
 Segurança IDOR: toda mutação verifica aviso.destinatario_id == fid antes de agir.
@@ -27,6 +28,7 @@ from app.extensions import db
 from app.models.avisos import Aviso
 from app.services.aviso_service import AvisoService
 from app.services.ajuste_ponto_service import AjustePontoService
+from app.services.pdv_service import PdvService
 
 bp = Blueprint("avisos", __name__)
 
@@ -69,11 +71,16 @@ def index():
         page = 1
 
     avisos_pag = AvisoService.listar(fid, page=page)
-    tem_permissao_aprovar = has_permission(fid, "ajuste_ponto", "aprovar")
+    tem_permissao_ajuste = has_permission(fid, "ajuste_ponto", "aprovar")
+    tem_permissao_pdv = has_permission(fid, "pdv", "manage_shift")
+    tem_permissao_aprovar = tem_permissao_ajuste or tem_permissao_pdv
 
     ajustes_pendentes = []
-    if tem_permissao_aprovar:
+    if tem_permissao_ajuste:
         ajustes_pendentes = AjustePontoService.listar_pendentes()
+    pdv_turnos_pendentes = []
+    if tem_permissao_pdv:
+        pdv_turnos_pendentes = PdvService.listar_turnos_pendentes()
 
     minhas_solicitacoes = AjustePontoService.listar_por_funcionario(fid)
 
@@ -83,7 +90,10 @@ def index():
         page=page,
         tab=tab,
         tem_permissao_aprovar=tem_permissao_aprovar,
+        tem_permissao_ajuste=tem_permissao_ajuste,
+        tem_permissao_pdv=tem_permissao_pdv,
         ajustes_pendentes=ajustes_pendentes,
+        pdv_turnos_pendentes=pdv_turnos_pendentes,
         minhas_solicitacoes=minhas_solicitacoes,
     )
 
@@ -238,6 +248,27 @@ def rejeitar_ajuste(ajuste_id: int):
     try:
         AjustePontoService.rejeitar(ajuste_id, supervisor_id=fid, motivo_rejeicao=motivo_rejeicao)
         flash("Solicitação de ajuste rejeitada.", "sucesso")
+    except ValueError as exc:
+        flash(str(exc), "erro")
+
+    return redirect(url_for("avisos.index", tab="aprovacoes"))
+
+
+# ---------------------------------------------------------------------------
+# Aprovar quebra de caixa PDV
+# ---------------------------------------------------------------------------
+
+@bp.route("/pdv/turno/<int:shift_id>/aprovar", methods=["POST"])
+@login_required
+def aprovar_pdv_turno(shift_id: int):
+    """Aprova fechamento de turno PDV com quebra de caixa."""
+    fid = _get_fid()
+    if not has_permission(fid, "pdv", "manage_shift"):
+        abort(403)
+
+    try:
+        PdvService.aprovar_fechamento(shift_id, aprovador_id=fid, ator_id=fid)
+        flash("Fechamento de caixa PDV aprovado com sucesso.", "sucesso")
     except ValueError as exc:
         flash(str(exc), "erro")
 
