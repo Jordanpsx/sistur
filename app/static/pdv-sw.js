@@ -133,13 +133,21 @@ async function assetCacheFirst(request) {
 }
 
 async function cacheShell(request = null) {
-  const req = request || new Request(SHELL_PATH, { credentials: "include" });
-  const response = await fetch(req);
-  if (response.ok && response.headers.get("content-type")?.includes("text/html")) {
-    const cache = await caches.open(SHELL_CACHE);
-    await cache.put(SHELL_PATH, response.clone());
+  // Timeout de 4s: em rede "zumbi" (conectada mas sem resposta) a navegação
+  // não pode ficar pendurada — cai para o shell em cache via navigationFallback.
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 4000);
+  try {
+    const req = request || new Request(SHELL_PATH, { credentials: "include" });
+    const response = await fetch(req, { signal: controller.signal });
+    if (response.ok && response.headers.get("content-type")?.includes("text/html")) {
+      const cache = await caches.open(SHELL_CACHE);
+      await cache.put(SHELL_PATH, response.clone());
+    }
+    return response;
+  } finally {
+    clearTimeout(timer);
   }
-  return response;
 }
 
 async function navigationFallback(request) {

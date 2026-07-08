@@ -444,7 +444,11 @@ const LS_DEV   = "pdv_device_id";
 const LS_SHIFT = "pdv_shift_v1";   // turno aberto cacheado p/ boot offline (F5 sem rede)
 const IDB_NAME = "pdv";
 const IDB_VERSION = 2;
-const SHELL_CACHE = "pdv-shell-v1";
+// Posse do cache do shell é EXCLUSIVA do service worker (pdv-sw.js).
+// A página nunca grava em caches diretamente — apenas pede via postMessage
+// (PDV_CACHE_SHELL). Motivo: página e SW com constantes de versão próprias
+// disputavam o cache (página gravava pdv-shell-v1, SW novo purgava v1),
+// deixando shells obsoletos vivos indefinidamente.
 const CART_TTL_MS = 4 * 60 * 60 * 1000;   // 4h — um turno
 
 /* ── Estado global ─────────────────────────────────────────────── */
@@ -651,25 +655,37 @@ async function registerPdvSync() {
 async function registerPdvServiceWorker() {
   if (!("serviceWorker" in navigator)) return;
   try {
-    const reg = await navigator.serviceWorker.register("/reservas/pdv-sw.js", { scope: "/reservas/" });
+    // updateViaCache "none": o navegador nunca usa HTTP cache p/ o pdv-sw.js —
+    // atualizações do SW chegam no primeiro load online após um deploy.
+    const reg = await navigator.serviceWorker.register("/reservas/pdv-sw.js", {
+      scope: "/reservas/",
+      updateViaCache: "none",
+    });
+    reg.update().catch(() => {});
     navigator.serviceWorker.addEventListener("message", (event) => {
       if (event.data?.type === "PDV_QUEUE_CHANGED") queueRefresh();
       if (event.data?.type === "PDV_QUEUE_DRAIN") drainQueue();
     });
+    // Quando um SW novo assume (controllerchange), pede o warm do shell de
+    // novo — garante que a versão nova de cache (pdv-shell-vN) seja povoada
+    // já no PRIMEIRO load online após o deploy, sem exigir segundo reload.
+    navigator.serviceWorker.addEventListener("controllerchange", () => {
+      navigator.serviceWorker.controller?.postMessage({ type: "PDV_CACHE_SHELL" });
+    });
     warmPdvShellCache();
     if (reg.active) reg.active.postMessage({ type: "PDV_QUEUE_DRAIN" });
-    if (reg.active) reg.active.postMessage({ type: "PDV_CACHE_SHELL" });
   } catch {}
 }
 
 async function warmPdvShellCache() {
-  if (!("caches" in window) || !online()) return;
+  // Delega ao SW (dono único do cache); ready resolve quando há SW ativo.
+  if (!online()) return;
   try {
-    const res = await fetch("/reservas/pdv", { credentials: "same-origin", cache: "reload" });
-    if (res.ok && res.headers.get("content-type")?.includes("text/html")) {
-      const cache = await caches.open(SHELL_CACHE);
-      await cache.put("/reservas/pdv", res.clone());
-    }
+    const reg = await Promise.race([
+      navigator.serviceWorker.ready,
+      new Promise((resolve) => setTimeout(() => resolve(null), 3000)),
+    ]);
+    reg?.active?.postMessage({ type: "PDV_CACHE_SHELL" });
   } catch {}
 }
 
@@ -1406,11 +1422,41 @@ document.addEventListener("keydown", (e) => {
 });
 
 /* ── Boot ──────────────────────────────────────────────────────── */
+/* Watchdog anti-travamento: se por QUALQUER motivo (bug futuro, rede
+   "zumbi", exceção não prevista) o boot não sair de "Carregando PDV…" em
+   6s, força a recuperação pelo cache local em vez de estrangular o caixa. */
+async function recoveryBoot(motivo) {
+  const shift = loadJSON(LS_SHIFT, null);
+  if (!shift) {
+    showView("shift"); loadSources();
+    $("shift-error").textContent = `Boot demorou demais (${motivo}). Sem turno em cache — verifique a conexão e recarregue.`;
+    $("shift-error").classList.remove("hidden");
+    return;
+  }
+  S.shift = shift;
+  try { await loadCatalog(shift.source_id); } catch (e) { toast(e.message, true); }
+  const saved = loadJSON(LS_CART, null);
+  if (saved && saved.lines && Date.now() - (saved.createdAt || 0) < CART_TTL_MS) S.cart = saved;
+  showView("pos");
+  runSearch(); renderCart(); updateStatusBar(); focusSearch();
+  toast(`Boot de recuperação (${motivo}) — turno e catálogo do cache local.`);
+}
+
 (async function init() {
-  await registerPdvServiceWorker();
-  await migrateLegacyQueue();
-  updateStatusBar();
-  await bootPos();
+  const watchdog = setTimeout(() => {
+    if (!$("view-loading").classList.contains("hidden")) recoveryBoot("watchdog 6s");
+  }, 6000);
+  try {
+    await registerPdvServiceWorker();
+    await migrateLegacyQueue();
+    updateStatusBar();
+    await bootPos();
+  } catch (e) {
+    // Nenhuma exceção de boot pode deixar a tela presa em loading.
+    if (!$("view-loading").classList.contains("hidden")) recoveryBoot(e?.message || "erro no boot");
+  } finally {
+    clearTimeout(watchdog);
+  }
 })();
 
 })();
