@@ -748,8 +748,9 @@
         </div>
 
         <div class="aviso-footer ajuste-footer-border">
+          {% set opened_at = turno.opened_at or '' %}
           <span class="aviso-ts">
-            Aberto em {{ turno.opened_at.strftime('%d/%m/%Y às %H:%M') if turno.opened_at else '—' }}
+            Aberto em {{ opened_at[8:10] ~ '/' ~ opened_at[5:7] ~ '/' ~ opened_at[0:4] ~ ' às ' ~ opened_at[11:16] if opened_at|length >= 16 else '—' }}
           </span>
           {% if tem_permissao_pdv %}
           <form method="POST" action="{{ url_for('avisos.aprovar_pdv_turno', shift_id=turno.id) }}"
