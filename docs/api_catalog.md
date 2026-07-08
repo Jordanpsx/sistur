@@ -2321,7 +2321,7 @@ Valida CPF/senha de funcionário com `pdv.manage_shift` e motivo obrigatório pa
 **Auth:** `pdv.operate`. 200 · 403.
 
 ### `POST /api/v1/pdv/sale`
-Venda avulsa de balcão — **idempotente por `client_sale_uuid`**. CASH/EXTERNAL_CARD_TERMINAL → Reserva nasce PAID; MP_PIX/MP_CARD → PENDING (webhook MP). Suporta `synced_offline`+`device_id` (trilha em `sistur_pdv_offline_sync_log`) e `force_overbooking` apenas com `manager_override` auditado.
+Venda avulsa de balcão — **idempotente por `client_sale_uuid`**. CASH/EXTERNAL_CARD_TERMINAL → Reserva nasce PAID; MP_PIX/MP_CARD → PENDING (webhook MP). Suporta `synced_offline`+`device_id` (trilha em `sistur_pdv_offline_sync_log`), `force_overbooking` apenas com `manager_override` auditado (ignora o lock de estoque), e `offline_override_note` ({cpf, reason} — declaração não verificada por senha para item 🔴 adicionado offline; **não** ignora o lock, pode ser rejeitada com 409 no sync).
 **Auth:** `pdv.operate`. 201 · 200 (duplicata) · 400 · 409 (OverbookingError com detalhe de conflito).
 
 ### `POST /api/v1/pdv/sale/comanda-append`

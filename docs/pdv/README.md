@@ -162,6 +162,7 @@ Request:
   "manual_discount_percent": 0,
   "force_overbooking": false,
   "manager_override": null,
+  "offline_override_note": null,
   "synced_offline": false,
   "device_id": "terminal-01"
 }
@@ -173,7 +174,19 @@ Request:
   offline e registra a tentativa em `sistur_pdv_offline_sync_log`.
 - `force_overbooking: true` exige `manager_override` autorizado por
   `POST /manager-override/authorize`; o uso gera `AuditLog` separado com
-  gerente, motivo, `client_sale_uuid` e flag `synced_offline`.
+  gerente, motivo, `client_sale_uuid` e flag `synced_offline`. Esse caminho
+  **ignora** o lock de estoque (uso presencial, online, com senha validada).
+- `offline_override_note: {"cpf", "reason"}` — declaração **não verificada
+  por senha** coletada offline na SPA quando um item de estoque limitado (🔴)
+  é adicionado ao carrinho sem rede. Ao contrário de `manager_override`, ela
+  **não** seta `force_overbooking` nem ignora `_verificar_estoque()`: o lock
+  de estoque continua com a palavra final no sync, podendo rejeitar com `409`
+  mesmo com a nota presente. A nota fica gravada em
+  `Reserva.metadata_info.pdv_offline_override_note`, no
+  `payload_snapshot` do `PdvOfflineSyncLog` e em `AuditLog` dedicado
+  (`action=update`, `new_state.action="offline_override_note"`), para que a
+  reconciliação gerencial saiba quem autorizou a tentativa mesmo quando ela é
+  rejeitada.
 
 Responses:
 - **201**: `{"sale": {...}, "reserva_id": 123, "pricing": {...}, "duplicate": false}`
@@ -225,27 +238,28 @@ Espelho servidor best-effort (o hold primário é localStorage na SPA):
 | Carrinhos suspensos | `localStorage` + espelho best-effort `POST /held-carts` | `pdv_held_v1` |
 | Catálogo por venue | `IndexedDB` (db `pdv`, store `catalog`) com ETag → 304 | key = source_id |
 | Fila offline de vendas | `IndexedDB` (db `pdv`, store `sync_queue`) com migração automática do legado `localStorage` | key = `client_sale_uuid` |
-| App shell do PDV | Cache Storage via service worker | `pdv-shell-v1` → `/reservas/pdv` |
+| App shell do PDV | Cache Storage via service worker | `pdv-shell-v2` → `/reservas/pdv` |
+| Dependências de runtime do shell (Tailwind CDN, fontes) | Cache Storage via service worker, cache-first com revalidação em background | `pdv-assets-v1` |
 | ID do terminal | `localStorage` (gerado uma vez) | `pdv_device_id` |
 
 Valores monetários em **centavos (int)** em todo o client-side.
 
 ### Fluxos implementados
 
-- **Boot:** `GET /shifts/current` → sem turno = tela de abertura (`GET /sources`); com turno = POS direto. O app shell `/reservas/pdv` é cacheado pelo service worker para F5 offline; catálogo é lido do IndexedDB e revalidado por ETag quando há rede.
+- **Boot:** `GET /shifts/current` → sem turno = tela de abertura (`GET /sources`); com turno = POS direto. O app shell `/reservas/pdv` **e suas dependências de runtime** (`cdn.tailwindcss.com`, fontes do Google) são cacheados pelo service worker para F5 offline — cachear só o HTML não bastava, pois o Tailwind Play CDN gera as classes utilitárias via JS no navegador; sem ele, F5 offline carregava HTML sem estilo nenhum. Catálogo é lido do IndexedDB e revalidado por ETag quando há rede.
 - **Busca 0ms:** índice em memória (nome+slug+id normalizados, sem acentos); filtro por keystroke sem rede.
 - **Contrato de foco:** a busca recupera foco após toda ação; digitar fora de um campo redireciona o foco para ela.
 - **Atalhos:** `Enter` adiciona · `↑↓` navega · `+`/`−` qtd da última linha · `Del` remove · `F4` segurar · `F6` retomar · `F7` comanda · `F8` pagamento · `1-5` método · `Esc` volta.
 - **Pagamento:** total local instantâneo + cotação autoritativa via `/quote` (AbortController + sequence guard contra resposta fora de ordem). Dinheiro: botões de cédulas ≥ total + troco calculado a cada tecla.
 - **Confirmação otimista:** carrinho limpa e foco volta à busca imediatamente; `POST /sale` roda em background. Erro HTTP (400/409) restaura o carrinho e mostra banner inline (409 com nome do recurso em conflito). Falha de **rede** com itens 🟢 + CASH/maquininha → fila offline IndexedDB (`synced_offline: true` + `device_id`), drenada em FIFO pelo service worker/Background Sync quando disponível e pelo fallback da aba (`online` + 30s).
 - **Fila offline operacional:** barra inferior exibe vendas pendentes, última tentativa/erro e botão "Sincronizar agora"; o modal de fechamento do turno repete o alerta e oferece retry antes da conferência de gaveta.
-- **Regras semáforo na UI:** offline → itens 🔴 (`pdv_offline_allowed: false`) ficam com cadeado e não entram no carrinho; métodos MP e Comanda desabilitados; barra de status fica âmbar.
+- **Regras semáforo na UI:** offline → itens 🔴 (`pdv_offline_allowed: false`) abrem um modal de autorização gerencial (CPF + motivo ≥10 chars) em vez de bloquear silenciosamente; a autorização libera o item **apenas neste carrinho** e viaja como `offline_override_note` na venda enfileirada — não seta `force_overbooking`, o lock de estoque real ainda decide no sync (pode rejeitar com `REJECTED_STOCK`). Métodos MP e Comanda continuam desabilitados offline (exigem rede estruturalmente); barra de status fica âmbar.
 - **Comanda (F7):** lookup por CPF/nome → vincula hóspede ao carrinho → método 5 no pagamento faz `POST /sale/comanda-append`.
 - **Fechar turno:** modal com valor contado → exibe esperado/contado/diferença; avisa se há vendas na fila offline antes de fechar.
 
 ### Pendências para a Fase 3
 
-Corrigir e validar F5 offline em staging/terminal real (o app-shell cache já existe, mas ainda falhou na validação reportada), validar fechar/reabrir navegador, reiniciar sistema e sync sem aba aberta, melhorar a UI gerencial de reconciliação/pendências, implementar override gerencial com PIN para itens 🔴 offline e avaliar AES-GCM apenas como hardening opcional depois que a fila recuperável estiver provada.
+Validar em hardware/terminal real (não só via cliente de teste Flask) que F5 offline, fechar/reabrir navegador, reiniciar sistema e sync sem aba aberta funcionam com o shell cache corrigido; escrever E2E de navegador (DevTools offline) para a fila e para o caso de estoque esgotado descoberto no sync; teste de concorrência entre PDV/WordPress/bot no mesmo recurso; avaliar AES-GCM apenas como hardening opcional depois que a fila recuperável estiver provada em campo.
 
 ---
 

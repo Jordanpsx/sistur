@@ -5,7 +5,24 @@ const DB_VERSION = 2;
 const QUEUE_STORE = "sync_queue";
 const API_BASE = "/api/v1/pdv";
 const SHELL_PATH = "/reservas/pdv";
-const SHELL_CACHE = "pdv-shell-v1";
+const SHELL_CACHE = "pdv-shell-v2";
+const ASSET_CACHE = "pdv-assets-v1";
+const KNOWN_CACHES = [SHELL_CACHE, ASSET_CACHE];
+
+// O shell depende destes hosts em runtime: o Tailwind Play CDN gera TODAS as
+// classes utilitárias (hidden/flex/grid...) via JS no navegador — sem ele em
+// cache, o F5 offline carrega o HTML mas a página renderiza quebrada (bug
+// validado em staging). Fontes ficam com fallback de sistema se faltarem.
+const ASSET_HOSTS = [
+  "cdn.tailwindcss.com",
+  "fonts.googleapis.com",
+  "fonts.gstatic.com",
+];
+
+const WARM_ASSETS = [
+  "https://cdn.tailwindcss.com/",
+  "https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=DM+Mono:wght@400;500&display=swap",
+];
 
 function openDb() {
   return new Promise((resolve, reject) => {
@@ -66,6 +83,55 @@ async function drainQueue() {
   }
 }
 
+function cacheableResponse(response) {
+  // Respostas opacas (script/link no-cors de CDN) têm ok=false e status=0,
+  // mas são exatamente o que o navegador consome — devem ser cacheadas.
+  return response && (response.ok || response.type === "opaque");
+}
+
+async function cacheAssets() {
+  const cache = await caches.open(ASSET_CACHE);
+  for (const url of WARM_ASSETS) {
+    try {
+      const response = await fetch(url, { mode: "no-cors" });
+      if (cacheableResponse(response)) await cache.put(url, response.clone());
+      // As URLs dos .woff2 vivem dentro do CSS das fontes — extrai e aquece
+      // também, senão o offline cai para fonte de sistema (aceitável, mas
+      // evitável quando o CSS é legível/CORS).
+      if (response.ok && url.includes("fonts.googleapis.com")) {
+        const css = await response.clone().text();
+        const fontUrls = [...css.matchAll(/url\((https:\/\/fonts\.gstatic\.com[^)]+)\)/g)].map((m) => m[1]);
+        for (const fontUrl of fontUrls.slice(0, 12)) {
+          try {
+            const fontRes = await fetch(fontUrl, { mode: "no-cors" });
+            if (cacheableResponse(fontRes)) await cache.put(fontUrl, fontRes.clone());
+          } catch {}
+        }
+      }
+    } catch {}
+  }
+}
+
+async function assetCacheFirst(request) {
+  const cached = await caches.match(request, { ignoreVary: true });
+  if (cached) {
+    // Revalida em background sem bloquear a resposta
+    fetch(request).then(async (fresh) => {
+      if (cacheableResponse(fresh)) {
+        const cache = await caches.open(ASSET_CACHE);
+        await cache.put(request, fresh.clone());
+      }
+    }).catch(() => {});
+    return cached;
+  }
+  const response = await fetch(request);
+  if (cacheableResponse(response)) {
+    const cache = await caches.open(ASSET_CACHE);
+    await cache.put(request, response.clone());
+  }
+  return response;
+}
+
 async function cacheShell(request = null) {
   const req = request || new Request(SHELL_PATH, { credentials: "include" });
   const response = await fetch(req);
@@ -90,11 +156,20 @@ async function navigationFallback(request) {
 }
 
 self.addEventListener("install", (event) => {
-  event.waitUntil(self.skipWaiting());
+  event.waitUntil(Promise.all([cacheAssets(), self.skipWaiting()]));
 });
 
 self.addEventListener("activate", (event) => {
-  event.waitUntil(clients.claim());
+  event.waitUntil((async () => {
+    // Remove caches de versões antigas do PDV (ex.: pdv-shell-v1)
+    const names = await caches.keys();
+    await Promise.all(
+      names
+        .filter((n) => n.startsWith("pdv-") && !KNOWN_CACHES.includes(n))
+        .map((n) => caches.delete(n))
+    );
+    await clients.claim();
+  })());
 });
 
 self.addEventListener("sync", (event) => {
@@ -103,12 +178,22 @@ self.addEventListener("sync", (event) => {
 
 self.addEventListener("message", (event) => {
   if (event.data?.type === "PDV_QUEUE_DRAIN") event.waitUntil(drainQueue());
-  if (event.data?.type === "PDV_CACHE_SHELL") event.waitUntil(cacheShell());
+  if (event.data?.type === "PDV_CACHE_SHELL") event.waitUntil(Promise.all([cacheShell(), cacheAssets()]));
 });
 
 self.addEventListener("fetch", (event) => {
   const url = new URL(event.request.url);
+
+  // Shell HTML: network-first com fallback ao cache (F5 offline)
   if (event.request.mode === "navigate" && url.origin === location.origin && url.pathname === SHELL_PATH) {
     event.respondWith(navigationFallback(event.request));
+    return;
+  }
+
+  // Assets externos do shell (Tailwind CDN, fontes): cache-first com
+  // revalidação em background — é isto que faz o F5 offline renderizar
+  // a página inteira, não só o HTML.
+  if (event.request.method === "GET" && ASSET_HOSTS.includes(url.hostname)) {
+    event.respondWith(assetCacheFirst(event.request));
   }
 });

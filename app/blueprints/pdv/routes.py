@@ -268,7 +268,8 @@ def registrar_venda():
     (CASH | EXTERNAL_CARD_TERMINAL | MP_PIX | MP_CARD),
     customer_name?, customer_document?, amount_tendered?,
     manual_discount_percent?, force_overbooking?, manager_override?,
-    synced_offline?, device_id?.
+    offline_override_note? ({cpf, reason} — venda 🔴 autorizada offline,
+    sem force_overbooking), synced_offline?, device_id?.
 
     Respostas: 201 criada · 200 duplicata idempotente · 400 validação ·
     409 conflito de estoque (OverbookingError).
@@ -288,6 +289,7 @@ def registrar_venda():
             manual_discount_percent=float(data.get("manual_discount_percent", 0) or 0),
             force_overbooking=bool(data.get("force_overbooking", False)),
             manager_override=data.get("manager_override"),
+            offline_override_note=data.get("offline_override_note"),
             synced_offline=bool(data.get("synced_offline", False)),
             device_id=data.get("device_id"),
             ator_id=_ator_id(),

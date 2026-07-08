@@ -386,6 +386,128 @@ class TestRegistrarVenda:
         sale = db.session.query(PdvSale).one()
         assert sale.synced_offline is True
 
+    def test_offline_override_note_registrada(self, db, catalogo_pdv, turno):
+        """Nota offline vai para metadata, sync log e AuditLog dedicado."""
+        resultado = PdvService.registrar_venda(
+            **_venda_kwargs(
+                catalogo_pdv,
+                turno,
+                synced_offline=True,
+                device_id="terminal-01",
+                offline_override_note={
+                    "cpf": "529.982.247-25",
+                    "reason": "Gerente confirmou vaga no balcão",
+                },
+            )
+        )
+        reserva = db.session.get(Reserva, resultado["reserva_id"])
+        nota = reserva.metadata_info.get("pdv_offline_override_note")
+        assert nota == {"cpf": "52998224725", "reason": "Gerente confirmou vaga no balcão"}
+
+        log = db.session.query(PdvOfflineSyncLog).one()
+        assert log.payload_snapshot["offline_override_note"]["cpf"] == "52998224725"
+
+        auditoria = [
+            a for a in db.session.query(AuditLog).filter_by(module="pdv").all()
+            if (a.new_state or {}).get("action") == "offline_override_note"
+        ]
+        assert len(auditoria) == 1
+        assert auditoria[0].new_state["manager_cpf"] == "52998224725"
+
+    def test_offline_override_note_motivo_curto(self, db, catalogo_pdv, turno):
+        with pytest.raises(ValueError, match="10 caracteres"):
+            PdvService.registrar_venda(
+                **_venda_kwargs(
+                    catalogo_pdv,
+                    turno,
+                    offline_override_note={"cpf": "52998224725", "reason": "curto"},
+                )
+            )
+
+    def test_offline_override_note_cpf_invalido(self, db, catalogo_pdv, turno):
+        with pytest.raises(ValueError, match="CPF do responsável"):
+            PdvService.registrar_venda(
+                **_venda_kwargs(
+                    catalogo_pdv,
+                    turno,
+                    offline_override_note={"cpf": "123", "reason": "Motivo suficientemente longo"},
+                )
+            )
+
+    def test_replay_fila_offline_apos_reconexao(self, db, catalogo_pdv, turno):
+        """Simula o drain da fila: mesmo payload reenviado N vezes → 1 venda.
+
+        Reproduz o cenário 'resposta perdida na reconexão': o SW reenvia o
+        job porque não viu o 200, e o backend precisa devolver a venda
+        original sem duplicar Reserva/PdvSale nem estourar estoque.
+        """
+        kwargs = _venda_kwargs(
+            catalogo_pdv,
+            turno,
+            synced_offline=True,
+            device_id="terminal-01",
+            category_name="Day Use",
+            items=[{
+                "item_id": catalogo_pdv["dayuse"].id,
+                "quantity": 1,
+                "resource_id": catalogo_pdv["recurso"].id,
+            }],
+        )
+        primeiro = PdvService.registrar_venda(**kwargs)
+        for _ in range(3):  # retries do drain
+            replay = PdvService.registrar_venda(**kwargs)
+            assert replay["duplicate"] is True
+            assert replay["reserva_id"] == primeiro["reserva_id"]
+
+        assert db.session.query(PdvSale).count() == 1
+        assert db.session.query(Reserva).count() == 1
+        # Trilha: 1 ACCEPTED + 3 REJECTED_DUPLICATE
+        outcomes = [
+            log.outcome for log in db.session.query(PdvOfflineSyncLog).all()
+        ]
+        assert outcomes.count(PdvSyncOutcome.ACCEPTED) == 1
+        assert outcomes.count(PdvSyncOutcome.REJECTED_DUPLICATE) == 3
+
+    def test_sync_estoque_esgotado_rejeita_e_audita(self, db, catalogo_pdv, turno):
+        """Venda 🔴 vinda da fila com estoque já vendido online → REJECTED_STOCK.
+
+        É o cenário de cache defasado do §4.2: a nota de override offline não
+        seta force_overbooking, então o lock de estoque decide e rejeita.
+        """
+        base = dict(
+            category_name="Day Use",
+            items=[{
+                "item_id": catalogo_pdv["dayuse"].id,
+                "quantity": 1,
+                "resource_id": catalogo_pdv["recurso"].id,
+            }],
+        )
+        # Outro canal (web) consome a última vaga primeiro
+        PdvService.registrar_venda(**_venda_kwargs(catalogo_pdv, turno, **base))
+
+        # Agora chega a venda offline autorizada por nota gerencial
+        with pytest.raises(OverbookingError):
+            PdvService.registrar_venda(
+                **_venda_kwargs(
+                    catalogo_pdv,
+                    turno,
+                    **base,
+                    synced_offline=True,
+                    device_id="terminal-01",
+                    offline_override_note={
+                        "cpf": "52998224725",
+                        "reason": "Gerente autorizou no balcão",
+                    },
+                )
+            )
+        rejeitado = db.session.query(PdvOfflineSyncLog).filter_by(
+            outcome=PdvSyncOutcome.REJECTED_STOCK,
+        ).one()
+        assert rejeitado.device_id == "terminal-01"
+        assert rejeitado.payload_snapshot["offline_override_note"]["reason"] == "Gerente autorizou no balcão"
+        # Não criou venda nem reserva extra
+        assert db.session.query(PdvSale).count() == 1
+
     def test_sync_log_duplicata(self, db, catalogo_pdv, turno):
         kwargs = _venda_kwargs(catalogo_pdv, turno)
         PdvService.registrar_venda(**kwargs)

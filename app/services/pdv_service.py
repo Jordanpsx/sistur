@@ -368,6 +368,7 @@ class PdvService(BaseService):
         manual_discount_percent: float = 0.0,
         force_overbooking: bool = False,
         manager_override: dict | None = None,
+        offline_override_note: dict | None = None,
         synced_offline: bool = False,
         device_id: str | None = None,
         ator_id: int | None = None,
@@ -400,6 +401,12 @@ class PdvService(BaseService):
             manual_discount_percent: Desconto manual do operador (0-100).
             force_overbooking: Override gerencial de conflito de estoque.
             manager_override: Dict retornado por autorizar_manager_override().
+            offline_override_note: Nota de autorização coletada OFFLINE para
+                venda de item de estoque limitado ({"cpf", "reason"}). É uma
+                declaração não verificada criptograficamente (sem rede não há
+                como validar senha) — NÃO seta force_overbooking: o lock de
+                estoque continua decidindo no sync. Fica em metadata_info,
+                na trilha PdvOfflineSyncLog e em AuditLog dedicado.
             synced_offline: True se a venda veio da fila offline.
             device_id: Identificador estável do terminal (obrigatório se
                 synced_offline=True, para a trilha PdvOfflineSyncLog).
@@ -427,12 +434,15 @@ class PdvService(BaseService):
             manager_override,
             required=force_overbooking,
         )
+        offline_note = cls._validar_offline_override_note(offline_override_note)
         sync_payload = {
             "shift_id": shift_id,
             "source_name": source_name,
             "payment_method": method.value,
             "items": items,
         }
+        if offline_note:
+            sync_payload["offline_override_note"] = offline_note
 
         # 1. Idempotência — reenvio da fila offline é no-op
         existente = db.session.query(PdvSale).filter(
@@ -487,6 +497,15 @@ class PdvService(BaseService):
         # Walk-in sem nome → sequencial "Balcão N" (mesmo padrão do form balcão)
         nome_efetivo = (customer_name or "").strip() or ReservaService._proximo_nome_balcao()
 
+        metadata_info = {
+            "origem_pdv": True,
+            "pdv_shift_id": shift.id,
+            "pdv_payment_method": method.value,
+            "synced_offline": synced_offline,
+        }
+        if offline_note:
+            metadata_info["pdv_offline_override_note"] = offline_note
+
         # 3. Criar reserva pelo caminho único (lock de estoque incluído)
         try:
             reserva = ReservaService.criar(
@@ -498,12 +517,7 @@ class PdvService(BaseService):
                 check_in_date=agora,
                 check_out_date=None,
                 items_payload=items_payload,
-                metadata_info={
-                    "origem_pdv": True,
-                    "pdv_shift_id": shift.id,
-                    "pdv_payment_method": method.value,
-                    "synced_offline": synced_offline,
-                },
+                metadata_info=metadata_info,
                 manual_discount_percent=manual_discount_percent,
                 force_overbooking=force_overbooking,
                 ator_id=ator_id,
@@ -576,6 +590,21 @@ class PdvService(BaseService):
                     "manager_id": override_details["manager_id"],
                     "reason": override_details["reason"],
                     "force_overbooking": force_overbooking,
+                    "synced_offline": synced_offline,
+                },
+                actor_id=ator_id,
+            )
+        if offline_note:
+            AuditService.log(
+                AuditAction.update,
+                _MODULE,
+                entity_id=sale.id,
+                previous_state=None,
+                new_state={
+                    "action": "offline_override_note",
+                    "client_sale_uuid": client_sale_uuid,
+                    "manager_cpf": offline_note["cpf"],
+                    "reason": offline_note["reason"],
                     "synced_offline": synced_offline,
                 },
                 actor_id=ator_id,
@@ -1033,6 +1062,25 @@ class PdvService(BaseService):
             raise ValueError("Funcionário sem permissão gerencial para override PDV.")
 
         return {"manager_id": manager_id, "reason": reason}
+
+    @staticmethod
+    def _validar_offline_override_note(note: dict | None) -> dict | None:
+        """Valida e normaliza a nota de autorização offline de item 🔴.
+
+        Diferente de _validar_manager_override, esta nota NUNCA pôde ser
+        verificada contra senha (não havia rede) — é registro declaratório
+        para reconciliação. Por isso ela não habilita force_overbooking.
+        """
+        if not note:
+            return None
+
+        cpf_digits = "".join(ch for ch in str(note.get("cpf") or "") if ch.isdigit())
+        reason = (note.get("reason") or "").strip()
+        if len(cpf_digits) != 11:
+            raise ValueError("CPF do responsável pelo override offline inválido.")
+        if len(reason) < 10:
+            raise ValueError("Informe um motivo com pelo menos 10 caracteres.")
+        return {"cpf": cpf_digits, "reason": reason}
 
     @staticmethod
     def _snapshot_sync_log(log: PdvOfflineSyncLog) -> dict:

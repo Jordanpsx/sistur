@@ -726,7 +726,7 @@ function runSearch() {
 function renderResults() {
   const off = !online();
   $("pdv-results").innerHTML = S.results.map((it, i) => {
-    const blocked = off && !it.offline_ok;
+    const blocked = off && !it.offline_ok && !S.cart.offlineOverride;
     const stockClass = it.offline_ok ? "free" : "limited";
     const stockTitle = it.offline_ok ? "Sem limite físico" : "Estoque limitado";
     return `
@@ -749,8 +749,8 @@ function persistCart() {
 
 function addItem(it) {
   if (!it) return;
-  if (!online() && !it.offline_ok) {
-    toast("Estoque limitado — item indisponível offline.", true);
+  if (!online() && !it.offline_ok && !S.cart.offlineOverride) {
+    openOfflineOverrideModal(it);
     return;
   }
   const line = S.cart.lines.find((l) => l.item_id === it.id);
@@ -778,7 +778,10 @@ function localTotalC() {
 
 function renderCart() {
   const box = $("cart-lines");
-  box.innerHTML = S.cart.lines.map((l) => `
+  const overrideStrip = S.cart.offlineOverride
+    ? `<div class="pdv-warn" style="margin:4px 4px 8px">Autorização gerencial offline ativa (${esc(S.cart.offlineOverride.cpf)}). O servidor ainda pode rejeitar por estoque no sync.</div>`
+    : "";
+  box.innerHTML = overrideStrip + S.cart.lines.map((l) => `
     <div data-line="${l.item_id}" class="pdv-cartline ${S.cart.lastTouched === l.item_id ? "pdv-line-flash" : ""}">
       <div style="flex:1;min-width:0">
         <div class="nm">${esc(l.name)}</div>
@@ -848,6 +851,38 @@ function restoreHeld(i) {
 }
 
 /* ── Comanda (F7): vincular hóspede ────────────────────────────── */
+function openOfflineOverrideModal(item) {
+  openModal(`
+    <div class="px-5 py-4 border-b pdv-divide font-bold pdv-title text-sm">Autorização gerencial — item de estoque limitado</div>
+    <div class="p-4 space-y-3">
+      <div class="pdv-warn">
+        <b>${esc(item.name)}</b> tem estoque limitado e você está <b>offline</b>.
+        A venda ficará na fila e o servidor <b>ainda pode rejeitar por falta de estoque</b>
+        no sync — o gerente responde por esta autorização.
+      </div>
+      <label class="block text-xs font-semibold pdv-muted uppercase tracking-wide">CPF do gerente</label>
+      <input id="oo-cpf" type="text" inputmode="numeric" autocomplete="off" placeholder="000.000.000-00"
+             class="pdv-input" style="min-height:46px" />
+      <label class="block text-xs font-semibold pdv-muted uppercase tracking-wide">Motivo (mín. 10 caracteres)</label>
+      <input id="oo-reason" type="text" autocomplete="off" placeholder="Ex.: cliente no balcão, gerente confirmou vaga"
+             class="pdv-input" style="min-height:46px" />
+      <div id="oo-error" class="hidden pdv-err"></div>
+      <button id="oo-confirm" class="pdv-checkout" style="min-height:48px;font-size:15px">Autorizar e adicionar</button>
+    </div>`);
+  $("oo-cpf").focus();
+  $("oo-confirm").addEventListener("click", () => {
+    const cpf = ($("oo-cpf").value || "").replace(/\D/g, "");
+    const reason = ($("oo-reason").value || "").trim();
+    const err = $("oo-error");
+    if (cpf.length !== 11) { err.textContent = "CPF inválido."; err.classList.remove("hidden"); return; }
+    if (reason.length < 10) { err.textContent = "Motivo precisa de pelo menos 10 caracteres."; err.classList.remove("hidden"); return; }
+    S.cart.offlineOverride = { cpf, reason };
+    persistCart(); closeModal();
+    toast("Override autorizado — itens de estoque limitado liberados neste carrinho.");
+    addItem(item);
+  });
+}
+
 function openComandaModal() {
   openModal(`
     <div class="px-5 py-4 border-b pdv-divide font-bold pdv-title text-sm">Vincular à comanda do hóspede</div>
@@ -1047,15 +1082,19 @@ async function confirmSale() {
       toast("Venda não registrada.", true);
     }
   } catch {
-    // Falha de rede — enfileira (Fase 3 formaliza; aqui já é idempotente)
+    // Falha de rede — enfileira (idempotente por client_sale_uuid)
     if (method === "CASH" || method === "EXTERNAL_CARD_TERMINAL") {
       const blocked = cartSnap.lines.some((l) => !l.offline_ok);
-      if (blocked) {
+      if (blocked && !cartSnap.offlineOverride) {
         restoreSnapshot();
-        showCartError("Sem rede e o carrinho contém itens de estoque limitado — venda não enfileirada.");
+        showCartError("Sem rede e o carrinho contém itens de estoque limitado — venda não enfileirada. Use a autorização gerencial (adicionar o item pede CPF + motivo).");
         toast("Sem rede — venda bloqueada (item de estoque limitado).", true);
       } else {
-        await queueAdd(path, { ...payload, synced_offline: true, device_id: deviceId() });
+        const extra = { synced_offline: true, device_id: deviceId() };
+        // Item 🔴 autorizado offline: a nota viaja com a venda para auditoria,
+        // mas NÃO seta force_overbooking — o estoque vivo decide no sync.
+        if (blocked && cartSnap.offlineOverride) extra.offline_override_note = cartSnap.offlineOverride;
+        await queueAdd(path, { ...payload, ...extra });
         toast("Sem rede — venda salva na fila e será sincronizada.");
         S.lastSnapshot = null;
       }
