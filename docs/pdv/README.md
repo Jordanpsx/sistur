@@ -257,9 +257,32 @@ Valores monetários em **centavos (int)** em todo o client-side.
 - **Comanda (F7):** lookup por CPF/nome → vincula hóspede ao carrinho → método 5 no pagamento faz `POST /sale/comanda-append`.
 - **Fechar turno:** modal com valor contado → exibe esperado/contado/diferença; avisa se há vendas na fila offline antes de fechar.
 
+### Teste de concorrência multi-canal (harness)
+
+`tests/harness/run_concurrency_pdv.py` prova que o lock `FOR UPDATE` de
+`_verificar_estoque()` impede overbooking sob disputa simultânea real dos
+três canais (PDV/BALCAO via `PdvService`, WEB/WordPress e BOT via
+`ReservaService.criar`). Requer Postgres (SQLite não serializa `FOR UPDATE`);
+cria e derruba um banco descartável `sistur_concurrency` no mesmo servidor
+do staging — nunca toca no `sistur_db`.
+
+```bash
+docker exec -w /app -e PYTHONPATH=/app sistur-teste-sistur-flask-1 \
+    python tests/harness/run_concurrency_pdv.py
+```
+
+Cenários validados: stock=1 × 8 threads → 1 sucesso/7 rejeições;
+stock=3 × 12 threads → 3 sucessos/9 rejeições; consumo real sempre == stock.
+
+**Invariante de configuração:** a garantia depende de
+`PENDING.blocks_resource=True` (default). Se um admin desmarcar isso em
+Status de Reservas, abre-se uma janela de corrida entre o commit PENDING do
+`criar()` e o commit do `PAID` no PDV — não desative sem antes mover a
+atribuição de PAID para dentro da transação do `criar()`.
+
 ### Pendências para a Fase 3
 
-Validar em hardware/terminal real (não só via cliente de teste Flask) que F5 offline, fechar/reabrir navegador, reiniciar sistema e sync sem aba aberta funcionam com o shell cache corrigido; escrever E2E de navegador (DevTools offline) para a fila e para o caso de estoque esgotado descoberto no sync; teste de concorrência entre PDV/WordPress/bot no mesmo recurso; avaliar AES-GCM apenas como hardening opcional depois que a fila recuperável estiver provada em campo.
+Validar em hardware/terminal real (não só via cliente de teste Flask) que F5 offline, fechar/reabrir navegador, reiniciar sistema e sync sem aba aberta funcionam com o shell cache corrigido; escrever E2E de navegador (DevTools offline) para a fila e para o caso de estoque esgotado descoberto no sync; avaliar AES-GCM apenas como hardening opcional depois que a fila recuperável estiver provada em campo.
 
 ---
 
