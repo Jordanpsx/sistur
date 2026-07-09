@@ -2273,15 +2273,53 @@ def admin_predefinicoes():
 
     catalogo = ReservaService.catalogo()
     status_configs = db.session.query(ReservaStatusConfig).order_by(ReservaStatusConfig.id).all()
+    itens_pdv = (
+        db.session.query(ReservaItem)
+        .join(ReservaItem.category)
+        .join(ReservaCategory.source)
+        .filter(
+            ReservaItem.deleted_at.is_(None),
+            ReservaCategory.deleted_at.is_(None),
+            ReservaSource.deleted_at.is_(None),
+            ReservaSource.is_active.is_(True),
+        )
+        .order_by(ReservaSource.name, ReservaCategory.name, ReservaItem.name)
+        .all()
+    )
 
     if request.method == "POST":
         src_raw = request.form.get("default_source_id", "").strip()
         cat_raw = request.form.get("default_category_id", "").strip()
         status_raw = request.form.get("default_balcao_status", "").strip()
+        pdv_status_raw = request.form.get("pdv_default_status", "").strip()
+        favorite_raw = request.form.getlist("pdv_favorite_item_ids")
 
         new_source_id = int(src_raw) if src_raw.isdigit() else None
         new_category_id = int(cat_raw) if cat_raw.isdigit() else None
         new_status = status_raw or None
+        new_pdv_status = pdv_status_raw or None
+
+        favorite_pairs: list[tuple[int, int]] = []
+        valid_item_ids = {item.id for item in itens_pdv}
+        for idx, item_raw in enumerate(favorite_raw):
+            if not str(item_raw).isdigit():
+                continue
+            item_id = int(item_raw)
+            if item_id not in valid_item_ids:
+                continue
+            order_raw = request.form.get(f"pdv_favorite_order_{item_id}", "")
+            try:
+                order = int(order_raw)
+            except (TypeError, ValueError):
+                order = idx + 1
+            favorite_pairs.append((order, item_id))
+        new_pdv_favorites = [
+            item_id
+            for _, item_id in sorted(
+                favorite_pairs,
+                key=lambda pair: (pair[0], pair[1]),
+            )
+        ]
 
         # Validar que category pertence ao source selecionado (se ambos fornecidos)
         if new_source_id and new_category_id:
@@ -2291,6 +2329,7 @@ def admin_predefinicoes():
                 return render_template(
                     "reservas/admin/predefinicoes.html",
                     catalogo=catalogo,
+                    itens_pdv=itens_pdv,
                     status_configs=status_configs,
                     preferencia=preferencia,
                 ), 400
@@ -2302,6 +2341,12 @@ def admin_predefinicoes():
             ).first()
             if not sc:
                 new_status = None
+        if new_pdv_status:
+            sc = db.session.query(ReservaStatusConfig).filter_by(
+                internal_name=new_pdv_status,
+            ).first()
+            if not sc or sc.internal_name == "ARCHIVED_VERSION":
+                new_pdv_status = None
 
         snapshot_anterior = None
         if preferencia:
@@ -2309,16 +2354,22 @@ def admin_predefinicoes():
                 "default_source_id": preferencia.default_source_id,
                 "default_category_id": preferencia.default_category_id,
                 "default_balcao_status": preferencia.default_balcao_status,
+                "pdv_default_status": preferencia.pdv_default_status,
+                "pdv_favorite_item_ids": preferencia.pdv_favorite_item_ids or [],
             }
             preferencia.default_source_id = new_source_id
             preferencia.default_category_id = new_category_id
             preferencia.default_balcao_status = new_status
+            preferencia.pdv_default_status = new_pdv_status
+            preferencia.pdv_favorite_item_ids = new_pdv_favorites
         else:
             preferencia = ReservaPreferencia(
                 funcionario_id=ator_id,
                 default_source_id=new_source_id,
                 default_category_id=new_category_id,
                 default_balcao_status=new_status,
+                pdv_default_status=new_pdv_status,
+                pdv_favorite_item_ids=new_pdv_favorites,
             )
             db.session.add(preferencia)
 
@@ -2328,6 +2379,8 @@ def admin_predefinicoes():
             "default_source_id": preferencia.default_source_id,
             "default_category_id": preferencia.default_category_id,
             "default_balcao_status": preferencia.default_balcao_status,
+            "pdv_default_status": preferencia.pdv_default_status,
+            "pdv_favorite_item_ids": preferencia.pdv_favorite_item_ids or [],
         }
 
         AuditService.log_update(
@@ -2345,6 +2398,7 @@ def admin_predefinicoes():
     return render_template(
         "reservas/admin/predefinicoes.html",
         catalogo=catalogo,
+        itens_pdv=itens_pdv,
         status_configs=status_configs,
         preferencia=preferencia,
     )

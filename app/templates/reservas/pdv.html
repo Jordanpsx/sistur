@@ -463,6 +463,7 @@ const S = {
   held: loadJSON(LS_HELD, []),
   queue: [],
   queueMeta: loadJSON(LS_QUEUE_META, { lastAttemptAt: null, lastStatus: null, lastError: null }),
+  preferences: { default_source_id: null, pdv_default_status: null, pdv_favorite_item_ids: [] },
   paying: false,
   payMethod: null,
   quote: null,          // resposta autoritativa de /quote
@@ -677,6 +678,13 @@ async function registerPdvServiceWorker() {
   } catch {}
 }
 
+async function loadPreferences() {
+  try {
+    const res = await api("/preferences");
+    if (res.ok && res.body) S.preferences = res.body;
+  } catch {}
+}
+
 async function warmPdvShellCache() {
   // Delega ao SW (dono único do cache); ready resolve quando há SW ativo.
   if (!online()) return;
@@ -715,6 +723,8 @@ async function loadCatalog(sourceId) {
         slug: it.internal_slug || "",
         price_c: Math.round((it.price || 0) * 100),
         category: cat.name,
+        favorite: !!it.pdv_is_favorite,
+        favorite_rank: it.pdv_favorite_rank || null,
         requires_resource: !!it.requires_resource,
         resources: it.pdv_resources || [],
         offline_ok: it.pdv_offline_allowed !== false,
@@ -722,6 +732,12 @@ async function loadCatalog(sourceId) {
       });
     }
   }
+  S.index.sort((a, b) => {
+    const favA = a.favorite_rank || 999999;
+    const favB = b.favorite_rank || 999999;
+    if (favA !== favB) return favA - favB;
+    return a.name.localeCompare(b.name, "pt-BR");
+  });
   renderFilters();
 }
 
@@ -748,10 +764,11 @@ function renderResults() {
     const blocked = off && !it.offline_ok && !S.cart.offlineOverride;
     const stockClass = it.offline_ok ? "free" : "limited";
     const stockTitle = it.offline_ok ? "Sem limite físico" : "Estoque limitado";
+    const fav = it.favorite ? `<span class="text-[10px] font-bold" title="Favorito do PDV">★</span>` : "";
     return `
     <div data-ridx="${i}" class="pdv-card ${i === S.hi ? "active" : ""} ${blocked ? "blocked" : ""}">
       <div style="min-width:0">
-        <div class="nm"><span class="stock-dot ${stockClass}" title="${stockTitle}"></span><span class="item-name">${esc(it.name)}</span>${blocked ? " 🔒" : ""}</div>
+        <div class="nm"><span class="stock-dot ${stockClass}" title="${stockTitle}"></span>${fav}<span class="item-name">${esc(it.name)}</span>${blocked ? " 🔒" : ""}</div>
         <div class="meta">${esc(it.category)} · Cód: ${it.id}</div>
       </div>
       <div class="pr">${fmt(it.price_c)}</div>
@@ -1143,7 +1160,8 @@ async function confirmSale() {
         payment_method: method,
         customer_name: S.cart.customer?.name || null,
         amount_tendered: tenderedC != null ? tenderedC / 100 : null,
-        manual_discount_percent: discount };
+        manual_discount_percent: discount,
+        pdv_default_status: S.preferences?.pdv_default_status || null };
   const path = method === "COMANDA" ? "/sale/comanda-append" : "/sale";
 
   // Otimismo: caixa livre imediatamente; erro real restaura o carrinho.
@@ -1380,9 +1398,11 @@ function showView(name) {
 
 async function loadSources() {
   try {
+    await loadPreferences();
     const res = await api("/sources");
     const sel = $("shift-source");
     sel.innerHTML = (res.ok ? res.body.sources : []).map((s) => `<option value="${s.id}">${esc(s.name)}</option>`).join("");
+    if (S.preferences?.default_source_id) sel.value = String(S.preferences.default_source_id);
   } catch {
     // Offline sem turno cacheado: abrir turno exige rede (POST) — avisa em vez de quebrar.
     $("shift-error").textContent = "Sem conexão. Abrir turno exige internet — reconecte e recarregue a página.";
@@ -1426,6 +1446,7 @@ async function bootPos() {
 
   if (!shift) { showView("shift"); loadSources(); return; }
   S.shift = shift;
+  await loadPreferences();
   try { await loadCatalog(S.shift.source_id); }
   catch (e) { toast(e.message, true); }
   // Anti-F5: restaura carrinho recente
