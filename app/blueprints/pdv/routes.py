@@ -38,6 +38,8 @@ from flask import jsonify, request, session
 from app.blueprints.pdv import bp
 from app.blueprints.portal.routes import login_required
 from app.core.permissions import require_permission
+from app.extensions import db
+from app.models.reservas import ReservaPreferencia, ReservaStatusConfig
 from app.services.pdv_service import PdvService, QuebraDeCaixaError
 from app.services.reserva_pricing_service import ReservaPricingService
 from app.services.reserva_service import OverbookingError
@@ -55,6 +57,27 @@ def _erro(mensagem: str, status: int = 400, **extra):
     payload = {"erro": mensagem}
     payload.update(extra)
     return jsonify(payload), status
+
+
+def _preferencia_operador() -> ReservaPreferencia | None:
+    ator_id = _ator_id()
+    if not ator_id:
+        return None
+    return db.session.query(ReservaPreferencia).filter_by(
+        funcionario_id=ator_id,
+    ).first()
+
+
+def _pdv_default_status_from_preference(preferencia: ReservaPreferencia | None) -> str | None:
+    status = preferencia.pdv_default_status if preferencia else None
+    if not status:
+        return None
+    config = db.session.query(ReservaStatusConfig).filter_by(
+        internal_name=status,
+    ).first()
+    if not config or config.internal_name == "ARCHIVED_VERSION":
+        return None
+    return config.internal_name
 
 
 # ---------------------------------------------------------------------------
@@ -183,6 +206,20 @@ def listar_venues():
     return jsonify({"sources": PdvService.listar_venues()})
 
 
+@bp.route("/preferences", methods=["GET"])
+@login_required
+@require_permission("pdv", "operate")
+def preferencias_pdv():
+    """Preferências do operador logado para acelerar o PDV."""
+    pref = _preferencia_operador()
+    return jsonify({
+        "default_source_id": pref.default_source_id if pref else None,
+        "default_category_id": pref.default_category_id if pref else None,
+        "pdv_default_status": _pdv_default_status_from_preference(pref),
+        "pdv_favorite_item_ids": pref.pdv_favorite_item_ids if pref and pref.pdv_favorite_item_ids else [],
+    })
+
+
 @bp.route("/shifts/<int:shift_id>/report", methods=["GET"])
 @login_required
 @require_permission("pdv", "view_reports")
@@ -230,7 +267,11 @@ def catalogo():
     if not source_id:
         return _erro("Parâmetro 'source_id' é obrigatório.")
     try:
-        payload = PdvService.catalogo_pdv(source_id)
+        pref = _preferencia_operador()
+        payload = PdvService.catalogo_pdv(
+            source_id,
+            favorite_item_ids=pref.pdv_favorite_item_ids if pref and pref.pdv_favorite_item_ids else [],
+        )
     except ValueError as exc:
         return _erro(str(exc), 404)
 
@@ -341,6 +382,10 @@ def registrar_venda():
             offline_override_note=data.get("offline_override_note"),
             synced_offline=bool(data.get("synced_offline", False)),
             device_id=data.get("device_id"),
+            pdv_default_status=(
+                data.get("pdv_default_status")
+                or _pdv_default_status_from_preference(_preferencia_operador())
+            ),
             ator_id=_ator_id(),
         )
     except OverbookingError as exc:

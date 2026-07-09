@@ -592,6 +592,7 @@ class PdvService(BaseService):
         offline_override_note: dict | None = None,
         synced_offline: bool = False,
         device_id: str | None = None,
+        pdv_default_status: str | None = None,
         ator_id: int | None = None,
     ) -> dict:
         """Registra uma venda avulsa de balcão (cria Reserva + PdvSale).
@@ -767,7 +768,7 @@ class PdvService(BaseService):
 
         # 4. Status inicial derivado do método de pagamento
         if method in (PdvPaymentMethod.CASH, PdvPaymentMethod.EXTERNAL_CARD_TERMINAL):
-            reserva.status = cls._status_pago()
+            reserva.status = cls._status_pdv_imediato(pdv_default_status)
         # MP_PIX/MP_CARD: permanece PENDING — webhook MP confirma depois.
 
         # 5. Troco + registro da venda
@@ -1139,7 +1140,7 @@ class PdvService(BaseService):
     # ------------------------------------------------------------------
 
     @classmethod
-    def catalogo_pdv(cls, source_id: int) -> dict:
+    def catalogo_pdv(cls, source_id: int, favorite_item_ids: list[int] | None = None) -> dict:
         """Catálogo do venue com flags de venda offline por item.
 
         Estende ReservaService.catalogo() com `pdv_offline_allowed`:
@@ -1166,6 +1167,8 @@ class PdvService(BaseService):
         if not catalogo:
             raise ValueError(f"Venue {source_id} não encontrado ou inativo.")
         source_out = catalogo[0]
+        favorite_item_ids = favorite_item_ids or []
+        favorite_rank = {int(item_id): idx + 1 for idx, item_id in enumerate(favorite_item_ids)}
 
         # Grupos com ao menos um recurso ilimitado → offline permitido
         grupos_ilimitados = {
@@ -1206,6 +1209,9 @@ class PdvService(BaseService):
                     and (group_id is None or group_id in grupos_ilimitados)
                 )
                 item["pdv_resources"] = recursos_por_grupo.get(group_id, []) if requires_resource else []
+                item_id = int(item["id"])
+                item["pdv_is_favorite"] = item_id in favorite_rank
+                item["pdv_favorite_rank"] = favorite_rank.get(item_id)
 
         return {
             "source": source_out,
@@ -1249,6 +1255,17 @@ class PdvService(BaseService):
             internal_name="PAID",
         ).first()
         return config.internal_name if config else ReservaStatus.PAID
+
+    @staticmethod
+    def _status_pdv_imediato(preferred_status: str | None) -> str:
+        """Resolve o status inicial para vendas PDV com pagamento imediato."""
+        if preferred_status:
+            config = db.session.query(ReservaStatusConfig).filter_by(
+                internal_name=preferred_status,
+            ).first()
+            if config and config.internal_name != "ARCHIVED_VERSION":
+                return config.internal_name
+        return PdvService._status_pago()
 
     @staticmethod
     def _distribuir_price_override(pricing: dict, items: list[dict]) -> list[dict]:

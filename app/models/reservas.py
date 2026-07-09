@@ -1737,6 +1737,10 @@ class ReservaPreferencia(db.Model):
     )
     # internal_name de ReservaStatusConfig (ex: "PAID", "PENDING", ou slug customizado)
     default_balcao_status = db.Column(db.String(50), nullable=True)
+    # internal_name de ReservaStatusConfig para vendas PDV com pagamento imediato.
+    pdv_default_status = db.Column(db.String(50), nullable=True)
+    # Lista ordenada de ReservaItem.id que aparecem no topo do catálogo PDV.
+    pdv_favorite_item_ids = db.Column(db.JSON, nullable=True, default=list)
 
     criado_em = db.Column(
         db.DateTime,
@@ -1770,7 +1774,8 @@ class ReservaPreferencia(db.Model):
         return (
             f"<ReservaPreferencia funcionario={self.funcionario_id} "
             f"source={self.default_source_id} cat={self.default_category_id} "
-            f"status={self.default_balcao_status!r}>"
+            f"status={self.default_balcao_status!r} "
+            f"pdv_status={self.pdv_default_status!r}>"
         )
 
 

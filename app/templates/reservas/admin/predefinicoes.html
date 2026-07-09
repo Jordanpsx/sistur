@@ -6,7 +6,7 @@
 {% block page_title %}Predefinições do Operador{% endblock %}
 
 {% block page_subtitle %}
-<p class="text-xs text-content-muted mt-0.5 hidden sm:block">Valores padrão para Nova Reserva (Balcão)</p>
+<p class="text-xs text-content-muted mt-0.5 hidden sm:block">Preferências do operador para Nova Reserva e PDV</p>
 {% endblock %}
 
 {% block page_actions %}
@@ -19,16 +19,18 @@
 
 {% block reservas_content %}
 
-<div class="max-w-xl">
+{% set fav_ids = preferencia.pdv_favorite_item_ids if preferencia and preferencia.pdv_favorite_item_ids else [] %}
+
+<div class="max-w-4xl">
 
   {# ── Introdução ── #}
   <div class="flex items-start gap-3 px-4 py-3.5 bg-blue-50 dark:bg-blue-900/30 border border-blue-200 dark:border-blue-800
               rounded-xl mb-6 text-sm">
     <span class="text-blue-500 text-lg shrink-0 mt-0.5" aria-hidden="true"><svg class="r-icon r-icon-info" width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg></span>
     <div class="text-blue-800">
-      <strong>Como funciona?</strong> Os valores abaixo serão pré-selecionados automaticamente
-      ao abrir a tela <em>Nova Reserva (Balcão)</em>. Você pode alterar qualquer campo
-      antes de confirmar a reserva.
+      <strong>Como funciona?</strong> Os valores abaixo são preferências do operador logado.
+      O PDV usa o local padrão para abrir turno mais rápido, coloca favoritos no topo do
+      catálogo e aplica o status escolhido em vendas com pagamento imediato.
     </div>
   </div>
 
@@ -52,7 +54,7 @@
             </option>
             {% endfor %}
           </select>
-          <p class="r-hint">Pré-seleciona o local ao abrir o PDV.</p>
+          <p class="r-hint">Pré-seleciona o local ao abrir turno no PDV e no formulário de balcão.</p>
         </div>
 
         <div>
@@ -67,7 +69,7 @@
 
     {# ── Status inicial (Balcão) ── #}
     <div class="bg-surface rounded-xl border border-line shadow-sm p-6 mb-5">
-      <h2 class="text-sm font-bold text-content mb-4"><svg class="r-icon r-icon-info" width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"/><line x1="7" y1="7" x2="7.01" y2="7"/></svg> Status Inicial do Balcão</h2>
+      <h2 class="text-sm font-bold text-content mb-4"><svg class="r-icon r-icon-info" width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"/><line x1="7" y1="7" x2="7.01" y2="7"/></svg> Status Inicial da Nova Reserva</h2>
       <p class="text-xs text-content-muted mb-4">
         Status aplicado automaticamente ao criar uma reserva em modo Balcão.
         Deixe em branco para usar o padrão (<strong>PAGO</strong>).
@@ -88,6 +90,81 @@
       </div>
     </div>
 
+    {# ── PDV ── #}
+    <div class="bg-surface rounded-xl border border-line shadow-sm p-6 mb-5">
+      <h2 class="text-sm font-bold text-content mb-4"><svg class="r-icon r-icon-payment" width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20"/></svg> PDV</h2>
+
+      <div class="mb-5">
+        <label class="r-label" for="pdv-status">Status inicial no PDV</label>
+        <select id="pdv-status" name="pdv_default_status" class="r-select">
+          <option value="">— Padrão do método de pagamento —</option>
+          {% for sc in status_configs %}
+          {% if sc.internal_name != 'ARCHIVED_VERSION' %}
+          <option value="{{ sc.internal_name }}"
+            {% if preferencia and preferencia.pdv_default_status == sc.internal_name %}selected{% endif %}>
+            {{ sc.label }}
+            {% if sc.is_system_reserved %} (sistema){% endif %}
+          </option>
+          {% endif %}
+          {% endfor %}
+        </select>
+        <p class="r-hint">
+          Aplica-se às vendas PDV com pagamento imediato, como dinheiro e maquininha.
+          PIX/link Mercado Pago continuam pendentes até confirmação do pagamento.
+        </p>
+      </div>
+
+      <div>
+        <div class="flex items-center justify-between gap-3 mb-3">
+          <div>
+            <label class="r-label mb-0">Itens favoritos do PDV</label>
+            <p class="r-hint">Marque os itens e informe a prioridade. Menor número aparece primeiro no catálogo.</p>
+          </div>
+          <span class="text-xs font-semibold text-content-muted bg-surface-2 border border-line rounded-lg px-2.5 py-1">
+            {{ fav_ids|length }} favorito{{ 's' if fav_ids|length != 1 else '' }}
+          </span>
+        </div>
+
+        <div class="rounded-lg border border-line overflow-hidden">
+          <div class="grid grid-cols-[48px_minmax(0,1fr)_96px] gap-3 px-3 py-2 bg-surface-2 border-b border-line text-[11px] font-bold uppercase tracking-wide text-content-muted">
+            <span>Usar</span>
+            <span>Item</span>
+            <span>Ordem</span>
+          </div>
+          <div class="max-h-96 overflow-y-auto divide-y divide-line">
+            {% for item in itens_pdv %}
+            {% set selected = item.id in fav_ids %}
+            <label class="grid grid-cols-[48px_minmax(0,1fr)_96px] gap-3 px-3 py-2.5 items-center hover:bg-surface-2 transition-colors">
+              <span>
+                <input type="checkbox"
+                       name="pdv_favorite_item_ids"
+                       value="{{ item.id }}"
+                       {% if selected %}checked{% endif %} />
+              </span>
+              <span class="min-w-0">
+                <span class="block text-sm font-semibold text-content truncate">{{ item.name }}</span>
+                <span class="block text-xs text-content-muted truncate">
+                  {{ item.category.source.name if item.category and item.category.source else '—' }}
+                  · {{ item.category.name if item.category else '—' }}
+                  · Cód: {{ item.id }}
+                </span>
+              </span>
+              <input type="number"
+                     name="pdv_favorite_order_{{ item.id }}"
+                     min="1"
+                     step="1"
+                     class="r-input text-sm"
+                     value="{{ fav_ids.index(item.id) + 1 if selected else loop.index }}" />
+            </label>
+            {% endfor %}
+            {% if not itens_pdv %}
+            <div class="px-4 py-8 text-sm text-content-muted text-center">Nenhum item ativo encontrado.</div>
+            {% endif %}
+          </div>
+        </div>
+      </div>
+    </div>
+
     {# ── Ações ── #}
     <div class="flex items-center gap-3">
       <button type="submit"
@@ -96,7 +173,7 @@
                      rounded-lg transition-colors min-h-[44px]">
         <svg width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-.125em" aria-hidden="true"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg> Salvar Predefinições
       </button>
-      {% if preferencia and (preferencia.default_source_id or preferencia.default_category_id or preferencia.default_balcao_status) %}
+      {% if preferencia and (preferencia.default_source_id or preferencia.default_category_id or preferencia.default_balcao_status or preferencia.pdv_default_status or preferencia.pdv_favorite_item_ids) %}
       <button type="button"
               id="btn-limpar"
               class="inline-flex items-center px-4 py-2.5 text-sm font-semibold text-red-600 dark:text-red-400
@@ -115,7 +192,7 @@
   </form>
 
   {# ── Preview das configurações atuais ── #}
-  {% if preferencia and (preferencia.default_source_id or preferencia.default_category_id or preferencia.default_balcao_status) %}
+      {% if preferencia and (preferencia.default_source_id or preferencia.default_category_id or preferencia.default_balcao_status or preferencia.pdv_default_status or preferencia.pdv_favorite_item_ids) %}
   <div class="mt-8 p-5 bg-surface-2 border border-line rounded-xl">
     <h3 class="text-xs font-bold text-content-muted uppercase tracking-wider mb-3">
       Configuração Atual
@@ -152,6 +229,22 @@
             <span class="text-content-muted italic">Padrão (Pago)</span>
           {% endif %}
         </dd>
+      </div>
+      <div class="flex gap-2">
+        <dt class="text-content-muted font-medium w-28 shrink-0">Status PDV:</dt>
+        <dd class="text-content">
+          {% if preferencia.pdv_default_status %}
+            <code class="text-xs bg-surface-2 px-1.5 py-0.5 rounded font-mono">
+              {{ preferencia.pdv_default_status }}
+            </code>
+          {% else %}
+            <span class="text-content-muted italic">Padrão do método</span>
+          {% endif %}
+        </dd>
+      </div>
+      <div class="flex gap-2">
+        <dt class="text-content-muted font-medium w-28 shrink-0">Favoritos:</dt>
+        <dd class="text-content">{{ fav_ids|length }}</dd>
       </div>
     </dl>
   </div>
@@ -209,6 +302,8 @@
       selSource.value   = '';
       selCategory.innerHTML = '<option value="">— Nenhuma —</option>';
       document.getElementById('pref-status').value = '';
+      document.getElementById('pdv-status').value = '';
+      document.querySelectorAll('input[name="pdv_favorite_item_ids"]').forEach(function (el) { el.checked = false; });
       document.getElementById('pref-form').submit();
     });
   }
