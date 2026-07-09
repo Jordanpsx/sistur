@@ -21,6 +21,7 @@ from app.models.tarefa import (
     PrioridadeTarefa,
     StatusTarefa,
     Tarefa,
+    TarefaChecklistItem,
     TarefaComentario,
     TarefaResponsavel,
 )
@@ -431,6 +432,7 @@ class TarefaService(BaseService):
                 joinedload(Tarefa.area),
                 joinedload(Tarefa.equipe),
                 selectinload(Tarefa.comentarios),
+                selectinload(Tarefa.checklist_itens),
             )
             .filter(Tarefa.deleted_at.is_(None))
         )
@@ -513,23 +515,34 @@ class TarefaService(BaseService):
     # ------------------------------------------------------------------
 
     @staticmethod
-    def comentar(tarefa_id: int, texto: str, autor_id: int) -> TarefaComentario:
-        """Adiciona um comentário à tarefa e notifica os @mencionados.
+    def comentar(
+        tarefa_id: int,
+        texto: str,
+        autor_id: int,
+        parent_id: int | None = None,
+    ) -> TarefaComentario:
+        """Adiciona um comentário (ou resposta) à tarefa e notifica os envolvidos.
+
+        Threads: com `parent_id`, o comentário vira **resposta** de outro —
+        ramificações com N níveis (estilo Reddit). O autor do comentário-pai
+        recebe Aviso de resposta (exceto se respondeu a si mesmo).
 
         Menção: `@nome` no texto (primeiro ou último nome, sem distinção de
         acentos/caixa). Cada colaborador ativo mencionado recebe um Aviso —
-        exceto o próprio autor. Token sem correspondência é ignorado sem erro.
+        exceto o próprio autor e quem já foi avisado da resposta.
 
         Args:
             tarefa_id: PK da tarefa (não deletada).
             texto: Corpo do comentário — obrigatório e não vazio.
             autor_id: Funcionário autor (ativo).
+            parent_id: Comentário respondido (mesma tarefa, não deletado).
 
         Returns:
             TarefaComentario persistido.
 
         Raises:
-            ValueError: Se tarefa/autor não encontrados ou texto vazio.
+            ValueError: Se tarefa/autor/pai não encontrados, pai de outra
+                tarefa ou texto vazio.
         """
         from app.models.funcionario import Funcionario
 
@@ -541,19 +554,49 @@ class TarefaService(BaseService):
         if not autor or not autor.ativo:
             raise ValueError("Autor não encontrado ou inativo.")
 
-        comentario = TarefaComentario(tarefa_id=tarefa.id, autor_id=autor_id, texto=texto)
+        pai = None
+        if parent_id is not None:
+            pai = db.session.get(TarefaComentario, parent_id)
+            if not pai or pai.deleted_at is not None:
+                raise ValueError("Comentário respondido não encontrado.")
+            if pai.tarefa_id != tarefa.id:
+                raise ValueError("O comentário respondido pertence a outra tarefa.")
+
+        comentario = TarefaComentario(
+            tarefa_id=tarefa.id, autor_id=autor_id, texto=texto, parent_id=parent_id
+        )
         db.session.add(comentario)
         db.session.flush()
 
         AuditService.log_create(
             "tarefas",
             entity_id=tarefa.id,
-            new_state={"comentario_id": comentario.id, "autor_id": autor_id},
+            new_state={
+                "comentario_id": comentario.id,
+                "autor_id": autor_id,
+                "parent_id": parent_id,
+            },
             actor_id=autor_id,
         )
 
         resumo = texto if len(texto) <= 120 else f"{texto[:117]}..."
+        ja_avisados = {autor_id}
+
+        # Aviso de resposta ao autor do comentário-pai (estilo Reddit)
+        if pai is not None and pai.autor_id and pai.autor_id not in ja_avisados:
+            _notificar(
+                pai.autor_id,
+                "Responderam seu comentário",
+                f"{autor.nome} respondeu seu comentário na tarefa "
+                f"'{tarefa.titulo}': \"{resumo}\"",
+                tarefa.id,
+                autor_id,
+            )
+            ja_avisados.add(pai.autor_id)
+
         for mencionado in TarefaService._mencionados(texto, excluir_id=autor_id):
+            if mencionado.id in ja_avisados:
+                continue
             _notificar(
                 mencionado.id,
                 "Você foi mencionado em uma tarefa",
@@ -561,9 +604,50 @@ class TarefaService(BaseService):
                 tarefa.id,
                 autor_id,
             )
+            ja_avisados.add(mencionado.id)
 
         db.session.commit()
         return comentario
+
+    @staticmethod
+    def arvore_comentarios(tarefa_id: int) -> list[dict]:
+        """Monta a árvore de comentários da tarefa, com poda de removidos.
+
+        Regra de visibilidade (estilo Reddit): comentário ativo aparece;
+        comentário removido **com respostas visíveis** vira placeholder
+        (preserva a ramificação); removido sem respostas visíveis some.
+
+        Args:
+            tarefa_id: PK da tarefa.
+
+        Returns:
+            Lista de nós raiz, cada um: {"c": TarefaComentario,
+            "removido": bool, "respostas": [nós filhos...]}.
+        """
+        comentarios = (
+            db.session.query(TarefaComentario)
+            .filter_by(tarefa_id=tarefa_id)
+            .order_by(TarefaComentario.criado_em)
+            .all()
+        )
+        filhos: dict[int | None, list[TarefaComentario]] = {}
+        for c in comentarios:
+            filhos.setdefault(c.parent_id, []).append(c)
+
+        def montar(c: TarefaComentario) -> dict | None:
+            respostas = [
+                no for filho in filhos.get(c.id, [])
+                if (no := montar(filho)) is not None
+            ]
+            removido = c.deleted_at is not None
+            if removido and not respostas:
+                return None
+            return {"c": c, "removido": removido, "respostas": respostas}
+
+        return [
+            no for raiz in filhos.get(None, [])
+            if (no := montar(raiz)) is not None
+        ]
 
     @staticmethod
     def deletar_comentario(
@@ -642,6 +726,114 @@ class TarefaService(BaseService):
             if candidatos & tokens:
                 achados.append(f)
         return achados
+
+    # ------------------------------------------------------------------
+    # Checklist de subitens (2.10c)
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def adicionar_item_checklist(tarefa_id: int, descricao: str, ator_id: int | None = None) -> TarefaChecklistItem:
+        """Adiciona um subitem ao checklist da tarefa.
+
+        Args:
+            tarefa_id: PK da tarefa (não deletada).
+            descricao: Texto do item — obrigatório e não vazio.
+            ator_id: ID do ator (auditoria).
+
+        Returns:
+            TarefaChecklistItem persistido (ao fim da lista).
+
+        Raises:
+            ValueError: Se tarefa não encontrada ou descrição vazia.
+        """
+        descricao = (descricao or "").strip()
+        BaseService._require(descricao, "descricao")
+
+        tarefa = TarefaService._get_ativa(tarefa_id)
+        ultima_ordem = (
+            db.session.query(db.func.coalesce(db.func.max(TarefaChecklistItem.ordem), 0))
+            .filter_by(tarefa_id=tarefa.id)
+            .scalar()
+        )
+        item = TarefaChecklistItem(
+            tarefa_id=tarefa.id, descricao=descricao, ordem=ultima_ordem + 1
+        )
+        db.session.add(item)
+        db.session.flush()
+
+        AuditService.log_create(
+            "tarefas",
+            entity_id=tarefa.id,
+            new_state={"checklist_item_id": item.id, "descricao": descricao},
+            actor_id=ator_id,
+        )
+        db.session.commit()
+        return item
+
+    @staticmethod
+    def alternar_item_checklist(item_id: int, ator_id: int | None = None) -> TarefaChecklistItem:
+        """Alterna o estado concluído de um item do checklist (idempotência: inverte).
+
+        Args:
+            item_id: PK do item.
+            ator_id: ID do ator (auditoria).
+
+        Returns:
+            TarefaChecklistItem atualizado.
+
+        Raises:
+            ValueError: Se item não encontrado.
+        """
+        item = db.session.get(TarefaChecklistItem, item_id)
+        if not item:
+            raise ValueError("Item de checklist não encontrado.")
+
+        antes = item.concluido
+        item.concluido = not antes
+        db.session.flush()
+
+        AuditService.log_update(
+            "tarefas",
+            entity_id=item.tarefa_id,
+            previous_state={"checklist_item_id": item.id, "concluido": antes},
+            new_state={"checklist_item_id": item.id, "concluido": item.concluido},
+            actor_id=ator_id,
+        )
+        db.session.commit()
+        return item
+
+    @staticmethod
+    def remover_item_checklist(item_id: int, ator_id: int | None = None) -> None:
+        """Remove um item do checklist (exclusão real; conteúdo preservado no audit).
+
+        Args:
+            item_id: PK do item.
+            ator_id: ID do ator (auditoria).
+
+        Raises:
+            ValueError: Se item não encontrado.
+        """
+        item = db.session.get(TarefaChecklistItem, item_id)
+        if not item:
+            raise ValueError("Item de checklist não encontrado.")
+
+        snapshot = {
+            "checklist_item_id": item.id,
+            "descricao": item.descricao,
+            "concluido": item.concluido,
+        }
+        tarefa_id = item.tarefa_id
+        db.session.delete(item)
+        db.session.flush()
+
+        AuditService.log_update(
+            "tarefas",
+            entity_id=tarefa_id,
+            previous_state=snapshot,
+            new_state={"checklist_item_removido": snapshot["checklist_item_id"]},
+            actor_id=ator_id,
+        )
+        db.session.commit()
 
     @staticmethod
     def visivel_para(tarefa_id: int, funcionario_id: int) -> bool:

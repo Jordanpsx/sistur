@@ -133,6 +133,13 @@ class Tarefa(db.Model):
         order_by="TarefaComentario.criado_em",
         lazy="select",
     )
+    checklist_itens = db.relationship(
+        "TarefaChecklistItem",
+        back_populates="tarefa",
+        cascade="all, delete-orphan",
+        order_by="TarefaChecklistItem.ordem",
+        lazy="select",
+    )
 
 
 class TarefaResponsavel(db.Model):
@@ -170,8 +177,10 @@ class TarefaResponsavel(db.Model):
 class TarefaComentario(db.Model):
     """Comentário de uma tarefa (2.10b) — detalhes profundos ficam no modal.
 
-    Suporta @menções no texto: quem é mencionado recebe Aviso. Soft-delete
-    preserva o histórico da conversa para auditoria.
+    Suporta @menções no texto (mencionado recebe Aviso) e **threads**: um
+    comentário pode ter N respostas via `parent_id`, organizadas em
+    ramificações (estilo Reddit). Soft-delete preserva o histórico — um
+    comentário removido com respostas ativas vira placeholder na árvore.
     """
 
     __tablename__ = "sistur_tarefa_comentarios"
@@ -181,6 +190,13 @@ class TarefaComentario(db.Model):
         db.Integer,
         db.ForeignKey("sistur_tarefas.id", ondelete="CASCADE"),
         nullable=False,
+        index=True,
+    )
+    # Threading: NULL = comentário raiz; preenchido = resposta a outro comentário
+    parent_id = db.Column(
+        db.Integer,
+        db.ForeignKey("sistur_tarefa_comentarios.id", ondelete="CASCADE"),
+        nullable=True,
         index=True,
     )
     autor_id = db.Column(
@@ -198,3 +214,33 @@ class TarefaComentario(db.Model):
 
     tarefa = db.relationship("Tarefa", back_populates="comentarios")
     autor = db.relationship("Funcionario", foreign_keys=[autor_id], lazy="select")
+    respostas = db.relationship(
+        "TarefaComentario",
+        backref=db.backref("parent", remote_side=[id]),
+        order_by="TarefaComentario.criado_em",
+        lazy="select",
+    )
+
+
+class TarefaChecklistItem(db.Model):
+    """Subitem marcável de uma tarefa (2.10c) — checklist dentro do modal."""
+
+    __tablename__ = "sistur_tarefa_checklist_itens"
+
+    id = db.Column(db.Integer, primary_key=True)
+    tarefa_id = db.Column(
+        db.Integer,
+        db.ForeignKey("sistur_tarefas.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    descricao = db.Column(db.String(300), nullable=False)
+    concluido = db.Column(db.Boolean, nullable=False, default=False)
+    ordem = db.Column(db.Integer, nullable=False, default=0)
+    criado_em = db.Column(
+        db.DateTime,
+        default=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
+
+    tarefa = db.relationship("Tarefa", back_populates="checklist_itens")

@@ -430,3 +430,153 @@ class TestComentarios:
             TarefaService.deletar_comentario(c.id, ator_id=autor.id)
             with pytest.raises(ValueError, match="não encontrado"):
                 TarefaService.deletar_comentario(c.id, ator_id=autor.id)
+
+
+# ---------------------------------------------------------------------------
+# Threads de comentários (estilo Reddit) + Checklist (2.10c)
+# ---------------------------------------------------------------------------
+
+class TestThreadsComentarios:
+
+    def _base(self):
+        autor = _func("Autor Um", "52998224725")
+        outro = _func("Outro Autor", "11144477735")
+        t = TarefaService.criar("Tarefa", ator_id=autor.id)
+        return autor, outro, t
+
+    def test_resposta_vinculada_ao_pai(self, app, db):
+        with app.app_context():
+            autor, outro, t = self._base()
+            raiz = TarefaService.comentar(t.id, "comentário raiz", autor_id=autor.id)
+            resp = TarefaService.comentar(t.id, "uma resposta", autor_id=outro.id, parent_id=raiz.id)
+            assert resp.parent_id == raiz.id
+
+    def test_resposta_notifica_autor_do_pai(self, app, db):
+        with app.app_context():
+            autor, outro, t = self._base()
+            raiz = TarefaService.comentar(t.id, "raiz", autor_id=autor.id)
+            TarefaService.comentar(t.id, "resposta", autor_id=outro.id, parent_id=raiz.id)
+            avisos = _db.session.query(Aviso).filter_by(destinatario_id=autor.id).all()
+            assert any("respondeu seu comentário" in a.mensagem for a in avisos)
+
+    def test_responder_a_si_mesmo_nao_notifica(self, app, db):
+        with app.app_context():
+            autor, _, t = self._base()
+            raiz = TarefaService.comentar(t.id, "raiz", autor_id=autor.id)
+            TarefaService.comentar(t.id, "auto-resposta", autor_id=autor.id, parent_id=raiz.id)
+            assert _db.session.query(Aviso).filter_by(destinatario_id=autor.id).count() == 0
+
+    def test_mencao_ao_pai_nao_duplica_aviso(self, app, db):
+        with app.app_context():
+            autor, outro, t = self._base()
+            raiz = TarefaService.comentar(t.id, "raiz", autor_id=autor.id)
+            TarefaService.comentar(t.id, "respondendo @autor aqui", autor_id=outro.id, parent_id=raiz.id)
+            assert _db.session.query(Aviso).filter_by(destinatario_id=autor.id).count() == 1
+
+    def test_pai_de_outra_tarefa_levanta(self, app, db):
+        with app.app_context():
+            autor, _, t = self._base()
+            t2 = TarefaService.criar("Outra tarefa", ator_id=autor.id)
+            raiz = TarefaService.comentar(t.id, "raiz", autor_id=autor.id)
+            with pytest.raises(ValueError, match="outra tarefa"):
+                TarefaService.comentar(t2.id, "x", autor_id=autor.id, parent_id=raiz.id)
+
+    def test_pai_deletado_levanta(self, app, db):
+        with app.app_context():
+            autor, _, t = self._base()
+            raiz = TarefaService.comentar(t.id, "raiz", autor_id=autor.id)
+            TarefaService.deletar_comentario(raiz.id, ator_id=autor.id)
+            with pytest.raises(ValueError, match="não encontrado"):
+                TarefaService.comentar(t.id, "x", autor_id=autor.id, parent_id=raiz.id)
+
+    def test_arvore_ramificada(self, app, db):
+        with app.app_context():
+            autor, outro, t = self._base()
+            r1 = TarefaService.comentar(t.id, "raiz 1", autor_id=autor.id)
+            TarefaService.comentar(t.id, "raiz 2", autor_id=autor.id)
+            f1 = TarefaService.comentar(t.id, "filho de r1", autor_id=outro.id, parent_id=r1.id)
+            TarefaService.comentar(t.id, "neto", autor_id=autor.id, parent_id=f1.id)
+            arvore = TarefaService.arvore_comentarios(t.id)
+            assert len(arvore) == 2
+            assert len(arvore[0]["respostas"]) == 1
+            assert len(arvore[0]["respostas"][0]["respostas"]) == 1
+
+    def test_poda_pai_removido_com_filho_vira_placeholder(self, app, db):
+        with app.app_context():
+            autor, outro, t = self._base()
+            raiz = TarefaService.comentar(t.id, "vou sumir", autor_id=autor.id)
+            TarefaService.comentar(t.id, "filho vivo", autor_id=outro.id, parent_id=raiz.id)
+            TarefaService.deletar_comentario(raiz.id, ator_id=autor.id)
+            arvore = TarefaService.arvore_comentarios(t.id)
+            assert len(arvore) == 1
+            assert arvore[0]["removido"] is True
+            assert len(arvore[0]["respostas"]) == 1
+
+    def test_poda_folha_removida_some(self, app, db):
+        with app.app_context():
+            autor, _, t = self._base()
+            raiz = TarefaService.comentar(t.id, "raiz", autor_id=autor.id)
+            folha = TarefaService.comentar(t.id, "folha", autor_id=autor.id, parent_id=raiz.id)
+            TarefaService.deletar_comentario(folha.id, ator_id=autor.id)
+            arvore = TarefaService.arvore_comentarios(t.id)
+            assert len(arvore) == 1
+            assert arvore[0]["respostas"] == []
+
+
+class TestChecklist:
+
+    def test_adicionar_e_ordem(self, app, db):
+        with app.app_context():
+            t = TarefaService.criar("Tarefa", ator_id=None)
+            i1 = TarefaService.adicionar_item_checklist(t.id, "Primeiro", ator_id=None)
+            i2 = TarefaService.adicionar_item_checklist(t.id, "Segundo", ator_id=None)
+            assert i1.ordem < i2.ordem
+            assert [i.descricao for i in _db.session.get(Tarefa, t.id).checklist_itens] == ["Primeiro", "Segundo"]
+
+    def test_adicionar_audita(self, app, db):
+        with app.app_context():
+            t = TarefaService.criar("Tarefa", ator_id=None)
+            i = TarefaService.adicionar_item_checklist(t.id, "Item", ator_id=None)
+            log = _db.session.query(AuditLog).filter_by(
+                action=AuditAction.create, entity_id=t.id, module="tarefas"
+            ).order_by(AuditLog.id.desc()).first()
+            assert log.new_state["checklist_item_id"] == i.id
+
+    def test_descricao_vazia_levanta(self, app, db):
+        with app.app_context():
+            t = TarefaService.criar("Tarefa", ator_id=None)
+            with pytest.raises(ValueError):
+                TarefaService.adicionar_item_checklist(t.id, "  ", ator_id=None)
+
+    def test_tarefa_inexistente_levanta(self, app, db):
+        with app.app_context():
+            with pytest.raises(ValueError, match="não encontrada"):
+                TarefaService.adicionar_item_checklist(99999, "Item", ator_id=None)
+
+    def test_alternar_marca_e_desmarca(self, app, db):
+        from app.models.tarefa import TarefaChecklistItem
+        with app.app_context():
+            t = TarefaService.criar("Tarefa", ator_id=None)
+            i = TarefaService.adicionar_item_checklist(t.id, "Item", ator_id=None)
+            TarefaService.alternar_item_checklist(i.id, ator_id=None)
+            assert _db.session.get(TarefaChecklistItem, i.id).concluido is True
+            TarefaService.alternar_item_checklist(i.id, ator_id=None)
+            assert _db.session.get(TarefaChecklistItem, i.id).concluido is False
+
+    def test_alternar_inexistente_levanta(self, app, db):
+        with app.app_context():
+            with pytest.raises(ValueError, match="não encontrado"):
+                TarefaService.alternar_item_checklist(99999, ator_id=None)
+
+    def test_remover_com_audit_do_conteudo(self, app, db):
+        from app.models.tarefa import TarefaChecklistItem
+        with app.app_context():
+            t = TarefaService.criar("Tarefa", ator_id=None)
+            i = TarefaService.adicionar_item_checklist(t.id, "Vai sumir", ator_id=None)
+            iid = i.id
+            TarefaService.remover_item_checklist(iid, ator_id=None)
+            assert _db.session.get(TarefaChecklistItem, iid) is None
+            log = _db.session.query(AuditLog).filter_by(
+                action=AuditAction.update, entity_id=t.id, module="tarefas"
+            ).order_by(AuditLog.id.desc()).first()
+            assert log.previous_state["descricao"] == "Vai sumir"

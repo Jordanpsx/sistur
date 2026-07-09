@@ -18,7 +18,7 @@ from app.core.models import Area
 from app.core.permissions import has_permission, require_permission
 from app.extensions import db
 from app.models.funcionario import Funcionario
-from app.models.tarefa import StatusTarefa, Tarefa, TarefaComentario
+from app.models.tarefa import StatusTarefa, Tarefa, TarefaChecklistItem, TarefaComentario
 from app.services.organizacao_service import OrganizacaoService
 from app.services.tarefa_service import TarefaService
 
@@ -276,6 +276,7 @@ def detalhe_tarefa(tarefa_id: int):
     return render_template(
         "tarefas/_detalhe.html",
         tarefa=tarefa,
+        arvore=TarefaService.arvore_comentarios(tarefa_id),
         pode_editar=has_permission(fid, "tarefas", "edit"),
         pode_moderar=has_permission(fid, "tarefas", "edit"),
         hoje=date.today(),
@@ -290,12 +291,19 @@ def comentar(tarefa_id: int):
 
     Form fields:
         texto (str): Obrigatório. `@nome` menciona e notifica o colaborador.
+        parent_id (int): Opcional — responde outro comentário (thread).
     """
     if _fora_do_escopo(tarefa_id):
         flash("Tarefa não encontrada.", "erro")
         return _redirect_quadro()
+    parent_raw = request.form.get("parent_id", "")
     try:
-        TarefaService.comentar(tarefa_id, request.form.get("texto", ""), autor_id=_get_ator_id())
+        TarefaService.comentar(
+            tarefa_id,
+            request.form.get("texto", ""),
+            autor_id=_get_ator_id(),
+            parent_id=int(parent_raw) if parent_raw.isdigit() else None,
+        )
         flash("Comentário adicionado.", "sucesso")
     except ValueError as exc:
         flash(str(exc), "erro")
@@ -328,4 +336,67 @@ def deletar_comentario(comentario_id: int):
     tarefa_volta = request.form.get("tarefa_id", "")
     if tarefa_volta.isdigit() and pode_moderar:
         return redirect(url_for("tarefas.editar_tarefa", tarefa_id=int(tarefa_volta)) + "#comentarios")
+    return _redirect_quadro()
+
+
+# ---------------------------------------------------------------------------
+# Checklist de subitens (2.10c)
+# ---------------------------------------------------------------------------
+
+@bp.route("/<int:tarefa_id>/checklist", methods=["POST"])
+@login_required
+@require_permission("tarefas", "view")
+def adicionar_checklist(tarefa_id: int):
+    """Adiciona um subitem ao checklist da tarefa.
+
+    Form fields:
+        descricao (str): Texto do item. Obrigatório.
+    """
+    if _fora_do_escopo(tarefa_id):
+        flash("Tarefa não encontrada.", "erro")
+        return _redirect_quadro()
+    try:
+        TarefaService.adicionar_item_checklist(
+            tarefa_id, request.form.get("descricao", ""), ator_id=_get_ator_id()
+        )
+    except ValueError as exc:
+        flash(str(exc), "erro")
+    return _redirect_quadro()
+
+
+def _item_checklist_no_escopo(item_id: int) -> TarefaChecklistItem | None:
+    """Resolve o item e aplica o guard de escopo via a tarefa dele."""
+    item = db.session.get(TarefaChecklistItem, item_id)
+    if not item or _fora_do_escopo(item.tarefa_id):
+        return None
+    return item
+
+
+@bp.route("/checklist/<int:item_id>/alternar", methods=["POST"])
+@login_required
+@require_permission("tarefas", "view")
+def alternar_checklist(item_id: int):
+    """Marca/desmarca um item do checklist."""
+    if _item_checklist_no_escopo(item_id) is None:
+        flash("Item não encontrado.", "erro")
+        return _redirect_quadro()
+    try:
+        TarefaService.alternar_item_checklist(item_id, ator_id=_get_ator_id())
+    except ValueError as exc:
+        flash(str(exc), "erro")
+    return _redirect_quadro()
+
+
+@bp.route("/checklist/<int:item_id>/remover", methods=["POST"])
+@login_required
+@require_permission("tarefas", "view")
+def remover_checklist(item_id: int):
+    """Remove um item do checklist (conteúdo preservado na auditoria)."""
+    if _item_checklist_no_escopo(item_id) is None:
+        flash("Item não encontrado.", "erro")
+        return _redirect_quadro()
+    try:
+        TarefaService.remover_item_checklist(item_id, ator_id=_get_ator_id())
+    except ValueError as exc:
+        flash(str(exc), "erro")
     return _redirect_quadro()

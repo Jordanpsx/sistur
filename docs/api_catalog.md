@@ -2374,3 +2374,17 @@ Vazio volta ao nome padrão. Persistido em `SystemSetting`
 (`modulo.<chave>.nome`), auditado.
 
 **Resposta:** Redirect para `/admin/configuracoes/` com flash de resultado.
+
+### Threads e Checklist (2.10c)
+
+**`POST /tarefas/<id>/comentar`** ganhou o campo opcional `parent_id` (int):
+responde outro comentário da mesma tarefa, formando threads com N níveis
+(estilo Reddit). O autor do comentário-pai recebe Aviso de resposta (exceto
+auto-resposta); menção ao pai não duplica o aviso. Comentário removido com
+respostas ativas vira placeholder na árvore; removido sem respostas some.
+
+**`POST /tarefas/<id>/checklist`** — adiciona subitem (`descricao`, obrigatório).
+**`POST /tarefas/checklist/<item_id>/alternar`** — marca/desmarca o item.
+**`POST /tarefas/checklist/<item_id>/remover`** — remove (conteúdo preservado
+na auditoria). Todas atrás de `tarefas.view` + escopo 2.10a (resolvido via a
+tarefa do item).
