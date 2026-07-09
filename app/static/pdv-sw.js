@@ -5,7 +5,7 @@ const DB_VERSION = 2;
 const QUEUE_STORE = "sync_queue";
 const API_BASE = "/api/v1/pdv";
 const SHELL_PATH = "/reservas/pdv";
-const SHELL_CACHE = "pdv-shell-v2";
+const SHELL_CACHE = "pdv-shell-v3";
 const ASSET_CACHE = "pdv-assets-v1";
 const KNOWN_CACHES = [SHELL_CACHE, ASSET_CACHE];
 

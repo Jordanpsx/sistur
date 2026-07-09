@@ -1345,6 +1345,20 @@ function openCloseShiftModal() {
     $("cs-error").classList.add("hidden");
     $("cs-error").textContent = "";
   }
+  function enterApprovalMode(message) {
+    approvalMode = true;
+    $("cs-discrepancy").innerHTML = `
+      <b>Valor incoerente com o esperado.</b>
+      <div class="mt-2 text-xs leading-5">
+        O fechamento precisa ser enviado para aprovação de supervisor.
+        Informe o motivo da divergência para registrar a solicitação.
+      </div>`;
+    $("cs-discrepancy").classList.remove("hidden");
+    $("cs-reason-wrap").classList.remove("hidden");
+    setCloseError(message || "Informe o motivo da quebra de caixa para enviar à aprovação.");
+    $("cs-confirm").textContent = "Enviar para aprovação";
+    $("cs-reason").focus();
+  }
   ["cs-counted", "cs-counted-pix", "cs-reason"].forEach((id) => {
     const el = $(id);
     if (el) el.addEventListener("input", clearCloseError);
@@ -1381,19 +1395,8 @@ function openCloseShiftModal() {
     }
     if (!res.ok) {
       btn.disabled = false;
-      if (res.status === 409 && res.body?.approval_required) {
-        approvalMode = true;
-        $("cs-discrepancy").innerHTML = `
-          <b>Valor incoerente com o esperado.</b>
-          <div class="mt-2 text-xs leading-5">
-            O fechamento precisa ser enviado para aprovação de supervisor.
-            Informe o motivo da divergência para registrar a solicitação.
-          </div>`;
-        $("cs-discrepancy").classList.remove("hidden");
-        $("cs-reason-wrap").classList.remove("hidden");
-        setCloseError("Informe o motivo da quebra de caixa para enviar à aprovação.");
-        btn.textContent = "Enviar para aprovação";
-        $("cs-reason").focus();
+      if (res.status === 409) {
+        enterApprovalMode(res.body?.erro);
         return;
       }
       btn.textContent = approvalMode ? "Enviar para aprovação" : "Verificar fechamento";
