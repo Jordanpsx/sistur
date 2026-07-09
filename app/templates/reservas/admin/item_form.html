@@ -226,6 +226,22 @@
         </label>
       </div>
 
+      <!-- Requires physical resource checkbox -->
+      <div class="mb-4">
+        <label class="r-check-wrap" for="requires_resource">
+          <input type="checkbox"
+                 id="requires_resource"
+                 name="requires_resource"
+                 {% if item and item.requires_resource %}checked{% endif %} />
+          <span>Exige vínculo com recurso físico disponível</span>
+        </label>
+        <p class="r-hint mt-1 ml-6">
+          Quando marcado, o item só pode ser reservado com um recurso do mesmo
+          <em>Grupo de Exibição</em>. O sistema aplica a checagem de disponibilidade
+          e bloqueia overbooking antes de criar a reserva.
+        </p>
+      </div>
+
       <!-- Entry ticket checkbox -->
       <div class="mb-4">
         <label class="r-check-wrap" for="is_entry_ticket">

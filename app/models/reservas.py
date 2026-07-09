@@ -600,6 +600,8 @@ class ReservaItem(db.Model):
     billing_type: Como cobrar (FIXED=preço fixo; PER_DAY=diária; PER_HOUR=por hora;
                   DAILY_PRORATED_HOURLY=diária + pró-rata horário para estadas variáveis).
     requires_deposit: Se requer depósito/caução para reservação.
+    requires_resource: Se True, a reserva deste item precisa vincular um
+                       ReservaResource físico compatível pelo mesmo group_id.
     is_entry_ticket: Se True, cada unidade vendida deste item representa uma pessoa entrando
                      no local. Usado para calcular contadores de "pessoas esperadas" e
                      "novas entradas" na visão semanal do dashboard sem lógica hardcoded.
@@ -637,6 +639,7 @@ class ReservaItem(db.Model):
     price_holiday = db.Column(db.Numeric(10, 2), nullable=True)   # Holiday override (highest priority)
     billing_type = db.Column(db.Enum(BillingType, native_enum=False), nullable=False)
     requires_deposit = db.Column(db.Boolean, default=False, nullable=False)
+    requires_resource = db.Column(db.Boolean, nullable=False, default=False, server_default="0")
     is_entry_ticket = db.Column(db.Boolean, nullable=False, default=False, server_default="0")
     visible_to_bot = db.Column(db.Boolean, nullable=False, default=True, server_default="1")
     bot_description = db.Column(db.String(300), nullable=True)

@@ -66,6 +66,7 @@ def catalogo_pdv(db):
         requires_deposit=False,
         category=cat_dayuse,
         group_id=grupo.id,
+        requires_resource=True,
     )
 
     db.session.add_all([cat_loja, cat_dayuse, lenha, recurso, dayuse])

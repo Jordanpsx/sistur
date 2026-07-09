@@ -914,31 +914,43 @@ class PdvService(BaseService):
         if reserva.status == ReservaStatus.ARCHIVED_VERSION:
             raise ValueError("Reserva é uma versão arquivada — use a versão atual.")
 
-        # Combinar itens existentes (ativos) com os novos
-        combinado: dict[int, int] = {}
+        # Combinar itens existentes (ativos) com os novos preservando resource_id.
+        # O mesmo item pode aparecer em linhas diferentes quando cada unidade
+        # consome um recurso físico distinto.
+        combinado: dict[tuple[int, int | None], int] = {}
         total_anterior = Decimal(str(reserva.total_amount or 0))
         for link in reserva.items:
             if link.deleted_at is None and link.item_id is not None:
-                combinado[link.item_id] = combinado.get(link.item_id, 0) + link.quantity
+                key = (link.item_id, link.resource_id)
+                combinado[key] = combinado.get(key, 0) + link.quantity
         for entry in items:
             item_id = entry.get("item_id")
             if not item_id:
                 raise ValueError("Cada item deve ter 'item_id'.")
-            combinado[item_id] = combinado.get(item_id, 0) + int(entry.get("quantity", 1))
+            resource_id = entry.get("resource_id")
+            resource_id = int(resource_id) if resource_id else None
+            key = (int(item_id), resource_id)
+            combinado[key] = combinado.get(key, 0) + int(entry.get("quantity", 1))
+
+        combinado_items = [
+            {
+                "item_id": item_id,
+                "quantity": quantity,
+                **({"resource_id": resource_id} if resource_id else {}),
+            }
+            for (item_id, resource_id), quantity in combinado.items()
+        ]
 
         # Recalcular preço da reserva completa para distribuir price_override
         pricing = ReservaPricingService.calculate(
             source_id=reserva.source_id,
             check_in_date=reserva.check_in_date,
             check_out_date=reserva.check_out_date or reserva.check_in_date,
-            items=[{"item_id": i, "quantity": q} for i, q in combinado.items()],
+            items=combinado_items,
             category_id=reserva.category_id,
             manual_discount_percent=float(reserva.desconto_percentual_manual or 0),
         )
-        items_payload = cls._distribuir_price_override(
-            pricing,
-            [{"item_id": i, "quantity": q} for i, q in combinado.items()],
-        )
+        items_payload = cls._distribuir_price_override(pricing, combinado_items)
 
         nova_versao = ReservaService.atualizar(
             reserva.id,
@@ -1165,13 +1177,35 @@ class PdvService(BaseService):
                 ReservaResource.group_id.isnot(None),
             ).distinct()
         }
+        hoje = datetime.now(timezone.utc).date()
+        recursos_por_grupo: dict[int, list[dict]] = {}
+        for recurso in ReservaService.verificar_disponibilidade_recursos(
+            source_id=source_id,
+            check_in=hoje,
+            check_out=hoje,
+        ):
+            group_id = recurso.get("group_id")
+            if group_id is None:
+                continue
+            recursos_por_grupo.setdefault(group_id, []).append({
+                "resource_id": recurso["resource_id"],
+                "name": recurso["name"],
+                "stock_quantity": recurso["stock_quantity"],
+                "available": recurso["available"],
+                "is_available": recurso["is_available"],
+                "group_id": group_id,
+                "group_path": recurso.get("group_path"),
+            })
 
         for category in source_out.get("categories", []):
             for item in category.get("items", []):
                 group_id = item.get("group_id")
+                requires_resource = bool(item.get("requires_resource"))
                 item["pdv_offline_allowed"] = (
-                    group_id is None or group_id in grupos_ilimitados
+                    not requires_resource
+                    and (group_id is None or group_id in grupos_ilimitados)
                 )
+                item["pdv_resources"] = recursos_por_grupo.get(group_id, []) if requires_resource else []
 
         return {
             "source": source_out,
@@ -1228,11 +1262,18 @@ class PdvService(BaseService):
         """
         sim_subtotal = pricing["subtotal"]
         sim_total = pricing["total"]
-        breakdown = {e["item_id"]: e["item_total"] for e in pricing["items_breakdown"]}
+        breakdown_rows = pricing.get("items_breakdown") or []
+        breakdown_by_item = {
+            e["item_id"]: e["item_total"]
+            for e in breakdown_rows
+        }
 
         payload = []
-        for entry in items:
-            item_total = breakdown.get(entry["item_id"], 0)
+        for idx, entry in enumerate(items):
+            if idx < len(breakdown_rows) and breakdown_rows[idx].get("item_id") == entry["item_id"]:
+                item_total = breakdown_rows[idx].get("item_total", 0)
+            else:
+                item_total = breakdown_by_item.get(entry["item_id"], 0)
             override = (
                 round(item_total / sim_subtotal * sim_total, 2)
                 if sim_subtotal > 0
