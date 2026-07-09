@@ -1,0 +1,465 @@
+{% extends "base.html" %}
+{% block title %}{{ nomes_modulos.get('tarefas', 'Tarefas') }}{% endblock %}
+
+{# Navegação única: o topbar vira o breadcrumb (sem "← Início" duplicado no corpo) #}
+{% block topbar_left %}
+<a href="{{ url_for('portal.dashboard') }}" class="back-link">
+  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"
+       stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5M12 19l-7-7 7-7"/></svg>
+  Início
+</a>
+{% endblock %}
+{% block topbar_title %}{{ nomes_modulos.get('tarefas', 'Tarefas') }}{% endblock %}
+
+{% block content %}
+<div class="max-w-6xl mx-auto px-4 py-6">
+
+  <style>
+    /* ── Toolbar de filtros: pílulas compactas, desvinculadas das colunas ── */
+    .kb-toolbar {
+      display: flex; flex-wrap: wrap; align-items: center; gap: .5rem;
+      margin-bottom: 1.25rem;
+    }
+    .kb-toolbar__rotulo {
+      display: inline-flex; align-items: center; gap: .35rem;
+      font-size: .72rem; font-weight: 700; color: var(--c-text-muted);
+      text-transform: uppercase; letter-spacing: .04em; margin-right: .25rem;
+    }
+    .kb-filtro {
+      width: auto; min-height: 44px; padding: .45rem 2rem .45rem .9rem;
+      border-radius: 999px; font-size: .78rem; color: var(--c-text);
+      background: var(--c-surface-2); border: 1px solid var(--c-border);
+    }
+
+    /* ── Raias abertas: cabeçalho + fundo sutil, sem caixa fechada ── */
+    .kb-grid { display: grid; grid-template-columns: 1fr; gap: 1.25rem; }
+    @media (min-width: 768px) { .kb-grid { grid-template-columns: 1fr 1fr 1fr; } }
+    .kb-col__titulo {
+      font-size: .72rem; font-weight: 700; color: var(--c-text-muted);
+      text-transform: uppercase; letter-spacing: .05em;
+      display: flex; justify-content: space-between; align-items: center;
+      padding: 0 .35rem .5rem; border-bottom: 2px solid var(--c-border);
+      margin-bottom: .6rem;
+    }
+    .kb-lane {
+      min-height: 220px; padding: .35rem; border-radius: var(--radius-md);
+      background: color-mix(in srgb, var(--c-surface-2) 45%, transparent);
+      transition: background .15s;
+    }
+    .kb-lane.kb-lane--over {
+      background: color-mix(in srgb, var(--c-primary-light) 55%, transparent);
+      outline: 2px dashed var(--c-primary); outline-offset: -2px;
+    }
+    .kb-dropzone {
+      border: 1.5px dashed var(--c-border); border-radius: var(--radius-md);
+      height: 88px; margin: .2rem;
+    }
+
+    /* ── Card limpo ── */
+    .kb-card {
+      position: relative; background: var(--c-surface);
+      border: 1px solid var(--c-border); border-radius: var(--radius-md);
+      padding: .7rem 2.4rem .6rem .8rem; margin: 0 .2rem .55rem;
+      box-shadow: var(--shadow-sm); cursor: grab;
+    }
+    .kb-card:active { cursor: grabbing; }
+    .kb-card--arrastando { opacity: .45; }
+    .kb-card--urgente { border-left: 3px solid var(--c-danger-fg); }
+    .kb-card--alta    { border-left: 3px solid var(--c-warning-fg); }
+    .kb-titulo { font-size: .85rem; font-weight: 600; color: var(--c-text); margin: 0; }
+    .kb-meta {
+      display: flex; flex-wrap: wrap; align-items: center; gap: .4rem;
+      margin-top: .45rem;
+    }
+    .kb-data {
+      display: inline-flex; align-items: center; gap: .3rem;
+      font-size: .72rem; color: var(--c-text-muted);
+    }
+    .kb-data--atrasada { color: var(--c-danger-fg); font-weight: 700; }
+    .kb-rodape {
+      display: flex; justify-content: space-between; align-items: flex-end;
+      margin-top: .45rem; min-height: 26px;
+    }
+    .kb-equipe { font-size: .7rem; color: var(--c-text-muted); }
+
+    /* Avatares (iniciais) dos responsáveis */
+    .kb-avatares { display: flex; align-items: center; }
+    .kb-avatar {
+      width: 26px; height: 26px; border-radius: 999px;
+      display: inline-flex; align-items: center; justify-content: center;
+      font-size: .58rem; font-weight: 700; letter-spacing: .02em;
+      border: 2px solid var(--c-surface); margin-left: -7px;
+    }
+    .kb-avatar:first-child { margin-left: 0; }
+
+    /* Menu ⋮ do card */
+    .kb-menu { position: absolute; top: .15rem; right: .15rem; }
+    .kb-menu summary {
+      list-style: none; cursor: pointer;
+      min-width: 40px; min-height: 40px;
+      display: flex; align-items: center; justify-content: center;
+      border-radius: 10px; color: var(--c-text-muted);
+      font-size: 1rem; font-weight: 700; user-select: none;
+    }
+    .kb-menu summary::-webkit-details-marker { display: none; }
+    .kb-menu summary:hover { background: var(--c-surface-2); }
+    .kb-menu[open] > .kb-menu__itens {
+      position: absolute; right: .1rem; top: 40px; z-index: 30;
+      background: var(--c-surface); border: 1px solid var(--c-border);
+      border-radius: var(--radius-md); box-shadow: var(--shadow-lg);
+      min-width: 172px; padding: .3rem; display: flex; flex-direction: column;
+    }
+    .kb-menu__item {
+      display: flex; align-items: center; gap: .5rem; width: 100%;
+      min-height: 44px; padding: 0 .75rem; border-radius: 8px;
+      font-size: .8rem; font-weight: 500; color: var(--c-text);
+      background: none; border: none; cursor: pointer; text-align: left;
+      text-decoration: none;
+    }
+    .kb-menu__item:hover { background: var(--c-surface-2); }
+    .kb-menu__item--perigo { color: var(--c-danger-fg); }
+
+    /* Ações de status dirigidas pelo data-status do card — assim o menu
+       continua correto quando o card muda de raia sem recarregar a página */
+    .kb-acao-status { display: none; }
+    .kb-card[data-status="ABERTA"] .kb-acao-iniciar { display: block; }
+    .kb-card[data-status="ABERTA"] .kb-acao-concluir,
+    .kb-card[data-status="EM_ANDAMENTO"] .kb-acao-concluir { display: block; }
+    .kb-card[data-status="CONCLUIDA"] .kb-acao-reabrir { display: block; }
+    /* Prazo vencido deixa de gritar quando a tarefa é concluída */
+    .kb-card[data-status="CONCLUIDA"] .kb-data--atrasada {
+      color: var(--c-text-muted); font-weight: 400;
+    }
+  </style>
+
+  <!-- Cabeçalho: só título + ação (navegação fica no topbar) -->
+  <div class="flex items-center justify-between gap-3 mb-4">
+    <h1 class="text-xl font-bold text-content">{{ nomes_modulos.get('tarefas', 'Tarefas') }}</h1>
+    {% if has_permission(session.get('funcionario_id'), 'tarefas', 'create') %}
+    <a href="{{ url_for('tarefas.nova_tarefa') }}"
+       class="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-sm font-medium text-white"
+       style="background:var(--primary);min-height:44px">
+      + Nova Tarefa
+    </a>
+    {% endif %}
+  </div>
+
+  <!-- Filtros: barra compacta única (aplica à tela inteira) -->
+  <form method="get" class="kb-toolbar">
+    <span class="kb-toolbar__rotulo">
+      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"
+           stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/>
+      </svg>
+      Filtros
+    </span>
+    <select name="area_id" onchange="this.form.submit()" class="kb-filtro">
+      <option value="">Área: todas</option>
+      {% for area in areas %}
+      <option value="{{ area.id }}" {% if area_id_filtro == area.id %}selected{% endif %}>{{ area.name }}</option>
+      {% endfor %}
+    </select>
+    <select name="equipe_id" onchange="this.form.submit()" class="kb-filtro">
+      <option value="">Equipe: todas</option>
+      {% for eq in equipes %}
+      <option value="{{ eq.id }}" {% if equipe_id_filtro == eq.id %}selected{% endif %}>{{ eq.nome }}</option>
+      {% endfor %}
+    </select>
+    <select name="responsavel_id" onchange="this.form.submit()" class="kb-filtro">
+      <option value="">Responsável: todos</option>
+      {% for f in funcionarios %}
+      <option value="{{ f.id }}" {% if responsavel_id_filtro == f.id %}selected{% endif %}>{{ f.nome }}</option>
+      {% endfor %}
+    </select>
+  </form>
+
+  <!-- Flash -->
+  {% with msgs = get_flashed_messages(with_categories=true) %}
+  {% for cat, msg in msgs %}
+  <div class="mb-4 px-4 py-3 rounded-xl text-sm font-medium
+    {% if cat == 'sucesso' %}bg-green-50 dark:bg-green-900/30 text-green-800 border border-green-200
+    {% elif cat == 'erro' %}bg-red-50 dark:bg-red-900/30 text-red-800 border border-red-200 dark:border-red-800
+    {% else %}bg-blue-50 dark:bg-blue-900/30 text-blue-800 border border-blue-200{% endif %}">{{ msg }}</div>
+  {% endfor %}
+  {% endwith %}
+
+  {% set pode_concluir = has_permission(session.get('funcionario_id'), 'tarefas', 'concluir') %}
+  {% set pode_editar   = has_permission(session.get('funcionario_id'), 'tarefas', 'edit') %}
+  {% set pode_excluir  = has_permission(session.get('funcionario_id'), 'tarefas', 'delete') %}
+
+  <!-- Kanban -->
+  <div class="kb-grid">
+    {% for chave, titulo_col in [('ABERTA', 'Não iniciada'), ('EM_ANDAMENTO', 'Em andamento'), ('CONCLUIDA', 'Concluída')] %}
+    <div>
+      <div class="kb-col__titulo">
+        <span>{{ titulo_col }}</span>
+        <span>{{ colunas[chave] | length }}</span>
+      </div>
+
+      <div class="kb-lane" data-status="{{ chave }}">
+        {% for t in colunas[chave] %}
+        {% set prio = t.prioridade.value %}
+        <div class="kb-card {{ 'kb-card--urgente' if prio == 'URGENTE' else 'kb-card--alta' if prio == 'ALTA' else '' }}"
+             draggable="{{ 'true' if pode_concluir else 'false' }}"
+             data-tarefa-id="{{ t.id }}" data-status="{{ chave }}"
+             {% if prio in ('URGENTE', 'ALTA') %}title="Prioridade {{ 'urgente' if prio == 'URGENTE' else 'alta' }}"{% endif %}>
+
+          <p class="kb-titulo">{% if prio == 'URGENTE' %}🔥 {% endif %}{{ t.titulo }}</p>
+
+          <div class="kb-meta">
+            {% if t.area %}<span class="area-chip area-c{{ t.area.cor_indice }}">{{ t.area.name }}</span>{% endif %}
+            {% if t.prazo %}
+            {% set _atrasada = t.prazo < hoje and chave != 'CONCLUIDA' %}
+            <span class="kb-data {{ 'kb-data--atrasada' if _atrasada }}">
+              <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                   stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/>
+                <line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/>
+              </svg>
+              {{ t.prazo.strftime('%d/%m') }}
+            </span>
+            {% endif %}
+            {% set n_comentarios = t.comentarios | rejectattr('deleted_at') | list | length %}
+            {% if n_comentarios %}
+            <span class="kb-data" title="{{ n_comentarios }} comentário{{ 's' if n_comentarios != 1 }}">
+              <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                   stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>
+              </svg>
+              {{ n_comentarios }}
+            </span>
+            {% endif %}
+            {% set cl_total = t.checklist_itens | length %}
+            {% if cl_total %}
+            {% set cl_feitos = t.checklist_itens | selectattr('concluido') | list | length %}
+            <span class="kb-data {{ 'kb-data--checklist-ok' if cl_feitos == cl_total }}"
+                  title="Checklist: {{ cl_feitos }} de {{ cl_total }} concluído{{ 's' if cl_total != 1 }}"
+                  {% if cl_feitos == cl_total %}style="color:var(--c-success-fg);"{% endif %}>
+              <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                   stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polyline points="9 11 12 14 22 4"/>
+                <path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/>
+              </svg>
+              {{ cl_feitos }}/{{ cl_total }}
+            </span>
+            {% endif %}
+          </div>
+
+          <div class="kb-rodape">
+            <span class="kb-equipe">{{ t.equipe.nome if t.equipe else '' }}</span>
+            {% if t.responsaveis %}
+            <span class="kb-avatares"
+                  title="{{ t.responsaveis | map(attribute='funcionario.nome') | join(', ') }}">
+              {% for r in t.responsaveis[:3] %}
+              {% set partes = r.funcionario.nome.split() %}
+              <span class="kb-avatar area-c{{ r.funcionario_id % 8 }}">
+                {{- partes[0][0] }}{{ partes[-1][0] if partes | length > 1 else '' -}}
+              </span>
+              {% endfor %}
+              {% if t.responsaveis | length > 3 %}
+              <span class="kb-avatar" style="background:var(--c-surface-2);color:var(--c-text-muted);border-color:var(--c-surface);">
+                +{{ t.responsaveis | length - 3 }}
+              </span>
+              {% endif %}
+            </span>
+            {% endif %}
+          </div>
+
+          <!-- Menu ⋮ -->
+          {% if pode_concluir or pode_editar or pode_excluir %}
+          <details class="kb-menu">
+            <summary aria-label="Ações da tarefa">⋮</summary>
+            <div class="kb-menu__itens">
+              {% if pode_concluir %}
+              <form method="post" action="{{ url_for('tarefas.mudar_status', tarefa_id=t.id) }}"
+                    class="kb-acao-status kb-acao-iniciar">
+                <input type="hidden" name="status" value="EM_ANDAMENTO" />
+                <button type="submit" class="kb-menu__item">▶ Iniciar</button>
+              </form>
+              <form method="post" action="{{ url_for('tarefas.mudar_status', tarefa_id=t.id) }}"
+                    class="kb-acao-status kb-acao-concluir">
+                <input type="hidden" name="status" value="CONCLUIDA" />
+                <button type="submit" class="kb-menu__item">✓ Concluir</button>
+              </form>
+              <form method="post" action="{{ url_for('tarefas.mudar_status', tarefa_id=t.id) }}"
+                    class="kb-acao-status kb-acao-reabrir">
+                <input type="hidden" name="status" value="ABERTA" />
+                <button type="submit" class="kb-menu__item">↩ Reabrir</button>
+              </form>
+              {% endif %}
+              {% if pode_editar %}
+              <a href="{{ url_for('tarefas.editar_tarefa', tarefa_id=t.id) }}" class="kb-menu__item">✎ Editar</a>
+              {% endif %}
+              {% if pode_excluir %}
+              <form method="post" action="{{ url_for('tarefas.deletar_tarefa', tarefa_id=t.id) }}">
+                <button type="button" class="kb-menu__item kb-menu__item--perigo"
+                        data-confirm-titulo="Excluir tarefa?"
+                        data-confirm-msg="A tarefa &quot;{{ t.titulo }}&quot; será excluída."
+                        onclick="abrirConfirm(this)">🗑 Excluir</button>
+              </form>
+              {% endif %}
+            </div>
+          </details>
+          {% endif %}
+        </div>
+        {% else %}
+        <div class="kb-dropzone" aria-hidden="true"></div>
+        {% endfor %}
+      </div>
+    </div>
+    {% endfor %}
+  </div>
+
+</div>
+
+<!-- Modal do card (2.10d) — corpo carregado via fetch de /tarefas/<id>/detalhe -->
+<div id="modal-tarefa" hidden style="position:fixed;inset:0;z-index:60;">
+  <div id="modal-tarefa-fundo" style="position:absolute;inset:0;background:rgba(2,6,23,.55);"></div>
+  <div style="position:relative;height:100%;display:flex;align-items:flex-start;justify-content:center;
+              padding:1rem;overflow-y:auto;">
+    <div id="modal-tarefa-painel"
+         style="background:var(--c-surface);border:1px solid var(--c-border);border-radius:var(--radius-lg);
+                box-shadow:var(--shadow-lg);width:100%;max-width:560px;margin-top:4vh;margin-bottom:2rem;">
+      <div id="modal-tarefa-corpo"></div>
+    </div>
+  </div>
+</div>
+
+{% include '_confirm_modal.html' %}
+
+<script>
+  // Fecha qualquer menu ⋮ aberto ao clicar fora dele
+  document.addEventListener('click', function (e) {
+    document.querySelectorAll('.kb-menu[open]').forEach(function (menu) {
+      if (!menu.contains(e.target)) menu.removeAttribute('open');
+    });
+  });
+
+  // ── Modal do card (2.10d): clique abre detalhes + comentários ──
+  (function () {
+    var modal = document.getElementById('modal-tarefa');
+    var corpo = document.getElementById('modal-tarefa-corpo');
+    var fundo = document.getElementById('modal-tarefa-fundo');
+    var tarefaAberta = null;
+
+    window.abrirDetalhe = function (id) {
+      tarefaAberta = id;
+      fetch('/tarefas/' + id + '/detalhe')
+        .then(function (r) { return r.ok ? r.text() : Promise.reject(); })
+        .then(function (html) {
+          corpo.innerHTML = html;
+          modal.hidden = false;
+          document.body.style.overflow = 'hidden';
+        })
+        .catch(function () { alert('Não foi possível abrir a tarefa.'); });
+    };
+
+    function fecharDetalhe() {
+      modal.hidden = true;
+      corpo.innerHTML = '';
+      tarefaAberta = null;
+      document.body.style.overflow = '';
+    }
+
+    fundo.addEventListener('click', fecharDetalhe);
+    document.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape' && !modal.hidden) fecharDetalhe();
+    });
+    corpo.addEventListener('click', function (e) {
+      if (e.target.closest('[data-fechar-modal]')) fecharDetalhe();
+    });
+
+    // Submits dentro do modal (comentar / excluir comentário) sem reload:
+    // POST via fetch e o fragmento é recarregado com o conteúdo novo.
+    corpo.addEventListener('submit', function (e) {
+      var form = e.target;
+      if (!form.matches('form')) return;
+      e.preventDefault();
+      if (form.dataset.confirm && !window.confirm(form.dataset.confirm)) return;
+      fetch(form.action, { method: 'POST', body: new FormData(form) })
+        .then(function (r) {
+          if (!r.ok) return Promise.reject();
+          if (tarefaAberta) window.abrirDetalhe(tarefaAberta);
+        })
+        .catch(function () { alert('Falha ao salvar. Tente novamente.'); });
+    });
+  })();
+
+  // Drag and drop entre raias → POST /tarefas/<id>/status
+  (function () {
+    var arrastando = null;
+    var fimDoDrag = 0;
+
+    document.querySelectorAll('.kb-card[draggable="true"]').forEach(function (card) {
+      card.addEventListener('dragstart', function (e) {
+        arrastando = card;
+        card.classList.add('kb-card--arrastando');
+        e.dataTransfer.effectAllowed = 'move';
+        e.dataTransfer.setData('text/plain', card.dataset.tarefaId);
+      });
+      card.addEventListener('dragend', function () {
+        card.classList.remove('kb-card--arrastando');
+        arrastando = null;
+        fimDoDrag = Date.now();
+      });
+    });
+
+    // Clique no card (fora de menu/botões/links e não logo após um drag) abre o modal
+    document.querySelectorAll('.kb-card').forEach(function (card) {
+      card.addEventListener('click', function (e) {
+        if (e.target.closest('.kb-menu, a, button, form')) return;
+        if (Date.now() - fimDoDrag < 250) return;
+        window.abrirDetalhe(card.dataset.tarefaId);
+      });
+    });
+
+    document.querySelectorAll('.kb-lane').forEach(function (lane) {
+      lane.addEventListener('dragover', function (e) {
+        if (!arrastando || arrastando.dataset.status === lane.dataset.status) return;
+        e.preventDefault();
+        e.dataTransfer.dropEffect = 'move';
+        lane.classList.add('kb-lane--over');
+      });
+      lane.addEventListener('dragleave', function () {
+        lane.classList.remove('kb-lane--over');
+      });
+      lane.addEventListener('drop', function (e) {
+        lane.classList.remove('kb-lane--over');
+        if (!arrastando || arrastando.dataset.status === lane.dataset.status) return;
+        e.preventDefault();
+        var card = arrastando;
+        // Sem reload: POST via fetch e o card muda de raia direto no DOM,
+        // preservando os filtros ativos na URL.
+        fetch('/tarefas/' + card.dataset.tarefaId + '/status', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+          body: 'status=' + encodeURIComponent(lane.dataset.status)
+        }).then(function (r) {
+          if (r.ok) moverCard(card, lane);
+          else alert('Não foi possível mover a tarefa. Recarregue a página.');
+        }).catch(function () {
+          alert('Falha de conexão ao mover a tarefa.');
+        });
+      });
+    });
+
+    function moverCard(card, laneDestino) {
+      var laneOrigem = card.closest('.kb-lane');
+      laneDestino.querySelectorAll('.kb-dropzone').forEach(function (z) { z.remove(); });
+      laneDestino.appendChild(card);
+      card.dataset.status = laneDestino.dataset.status;
+      [laneOrigem, laneDestino].forEach(function (lane) {
+        var total = lane.querySelectorAll('.kb-card').length;
+        var contador = lane.parentElement.querySelector('.kb-col__titulo span:last-child');
+        if (contador) contador.textContent = total;
+        if (total === 0 && !lane.querySelector('.kb-dropzone')) {
+          var zona = document.createElement('div');
+          zona.className = 'kb-dropzone';
+          zona.setAttribute('aria-hidden', 'true');
+          lane.appendChild(zona);
+        }
+      });
+    }
+  })();
+</script>
+{% endblock %}

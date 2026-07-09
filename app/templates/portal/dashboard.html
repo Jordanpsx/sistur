@@ -1159,7 +1159,7 @@
             </svg>
           </div>
           <div class="mod-card-titles">
-            <h2 class="mod-card-title">Funcionários</h2>
+            <h2 class="mod-card-title">{{ nomes_modulos.get('rh', 'Funcionários') }}</h2>
             <span class="mod-badge badge-rh">RH</span>
           </div>
         </div>
@@ -1179,7 +1179,7 @@
             </svg>
           </div>
           <div class="mod-card-titles">
-            <h2 class="mod-card-title">Ponto Eletrônico</h2>
+            <h2 class="mod-card-title">{{ nomes_modulos.get('ponto', 'Ponto Eletrônico') }}</h2>
             {% if not modulos_ativos.ponto %}
             <span class="badge-master-off">Desativado</span>
             {% else %}
@@ -1199,12 +1199,33 @@
             </svg>
           </div>
           <div class="mod-card-titles">
-            <h2 class="mod-card-title">Ponto Eletrônico</h2>
+            <h2 class="mod-card-title">{{ nomes_modulos.get('ponto', 'Ponto Eletrônico') }}</h2>
             <span class="mod-badge badge-em-breve">Em breve</span>
           </div>
         </div>
         <p class="mod-card-desc">Visualize e confirme seus registros de entrada e saída.</p>
       </div>
+      {% endif %}
+
+      <!-- Tarefas (2.10) -->
+      {% if perms.tarefas.view %}
+      <a href="{{ url_for('tarefas.quadro') }}" class="mod-card mod-active" style="--mod-accent:#d97706;">
+        <div class="mod-card-header">
+          <div class="mod-icon" style="background:#fef3c7;color:#d97706;">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
+              <path d="M9 11l3 3L22 4" stroke="currentColor" stroke-width="2" stroke-linecap="round"
+                stroke-linejoin="round" />
+              <path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11" stroke="currentColor"
+                stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+          </div>
+          <div class="mod-card-titles">
+            <h2 class="mod-card-title">{{ nomes_modulos.get('tarefas', 'Tarefas') }}</h2>
+            <span class="mod-badge" style="background:#fef3c7;color:#d97706;">Operação</span>
+          </div>
+        </div>
+        <p class="mod-card-desc">Quadro de tarefas da operação: crie, atribua e acompanhe por status.</p>
+      </a>
       {% endif %}
 
       <!-- Holerite (sempre desabilitado por ora) -->
@@ -1241,7 +1262,7 @@
             </svg>
           </div>
           <div class="mod-card-titles">
-            <h2 class="mod-card-title">Estoque</h2>
+            <h2 class="mod-card-title">{{ nomes_modulos.get('estoque', 'Estoque') }}</h2>
             {% if not modulos_ativos.estoque %}
             <span class="badge-master-off">Desativado</span>
             {% else %}
@@ -1266,7 +1287,7 @@
             </svg>
           </div>
           <div class="mod-card-titles">
-            <h2 class="mod-card-title">Restaurante</h2>
+            <h2 class="mod-card-title">{{ nomes_modulos.get('restaurante', 'Restaurante') }}</h2>
             {% if not modulos_ativos.restaurante %}
             <span class="badge-master-off">Desativado</span>
             {% else %}
@@ -1290,7 +1311,7 @@
             </svg>
           </div>
           <div class="mod-card-titles">
-            <h2 class="mod-card-title">Reservas</h2>
+            <h2 class="mod-card-title">{{ nomes_modulos.get('reservas', 'Reservas') }}</h2>
             {% if not modulos_ativos.reservas %}
             <span class="badge-master-off">Desativado</span>
             {% else %}
@@ -1374,7 +1395,7 @@
             </svg>
           </div>
           <div class="mod-card-titles">
-            <h2 class="mod-card-title">Notificações</h2>
+            <h2 class="mod-card-title">{{ nomes_modulos.get('avisos', 'Notificações') }}</h2>
             {% if avisos_nao_lidos > 0 %}
             <span class="mod-badge" style="background:#fee2e2;color:#dc2626;">
               {{ avisos_nao_lidos }} não lido{{ 's' if avisos_nao_lidos != 1 else '' }}

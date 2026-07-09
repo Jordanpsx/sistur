@@ -62,8 +62,8 @@ def create_app(config_name: str = "default") -> Flask:
 
         Retorna:
             avisos_nao_lidos      — avisos não lidos do colaborador logado.
-            ajustes_pendentes_count — solicitações de ajuste PENDENTE (apenas para quem tem
-                                       permissão ajuste_ponto.aprovar). Zero para demais.
+            ajustes_pendentes_count — aprovações pendentes (ajustes de ponto e/ou
+                                       quebras de caixa PDV, conforme permissões).
         """
         try:
             from flask import session
@@ -75,7 +75,10 @@ def create_app(config_name: str = "default") -> Flask:
                 pendentes = 0
                 if has_permission(fid, "ajuste_ponto", "aprovar"):
                     from app.services.ajuste_ponto_service import AjustePontoService
-                    pendentes = AjustePontoService.contar_pendentes()
+                    pendentes += AjustePontoService.contar_pendentes()
+                if has_permission(fid, "pdv", "manage_shift"):
+                    from app.services.pdv_service import PdvService
+                    pendentes += len(PdvService.listar_turnos_pendentes())
                 return {
                     "avisos_nao_lidos": nao_lidos,
                     "ajustes_pendentes_count": pendentes,
@@ -89,6 +92,19 @@ def create_app(config_name: str = "default") -> Flask:
         """Injeta has_permission como callable em todos os templates."""
         from app.core.permissions import has_permission
         return {"has_permission": has_permission}
+
+    @app.context_processor
+    def inject_nomes_modulos():
+        """Injeta os nomes de exibição configuráveis dos módulos (2.12).
+
+        Templates leem `nomes_modulos.get('tarefas', 'Tarefas')` — o super
+        admin pode renomear qualquer módulo em Configurações sem deploy.
+        """
+        from app.services.configuracao_service import ConfiguracaoService
+        try:
+            return {"nomes_modulos": ConfiguracaoService.get_nomes_modulos()}
+        except Exception:
+            return {"nomes_modulos": dict(ConfiguracaoService.NOMES_MODULOS_PADRAO)}
 
     @app.context_processor
     def inject_tema():
@@ -207,6 +223,8 @@ def create_app(config_name: str = "default") -> Flask:
         from app.models import secret  # noqa: F401  — sistur_secrets
         from app.models import organizacao  # noqa: F401  — sistur_funcoes, sistur_equipes, sistur_equipe_membros
         from app.models import escala  # noqa: F401  — sistur_escala_entradas
+        from app.models import tarefa  # noqa: F401  — sistur_tarefas, sistur_tarefa_responsaveis
+        from app.models import pdv  # noqa: F401  — sistur_pdv_shifts, sales, held_carts, offline_sync_log
 
     # Seed padrões de status de reserva se a tabela existir mas estiver vazia.
     # Necessário porque o evento after_create do SQLAlchemy não dispara via Alembic.
@@ -264,6 +282,9 @@ def create_app(config_name: str = "default") -> Flask:
     from app.blueprints.escala.routes import bp as escala_bp
     app.register_blueprint(escala_bp, url_prefix="/rh/escala")
 
+    from app.blueprints.tarefas.routes import bp as tarefas_bp
+    app.register_blueprint(tarefas_bp, url_prefix="/tarefas")
+
     from app.blueprints.api_public import bp as api_public_bp
     app.register_blueprint(api_public_bp, url_prefix="/api/public")
 
@@ -281,6 +302,9 @@ def create_app(config_name: str = "default") -> Flask:
 
     from app.blueprints.bot_api import bp as bot_api_bp
     app.register_blueprint(bot_api_bp, url_prefix="/api/v1/bot")
+
+    from app.blueprints.pdv import bp as pdv_bp
+    app.register_blueprint(pdv_bp, url_prefix="/api/v1/pdv")
 
     # CLI commands
     from app.cli import register_commands

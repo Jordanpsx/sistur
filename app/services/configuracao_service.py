@@ -164,6 +164,18 @@ class ConfiguracaoService(BaseService):
     # Módulos gerenciados pelo master switch
     MODULOS = ["ponto", "estoque", "restaurante", "financeiro", "reservas"]
 
+    # Módulos com nome de exibição configurável (2.12) — chave interna: rótulo padrão.
+    # A chave interna nunca muda (permissões/rotas/auditoria estáveis); só o rótulo.
+    NOMES_MODULOS_PADRAO = {
+        "rh": "Funcionários",
+        "ponto": "Ponto Eletrônico",
+        "tarefas": "Tarefas",
+        "estoque": "Estoque",
+        "restaurante": "Restaurante",
+        "reservas": "Reservas",
+        "avisos": "Notificações",
+    }
+
     # ------------------------------------------------------------------
     # Queries (somente leitura)
     # ------------------------------------------------------------------
@@ -241,6 +253,53 @@ class ConfiguracaoService(BaseService):
         valor = ConfiguracaoService.get(chave, default=True)
         # Garante bool mesmo se o banco retornar algo inesperado
         return bool(valor)
+
+    @staticmethod
+    def get_nome_modulo(modulo: str, default: str | None = None) -> str:
+        """Retorna o nome de exibição configurado de um módulo (2.12).
+
+        Args:
+            modulo:  Chave interna do módulo (e.g. "tarefas").
+            default: Rótulo usado se não houver nome customizado nem padrão
+                     conhecido. None usa o catálogo NOMES_MODULOS_PADRAO.
+
+        Returns:
+            Nome de exibição — o customizado pelo super admin, ou o padrão.
+        """
+        padrao = default or ConfiguracaoService.NOMES_MODULOS_PADRAO.get(
+            modulo, modulo.capitalize()
+        )
+        valor = ConfiguracaoService.get(f"modulo.{modulo}.nome")
+        if isinstance(valor, str) and valor.strip():
+            return valor.strip()
+        return padrao
+
+    @staticmethod
+    def get_nomes_modulos() -> dict[str, str]:
+        """Dicionário {modulo: nome_exibicao} de todos os módulos renomeáveis.
+
+        Uma única query (LIKE em ``modulo.%.nome``) — usado pelo context
+        processor em toda requisição.
+
+        Returns:
+            Dict com todos os módulos de NOMES_MODULOS_PADRAO, aplicando o
+            nome customizado quando existir e não estiver vazio.
+        """
+        rows = (
+            db.session.query(SystemSetting)
+            .filter(SystemSetting.chave.like("modulo.%.nome"))
+            .all()
+        )
+        customizados: dict[str, str] = {}
+        for s in rows:
+            partes = s.chave.split(".")
+            if len(partes) == 3 and s.valor and s.valor.strip():
+                customizados[partes[1]] = s.valor.strip()
+
+        return {
+            modulo: customizados.get(modulo, padrao)
+            for modulo, padrao in ConfiguracaoService.NOMES_MODULOS_PADRAO.items()
+        }
 
     @staticmethod
     def is_bot_ativo() -> bool:

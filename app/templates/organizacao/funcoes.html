@@ -1,26 +1,17 @@
 {% extends "base.html" %}
-{% block title %}Funções Operacionais{% endblock %}
+{% block title %}Organização — Funções{% endblock %}
 
 {% block content %}
 <div class="max-w-4xl mx-auto px-4 py-6">
 
-  <!-- Cabeçalho -->
-  <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-6">
-    <div>
-      <a href="{{ url_for('rh.dashboard') }}" class="text-sm text-content-muted hover:text-primary">&larr; RH</a>
-      <h1 class="text-xl font-bold text-content mt-1">Funções Operacionais</h1>
-    </div>
-    {% if has_permission(session.get('funcionario_id'), 'funcoes', 'create') %}
-    <a href="{{ url_for('organizacao.nova_funcao') }}"
-       class="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-sm font-medium text-white"
-       style="background:var(--primary);min-height:44px">
-      + Nova Função
-    </a>
-    {% endif %}
-  </div>
+  {% set aba_ativa = 'funcoes' %}
+  {% set novo_url = url_for('organizacao.nova_funcao') %}
+  {% set novo_label = 'Nova Função' %}
+  {% set novo_perm = 'funcoes' %}
+  {% include 'organizacao/_tabs.html' %}
 
   <!-- Filtros -->
-  <form method="get" class="flex flex-col sm:flex-row gap-3 mb-6">
+  <form method="get" class="flex flex-col sm:flex-row gap-3 mb-4">
     <select name="area_id" onchange="this.form.submit()"
             class="flex-1 px-4 py-2.5 rounded-xl border border-line bg-surface text-sm text-content
                    focus:outline-none focus:ring-2 focus:ring-primary/30 focus:border-primary">
@@ -55,8 +46,13 @@
     <div class="flex items-center justify-between px-4 py-3 bg-surface rounded-xl border border-line">
       <div>
         <p class="text-sm font-semibold text-content">{{ f.nome }}</p>
-        <p class="text-xs text-content-muted">{{ f.area.name if f.area else '— Sem área —' }}
-          {% if not f.is_active %}<span class="ml-2 text-red-500 font-medium">Inativa</span>{% endif %}
+        <p class="text-xs text-content-muted flex items-center gap-1.5 mt-0.5">
+          {% if f.area %}
+          <span class="area-chip area-c{{ f.area.cor_indice }}">{{ f.area.name }}</span>
+          {% else %}
+          <span>— Sem área —</span>
+          {% endif %}
+          {% if not f.is_active %}<span class="text-red-500 font-medium">Inativa</span>{% endif %}
         </p>
       </div>
       <div class="flex gap-2">

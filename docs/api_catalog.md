@@ -2156,3 +2156,235 @@ Cria ou atualiza (upsert) o contexto do bot para uma categoria.
 | 400 | `identity_json` não é JSON válido |
 | 400 | `categoria` não é um dos valores aceitos |
 | 403 | Usuário não é super_admin |
+
+---
+
+## Module: Organização — Timeline de Equipes (`/rh/organizacao`)
+
+> Equipes dinâmicas (2.1b): agendamento de equipes por período + timeline visual.
+> Todas as rotas exigem sessão ativa.
+
+### `GET /rh/organizacao/equipes/timeline`
+
+Linha do tempo de equipes agendadas, com visões Dia / Semana / Mês.
+
+**Auth required:** `equipes.view`
+
+**Query params:**
+
+| Param | Tipo | Descrição |
+|---|---|---|
+| `visao` | string | `dia` \| `semana` \| `mes`. Padrão: `semana`. |
+| `data` | string (ISO) | Âncora `YYYY-MM-DD` dentro do intervalo. Padrão: hoje. |
+| `detalhe` | int | PK de `EquipeAgendamento` — abre o breakdown membro×dia com disponibilidade (folga/férias/atestado cruzados automaticamente). |
+
+**Resposta:** HTML (grade de barras coloridas por área; visão dia vira lista de cards).
+
+### `POST /rh/organizacao/equipes/agendar`
+
+Agenda uma equipe ativa para um período. Períodos da mesma equipe não podem se sobrepor.
+Membros da equipe são notificados via Aviso.
+
+**Auth required:** `equipes.edit`
+
+**Form fields:**
+
+| Campo | Tipo | Descrição |
+|---|---|---|
+| `equipe_id` | int | PK da equipe (ativa). Obrigatório. |
+| `data_inicio` | string (ISO) | Primeiro dia. Obrigatório. |
+| `data_fim` | string (ISO) | Último dia (inclusive). Obrigatório. |
+| `observacao` | string | Opcional. |
+
+**Resposta:** Redirect para a timeline com flash de resultado.
+
+**Erros (via flash):** equipe não encontrada/inativa, datas inválidas, período invertido, sobreposição com agendamento existente.
+
+### `POST /rh/organizacao/agendamentos/<id>/cancelar`
+
+Cancela (soft-delete) um agendamento. Membros são notificados via Aviso.
+
+**Auth required:** `equipes.edit`
+
+**Form fields:** `data` (string ISO, opcional — âncora para retornar à timeline).
+
+**Resposta:** Redirect para a timeline com flash de resultado.
+
+---
+
+## Module: Tarefas (`/tarefas`)
+
+> Sistema de tarefas genérico (2.10): quadro kanban com vínculos opcionais
+> (módulo/venue/área/equipe), responsáveis N:N notificados via Aviso e
+> observações do coordenador que alimentam relatórios (2.6).
+> Todas as rotas exigem sessão ativa.
+
+### `GET /tarefas/`
+
+Quadro kanban (Não iniciada | Em andamento | Concluída) com filtros.
+
+**Auth required:** `tarefas.view`
+
+**Escopo de visibilidade (2.10a):** com `tarefas.view`, o quadro mostra apenas tarefas
+das equipes em que o usuário é membro + tarefas em que é responsável + tarefas soltas
+que ele criou; o filtro de equipes lista só as equipes dele. Com `tarefas.view_all`
+(ou super admin), o quadro é completo. O mesmo escopo vale como guard de IDOR nas
+mutações (`/editar`, `/status`, `/deletar`): tarefa fora do escopo responde como
+"não encontrada".
+
+**Query params:** `area_id` (int), `equipe_id` (int), `responsavel_id` (int) — todos opcionais.
+
+### `GET+POST /tarefas/nova`
+
+Cria tarefa. **Auth:** `tarefas.create`
+
+**Form fields:** `titulo` (obrigatório), `descricao`, `prioridade` (BAIXA/NORMAL/ALTA/URGENTE),
+`prazo` (ISO), `area_id`, `equipe_id`, `periodo_tipo` (DIA/SEMANA), `periodo_referencia` (ISO),
+`responsaveis` (multi int — cada um é notificado via Aviso).
+
+### `GET+POST /tarefas/<id>/editar`
+
+Edita campos, sincroniza responsáveis e acrescenta observação do coordenador.
+**Auth:** `tarefas.edit`
+
+**Form fields:** os mesmos de `nova`, mais `observacao` (str — acrescentada ao
+histórico datado em `observacoes_coordenacao`).
+
+### `POST /tarefas/<id>/status`
+
+Move a tarefa no quadro. **Auth:** `tarefas.concluir`
+
+**Form fields:** `status` (ABERTA | EM_ANDAMENTO | CONCLUIDA | CANCELADA).
+Concluir notifica o criador (se não for quem concluiu). Mudar para o mesmo
+status retorna erro amigável via flash.
+
+### `POST /tarefas/<id>/deletar`
+
+Exclui (soft-delete). **Auth:** `tarefas.delete`
+
+### `POST /tarefas/<id>/comentar`
+
+Adiciona comentário à tarefa (2.10b). **Auth:** `tarefas.view` + escopo (2.10a).
+
+**Form fields:** `texto` (obrigatório). `@nome` (primeiro ou último nome,
+sem distinção de acentos/caixa) menciona um colaborador ativo, que recebe
+Aviso com `referencia_tipo='tarefa'`; o autor nunca é notificado; token sem
+correspondência é ignorado.
+
+### `POST /tarefas/comentarios/<id>/deletar`
+
+Exclui (soft-delete) um comentário. **Auth:** `tarefas.view` + escopo.
+Autor exclui o próprio; terceiros precisam de `tarefas.edit` (moderação).
+
+**Form fields:** `tarefa_id` (int — retorno à tela de edição).
+
+### `GET /tarefas/<id>/detalhe`
+
+Fragmento HTML do modal do card (2.10d) — detalhes, responsáveis, observações
+e comentários com composer. Consumido via fetch pelo quadro; não é página
+completa. **Auth:** `tarefas.view` + escopo (2.10a). 404 se inexistente,
+deletada ou fora do escopo.
+
+---
+
+## Module: PDV — Ponto de Venda de Balcão (`/api/v1/pdv`)
+
+API JSON da SPA de caixa. Contratos completos: `docs/pdv/README.md`.
+Todas exigem sessão + permissão do grupo `pdv`.
+
+### `POST /api/v1/pdv/shifts/open`
+Abre turno de caixa (operador = sessão). Body: `source_id`, `opening_float_amount?`, `opening_float_pix?`.
+**Auth:** `pdv.manage_shift`. 201 · 400.
+
+### `POST /api/v1/pdv/shifts/<id>/close`
+Fecha turno com conferência de duas fontes: gaveta física e fundo PIX de troco. Body: `closing_counted_amount`, `closing_counted_pix?`, `discrepancy_reason?`. Divergência sem motivo retorna 409 com detalhe; divergência com motivo fica `PENDING_APPROVAL`.
+**Auth:** `pdv.manage_shift`. 200 · 400 · 409.
+
+### `POST /api/v1/pdv/shifts/<id>/approve-close`
+Aprova fechamento com quebra de caixa (`PENDING_APPROVAL` → `CLOSED`); o operador do turno não pode aprovar a própria quebra.
+**Auth:** `pdv.manage_shift`. 200 · 400.
+
+### `GET /api/v1/pdv/shifts/pending-approval`
+Lista turnos com quebra de caixa aguardando aprovação.
+**Auth:** `pdv.view_reports`. 200.
+
+### `GET /api/v1/pdv/shifts/<id>/report`
+Vendas do turno agrupadas por método de pagamento.
+**Auth:** `pdv.view_reports`. 200 · 404.
+
+### `GET /api/v1/pdv/sync-logs?outcome=&limit=`
+Lista tentativas recentes da fila offline (`sistur_pdv_offline_sync_log`) para reconciliação gerencial. Retorna status, terminal, UUID da venda e resumo operacional do payload, sem expor o JSON bruto.
+**Auth:** `pdv.view_reports`. 200 · 400.
+
+### `GET /api/v1/pdv/catalog?source_id=`
+Catálogo do venue com flag `pdv_offline_allowed` por item (🟢 consumível / 🔴 recurso finito). Cacheável via ETag/`If-None-Match` → 304.
+**Auth:** `pdv.operate`. 200 · 304 · 400 · 404.
+
+### `POST /api/v1/pdv/quote`
+Cotação autoritativa server-side (ReservaPricingService). Body: `source_id`, `items`, `manual_discount_percent?`, `check_in?`, `check_out?`, `category_id?`.
+**Auth:** `pdv.operate`. 200 · 400.
+
+### `POST /api/v1/pdv/manager-override/authorize`
+Valida CPF/senha de funcionário com `pdv.manage_shift` e motivo obrigatório para uso pontual em `POST /sale.manager_override`.
+**Auth:** `pdv.operate`. 200 · 403.
+
+### `POST /api/v1/pdv/sale`
+Venda avulsa de balcão — **idempotente por `client_sale_uuid`**. CASH/EXTERNAL_CARD_TERMINAL → Reserva nasce PAID; MP_PIX/MP_CARD → PENDING (webhook MP). CASH aceita `change_source` (`CASH` ou `PIX`) para indicar de onde saiu o troco. Suporta `synced_offline`+`device_id` (trilha em `sistur_pdv_offline_sync_log`), `force_overbooking` apenas com `manager_override` auditado (ignora o lock de estoque), e `offline_override_note` ({cpf, reason} — declaração não verificada por senha para item 🔴 adicionado offline; **não** ignora o lock, pode ser rejeitada com 409 no sync).
+**Auth:** `pdv.operate`. 201 · 200 (duplicata) · 400 · 409 (OverbookingError com detalhe de conflito).
+
+### `POST /api/v1/pdv/sale/comanda-append`
+Anexa itens à comanda de reserva ativa (nova versão via atualizar; PAID→PENDING se total mudou). Idempotente.
+**Auth:** `pdv.operate`. 201 · 200 · 400 · 409.
+
+### `GET /api/v1/pdv/customer-lookup?q=&source_id=?`
+Busca reservas ativas por CPF/CNPJ ou nome (≥ 3 chars, máx. 20).
+**Auth:** `pdv.operate`. 200 · 400.
+
+### `GET /api/v1/pdv/held-carts?shift_id=` · `POST /api/v1/pdv/held-carts` · `POST /api/v1/pdv/held-carts/<id>/resolve`
+Espelho servidor de carrinhos suspensos (primário é localStorage na SPA).
+**Auth:** `pdv.operate`. 200/201 · 400 · 404.
+
+### `GET /api/v1/pdv/shifts/current`
+Turno OPEN do operador em sessão (restauração da SPA pós-F5). `{"shift": {...}|null}`.
+**Auth:** `pdv.operate`. 200.
+
+### `GET /api/v1/pdv/sources`
+Venues ativos para abertura de turno. `{"sources": [{"id","name"}]}`.
+**Auth:** `pdv.operate`. 200.
+
+### `GET /reservas/pdv`
+SPA do caixa (Fase 2) — página única com turno, busca 0ms, carrinho anti-F5, venda suspensa, pagamento com troco e comanda. Ver `docs/pdv/README.md`.
+**Auth:** `pdv.operate`. 200.
+
+### `GET /reservas/pdv/reconciliacao`
+Tela gerencial de triagem dos syncs offline aceitos/rejeitados, com filtro por outcome.
+**Auth:** `pdv.view_reports`. 200.
+
+### `POST /admin/configuracoes/modulos/nomes`
+
+Salva os nomes de exibição dos módulos (white-label interno, 2.12). A chave
+interna do módulo (permissões, rotas, auditoria) nunca muda — só o rótulo em
+cards, títulos e na tela de permissões.
+
+**Auth required:** Sessão ativa + `Role.is_super_admin = True`
+
+**Form fields:** `nome_<modulo>` (str) para cada módulo renomeável
+(`rh`, `ponto`, `tarefas`, `estoque`, `restaurante`, `reservas`, `avisos`).
+Vazio volta ao nome padrão. Persistido em `SystemSetting`
+(`modulo.<chave>.nome`), auditado.
+
+**Resposta:** Redirect para `/admin/configuracoes/` com flash de resultado.
+
+### Threads e Checklist (2.10c)
+
+**`POST /tarefas/<id>/comentar`** ganhou o campo opcional `parent_id` (int):
+responde outro comentário da mesma tarefa, formando threads com N níveis
+(estilo Reddit). O autor do comentário-pai recebe Aviso de resposta (exceto
+auto-resposta); menção ao pai não duplica o aviso. Comentário removido com
+respostas ativas vira placeholder na árvore; removido sem respostas some.
+
+**`POST /tarefas/<id>/checklist`** — adiciona subitem (`descricao`, obrigatório).
+**`POST /tarefas/checklist/<item_id>/alternar`** — marca/desmarca o item.
+**`POST /tarefas/checklist/<item_id>/remover`** — remove (conteúdo preservado
+na auditoria). Todas atrás de `tarefas.view` + escopo 2.10a (resolvido via a
+tarefa do item).

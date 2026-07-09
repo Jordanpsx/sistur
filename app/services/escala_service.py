@@ -72,6 +72,40 @@ def _label_do_horario(horario) -> str | None:
     return "NOITE"
 
 
+_LABELS_HUMANOS = {"MANHA": "Manhã", "TARDE": "Tarde", "NOITE": "Noite", "PLANTAO": "Plantão"}
+
+
+def _descrever_dia(tipo: str, labels: list[str]) -> str:
+    """Descrição legível de um dia de escala (ex.: "Trabalho (Manhã)" ou "Folga")."""
+    if tipo == "FOLGA":
+        return "Folga"
+    if labels:
+        turnos = ", ".join(_LABELS_HUMANOS.get(l, l) for l in labels)
+        return f"Trabalho ({turnos})"
+    return "Trabalho"
+
+
+def _notificar_escala(funcionario_id: int, titulo: str, mensagem: str, ator_id: int | None) -> None:
+    """Envia um Aviso de escala ao funcionário (melhor esforço).
+
+    A notificação nunca deve impedir o registro da escala: destinatário
+    inativo (ou outra falha de validação do aviso) é ignorado silenciosamente.
+    """
+    from app.services.aviso_service import AvisoService
+
+    try:
+        AvisoService.criar(
+            destinatario_id=funcionario_id,
+            titulo=titulo,
+            mensagem=mensagem,
+            tipo="SISTEMA",
+            remetente_id=ator_id,
+            ator_id=ator_id,
+        )
+    except ValueError:
+        pass
+
+
 class EscalaService(BaseService):
     """Gerencia escalas por funcionário × dia (estado base + rótulos de turno)."""
 
@@ -178,10 +212,13 @@ class EscalaService(BaseService):
         equipe_id: int | None = None,
         observacao: str | None = None,
         ator_id: int | None = None,
+        notificar: bool = True,
     ) -> EscalaEntrada:
         """Registra ou atualiza a escala de um funcionário em uma data.
 
         Upsert: se já existir entrada para (funcionario_id, data), atualiza.
+        Publicar = existir entrada (D7): por isso o funcionário é notificado
+        via Aviso quando o dia é criado ou muda de estado (tipo/labels).
 
         Args:
             funcionario_id: PK do funcionário.
@@ -192,6 +229,9 @@ class EscalaService(BaseService):
             equipe_id: Equipe associada (opcional).
             observacao: Observação livre (opcional).
             ator_id: ID do usuário que realizou a ação (para auditoria).
+            notificar: Se True (padrão), envia Aviso ao funcionário quando o
+                dia é criado ou muda. Fluxos em massa (geração/lote) passam
+                False e enviam o próprio resumo.
 
         Returns:
             EscalaEntrada persistida.
@@ -214,6 +254,7 @@ class EscalaService(BaseService):
         ).first()
 
         if existente:
+            mudou = existente.tipo != tipo or (existente.labels or []) != labels_norm
             snap_before = EscalaService._snapshot(existente, EscalaService._SNAP_FIELDS)
             existente.tipo = tipo
             existente.labels = labels_norm
@@ -230,6 +271,14 @@ class EscalaService(BaseService):
                 new_state=snap_after,
                 actor_id=ator_id,
             )
+            if notificar and mudou:
+                _notificar_escala(
+                    funcionario_id,
+                    "Alteração na sua escala",
+                    f"Sua escala de {data.strftime('%d/%m/%Y')} mudou para: "
+                    f"{_descrever_dia(tipo, labels_norm)}.",
+                    ator_id,
+                )
             return existente
 
         entrada = EscalaEntrada(
@@ -251,6 +300,14 @@ class EscalaService(BaseService):
             new_state=snap,
             actor_id=ator_id,
         )
+        if notificar:
+            _notificar_escala(
+                funcionario_id,
+                "Escala publicada",
+                f"Sua escala de {data.strftime('%d/%m/%Y')} foi definida: "
+                f"{_descrever_dia(tipo, labels_norm)}.",
+                ator_id,
+            )
         return entrada
 
     @staticmethod
@@ -278,12 +335,30 @@ class EscalaService(BaseService):
 
         Returns:
             Número de entradas criadas ou atualizadas.
+
+        Notas:
+            Em vez de um Aviso por célula, cada funcionário recebe um único
+            resumo com as datas afetadas.
         """
         count = 0
+        tipo_norm = (tipo or "").strip().upper()
+        labels_norm = [] if tipo_norm == "FOLGA" else _normalizar_labels(labels)
         for fid in funcionario_ids:
             for d in datas:
-                EscalaService.registrar(fid, d, tipo, labels, equipe_id, observacao, ator_id)
+                EscalaService.registrar(
+                    fid, d, tipo, labels, equipe_id, observacao, ator_id,
+                    notificar=False,
+                )
                 count += 1
+            if datas:
+                dias_fmt = ", ".join(d.strftime("%d/%m") for d in sorted(datas))
+                _notificar_escala(
+                    fid,
+                    "Alteração na sua escala",
+                    f"Sua escala foi atualizada para {_descrever_dia(tipo_norm, labels_norm)} "
+                    f"no(s) dia(s): {dias_fmt}.",
+                    ator_id,
+                )
         return count
 
     @staticmethod
@@ -318,6 +393,13 @@ class EscalaService(BaseService):
             previous_state=snap,
             new_state=None,
             actor_id=ator_id,
+        )
+        _notificar_escala(
+            funcionario_id,
+            "Alteração na sua escala",
+            f"A escala de {data.strftime('%d/%m/%Y')} foi removida — "
+            "vale sua jornada padrão nesse dia.",
+            ator_id,
         )
 
     @staticmethod
@@ -442,6 +524,7 @@ class EscalaService(BaseService):
                 sem_padrao.append(f)
                 continue
             label_padrao = _label_do_horario(f.horario_entrada_padrao)
+            dias_trabalho = dias_folga = escritos = 0
             for d in range(1, dias_no_mes + 1):
                 data = date(ano, mes, d)
                 ja_existe = (f.id, d) in existentes
@@ -452,14 +535,29 @@ class EscalaService(BaseService):
                 if dia_cfg.get("ativo"):
                     tipo = "NORMAL"
                     labels = [label_padrao] if label_padrao else []
+                    dias_trabalho += 1
                 else:
                     tipo = "FOLGA"
                     labels = []
-                EscalaService.registrar(f.id, data, tipo, labels, equipe_id, None, ator_id)
+                    dias_folga += 1
+                EscalaService.registrar(
+                    f.id, data, tipo, labels, equipe_id, None, ator_id,
+                    notificar=False,
+                )
+                escritos += 1
                 if ja_existe:
                     atualizados += 1
                 else:
                     criados += 1
+            # Um único resumo por funcionário, em vez de um Aviso por dia.
+            if escritos > 0:
+                _notificar_escala(
+                    f.id,
+                    "Escala publicada",
+                    f"Sua escala de {mes:02d}/{ano} foi publicada: "
+                    f"{dias_trabalho} dia(s) de trabalho e {dias_folga} folga(s).",
+                    ator_id,
+                )
 
         return {
             "criados": criados,
@@ -468,3 +566,113 @@ class EscalaService(BaseService):
             "sem_padrao": sem_padrao,
             "total_funcionarios": len(funcionarios),
         }
+
+    @staticmethod
+    def presenca_dia(data: date, area_id: int | None = None) -> list[dict]:
+        """Retorna o status de presença de cada funcionário escalado (NORMAL) em `data`.
+
+        Cruza EscalaEntrada NORMAL × TimeDay × primeira TimeEntry para derivar um
+        status operacional por colaborador. Útil para o painel de Presença do Dia
+        no dashboard de RH.
+
+        Args:
+            data: Data a consultar (geralmente date.today()).
+            area_id: Filtra por área. None = todas as áreas.
+
+        Returns:
+            Lista de dicionários, um por funcionário escalado como NORMAL, com:
+            - funcionario (Funcionario): instância do modelo
+            - status (str): "presente" | "atrasado" | "ausente" | "revisar" | "pendente"
+            - primeira_batida (datetime | None): horário UTC da primeira batida, se houver
+            - saldo (int | None): saldo_final_minutos do TimeDay, se disponível
+            - labels (list[str]): rótulos de turno (MANHA/TARDE/NOITE/PLANTAO)
+        """
+        from datetime import datetime, timezone
+        from app.models.ponto import TimeDay, TimeEntry
+        from app.services.timezone_service import TimezoneService
+
+        query = (
+            db.session.query(EscalaEntrada, Funcionario)
+            .join(Funcionario, EscalaEntrada.funcionario_id == Funcionario.id)
+            .filter(
+                EscalaEntrada.data == data,
+                EscalaEntrada.tipo == "NORMAL",
+                Funcionario.ativo == True,
+            )
+        )
+        if area_id:
+            query = query.filter(Funcionario.area_id == area_id)
+
+        escalados = query.order_by(Funcionario.nome).all()
+        if not escalados:
+            return []
+
+        fids = [funcionario.id for _, funcionario in escalados]
+
+        # Busca TimeDay em lote
+        time_days: dict[int, TimeDay] = {
+            td.funcionario_id: td
+            for td in db.session.query(TimeDay).filter(
+                TimeDay.funcionario_id.in_(fids),
+                TimeDay.shift_date == data,
+            ).all()
+        }
+
+        # Busca a primeira batida de cada funcionário no dia
+        primeiras: dict[int, datetime] = {
+            row.funcionario_id: row.primeira
+            for row in db.session.query(
+                TimeEntry.funcionario_id,
+                func.min(TimeEntry.punch_time).label("primeira"),
+            ).filter(
+                TimeEntry.funcionario_id.in_(fids),
+                TimeEntry.shift_date == data,
+            ).group_by(TimeEntry.funcionario_id).all()
+        }
+
+        hoje = datetime.now(timezone.utc).date()
+        tz = TimezoneService.system_timezone()
+        tolerancia_min = 10
+
+        resultado: list[dict] = []
+        for entrada_escala, funcionario in escalados:
+            td = time_days.get(funcionario.id)
+            primeira = primeiras.get(funcionario.id)
+
+            if td and td.auto_debit_aplicado and not primeira:
+                status = "ausente"
+            elif td and td.needs_review:
+                status = "revisar"
+            elif primeira:
+                if funcionario.horario_entrada_padrao:
+                    primeira_local = TimezoneService.ensure_utc(primeira).astimezone(tz)
+                    esperado_min = (
+                        funcionario.horario_entrada_padrao.hour * 60
+                        + funcionario.horario_entrada_padrao.minute
+                    )
+                    real_min = primeira_local.hour * 60 + primeira_local.minute
+                    status = "atrasado" if (real_min - esperado_min) > tolerancia_min else "presente"
+                else:
+                    status = "presente"
+            elif data < hoje:
+                status = "ausente"
+            elif data == hoje and funcionario.horario_entrada_padrao:
+                agora_local = datetime.now(tz)
+                esperado_min = (
+                    funcionario.horario_entrada_padrao.hour * 60
+                    + funcionario.horario_entrada_padrao.minute
+                )
+                agora_min = agora_local.hour * 60 + agora_local.minute
+                status = "ausente" if (agora_min - esperado_min) > tolerancia_min else "pendente"
+            else:
+                status = "pendente"
+
+            resultado.append({
+                "funcionario": funcionario,
+                "status": status,
+                "primeira_batida": primeira,
+                "saldo": td.saldo_final_minutos if td else None,
+                "labels": entrada_escala.labels or [],
+            })
+
+        return resultado

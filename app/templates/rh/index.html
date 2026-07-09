@@ -1263,6 +1263,106 @@
           </div>
         </div>
 
+        {# ── Presença do dia (2.3) ────────────────────────────────────────── #}
+        {% if presenca_hoje %}
+        {% set _status_cfg = {
+          'presente':  ['var(--c-success-bg)', 'var(--c-success-fg)', 'var(--c-success-bd)', '✓'],
+          'atrasado':  ['var(--c-warning-bg)', 'var(--c-warning-fg)', 'var(--c-warning-bd)', '⏱'],
+          'ausente':   ['var(--c-danger-bg)',  'var(--c-danger-fg)',  'var(--c-danger-bd)',  '✗'],
+          'revisar':   ['var(--c-warning-bg)', 'var(--c-warning-fg)', 'var(--c-warning-bd)', '?'],
+          'pendente':  ['var(--c-surface-2)',  'var(--c-text-muted)', 'var(--c-border)',     '…'],
+        } %}
+        {% set _status_label = {
+          'presente': 'Presente', 'atrasado': 'Atrasado',
+          'ausente': 'Ausente', 'revisar': 'Revisar', 'pendente': 'Pendente',
+        } %}
+        <div class="section-card">
+          <div class="section-card__header">
+            <span class="section-card__title"><svg width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-.125em" aria-hidden="true"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg> Presença de hoje</span>
+            <span class="result-count">
+              {{ presenca_hoje | length }} escalado{{ 's' if presenca_hoje | length != 1 else '' }}
+              · {{ _dow[hoje.weekday()] }} {{ '%02d/%02d' | format(hoje.day, hoje.month) }}
+            </span>
+          </div>
+          <div class="section-card__body">
+            <div style="display:flex;flex-wrap:wrap;gap:.5rem;">
+              {% for item in presenca_hoje %}
+              {% set _cfg = _status_cfg.get(item.status, _status_cfg['pendente']) %}
+              <span style="display:inline-flex;align-items:center;gap:.4rem;padding:.4rem .75rem;
+                           border-radius:999px;background:{{ _cfg[0] }};border:1px solid {{ _cfg[2] }};
+                           font-size:.8rem;min-height:36px;"
+                    title="{{ _status_label.get(item.status, item.status) }}{% if item.primeira_batida %} · 1ª batida {{ item.primeira_batida.strftime('%H:%M') }}{% endif %}">
+                <strong style="color:var(--slate-700);font-weight:600;">
+                  {{ item.funcionario.nome.split()[0] }}{% if item.funcionario.nome.split()|length > 1 %} {{ item.funcionario.nome.split()[-1] }}{% endif %}
+                </strong>
+                <span style="color:{{ _cfg[1] }};font-weight:600;font-size:.72rem;">{{ _cfg[3] }} {{ _status_label.get(item.status, item.status) }}</span>
+              </span>
+              {% endfor %}
+            </div>
+          </div>
+        </div>
+        {% endif %}
+
+        {# ── Equipes de hoje (2.9k) ──────────────────────────────────────── #}
+        {% if equipes_hoje %}
+        <div class="section-card">
+          <div class="section-card__header">
+            <span class="section-card__title"><svg width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-.125em" aria-hidden="true"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg> Equipes de hoje</span>
+            <span class="result-count">
+              {{ equipes_hoje | length }} equipe{{ 's' if equipes_hoje | length != 1 else '' }}
+              · <a href="{{ url_for('organizacao.listar_equipes') }}"
+                   style="color:inherit;">gerenciar →</a>
+            </span>
+          </div>
+          <div class="section-card__body">
+            <div style="display:flex;flex-direction:column;gap:.9rem;">
+              {% for item in equipes_hoje %}
+              <div>
+                <div style="display:flex;align-items:baseline;gap:.5rem;flex-wrap:wrap;margin-bottom:.4rem;">
+                  <strong style="color:var(--slate-800);font-size:.85rem;">{{ item.equipe.nome }}</strong>
+                  {% if item.equipe.area %}
+                  <span class="area-chip area-c{{ item.equipe.area.cor_indice }}">{{ item.equipe.area.name }}</span>
+                  {% endif %}
+                  <span style="font-size:.72rem;font-weight:600;
+                               color:{{ 'var(--c-success-fg)' if item.disponiveis == item.total and item.total > 0 else 'var(--c-warning-fg)' if item.disponiveis > 0 else 'var(--slate-400)' }};">
+                    {{ item.disponiveis }}/{{ item.total }} disponíve{{ 'l' if item.total == 1 else 'is' }}
+                  </span>
+                </div>
+                {% if item.membros %}
+                <div style="display:flex;flex-wrap:wrap;gap:.4rem;">
+                  {% for m in item.membros %}
+                  {% if m.folga_motivo %}
+                  <span style="display:inline-flex;align-items:center;gap:.4rem;padding:.35rem .7rem;
+                               border-radius:999px;background:var(--c-danger-bg);border:1px solid var(--c-danger-bd);
+                               font-size:.78rem;min-height:34px;opacity:.85;"
+                        title="{{ m.folga_motivo }}">
+                    <span style="color:var(--slate-500);font-weight:600;text-decoration:line-through;">
+                      {{ m.funcionario.nome.split()[0] }}
+                    </span>
+                    <span style="color:var(--c-danger-fg);font-weight:600;font-size:.7rem;">{{ m.folga_motivo }}</span>
+                  </span>
+                  {% else %}
+                  <span style="display:inline-flex;align-items:center;gap:.4rem;padding:.35rem .7rem;
+                               border-radius:999px;background:var(--c-surface-2);border:1px solid var(--c-border);
+                               font-size:.78rem;min-height:34px;">
+                    <span style="color:var(--slate-700);font-weight:600;">{{ m.funcionario.nome.split()[0] }}</span>
+                    {% if m.funcao %}
+                    <span style="color:var(--slate-400);font-size:.7rem;">{{ m.funcao.nome }}</span>
+                    {% endif %}
+                  </span>
+                  {% endif %}
+                  {% endfor %}
+                </div>
+                {% else %}
+                <p style="color:var(--slate-400);font-size:.78rem;font-style:italic;margin:0;">Sem membros ativos.</p>
+                {% endif %}
+              </div>
+              {% endfor %}
+            </div>
+          </div>
+        </div>
+        {% endif %}
+
         {# ── Planilha Mensal de Batidas ──────────────────────────────────── #}
         {% set _meses_pt = ['', 'Janeiro','Fevereiro','Março','Abril','Maio','Junho',
         'Julho','Agosto','Setembro','Outubro','Novembro','Dezembro'] %}
@@ -1522,7 +1622,9 @@
                   <td class="col-cargo">{{ f.cargo | e if f.cargo else '—' }}</td>
 
                   <!-- Área -->
-                  <td class="col-area">{{ f.area.name | e if f.area else '—' }}</td>
+                  <td class="col-area">
+                    {% if f.area %}<span class="area-chip area-c{{ f.area.cor_indice }}">{{ f.area.name | e }}</span>{% else %}—{% endif %}
+                  </td>
 
                   <!-- Perfil/Role -->
                   <td class="col-role">

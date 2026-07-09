@@ -58,15 +58,29 @@
       {% set membros_map = {} %}
       {% for m in equipe.membros %}{% set _ = membros_map.update({m.funcionario_id: m}) %}{% endfor %}
 
+      {% set _alertas = alertas_disp if alertas_disp is defined else {} %}
       <div id="membros-lista" class="space-y-2 max-h-72 overflow-y-auto pr-1">
         {% for func in funcionarios %}
         {% set membro = membros_map.get(func.id) %}
+        {% set avisos = _alertas.get(func.id) %}
         <div class="flex items-center gap-3 py-1" data-nome="{{ func.nome | lower }}">
           <input type="checkbox" name="membro_funcionario_id" value="{{ func.id }}"
                  id="m_{{ func.id }}"
                  {% if membro %}checked{% endif %}
                  class="w-4 h-4 rounded border-line" style="accent-color:var(--primary)" />
-          <label for="m_{{ func.id }}" class="flex-1 text-sm text-content cursor-pointer">{{ func.nome }}</label>
+          <label for="m_{{ func.id }}" class="flex-1 text-sm text-content cursor-pointer min-w-0">
+            {{ func.nome }}
+            {% if avisos %}
+            <span class="block mt-0.5" style="display:flex;flex-wrap:wrap;gap:.25rem;">
+              {% for aviso in avisos %}
+              <span style="display:inline-flex;align-items:center;gap:.25rem;padding:.1rem .5rem;
+                           border-radius:999px;background:var(--c-warning-bg);
+                           border:1px solid var(--c-warning-bd);color:var(--c-warning-fg);
+                           font-size:.68rem;font-weight:600;white-space:nowrap;">⚠ {{ aviso }}</span>
+              {% endfor %}
+            </span>
+            {% endif %}
+          </label>
           <select name="membro_funcao_{{ func.id }}"
                   class="w-36 px-2 py-1.5 rounded-lg border border-line bg-surface text-xs text-content-muted
                          focus:outline-none focus:ring-2 focus:ring-primary/30">
@@ -81,15 +95,11 @@
     </div>
     {% endif %}
 
-    <div class="flex gap-3">
-      <button type="submit"
-              class="flex-1 py-2.5 rounded-xl text-sm font-semibold text-white"
-              style="background:var(--primary);min-height:44px">
+    <div class="flex items-center gap-3">
+      <button type="submit" class="ds-btn ds-btn-primary flex-1">
         {{ 'Salvar alterações' if equipe else 'Criar equipe' }}
       </button>
-      <a href="{{ url_for('organizacao.listar_equipes') }}"
-         class="flex-1 py-2.5 rounded-xl text-sm font-semibold text-content-muted border border-line
-                text-center hover:bg-surface-2 flex items-center justify-center" style="min-height:44px">
+      <a href="{{ url_for('organizacao.listar_equipes') }}" class="ds-btn ds-btn-quiet">
         Cancelar
       </a>
     </div>

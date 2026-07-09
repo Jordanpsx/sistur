@@ -10,46 +10,17 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>{{ company_name }} | Logs de Integração</title>
 
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link
-        href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=DM+Mono:wght@400;500&display=swap"
-        rel="stylesheet" />
+    {% include '_design_system.html' %}
 
     <style>
-        /* ─── Variáveis ─────────────────────────────────────────────────────── */
-        :root {
-            --primary: #0d9488;
-            --primary-dark: #0f766e;
-            --primary-hero: #134e4a;
-            --bg-page: #f0fdfa;
-
-            --source-mp: #d97706;
-            --source-mp-bg: #fef3c7;
-            --source-wp: #0284c7;
-            --source-wp-bg: #e0f2fe;
-            --source-sync: #7c3aed;
-            --source-sync-bg: #ede9fe;
-            --source-sistur: #0f766e;
-            --source-sistur-bg: #ccfbf1;
-
-            --cat-system: #dc2626;
-            --cat-system-bg: #fee2e2;
-            --cat-bank: #b45309;
-            --cat-bank-bg: #fef3c7;
-            --cat-data: #0369a1;
-            --cat-data-bg: #e0f2fe;
-        }
-
-        * {
-            box-sizing: border-box;
-        }
+        /* ─── Base ───────────────────────────────────────────────────────────── */
+        * { box-sizing: border-box; }
 
         body {
             font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
-            background-color: var(--bg-page);
+            background-color: var(--c-bg);
             margin: 0;
-            color: #1e293b;
+            color: var(--c-text);
         }
 
         /* ─── Topbar ─────────────────────────────────────────────────────────── */
@@ -57,10 +28,10 @@
             position: sticky;
             top: 0;
             z-index: 50;
-            background: rgba(255, 255, 255, 0.88);
+            background: color-mix(in srgb, var(--c-surface) 88%, transparent);
             backdrop-filter: blur(16px);
             -webkit-backdrop-filter: blur(16px);
-            border-bottom: 1px solid rgba(0, 0, 0, 0.06);
+            border-bottom: 1px solid var(--c-border);
         }
 
         .topbar-inner {
@@ -89,11 +60,11 @@
         .topbar-title {
             font-size: 0.9rem;
             font-weight: 700;
-            color: #1e293b;
+            color: var(--c-text);
         }
 
         .topbar-sub {
-            color: #94a3b8;
+            color: var(--c-text-muted);
             font-weight: 400;
         }
 
@@ -103,23 +74,23 @@
             gap: 0.375rem;
             font-size: 0.8rem;
             font-weight: 600;
-            color: #64748b;
+            color: var(--c-text-muted);
             text-decoration: none;
             padding: 0.375rem 0.875rem;
             border-radius: 8px;
-            border: 1px solid #e2e8f0;
+            border: 1px solid var(--c-border);
             transition: all 0.15s;
         }
 
         .topbar-back:hover {
-            background: var(--bg-page);
-            border-color: var(--primary);
-            color: var(--primary);
+            background: var(--c-surface-2);
+            border-color: var(--c-primary);
+            color: var(--c-primary);
         }
 
         /* ─── Page header ────────────────────────────────────────────────────── */
         .page-header {
-            background: linear-gradient(135deg, var(--primary-hero) 0%, var(--primary-dark) 100%);
+            background: linear-gradient(135deg, #134e4a 0%, #0f766e 100%);
             padding: 1.75rem 1.5rem;
         }
 
@@ -169,8 +140,8 @@
 
         /* ─── Sidebar + Calendário ───────────────────────────────────────────── */
         .sidebar {
-            background: #fff;
-            border: 1px solid #e2e8f0;
+            background: var(--c-surface);
+            border: 1px solid var(--c-border);
             border-radius: 14px;
             overflow: hidden;
             position: sticky;
@@ -179,7 +150,7 @@
 
         .sidebar-header {
             padding: 0.875rem 1rem;
-            border-bottom: 1px solid #f1f5f9;
+            border-bottom: 1px solid var(--c-border);
             display: flex;
             align-items: center;
             justify-content: space-between;
@@ -190,7 +161,7 @@
             font-weight: 700;
             letter-spacing: 0.08em;
             text-transform: uppercase;
-            color: #94a3b8;
+            color: var(--c-text-muted);
         }
 
         .cal-wrapper {
@@ -207,12 +178,12 @@
         .cal-nav-btn {
             width: 28px;
             height: 28px;
-            border: 1px solid #e2e8f0;
+            border: 1px solid var(--c-border);
             border-radius: 6px;
-            background: #f8fafc;
+            background: var(--c-surface-2);
             cursor: pointer;
             font-size: 1.1rem;
-            color: #475569;
+            color: var(--c-text-muted);
             display: flex;
             align-items: center;
             justify-content: center;
@@ -222,15 +193,15 @@
         }
 
         .cal-nav-btn:hover {
-            background: var(--bg-page);
-            border-color: var(--primary);
-            color: var(--primary);
+            background: var(--c-surface);
+            border-color: var(--c-primary);
+            color: var(--c-primary);
         }
 
         .cal-month-label {
             font-size: 0.78rem;
             font-weight: 700;
-            color: #1e293b;
+            color: var(--c-text);
             text-align: center;
         }
 
@@ -245,7 +216,7 @@
             font-size: 0.58rem;
             font-weight: 700;
             letter-spacing: 0.04em;
-            color: #94a3b8;
+            color: var(--c-text-muted);
             padding: 0.25rem 0;
             text-transform: uppercase;
         }
@@ -260,21 +231,21 @@
             font-weight: 500;
             cursor: pointer;
             border-radius: 5px;
-            color: #475569;
+            color: var(--c-text-muted);
             transition: background 0.1s, color 0.1s;
             user-select: none;
         }
 
         .cal-day:hover:not(.cal-day-empty) {
-            background: #f1f5f9;
-            color: var(--primary);
+            background: var(--c-surface-2);
+            color: var(--c-primary);
         }
 
         .cal-day-empty { cursor: default; }
 
         .cal-day-today {
             font-weight: 800;
-            color: var(--primary);
+            color: var(--c-primary);
         }
 
         /* Ponto vermelho embaixo de dias com erros */
@@ -287,25 +258,25 @@
             width: 4px;
             height: 4px;
             border-radius: 50%;
-            background: #ef4444;
+            background: var(--c-danger-fg);
         }
 
         /* Dias dentro do intervalo selecionado */
         .cal-day-in-range {
-            background: #ccfbf1;
-            color: var(--primary-dark);
+            background: color-mix(in srgb, var(--c-primary) 15%, var(--c-surface));
+            color: var(--c-primary);
             border-radius: 0;
         }
 
         /* Extremidades do intervalo */
         .cal-day-sel-start {
-            background: var(--primary) !important;
+            background: var(--c-primary) !important;
             color: #fff !important;
             border-radius: 5px 0 0 5px;
         }
 
         .cal-day-sel-end {
-            background: var(--primary) !important;
+            background: var(--c-primary) !important;
             color: #fff !important;
             border-radius: 0 5px 5px 0;
         }
@@ -323,7 +294,7 @@
         .cal-footer {
             margin-top: 0.75rem;
             padding-top: 0.625rem;
-            border-top: 1px solid #f1f5f9;
+            border-top: 1px solid var(--c-border);
             display: flex;
             flex-direction: column;
             gap: 0.5rem;
@@ -331,7 +302,7 @@
 
         .cal-selection-label {
             font-size: 0.72rem;
-            color: #64748b;
+            color: var(--c-text-muted);
             text-align: center;
             min-height: 1.2em;
             font-family: 'DM Mono', monospace;
@@ -340,7 +311,7 @@
         .cal-apply-btn {
             width: 100%;
             height: 36px;
-            background: var(--primary);
+            background: var(--c-primary);
             color: #fff;
             border: none;
             border-radius: 8px;
@@ -351,7 +322,9 @@
             transition: background 0.15s;
         }
 
-        .cal-apply-btn:hover { background: var(--primary-dark); }
+        .cal-apply-btn:hover {
+            background: color-mix(in srgb, var(--c-primary) 82%, #000);
+        }
 
         .cal-apply-btn:disabled {
             opacity: 0.5;
@@ -361,20 +334,20 @@
         .cal-clear-link {
             text-align: center;
             font-size: 0.72rem;
-            color: #94a3b8;
+            color: var(--c-text-muted);
             text-decoration: none;
             cursor: pointer;
             display: block;
         }
 
-        .cal-clear-link:hover { color: #dc2626; }
+        .cal-clear-link:hover { color: var(--c-danger-fg); }
 
         .cal-legend {
             display: flex;
             align-items: center;
             gap: 0.3rem;
             font-size: 0.65rem;
-            color: #94a3b8;
+            color: var(--c-text-muted);
             justify-content: center;
             margin-top: 0.375rem;
         }
@@ -383,7 +356,7 @@
             width: 5px;
             height: 5px;
             border-radius: 50%;
-            background: #ef4444;
+            background: var(--c-danger-fg);
             flex-shrink: 0;
         }
 
@@ -394,8 +367,8 @@
 
         /* ─── Filter bar ─────────────────────────────────────────────────────── */
         .filter-bar {
-            background: #fff;
-            border: 1px solid #e2e8f0;
+            background: var(--c-surface);
+            border: 1px solid var(--c-border);
             border-radius: 14px;
             padding: 1rem 1.25rem;
             margin-bottom: 1rem;
@@ -418,38 +391,37 @@
             font-weight: 700;
             letter-spacing: 0.08em;
             text-transform: uppercase;
-            color: #94a3b8;
+            color: var(--c-text-muted);
         }
 
         .filter-select {
             height: 40px;
-            padding: 0 0.875rem;
-            border: 1px solid #e2e8f0;
+            padding: 0 2.25rem 0 0.875rem;
+            border: 1px solid var(--c-border);
             border-radius: 8px;
             font-size: 0.85rem;
             font-family: inherit;
-            color: #1e293b;
-            background-color: #f8fafc;
+            color: var(--c-text);
+            background-color: var(--c-surface-2);
             cursor: pointer;
-            transition: border-color 0.15s;
+            transition: border-color 0.15s, background-color 0.15s;
             -webkit-appearance: none;
             appearance: none;
             background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%2394a3b8' stroke-width='2.5'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
             background-repeat: no-repeat;
             background-position: right 0.75rem center;
-            padding-right: 2.25rem;
         }
 
         .filter-select:focus {
             outline: none;
-            border-color: var(--primary);
-            background-color: #fff;
+            border-color: var(--c-primary);
+            background-color: var(--c-surface);
         }
 
         .btn-filter {
             height: 40px;
             padding: 0 1.25rem;
-            background: var(--primary);
+            background: var(--c-primary);
             color: #fff;
             border: none;
             border-radius: 8px;
@@ -465,15 +437,15 @@
         }
 
         .btn-filter:hover {
-            background: var(--primary-dark);
+            background: color-mix(in srgb, var(--c-primary) 82%, #000);
         }
 
         .btn-clear {
             height: 40px;
             padding: 0 1rem;
             background: transparent;
-            color: #64748b;
-            border: 1px solid #e2e8f0;
+            color: var(--c-text-muted);
+            border: 1px solid var(--c-border);
             border-radius: 8px;
             font-size: 0.8rem;
             font-weight: 600;
@@ -488,9 +460,9 @@
         }
 
         .btn-clear:hover {
-            background: #fef2f2;
-            color: #dc2626;
-            border-color: #fecaca;
+            background: var(--c-danger-bg);
+            color: var(--c-danger-fg);
+            border-color: color-mix(in srgb, var(--c-danger-fg) 35%, transparent);
         }
 
         /* ─── Day title bar ──────────────────────────────────────────────────── */
@@ -506,7 +478,7 @@
         .day-title {
             font-size: 0.95rem;
             font-weight: 700;
-            color: #1e293b;
+            color: var(--c-text);
             display: flex;
             align-items: center;
             gap: 0.5rem;
@@ -514,15 +486,15 @@
 
         .results-count {
             font-size: 0.78rem;
-            color: #94a3b8;
+            color: var(--c-text-muted);
             font-weight: 500;
         }
 
         /* ─── Table wrapper ──────────────────────────────────────────────────── */
         .table-card {
-            background: #fff;
+            background: var(--c-surface);
             border-radius: 14px;
-            border: 1px solid #e2e8f0;
+            border: 1px solid var(--c-border);
             overflow: hidden;
         }
 
@@ -539,8 +511,8 @@
         }
 
         thead {
-            background: #f8fafc;
-            border-bottom: 1px solid #e2e8f0;
+            background: var(--c-surface-2);
+            border-bottom: 1px solid var(--c-border);
         }
 
         thead th {
@@ -550,12 +522,12 @@
             font-weight: 700;
             letter-spacing: 0.08em;
             text-transform: uppercase;
-            color: #94a3b8;
+            color: var(--c-text-muted);
             white-space: nowrap;
         }
 
         tbody tr {
-            border-bottom: 1px solid #f1f5f9;
+            border-bottom: 1px solid color-mix(in srgb, var(--c-border) 60%, transparent);
             transition: background 0.1s;
         }
 
@@ -564,26 +536,31 @@
         }
 
         tbody tr:hover {
-            background: #f8fafc;
+            background: var(--c-surface-2);
         }
 
         tbody td {
             padding: 0.75rem 1rem;
             vertical-align: middle;
-            color: #334155;
+            color: var(--c-text);
         }
 
         .td-timestamp {
             font-family: 'DM Mono', monospace;
             font-size: 0.75rem;
-            color: #64748b;
+            color: var(--c-text-muted);
             white-space: nowrap;
+        }
+
+        .td-log-id {
+            font-size: 0.68rem;
+            color: var(--c-border);
         }
 
         .td-code {
             font-family: 'DM Mono', monospace;
             font-size: 0.72rem;
-            color: #64748b;
+            color: var(--c-text-muted);
         }
 
         .td-message {
@@ -592,19 +569,33 @@
             text-overflow: ellipsis;
             white-space: nowrap;
             font-size: 0.8rem;
-            color: #334155;
+            color: var(--c-text);
         }
 
         .td-reserva {
             font-family: 'DM Mono', monospace;
             font-size: 0.72rem;
-            color: #64748b;
+            color: var(--c-text-muted);
+        }
+
+        .td-reserva-link {
+            color: var(--c-primary);
+            font-weight: 600;
+            text-decoration: none;
+        }
+
+        .td-reserva-link:hover {
+            text-decoration: underline;
+        }
+
+        .td-null {
+            color: var(--c-border);
         }
 
         .td-ip {
             font-family: 'DM Mono', monospace;
             font-size: 0.72rem;
-            color: #94a3b8;
+            color: var(--c-text-muted);
         }
 
         /* ─── Source badges ──────────────────────────────────────────────────── */
@@ -620,23 +611,23 @@
         }
 
         .badge-mp_bricks {
-            background: var(--source-mp-bg);
-            color: var(--source-mp);
+            background: color-mix(in srgb, #d97706 12%, var(--c-surface));
+            color: color-mix(in srgb, #d97706 90%, var(--c-text));
         }
 
         .badge-wp_internal {
-            background: var(--source-wp-bg);
-            color: var(--source-wp);
+            background: color-mix(in srgb, #0284c7 12%, var(--c-surface));
+            color: color-mix(in srgb, #0284c7 90%, var(--c-text));
         }
 
         .badge-sistur_sync {
-            background: var(--source-sync-bg);
-            color: var(--source-sync);
+            background: color-mix(in srgb, #7c3aed 12%, var(--c-surface));
+            color: color-mix(in srgb, #7c3aed 90%, var(--c-text));
         }
 
         .badge-sistur_qr {
-            background: var(--source-sistur-bg);
-            color: var(--source-sistur);
+            background: color-mix(in srgb, var(--c-primary) 12%, var(--c-surface));
+            color: var(--c-primary);
         }
 
         /* ─── Category badges ────────────────────────────────────────────────── */
@@ -652,29 +643,29 @@
         }
 
         .badge-cat-system {
-            background: var(--cat-system-bg);
-            color: var(--cat-system);
+            background: color-mix(in srgb, var(--c-danger-fg) 12%, var(--c-surface));
+            color: var(--c-danger-fg);
         }
 
         .badge-cat-client_bank {
-            background: var(--cat-bank-bg);
-            color: var(--cat-bank);
+            background: color-mix(in srgb, var(--c-warning-fg) 12%, var(--c-surface));
+            color: var(--c-warning-fg);
         }
 
         .badge-cat-invalid_data {
-            background: var(--cat-data-bg);
-            color: var(--cat-data);
+            background: color-mix(in srgb, #0369a1 12%, var(--c-surface));
+            color: color-mix(in srgb, #0369a1 90%, var(--c-text));
         }
 
         .badge-cat-unknown {
-            background: #f1f5f9;
-            color: #94a3b8;
+            background: var(--c-surface-2);
+            color: var(--c-text-muted);
         }
 
         .td-status-detail {
             font-family: 'DM Mono', monospace;
             font-size: 0.68rem;
-            color: #94a3b8;
+            color: var(--c-text-muted);
             white-space: nowrap;
         }
 
@@ -685,7 +676,7 @@
             gap: 0.25rem;
             font-size: 0.72rem;
             font-weight: 600;
-            color: var(--primary);
+            color: var(--c-primary);
             background: none;
             border: none;
             cursor: pointer;
@@ -696,7 +687,7 @@
         }
 
         .btn-details:hover {
-            background: var(--bg-page);
+            background: var(--c-surface-2);
         }
 
         /* ─── Empty state ────────────────────────────────────────────────────── */
@@ -709,24 +700,24 @@
             width: 48px;
             height: 48px;
             border-radius: 14px;
-            background: #f1f5f9;
+            background: var(--c-surface-2);
             display: inline-flex;
             align-items: center;
             justify-content: center;
-            color: #94a3b8;
+            color: var(--c-text-muted);
             margin-bottom: 1rem;
         }
 
         .empty-state h3 {
             font-size: 0.95rem;
             font-weight: 700;
-            color: #475569;
+            color: var(--c-text-muted);
             margin: 0 0 0.375rem;
         }
 
         .empty-state p {
             font-size: 0.8rem;
-            color: #94a3b8;
+            color: var(--c-text-muted);
             margin: 0;
         }
 
@@ -737,13 +728,13 @@
             justify-content: center;
             gap: 0.5rem;
             padding: 1.25rem 1rem;
-            border-top: 1px solid #f1f5f9;
+            border-top: 1px solid var(--c-border);
             flex-wrap: wrap;
         }
 
         .page-info {
             font-size: 0.78rem;
-            color: #64748b;
+            color: var(--c-text-muted);
             font-weight: 500;
             padding: 0 0.5rem;
         }
@@ -759,17 +750,17 @@
             font-weight: 600;
             font-family: inherit;
             text-decoration: none;
-            border: 1px solid #e2e8f0;
-            color: #475569;
-            background: #fff;
+            border: 1px solid var(--c-border);
+            color: var(--c-text-muted);
+            background: var(--c-surface);
             transition: all 0.15s;
             cursor: pointer;
         }
 
         .page-btn:hover {
-            background: var(--bg-page);
-            border-color: var(--primary);
-            color: var(--primary);
+            background: var(--c-surface-2);
+            border-color: var(--c-primary);
+            color: var(--c-primary);
         }
 
         .page-btn.disabled {
@@ -783,7 +774,7 @@
             display: none;
             position: fixed;
             inset: 0;
-            background: rgba(15, 23, 42, 0.45);
+            background: rgba(15, 23, 42, 0.55);
             z-index: 200;
             align-items: center;
             justify-content: center;
@@ -795,13 +786,13 @@
         }
 
         .modal-box {
-            background: #fff;
+            background: var(--c-surface);
             border-radius: 16px;
             max-width: 640px;
             width: 100%;
             max-height: 80vh;
             overflow-y: auto;
-            box-shadow: 0 24px 64px rgba(0, 0, 0, 0.18);
+            box-shadow: 0 24px 64px rgba(0, 0, 0, 0.28);
         }
 
         .modal-header {
@@ -809,14 +800,14 @@
             align-items: center;
             justify-content: space-between;
             padding: 1.25rem 1.5rem;
-            border-bottom: 1px solid #f1f5f9;
+            border-bottom: 1px solid var(--c-border);
         }
 
         .modal-header h3 {
             font-size: 0.95rem;
             font-weight: 700;
             margin: 0;
-            color: #1e293b;
+            color: var(--c-text);
         }
 
         .modal-close {
@@ -827,15 +818,15 @@
             height: 32px;
             border-radius: 8px;
             border: none;
-            background: #f1f5f9;
+            background: var(--c-surface-2);
             cursor: pointer;
-            color: #64748b;
+            color: var(--c-text-muted);
             transition: all 0.1s;
         }
 
         .modal-close:hover {
-            background: #fee2e2;
-            color: #dc2626;
+            background: var(--c-danger-bg);
+            color: var(--c-danger-fg);
         }
 
         .modal-body {
@@ -855,26 +846,31 @@
             font-weight: 700;
             letter-spacing: 0.08em;
             text-transform: uppercase;
-            color: #94a3b8;
+            color: var(--c-text-muted);
             margin: 0 0 0.4rem;
         }
 
         .modal-value {
             font-size: 0.83rem;
-            color: #334155;
+            color: var(--c-text);
             word-break: break-word;
+        }
+
+        .modal-ua-value {
+            font-size: 0.75rem;
+            color: var(--c-text-muted);
         }
 
         .modal-json {
             font-family: 'DM Mono', monospace;
             font-size: 0.78rem;
-            background: #f8fafc;
-            border: 1px solid #e2e8f0;
+            background: var(--c-surface-2);
+            border: 1px solid var(--c-border);
             border-radius: 8px;
             padding: 0.875rem 1rem;
             white-space: pre-wrap;
             word-break: break-all;
-            color: #334155;
+            color: var(--c-text);
             margin: 0;
             max-height: 260px;
             overflow-y: auto;
@@ -889,10 +885,6 @@
 
             .sidebar {
                 position: static;
-            }
-
-            .sidebar-days {
-                max-height: 200px;
             }
 
             .topbar-inner {
@@ -1091,7 +1083,7 @@
                                 <!-- Hora -->
                                 <td class="td-timestamp">
                                     {{ log.created_at.strftime('%H:%M:%S') }}<br>
-                                    <span style="color:#cbd5e1;font-size:0.68rem;">#{{ log.id }}</span>
+                                    <span class="td-log-id">#{{ log.id }}</span>
                                 </td>
 
                                 <!-- Fonte (badge) -->
@@ -1130,10 +1122,10 @@
                                 <td class="td-reserva">
                                     {% if log.reserva_id %}
                                     <a href="{{ url_for('reservas.detalhe', reserva_id=log.reserva_id) }}"
-                                       style="color:#0d9488;font-weight:600;text-decoration:none;"
+                                       class="td-reserva-link"
                                        target="_blank">#{{ log.reserva_id }}</a>
                                     {% else %}
-                                    <span style="color:#e2e8f0;">—</span>
+                                    <span class="td-null">—</span>
                                     {% endif %}
                                 </td>
 
@@ -1232,7 +1224,7 @@
                 </div>
                 <div class="modal-field" id="modal-ua-section">
                     <p class="modal-section-label">User-Agent</p>
-                    <p class="modal-value" id="modal-ua" style="font-size:0.75rem;color:#64748b;"></p>
+                    <p class="modal-value modal-ua-value" id="modal-ua"></p>
                 </div>
                 <div class="modal-field">
                     <p class="modal-section-label">Raw Payload</p>

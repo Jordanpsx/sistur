@@ -34,7 +34,9 @@ from app.models.funcionario import Funcionario
 from app.services.configuracao_service import (
     ConfiguracaoService, CHAVE_BRANDING_EMPRESA_NOME, CHAVE_EMPRESA_RAZAO_SOCIAL, CHAVE_EMPRESA_CNPJ, CHAVE_EMPRESA_ENDERECO,
 )
+from app.services.escala_service import EscalaService
 from app.services.funcionario_service import FuncionarioService
+from app.services.organizacao_service import OrganizacaoService
 from app.services.qr_service import QRService
 from app.services.rh_service import RHService
 from app.services.role_service import RoleService
@@ -85,6 +87,8 @@ def dashboard():
     resumo = RHService.resumo_mensal(ano, mes)
     alertas = RHService.alertas_revisao(7)
     folgas_hoje = RHService.funcionarios_de_folga(hoje)
+    presenca_hoje = EscalaService.presenca_dia(hoje)
+    equipes_hoje = OrganizacaoService.equipes_do_dia(hoje, folgas=folgas_hoje)
     matriz = RHService.matriz_batidas_mes(ano, mes, page=pag_matriz)
 
     # Meses adjacentes para navegação ← →
@@ -117,6 +121,8 @@ def dashboard():
         resumo=resumo,
         alertas=alertas,
         folgas_hoje=folgas_hoje,
+        presenca_hoje=presenca_hoje,
+        equipes_hoje=equipes_hoje,
         hoje=hoje,
         matriz=matriz,
         dias_semana_labels=dias_semana_labels,

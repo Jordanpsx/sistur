@@ -8,7 +8,9 @@ calendario_mes, resumo_mes, registrar_lote, gerar_a_partir_do_padrao.
 
 from __future__ import annotations
 
-from datetime import date, time
+from datetime import date, datetime, time, timezone
+from unittest.mock import patch
+from zoneinfo import ZoneInfo
 
 import pytest
 
@@ -16,6 +18,7 @@ from app.core.models import AuditLog, AuditAction
 from app.extensions import db as _db
 from app.models.escala import EscalaEntrada
 from app.models.funcionario import Funcionario
+from app.models.ponto import TimeDay, TimeEntry
 from app.services.escala_service import EscalaService
 
 _DATA = date(2026, 6, 15)
@@ -362,3 +365,280 @@ class TestGerarDoPadrao:
             n = _db.session.query(EscalaEntrada).filter_by(funcionario_id=f.id).count()
         assert n == 0
         assert res["total_funcionarios"] == 0
+
+
+# ---------------------------------------------------------------------------
+# presenca_dia
+# ---------------------------------------------------------------------------
+
+# Data no passado para evitar lógica de "hoje" nos testes sem mock de datetime
+_DIA_PASSADO = date(2026, 1, 15)
+
+_UTC_TZ = ZoneInfo("UTC")
+_PATCH_TZ = patch(
+    "app.services.timezone_service.ConfiguracaoService.get",
+    return_value="UTC",
+)
+
+
+def _func_para_presenca(nome: str = "Func", cpf: str = "52998224725",
+                        horario: time | None = time(8, 0)) -> Funcionario:
+    f = Funcionario(
+        nome=nome, cpf=cpf, ativo=True,
+        minutos_esperados_dia=480,
+        horario_entrada_padrao=horario,
+    )
+    _db.session.add(f)
+    _db.session.flush()
+    return f
+
+
+def _escala_normal(funcionario_id: int, data: date) -> EscalaEntrada:
+    e = EscalaEntrada(funcionario_id=funcionario_id, data=data, tipo="NORMAL", labels=[])
+    _db.session.add(e)
+    _db.session.flush()
+    return e
+
+
+def _time_day(funcionario_id: int, data: date, *,
+              minutos_trabalhados: int = 0,
+              needs_review: bool = False,
+              auto_debit_aplicado: bool = False,
+              saldo_final_minutos: int = 0) -> TimeDay:
+    td = TimeDay(
+        funcionario_id=funcionario_id,
+        shift_date=data,
+        expected_minutes_snapshot=480,
+        tolerance_snapshot=10,
+        minutos_trabalhados=minutos_trabalhados,
+        saldo_calculado_minutos=saldo_final_minutos,
+        saldo_final_minutos=saldo_final_minutos,
+        needs_review=needs_review,
+        auto_debit_aplicado=auto_debit_aplicado,
+    )
+    _db.session.add(td)
+    _db.session.flush()
+    return td
+
+
+def _time_entry(funcionario_id: int, data: date, hora: int, minuto: int = 0) -> TimeEntry:
+    punch = datetime(data.year, data.month, data.day, hora, minuto, tzinfo=timezone.utc)
+    te = TimeEntry(
+        funcionario_id=funcionario_id,
+        punch_time=punch,
+        shift_date=data,
+        punch_type="clock_in",
+        source="employee",
+    )
+    _db.session.add(te)
+    _db.session.flush()
+    return te
+
+
+class TestPresencaDia:
+
+    def test_sem_escalados_retorna_lista_vazia(self, app, db):
+        with app.app_context():
+            resultado = EscalaService.presenca_dia(_DIA_PASSADO)
+        assert resultado == []
+
+    def test_folga_nao_aparece_na_presenca(self, app, db):
+        """Funcionário com FOLGA não deve entrar na lista de presença."""
+        with app.app_context(), _PATCH_TZ:
+            f = _func_para_presenca()
+            e = EscalaEntrada(funcionario_id=f.id, data=_DIA_PASSADO, tipo="FOLGA", labels=[])
+            _db.session.add(e)
+            _db.session.flush()
+            resultado = EscalaService.presenca_dia(_DIA_PASSADO)
+        assert resultado == []
+
+    def test_presente_sem_horario_padrao(self, app, db):
+        """Tem batida, sem horario_entrada_padrao → status 'presente'."""
+        with app.app_context(), _PATCH_TZ:
+            f = _func_para_presenca(horario=None)
+            _escala_normal(f.id, _DIA_PASSADO)
+            _time_entry(f.id, _DIA_PASSADO, 8, 0)
+            resultado = EscalaService.presenca_dia(_DIA_PASSADO)
+        assert len(resultado) == 1
+        assert resultado[0]["status"] == "presente"
+        assert resultado[0]["funcionario"].id == f.id
+
+    def test_presente_dentro_da_tolerancia(self, app, db):
+        """1ª batida às 8:05 com entrada padrão 8:00 → dentro de 10 min → 'presente'."""
+        with app.app_context(), _PATCH_TZ:
+            f = _func_para_presenca(horario=time(8, 0))
+            _escala_normal(f.id, _DIA_PASSADO)
+            _time_entry(f.id, _DIA_PASSADO, 8, 5)
+            resultado = EscalaService.presenca_dia(_DIA_PASSADO)
+        assert resultado[0]["status"] == "presente"
+
+    def test_atrasado_alem_da_tolerancia(self, app, db):
+        """1ª batida às 8:25 com entrada padrão 8:00 → 25 min > tolerância → 'atrasado'."""
+        with app.app_context(), _PATCH_TZ:
+            f = _func_para_presenca(horario=time(8, 0))
+            _escala_normal(f.id, _DIA_PASSADO)
+            _time_entry(f.id, _DIA_PASSADO, 8, 25)
+            resultado = EscalaService.presenca_dia(_DIA_PASSADO)
+        assert resultado[0]["status"] == "atrasado"
+
+    def test_ausente_por_auto_debit(self, app, db):
+        """auto_debit_aplicado=True sem batidas → 'ausente'."""
+        with app.app_context(), _PATCH_TZ:
+            f = _func_para_presenca()
+            _escala_normal(f.id, _DIA_PASSADO)
+            _time_day(f.id, _DIA_PASSADO, auto_debit_aplicado=True)
+            resultado = EscalaService.presenca_dia(_DIA_PASSADO)
+        assert resultado[0]["status"] == "ausente"
+
+    def test_revisar_quando_needs_review(self, app, db):
+        """TimeDay.needs_review=True → 'revisar' (tem precedência sobre outros estados)."""
+        with app.app_context(), _PATCH_TZ:
+            f = _func_para_presenca()
+            _escala_normal(f.id, _DIA_PASSADO)
+            _time_entry(f.id, _DIA_PASSADO, 8, 0)
+            _time_day(f.id, _DIA_PASSADO, needs_review=True, minutos_trabalhados=0)
+            resultado = EscalaService.presenca_dia(_DIA_PASSADO)
+        assert resultado[0]["status"] == "revisar"
+
+    def test_ausente_data_passada_sem_batidas(self, app, db):
+        """Data passada, sem batidas e sem auto_debit → 'ausente' (data < hoje)."""
+        with app.app_context(), _PATCH_TZ:
+            f = _func_para_presenca()
+            _escala_normal(f.id, _DIA_PASSADO)
+            resultado = EscalaService.presenca_dia(_DIA_PASSADO)
+        assert resultado[0]["status"] == "ausente"
+
+    def test_primeira_batida_exposta(self, app, db):
+        """Verifica que primeira_batida é preenchida corretamente."""
+        with app.app_context(), _PATCH_TZ:
+            f = _func_para_presenca(horario=None)
+            _escala_normal(f.id, _DIA_PASSADO)
+            _time_entry(f.id, _DIA_PASSADO, 9, 30)
+            resultado = EscalaService.presenca_dia(_DIA_PASSADO)
+        item = resultado[0]
+        assert item["primeira_batida"] is not None
+        assert item["primeira_batida"].hour == 9
+        assert item["primeira_batida"].minute == 30
+
+    def test_saldo_exposto_quando_time_day_existe(self, app, db):
+        """saldo deve refletir saldo_final_minutos do TimeDay."""
+        with app.app_context(), _PATCH_TZ:
+            f = _func_para_presenca(horario=None)
+            _escala_normal(f.id, _DIA_PASSADO)
+            _time_entry(f.id, _DIA_PASSADO, 8, 0)
+            _time_day(f.id, _DIA_PASSADO, minutos_trabalhados=540, saldo_final_minutos=60)
+            resultado = EscalaService.presenca_dia(_DIA_PASSADO)
+        assert resultado[0]["saldo"] == 60
+
+    def test_filtro_area_id_exclui_outra_area(self, app, db):
+        """area_id filtra: funcionários de outras áreas não aparecem."""
+        from app.core.models import Area
+        with app.app_context(), _PATCH_TZ:
+            a1 = Area(name="Area 1", slug="area-1", is_active=True)
+            a2 = Area(name="Area 2", slug="area-2", is_active=True)
+            _db.session.add_all([a1, a2])
+            _db.session.flush()
+
+            f1 = Funcionario(nome="F1", cpf="52998224725", ativo=True, area_id=a1.id)
+            f2 = Funcionario(nome="F2", cpf="34578814722", ativo=True, area_id=a2.id)
+            _db.session.add_all([f1, f2])
+            _db.session.flush()
+
+            _escala_normal(f1.id, _DIA_PASSADO)
+            _escala_normal(f2.id, _DIA_PASSADO)
+
+            resultado = EscalaService.presenca_dia(_DIA_PASSADO, area_id=a1.id)
+        assert len(resultado) == 1
+        assert resultado[0]["funcionario"].id == f1.id
+
+
+# ---------------------------------------------------------------------------
+# Notificação via Aviso (publicar → notificar)
+# ---------------------------------------------------------------------------
+
+def _avisos_de(funcionario_id):
+    from app.models.avisos import Aviso
+    return _db.session.query(Aviso).filter_by(destinatario_id=funcionario_id).all()
+
+
+class TestNotificacaoEscala:
+
+    def test_registrar_novo_dia_notifica(self, app, db):
+        with app.app_context():
+            f = _func()
+            EscalaService.registrar(f.id, _DATA, "NORMAL", ["MANHA"], ator_id=None)
+            avisos = _avisos_de(f.id)
+            assert len(avisos) == 1
+            assert "15/06/2026" in avisos[0].mensagem
+            assert "Manhã" in avisos[0].mensagem
+
+    def test_atualizar_com_mudanca_notifica(self, app, db):
+        with app.app_context():
+            f = _func()
+            EscalaService.registrar(f.id, _DATA, "NORMAL", ["MANHA"], ator_id=None)
+            EscalaService.registrar(f.id, _DATA, "FOLGA", ator_id=None)
+            avisos = _avisos_de(f.id)
+            assert len(avisos) == 2
+            assert "Folga" in avisos[-1].mensagem
+
+    def test_atualizar_sem_mudanca_nao_notifica(self, app, db):
+        """Re-salvar o mesmo estado não gera aviso duplicado."""
+        with app.app_context():
+            f = _func()
+            EscalaService.registrar(f.id, _DATA, "NORMAL", ["MANHA"], ator_id=None)
+            EscalaService.registrar(f.id, _DATA, "NORMAL", ["MANHA"], ator_id=None)
+            assert len(_avisos_de(f.id)) == 1
+
+    def test_registrar_notificar_false_silencioso(self, app, db):
+        with app.app_context():
+            f = _func()
+            EscalaService.registrar(f.id, _DATA, "NORMAL", notificar=False, ator_id=None)
+            assert _avisos_de(f.id) == []
+
+    def test_remover_notifica(self, app, db):
+        with app.app_context():
+            f = _func()
+            EscalaService.registrar(f.id, _DATA, "NORMAL", notificar=False, ator_id=None)
+            EscalaService.remover(f.id, _DATA, ator_id=None)
+            avisos = _avisos_de(f.id)
+            assert len(avisos) == 1
+            assert "removida" in avisos[0].mensagem
+
+    def test_lote_gera_um_resumo_por_funcionario(self, app, db):
+        with app.app_context():
+            f = _func()
+            datas = [date(2026, 6, 15), date(2026, 6, 16), date(2026, 6, 17)]
+            EscalaService.registrar_lote([f.id], datas, "FOLGA", ator_id=None)
+            avisos = _avisos_de(f.id)
+            assert len(avisos) == 1
+            assert "15/06" in avisos[0].mensagem
+            assert "17/06" in avisos[0].mensagem
+
+    def test_gerar_do_padrao_um_resumo_por_funcionario(self, app, db):
+        with app.app_context():
+            f = _func_com_jornada()
+            EscalaService.gerar_a_partir_do_padrao(2026, 6, ator_id=None)
+            avisos = _avisos_de(f.id)
+            assert len(avisos) == 1
+            assert "06/2026" in avisos[0].mensagem
+            assert "dia(s) de trabalho" in avisos[0].mensagem
+
+    def test_gerar_sem_escritas_nao_notifica(self, app, db):
+        """Segunda geração sem sobrescrever não escreve nada → sem novo aviso."""
+        with app.app_context():
+            f = _func_com_jornada()
+            EscalaService.gerar_a_partir_do_padrao(2026, 6, ator_id=None)
+            EscalaService.gerar_a_partir_do_padrao(2026, 6, ator_id=None)
+            assert len(_avisos_de(f.id)) == 1
+
+    def test_destinatario_inativo_nao_quebra(self, app, db):
+        """Falha na notificação nunca impede o registro da escala."""
+        with app.app_context():
+            f = _func()
+            f.ativo = False
+            _db.session.flush()
+            # registrar exige funcionário existente, mas o aviso falharia
+            # (destinatário inativo) — deve ser engolido silenciosamente.
+            entrada = EscalaService.registrar(f.id, _DATA, "NORMAL", ator_id=None)
+            assert entrada.id is not None
+            assert _avisos_de(f.id) == []

@@ -48,7 +48,7 @@ import json
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 
-from flask import Blueprint, Response, abort, flash, jsonify, redirect, render_template, request, session, url_for
+from flask import Blueprint, Response, abort, current_app, flash, jsonify, redirect, render_template, request, send_from_directory, session, url_for
 from sqlalchemy.orm import selectinload
 
 from app.blueprints.portal.routes import login_required
@@ -80,6 +80,7 @@ from app.services.resource_notice_service import ResourceNoticeService
 from app.services.analytics_service import AnalyticsService
 from app.services.blacklist_service import BlacklistService, ClientBlacklistedError
 from app.services.configuracao_service import ConfiguracaoService
+from app.services.pdv_service import PdvService
 from app.services.reserva_pricing_service import ReservaPricingService
 from app.services.reserva_service import OverbookingError, ReservaService, SecurityDepositService
 
@@ -461,6 +462,7 @@ def index():
                     "total": total,
                     "category_name": _cat_cache.get(r.category_id, "—") if r.category_id else "—",
                     "has_active_deposit": r.id in _deposit_reserva_ids,
+                    "is_pdv": bool((r.metadata_info or {}).get("origem_pdv")),
                     "day_type": day_type,
                     "day_group": "checkins" if day_type in ("checkin", "unico") else day_type,
                 })
@@ -1898,6 +1900,63 @@ def _load_recursos_json() -> tuple[dict, list]:
     grupos_json = [{"id": g.id, "name": g.name, "parent_id": g.parent_id} for g in all_grupos]
 
     return recursos_por_source, grupos_json
+
+
+# ---------------------------------------------------------------------------
+# Admin HTML Routes — PDV (Caixa)
+# ---------------------------------------------------------------------------
+
+
+@bp.route("/pdv", methods=["GET"])
+@login_required
+@require_permission("pdv", "operate")
+def pdv_caixa():
+    """Renderiza a SPA do PDV (caixa de balcão).
+
+    Shell único sem recargas de página: turno, busca de itens, carrinho,
+    pagamento com troco e comanda vivem em client-side state. Toda a API
+    consumida está em /api/v1/pdv (ver docs/pdv/README.md).
+    """
+    return render_template("reservas/pdv.html")
+
+
+@bp.route("/pdv/reconciliacao", methods=["GET"])
+@login_required
+@require_permission("pdv", "view_reports")
+def pdv_reconciliacao():
+    """Tela gerencial para revisar tentativas de sync offline do PDV."""
+    outcome = request.args.get("outcome") or None
+    try:
+        logs = PdvService.listar_sync_logs(outcome=outcome, limit=100)
+    except ValueError as exc:
+        flash(str(exc), "error")
+        outcome = None
+        logs = PdvService.listar_sync_logs(limit=100)
+    return render_template(
+        "reservas/pdv_sync_logs.html",
+        logs=logs,
+        outcome=outcome,
+        outcomes=[
+            ("", "Todos"),
+            ("ACCEPTED", "Aceitas"),
+            ("REJECTED_STOCK", "Estoque"),
+            ("REJECTED_DUPLICATE", "Duplicadas"),
+            ("REJECTED_VALIDATION", "Validação"),
+        ],
+    )
+
+
+@bp.route("/pdv-sw.js", methods=["GET"])
+def pdv_service_worker():
+    """Serve o service worker do PDV com escopo em /reservas/.
+
+    O arquivo precisa sair de uma URL abaixo de /reservas/ para controlar a SPA
+    em /reservas/pdv. A lógica de autenticação continua no backend: o service
+    worker só reenvia chamadas para /api/v1/pdv com os cookies da sessão.
+    """
+    response = send_from_directory(current_app.static_folder, "pdv-sw.js", mimetype="application/javascript")
+    response.headers["Cache-Control"] = "no-cache"
+    return response
 
 
 # ---------------------------------------------------------------------------

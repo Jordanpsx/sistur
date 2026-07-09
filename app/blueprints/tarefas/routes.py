@@ -1,0 +1,402 @@
+# Copyright (c) 2026 Jordan Barbosa Machado — All Rights Reserved
+
+"""
+Blueprint de Tarefas — quadro kanban + CRUD (planning 2.10).
+
+Prefixo: /tarefas
+Permissões: tarefas.[view|create|edit|atribuir|concluir|delete]
+"""
+
+from __future__ import annotations
+
+from datetime import date
+
+from flask import Blueprint, flash, redirect, render_template, request, session, url_for
+
+from app.blueprints.portal.routes import login_required
+from app.core.models import Area
+from app.core.permissions import has_permission, require_permission
+from app.extensions import db
+from app.models.funcionario import Funcionario
+from app.models.tarefa import StatusTarefa, Tarefa, TarefaChecklistItem, TarefaComentario
+from app.services.organizacao_service import OrganizacaoService
+from app.services.tarefa_service import TarefaService
+
+bp = Blueprint("tarefas", __name__)
+
+
+def _get_ator_id() -> int:
+    return session["funcionario_id"]
+
+
+def _visor_id() -> int | None:
+    """Escopo de visibilidade (2.10a): None = enxerga tudo (`tarefas.view_all`);
+    senão o próprio id, que restringe o quadro às equipes/tarefas do usuário."""
+    fid = session["funcionario_id"]
+    return None if has_permission(fid, "tarefas", "view_all") else fid
+
+
+def _fora_do_escopo(tarefa_id: int) -> bool:
+    """Guard de IDOR: True se o usuário escopado não pode ver/agir na tarefa."""
+    visor = _visor_id()
+    return visor is not None and not TarefaService.visivel_para(tarefa_id, visor)
+
+
+def _redirect_quadro():
+    """Volta ao quadro preservando os filtros ativos (querystring do referrer).
+
+    Só confia no referrer quando ele aponta para o próprio quadro nesta
+    aplicação; qualquer outro caso cai no quadro sem filtros.
+    """
+    from urllib.parse import urlparse
+
+    partes = urlparse(request.referrer or "")
+    if partes.path.startswith("/tarefas") and partes.netloc in ("", request.host):
+        return redirect(partes.path + (f"?{partes.query}" if partes.query else ""))
+    return redirect(url_for("tarefas.quadro"))
+
+
+def _contexto_form() -> dict:
+    """Listas de apoio dos formulários (áreas, equipes, funcionários ativos)."""
+    return {
+        "areas": db.session.query(Area).filter_by(is_active=True).order_by(Area.name).all(),
+        "equipes": OrganizacaoService.listar_equipes(apenas_ativas=True),
+        "funcionarios": (
+            db.session.query(Funcionario)
+            .filter_by(ativo=True)
+            .order_by(Funcionario.nome)
+            .all()
+        ),
+    }
+
+
+def _parse_date(valor: str | None) -> date | None:
+    if not valor:
+        return None
+    try:
+        return date.fromisoformat(valor)
+    except ValueError:
+        return None
+
+
+@bp.route("/")
+@login_required
+@require_permission("tarefas", "view")
+def quadro():
+    """Quadro kanban: Não iniciada → Em andamento → Concluída.
+
+    Query params:
+        area_id (int):        Filtro por área.
+        equipe_id (int):      Filtro por equipe.
+        responsavel_id (int): Filtro por responsável.
+        encerradas (str):     "1" inclui concluídas/canceladas na coluna final.
+    """
+    area_id = int(request.args["area_id"]) if request.args.get("area_id", "").isdigit() else None
+    equipe_id = int(request.args["equipe_id"]) if request.args.get("equipe_id", "").isdigit() else None
+    responsavel_id = int(request.args["responsavel_id"]) if request.args.get("responsavel_id", "").isdigit() else None
+
+    visor = _visor_id()
+    ativas = TarefaService.listar(
+        area_id=area_id, equipe_id=equipe_id, responsavel_id=responsavel_id,
+        visor_id=visor,
+    )
+    concluidas = TarefaService.listar(
+        status=StatusTarefa.CONCLUIDA,
+        area_id=area_id, equipe_id=equipe_id, responsavel_id=responsavel_id,
+        visor_id=visor,
+    )
+
+    colunas = {
+        "ABERTA": [t for t in ativas if t.status == StatusTarefa.ABERTA],
+        "EM_ANDAMENTO": [t for t in ativas if t.status == StatusTarefa.EM_ANDAMENTO],
+        "CONCLUIDA": concluidas[:30],
+    }
+
+    contexto = _contexto_form()
+    # Usuário escopado filtra apenas entre as próprias equipes
+    if visor is not None:
+        from app.models.organizacao import EquipeMembro
+        minhas = {
+            m.equipe_id for m in
+            db.session.query(EquipeMembro.equipe_id).filter_by(funcionario_id=visor).all()
+        }
+        contexto["equipes"] = [eq for eq in contexto["equipes"] if eq.id in minhas]
+
+    return render_template(
+        "tarefas/quadro.html",
+        colunas=colunas,
+        area_id_filtro=area_id,
+        equipe_id_filtro=equipe_id,
+        responsavel_id_filtro=responsavel_id,
+        hoje=date.today(),
+        **contexto,
+    )
+
+
+@bp.route("/nova", methods=["GET", "POST"])
+@login_required
+@require_permission("tarefas", "create")
+def nova_tarefa():
+    """Cria uma tarefa.
+
+    Form fields:
+        titulo (str): Obrigatório.
+        descricao, prioridade, prazo, area_id, equipe_id,
+        periodo_tipo, periodo_referencia: Opcionais.
+        responsaveis (list[int]): IDs dos responsáveis (multi).
+    """
+    if request.method == "GET":
+        return render_template("tarefas/form.html", tarefa=None, **_contexto_form())
+
+    try:
+        t = TarefaService.criar(
+            titulo=request.form.get("titulo", ""),
+            descricao=request.form.get("descricao") or None,
+            prioridade=request.form.get("prioridade") or "NORMAL",
+            prazo=_parse_date(request.form.get("prazo")),
+            area_id=int(request.form["area_id"]) if request.form.get("area_id") else None,
+            equipe_id=int(request.form["equipe_id"]) if request.form.get("equipe_id") else None,
+            periodo_tipo=request.form.get("periodo_tipo") or None,
+            periodo_referencia=_parse_date(request.form.get("periodo_referencia")),
+            responsaveis_ids=[int(x) for x in request.form.getlist("responsaveis") if x.isdigit()],
+            ator_id=_get_ator_id(),
+        )
+        flash(f"Tarefa '{t.titulo}' criada.", "sucesso")
+        return redirect(url_for("tarefas.quadro"))
+    except ValueError as exc:
+        flash(str(exc), "erro")
+        return render_template("tarefas/form.html", tarefa=None, **_contexto_form()), 400
+
+
+@bp.route("/<int:tarefa_id>/editar", methods=["GET", "POST"])
+@login_required
+@require_permission("tarefas", "edit")
+def editar_tarefa(tarefa_id: int):
+    """Edita campos da tarefa, gerencia responsáveis e observações.
+
+    Form fields: os mesmos de `nova_tarefa`, mais:
+        observacao (str): Se preenchida, é acrescentada ao histórico do coordenador.
+    """
+    tarefa = db.session.get(Tarefa, tarefa_id)
+    if not tarefa or tarefa.deleted_at is not None or _fora_do_escopo(tarefa_id):
+        flash("Tarefa não encontrada.", "erro")
+        return redirect(url_for("tarefas.quadro"))
+
+    if request.method == "GET":
+        return render_template("tarefas/form.html", tarefa=tarefa, **_contexto_form())
+
+    ator_id = _get_ator_id()
+    try:
+        TarefaService.atualizar(
+            tarefa_id=tarefa_id,
+            titulo=request.form.get("titulo", ""),
+            descricao=request.form.get("descricao") or None,
+            prioridade=request.form.get("prioridade") or None,
+            prazo=_parse_date(request.form.get("prazo")),
+            area_id=int(request.form["area_id"]) if request.form.get("area_id") else None,
+            equipe_id=int(request.form["equipe_id"]) if request.form.get("equipe_id") else None,
+            periodo_tipo=request.form.get("periodo_tipo") or None,
+            periodo_referencia=_parse_date(request.form.get("periodo_referencia")),
+            ator_id=ator_id,
+        )
+    except ValueError as exc:
+        flash(str(exc), "erro")
+        return render_template("tarefas/form.html", tarefa=tarefa, **_contexto_form()), 400
+
+    # Sincroniza responsáveis (adiciona novos, remove ausentes)
+    ids_form = {int(x) for x in request.form.getlist("responsaveis") if x.isdigit()}
+    ids_atuais = {r.funcionario_id for r in tarefa.responsaveis}
+    for fid in ids_form - ids_atuais:
+        try:
+            TarefaService.atribuir_responsavel(tarefa_id, fid, ator_id)
+        except ValueError:
+            pass
+    for fid in ids_atuais - ids_form:
+        try:
+            TarefaService.remover_responsavel(tarefa_id, fid, ator_id)
+        except ValueError:
+            pass
+
+    observacao = (request.form.get("observacao") or "").strip()
+    if observacao:
+        TarefaService.registrar_observacao(tarefa_id, observacao, ator_id)
+
+    flash("Tarefa atualizada.", "sucesso")
+    return redirect(url_for("tarefas.quadro"))
+
+
+@bp.route("/<int:tarefa_id>/status", methods=["POST"])
+@login_required
+@require_permission("tarefas", "concluir")
+def mudar_status(tarefa_id: int):
+    """Move a tarefa no quadro.
+
+    Form fields:
+        status (str): ABERTA | EM_ANDAMENTO | CONCLUIDA | CANCELADA.
+    """
+    if _fora_do_escopo(tarefa_id):
+        flash("Tarefa não encontrada.", "erro")
+        return _redirect_quadro()
+    try:
+        TarefaService.mudar_status(tarefa_id, request.form.get("status", ""), ator_id=_get_ator_id())
+    except ValueError as exc:
+        flash(str(exc), "erro")
+    return _redirect_quadro()
+
+
+@bp.route("/<int:tarefa_id>/deletar", methods=["POST"])
+@login_required
+@require_permission("tarefas", "delete")
+def deletar_tarefa(tarefa_id: int):
+    """Exclui (soft-delete) uma tarefa."""
+    if _fora_do_escopo(tarefa_id):
+        flash("Tarefa não encontrada.", "erro")
+        return _redirect_quadro()
+    try:
+        TarefaService.deletar(tarefa_id, ator_id=_get_ator_id())
+        flash("Tarefa excluída.", "sucesso")
+    except ValueError as exc:
+        flash(str(exc), "erro")
+    return _redirect_quadro()
+
+
+@bp.route("/<int:tarefa_id>/detalhe")
+@login_required
+@require_permission("tarefas", "view")
+def detalhe_tarefa(tarefa_id: int):
+    """Fragmento HTML do modal do card (2.10d): detalhes + comentários.
+
+    Consumido via fetch pelo quadro — não é uma página completa.
+    """
+    tarefa = db.session.get(Tarefa, tarefa_id)
+    if not tarefa or tarefa.deleted_at is not None or _fora_do_escopo(tarefa_id):
+        return "Tarefa não encontrada.", 404
+
+    fid = session["funcionario_id"]
+    return render_template(
+        "tarefas/_detalhe.html",
+        tarefa=tarefa,
+        arvore=TarefaService.arvore_comentarios(tarefa_id),
+        pode_editar=has_permission(fid, "tarefas", "edit"),
+        pode_moderar=has_permission(fid, "tarefas", "edit"),
+        hoje=date.today(),
+    )
+
+
+@bp.route("/<int:tarefa_id>/comentar", methods=["POST"])
+@login_required
+@require_permission("tarefas", "view")
+def comentar(tarefa_id: int):
+    """Adiciona um comentário à tarefa (2.10b).
+
+    Form fields:
+        texto (str): Obrigatório. `@nome` menciona e notifica o colaborador.
+        parent_id (int): Opcional — responde outro comentário (thread).
+    """
+    if _fora_do_escopo(tarefa_id):
+        flash("Tarefa não encontrada.", "erro")
+        return _redirect_quadro()
+    parent_raw = request.form.get("parent_id", "")
+    try:
+        TarefaService.comentar(
+            tarefa_id,
+            request.form.get("texto", ""),
+            autor_id=_get_ator_id(),
+            parent_id=int(parent_raw) if parent_raw.isdigit() else None,
+        )
+        flash("Comentário adicionado.", "sucesso")
+    except ValueError as exc:
+        flash(str(exc), "erro")
+    if has_permission(session["funcionario_id"], "tarefas", "edit"):
+        return redirect(url_for("tarefas.editar_tarefa", tarefa_id=tarefa_id) + "#comentarios")
+    return _redirect_quadro()
+
+
+@bp.route("/comentarios/<int:comentario_id>/deletar", methods=["POST"])
+@login_required
+@require_permission("tarefas", "view")
+def deletar_comentario(comentario_id: int):
+    """Exclui (soft-delete) um comentário — autor ou moderação (tarefas.edit).
+
+    Form fields:
+        tarefa_id (int): Para retornar à tela de edição da tarefa.
+    """
+    comentario = db.session.get(TarefaComentario, comentario_id)
+    if not comentario or comentario.deleted_at is not None or _fora_do_escopo(comentario.tarefa_id):
+        flash("Comentário não encontrado.", "erro")
+        return _redirect_quadro()
+
+    pode_moderar = has_permission(session["funcionario_id"], "tarefas", "edit")
+    try:
+        TarefaService.deletar_comentario(comentario_id, ator_id=_get_ator_id(), pode_moderar=pode_moderar)
+        flash("Comentário excluído.", "sucesso")
+    except ValueError as exc:
+        flash(str(exc), "erro")
+
+    tarefa_volta = request.form.get("tarefa_id", "")
+    if tarefa_volta.isdigit() and pode_moderar:
+        return redirect(url_for("tarefas.editar_tarefa", tarefa_id=int(tarefa_volta)) + "#comentarios")
+    return _redirect_quadro()
+
+
+# ---------------------------------------------------------------------------
+# Checklist de subitens (2.10c)
+# ---------------------------------------------------------------------------
+
+@bp.route("/<int:tarefa_id>/checklist", methods=["POST"])
+@login_required
+@require_permission("tarefas", "view")
+def adicionar_checklist(tarefa_id: int):
+    """Adiciona um subitem ao checklist da tarefa.
+
+    Form fields:
+        descricao (str): Texto do item. Obrigatório.
+    """
+    if _fora_do_escopo(tarefa_id):
+        flash("Tarefa não encontrada.", "erro")
+        return _redirect_quadro()
+    try:
+        TarefaService.adicionar_item_checklist(
+            tarefa_id, request.form.get("descricao", ""), ator_id=_get_ator_id()
+        )
+    except ValueError as exc:
+        flash(str(exc), "erro")
+    return _redirect_quadro()
+
+
+def _item_checklist_no_escopo(item_id: int) -> TarefaChecklistItem | None:
+    """Resolve o item e aplica o guard de escopo via a tarefa dele."""
+    item = db.session.get(TarefaChecklistItem, item_id)
+    if not item or _fora_do_escopo(item.tarefa_id):
+        return None
+    return item
+
+
+@bp.route("/checklist/<int:item_id>/alternar", methods=["POST"])
+@login_required
+@require_permission("tarefas", "view")
+def alternar_checklist(item_id: int):
+    """Marca/desmarca um item do checklist."""
+    if _item_checklist_no_escopo(item_id) is None:
+        flash("Item não encontrado.", "erro")
+        return _redirect_quadro()
+    try:
+        TarefaService.alternar_item_checklist(item_id, ator_id=_get_ator_id())
+    except ValueError as exc:
+        flash(str(exc), "erro")
+    return _redirect_quadro()
+
+
+@bp.route("/checklist/<int:item_id>/remover", methods=["POST"])
+@login_required
+@require_permission("tarefas", "view")
+def remover_checklist(item_id: int):
+    """Remove um item do checklist (conteúdo preservado na auditoria)."""
+    if _item_checklist_no_escopo(item_id) is None:
+        flash("Item não encontrado.", "erro")
+        return _redirect_quadro()
+    try:
+        TarefaService.remover_item_checklist(item_id, ator_id=_get_ator_id())
+    except ValueError as exc:
+        flash(str(exc), "erro")
+    return _redirect_quadro()

@@ -26,6 +26,9 @@ PERMISSOES_DO_SISTEMA: dict[str, list[str]] = {
     "escala": ["view", "edit"],
     "ajuste_ponto": ["aprovar"],
     "avisos": ["view", "receber_alertas"],
+    # view = quadro escopado (equipes do usuário + responsável + criadas por ele);
+    # view_all = enxerga todos os quadros (padrão audit.view/view_all)
+    "tarefas": ["view", "view_all", "create", "edit", "atribuir", "concluir", "delete"],
     "roles": [
         "manage_reservas",
         "manage_rh",
@@ -44,6 +47,7 @@ PERMISSOES_DO_SISTEMA: dict[str, list[str]] = {
         "export",
     ],
     "bot_intelligence": ["view", "test", "draft", "publish", "version"],
+    "pdv": ["operate", "manage_shift", "view_reports"],
 }
 
 _LABELS_ACAO: dict[str, str] = {
@@ -74,6 +78,9 @@ _LABELS_ACAO: dict[str, str] = {
     "draft": "Rascunhar",
     "publish": "Publicar",
     "version": "Versionar",
+    "operate": "Operar Caixa",
+    "manage_shift": "Abrir/Fechar Turno",
+    "view_reports": "Ver Relatórios de Caixa",
 }
 
 _LABELS_MODULO: dict[str, str] = {
@@ -92,9 +99,11 @@ _LABELS_MODULO: dict[str, str] = {
     "funcoes": "Funções",
     "ajuste_ponto": "Ajuste de Ponto",
     "avisos": "Avisos",
+    "tarefas": "Tarefas",
     "roles": "Administração de Permissões",
     "reservas": "Reservas",
     "bot_intelligence": "Bot Intelligence",
+    "pdv": "PDV (Balcão)",
 }
 
 
