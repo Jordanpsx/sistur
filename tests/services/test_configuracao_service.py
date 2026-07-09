@@ -225,3 +225,50 @@ def test_get_all_usa_padrao_para_chaves_sem_registro(app, db):
         assert resultado[CHAVE_MODULO_PONTO] is True
         # Branding é None por padrão
         assert resultado[CHAVE_BRANDING_EMPRESA_NOME] is None
+
+
+# ---------------------------------------------------------------------------
+# 2.12 — Nomes de exibição dos módulos (white-label interno)
+# ---------------------------------------------------------------------------
+
+class TestNomesModulos:
+
+    def test_padrao_sem_customizacao(self, app, db):
+        from app.services.configuracao_service import ConfiguracaoService
+        with app.app_context():
+            assert ConfiguracaoService.get_nome_modulo("tarefas") == "Tarefas"
+            assert ConfiguracaoService.get_nome_modulo("rh") == "Funcionários"
+
+    def test_customizado_sobrepoe_padrao(self, app, db):
+        from app.services.configuracao_service import ConfiguracaoService
+        with app.app_context():
+            ConfiguracaoService.set("modulo.tarefas.nome", "Times", ator_id=None)
+            assert ConfiguracaoService.get_nome_modulo("tarefas") == "Times"
+
+    def test_vazio_volta_ao_padrao(self, app, db):
+        from app.services.configuracao_service import ConfiguracaoService
+        with app.app_context():
+            ConfiguracaoService.set("modulo.tarefas.nome", "Times", ator_id=None)
+            ConfiguracaoService.set("modulo.tarefas.nome", None, ator_id=None)
+            assert ConfiguracaoService.get_nome_modulo("tarefas") == "Tarefas"
+
+    def test_modulo_desconhecido_capitaliza(self, app, db):
+        from app.services.configuracao_service import ConfiguracaoService
+        with app.app_context():
+            assert ConfiguracaoService.get_nome_modulo("xyz") == "Xyz"
+
+    def test_get_nomes_modulos_mescla(self, app, db):
+        from app.services.configuracao_service import ConfiguracaoService
+        with app.app_context():
+            ConfiguracaoService.set("modulo.ponto.nome", "Relógio", ator_id=None)
+            nomes = ConfiguracaoService.get_nomes_modulos()
+            assert nomes["ponto"] == "Relógio"
+            assert nomes["tarefas"] == "Tarefas"
+            assert set(nomes) == set(ConfiguracaoService.NOMES_MODULOS_PADRAO)
+
+    def test_set_audita(self, app, db):
+        from app.core.models import AuditLog
+        from app.services.configuracao_service import ConfiguracaoService
+        with app.app_context():
+            ConfiguracaoService.set("modulo.tarefas.nome", "Times", ator_id=None)
+            assert _db.session.query(AuditLog).filter_by(module="configuracoes").count() >= 1

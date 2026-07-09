@@ -265,6 +265,40 @@
         {% endfor %}
       </div>
 
+      <!-- Nomes de exibição dos módulos (2.12) -->
+      <div class="section-card">
+        <div style="margin-bottom:1.25rem;">
+          <p class="section-title">Nomes dos Módulos</p>
+          <p class="section-desc" style="margin-top:.2rem;">
+            Renomeie como cada módulo aparece para os colaboradores — cards do início,
+            títulos de página e tela de permissões. Deixar em branco volta ao nome padrão.
+            Permissões e endereços internos não mudam.
+          </p>
+        </div>
+
+        <form method="post" action="{{ url_for('configuracoes.salvar_nomes_modulos') }}">
+          <div style="display:grid;grid-template-columns:1fr;gap:.75rem;">
+            {% for item in nomes_modulos_info %}
+            <div style="display:flex;flex-direction:column;gap:.25rem;">
+              <label for="nome_{{ item.modulo }}"
+                     style="font-size:.78rem;font-weight:600;color:var(--c-text-muted);">
+                {{ item.padrao }}
+                <span style="font-weight:400;">(padrão)</span>
+              </label>
+              <input type="text" id="nome_{{ item.modulo }}" name="nome_{{ item.modulo }}"
+                     value="{{ item.atual }}" placeholder="{{ item.padrao }}" maxlength="40"
+                     style="width:100%;min-height:44px;padding:.5rem .9rem;border-radius:12px;
+                            border:1px solid var(--c-border);background:var(--c-surface);
+                            color:var(--c-text);font-size:.875rem;" />
+            </div>
+            {% endfor %}
+          </div>
+          <div style="display:flex;justify-content:flex-end;margin-top:1rem;">
+            <button type="submit" class="ds-btn ds-btn-primary">Salvar nomes</button>
+          </div>
+        </form>
+      </div>
+
       <a href="{{ url_for('configuracoes.listar_roles') }}" class="rbac-card">
         <div class="rbac-card-info">
           <div class="rbac-icon">🔐</div>

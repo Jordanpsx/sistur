@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}Tarefas{% endblock %}
+{% block title %}{{ nomes_modulos.get('tarefas', 'Tarefas') }}{% endblock %}
 
 {# Navegação única: o topbar vira o breadcrumb (sem "← Início" duplicado no corpo) #}
 {% block topbar_left %}
@@ -9,7 +9,7 @@
   Início
 </a>
 {% endblock %}
-{% block topbar_title %}Tarefas{% endblock %}
+{% block topbar_title %}{{ nomes_modulos.get('tarefas', 'Tarefas') }}{% endblock %}
 
 {% block content %}
 <div class="max-w-6xl mx-auto px-4 py-6">
@@ -134,7 +134,7 @@
 
   <!-- Cabeçalho: só título + ação (navegação fica no topbar) -->
   <div class="flex items-center justify-between gap-3 mb-4">
-    <h1 class="text-xl font-bold text-content">Tarefas</h1>
+    <h1 class="text-xl font-bold text-content">{{ nomes_modulos.get('tarefas', 'Tarefas') }}</h1>
     {% if has_permission(session.get('funcionario_id'), 'tarefas', 'create') %}
     <a href="{{ url_for('tarefas.nova_tarefa') }}"
        class="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-sm font-medium text-white"

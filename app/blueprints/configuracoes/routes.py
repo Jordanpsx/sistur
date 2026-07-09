@@ -238,6 +238,16 @@ def index():
         for nome in ConfiguracaoService.MODULOS
     ]
 
+    # Nomes de exibição configuráveis (2.12): valor customizado atual (ou vazio)
+    nomes_modulos_info = [
+        {
+            "modulo": modulo,
+            "padrao": padrao,
+            "atual": (ConfiguracaoService.get(f"modulo.{modulo}.nome") or "").strip(),
+        }
+        for modulo, padrao in ConfiguracaoService.NOMES_MODULOS_PADRAO.items()
+    ]
+
     geofence_locations = (
         db.session.query(GeofenceLocation)
         .order_by(GeofenceLocation.name)
@@ -254,6 +264,7 @@ def index():
     return render_template(
         "admin/configuracoes/index.html",
         modulos_info=modulos_info,
+        nomes_modulos_info=nomes_modulos_info,
         empresa_nome=todas.get(CHAVE_BRANDING_EMPRESA_NOME) or "",
         empresa_logo=todas.get(CHAVE_BRANDING_EMPRESA_LOGO) or "",
         empresa_razao_social=todas.get(CHAVE_EMPRESA_RAZAO_SOCIAL) or "",
@@ -301,6 +312,40 @@ def toggle_modulo(chave: str):
     ConfiguracaoService.set(chave, novo_estado, ator_id=_get_ator_id())
 
     return jsonify({"ativo": novo_estado, "chave": chave})
+
+
+# ---------------------------------------------------------------------------
+# Nomes de exibição dos módulos (2.12)
+# ---------------------------------------------------------------------------
+
+@bp.route("/modulos/nomes", methods=["POST"])
+@_login_required
+@_super_admin_required
+def salvar_nomes_modulos():
+    """Salva os nomes de exibição dos módulos (white-label interno, 2.12).
+
+    A chave interna do módulo (permissões, rotas, auditoria) nunca muda —
+    apenas o rótulo exibido em cards, títulos e telas.
+
+    Form fields:
+        nome_<modulo> (str): Novo rótulo do módulo. Vazio volta ao padrão.
+    """
+    ator_id = _get_ator_id()
+    alterados = 0
+    for modulo in ConfiguracaoService.NOMES_MODULOS_PADRAO:
+        novo = (request.form.get(f"nome_{modulo}") or "").strip()
+        chave = f"modulo.{modulo}.nome"
+        atual = (ConfiguracaoService.get(chave) or "").strip()
+        if novo == atual:
+            continue
+        ConfiguracaoService.set(chave, novo or None, ator_id=ator_id)
+        alterados += 1
+
+    if alterados:
+        flash(f"Nomes de {alterados} módulo(s) atualizados.", "sucesso")
+    else:
+        flash("Nenhum nome foi alterado.", "info")
+    return redirect(url_for("configuracoes.index"))
 
 
 # ---------------------------------------------------------------------------
@@ -590,6 +635,14 @@ def editar_permissoes(role_id: int):
         if acao in reservas_acoes_escopadas
     ]
 
+    # Nomes de exibição customizados (2.12) sobrepõem os rótulos do catálogo
+    labels_modulo = dict(_LABELS_MODULO)
+    labels_modulo.update({
+        modulo: nome
+        for modulo, nome in ConfiguracaoService.get_nomes_modulos().items()
+        if modulo in labels_modulo
+    })
+
     return render_template(
         "admin/configuracoes/role_permissoes.html",
         role=role,
@@ -599,7 +652,7 @@ def editar_permissoes(role_id: int):
         reserva_sources=reserva_sources,
         reservas_acoes_escopaveis=reservas_acoes_escopaveis,
         reservas_acoes_escopadas=reservas_acoes_escopadas,
-        labels_modulo=_LABELS_MODULO,
+        labels_modulo=labels_modulo,
         labels_acao=_LABELS_ACAO,
         is_delegated_editor=not actor.is_super_admin,
     )

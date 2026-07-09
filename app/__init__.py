@@ -94,6 +94,19 @@ def create_app(config_name: str = "default") -> Flask:
         return {"has_permission": has_permission}
 
     @app.context_processor
+    def inject_nomes_modulos():
+        """Injeta os nomes de exibição configuráveis dos módulos (2.12).
+
+        Templates leem `nomes_modulos.get('tarefas', 'Tarefas')` — o super
+        admin pode renomear qualquer módulo em Configurações sem deploy.
+        """
+        from app.services.configuracao_service import ConfiguracaoService
+        try:
+            return {"nomes_modulos": ConfiguracaoService.get_nomes_modulos()}
+        except Exception:
+            return {"nomes_modulos": dict(ConfiguracaoService.NOMES_MODULOS_PADRAO)}
+
+    @app.context_processor
     def inject_tema():
         """Injeta a preferência de tema (claro/escuro) do colaborador logado.
 

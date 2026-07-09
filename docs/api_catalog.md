@@ -2359,3 +2359,18 @@ SPA do caixa (Fase 2) — página única com turno, busca 0ms, carrinho anti-F5,
 ### `GET /reservas/pdv/reconciliacao`
 Tela gerencial de triagem dos syncs offline aceitos/rejeitados, com filtro por outcome.
 **Auth:** `pdv.view_reports`. 200.
+
+### `POST /admin/configuracoes/modulos/nomes`
+
+Salva os nomes de exibição dos módulos (white-label interno, 2.12). A chave
+interna do módulo (permissões, rotas, auditoria) nunca muda — só o rótulo em
+cards, títulos e na tela de permissões.
+
+**Auth required:** Sessão ativa + `Role.is_super_admin = True`
+
+**Form fields:** `nome_<modulo>` (str) para cada módulo renomeável
+(`rh`, `ponto`, `tarefas`, `estoque`, `restaurante`, `reservas`, `avisos`).
+Vazio volta ao nome padrão. Persistido em `SystemSetting`
+(`modulo.<chave>.nome`), auditado.
+
+**Resposta:** Redirect para `/admin/configuracoes/` com flash de resultado.

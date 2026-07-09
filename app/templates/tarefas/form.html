@@ -48,7 +48,7 @@
     .tf-sugestao:hover, .tf-sugestao--ativa { background: var(--c-surface-2); }
   </style>
 
-  <a href="{{ url_for('tarefas.quadro') }}" class="text-sm text-content-muted hover:text-primary">&larr; Tarefas</a>
+  <a href="{{ url_for('tarefas.quadro') }}" class="text-sm text-content-muted hover:text-primary">&larr; {{ nomes_modulos.get('tarefas', 'Tarefas') }}</a>
   <h1 class="text-xl font-bold text-content mt-1 mb-6">
     {{ 'Editar Tarefa' if tarefa else 'Nova Tarefa' }}
   </h1>
