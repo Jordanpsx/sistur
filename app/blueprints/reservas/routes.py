@@ -462,6 +462,7 @@ def index():
                     "total": total,
                     "category_name": _cat_cache.get(r.category_id, "—") if r.category_id else "—",
                     "has_active_deposit": r.id in _deposit_reserva_ids,
+                    "is_pdv": bool((r.metadata_info or {}).get("origem_pdv")),
                     "day_type": day_type,
                     "day_group": "checkins" if day_type in ("checkin", "unico") else day_type,
                 })

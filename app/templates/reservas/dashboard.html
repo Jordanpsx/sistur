@@ -520,6 +520,13 @@
   .week-col-scroll::-webkit-scrollbar-track    { background: transparent; }
   .week-col-scroll::-webkit-scrollbar-thumb    { background: rgba(148,163,184,.45); border-radius: 999px; }
   .week-col-scroll                             { scrollbar-width: thin; scrollbar-color: rgba(148,163,184,.45) transparent; }
+  .week-pdv-group > summary {
+    background: color-mix(in srgb, #14b8a6 10%, transparent);
+    border: 1px solid color-mix(in srgb, #14b8a6 30%, transparent);
+  }
+  .week-pdv-group > summary:hover {
+    background: color-mix(in srgb, #14b8a6 16%, transparent);
+  }
 
   /* ── Micro-UI ≤1400 px ───────────────────────────────────────────────── */
   @media (max-width: 1400px) {
@@ -822,6 +829,8 @@
   {# Renders a collapsible group <details> with its cards.                     #}
   {% macro render_group(entries, group_key, label, badge_bg, badge_fg) %}
   {% if entries %}
+  {% set regular_entries = entries | rejectattr('is_pdv', 'equalto', true) | list %}
+  {% set pdv_entries = entries | selectattr('is_pdv', 'equalto', true) | list %}
   <details class="week-group" data-group-key="{{ group_key }}" open>
     <summary class="flex items-center gap-1.5 px-1.5 py-1 rounded cursor-pointer
                     select-none list-none hover:bg-black/5 transition-colors group/sum">
@@ -838,9 +847,34 @@
       </span>
     </summary>
     <div class="mt-1 space-y-1 pl-0.5">
-      {% for entry in entries %}
+      {% for entry in regular_entries %}
       {{ render_card(entry) }}
       {% endfor %}
+
+      {% if pdv_entries %}
+      <details class="week-group week-pdv-group" data-group-key="{{ group_key }}-pdv" open>
+        <summary class="flex items-center gap-1.5 px-1.5 py-1 rounded cursor-pointer
+                        select-none list-none transition-colors group/sum">
+          <svg class="w-3 h-3 shrink-0 text-teal-600 dark:text-teal-300 transition-transform duration-150 group-open/sum:rotate-90"
+               fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7"/>
+          </svg>
+          <span class="inline-flex items-center gap-1 min-w-0 text-[9px] font-bold uppercase tracking-wide text-teal-700 dark:text-teal-300">
+            <span class="w-1.5 h-1.5 rounded-full bg-teal-500 shrink-0"></span>
+            <span class="truncate">PDV / Balcão</span>
+          </span>
+          <span class="text-[9px] font-bold px-1 py-0.5 rounded-full leading-none
+                       bg-teal-100 text-teal-700 dark:bg-teal-900/50 dark:text-teal-200">
+            {{ pdv_entries | length }}
+          </span>
+        </summary>
+        <div class="mt-1 space-y-1 pl-2 border-l border-teal-400/40">
+          {% for entry in pdv_entries %}
+          {{ render_card(entry) }}
+          {% endfor %}
+        </div>
+      </details>
+      {% endif %}
     </div>
   </details>
   {% endif %}
