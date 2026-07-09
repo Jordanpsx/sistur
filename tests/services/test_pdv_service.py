@@ -237,6 +237,18 @@ class TestFecharTurno:
         assert exc.value.detalhe["expected_cash"] == 100.0
         assert exc.value.detalhe["counted_cash"] == 90.0
 
+    def test_fechamento_rejeita_valores_negativos(self, db, turno):
+        with pytest.raises(ValueError, match="gaveta.*negativo"):
+            PdvService.fechar_turno(turno.id, closing_counted_amount=-1.0, ator_id=1)
+
+        with pytest.raises(ValueError, match="PIX.*negativo"):
+            PdvService.fechar_turno(
+                turno.id,
+                closing_counted_amount=100.0,
+                closing_counted_pix=-1.0,
+                ator_id=1,
+            )
+
     def test_quebra_com_motivo_fica_pendente_e_aprova(self, db, turno):
         PdvService.fechar_turno(
             turno.id,
@@ -268,6 +280,22 @@ class TestFecharTurno:
         )
         with pytest.raises(ValueError, match="não pode aprovar"):
             PdvService.aprovar_fechamento(turno.id, aprovador_id=1, ator_id=1)
+
+    def test_turno_pendente_bloqueia_novo_turno_mesmo_operador_venue(self, db, catalogo_pdv, turno):
+        PdvService.fechar_turno(
+            turno.id,
+            closing_counted_amount=90.0,
+            discrepancy_reason="Diferença conferida pelo operador",
+            ator_id=1,
+        )
+
+        with pytest.raises(ValueError, match="aguardando aprovação"):
+            PdvService.abrir_turno(
+                source_id=catalogo_pdv["source"].id,
+                operador_id=turno.operador_id,
+                opening_float_amount=100.0,
+                ator_id=1,
+            )
 
     def test_ja_fechado(self, db, turno):
         PdvService.fechar_turno(turno.id, closing_counted_amount=100.0, ator_id=1)
