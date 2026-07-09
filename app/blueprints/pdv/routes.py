@@ -128,32 +128,32 @@ def fechar_turno(shift_id: int):
     if data.get("closing_counted_amount") is None:
         return _erro("Campo 'closing_counted_amount' é obrigatório.")
     try:
+        counted_cash = float(data["closing_counted_amount"])
+        counted_pix = float(data.get("closing_counted_pix", 0) or 0)
         shift = PdvService.fechar_turno(
             shift_id,
-            closing_counted_amount=float(data["closing_counted_amount"]),
-            closing_counted_pix=float(data.get("closing_counted_pix", 0) or 0),
+            closing_counted_amount=counted_cash,
+            closing_counted_pix=counted_pix,
             discrepancy_reason=data.get("discrepancy_reason"),
             ator_id=_ator_id(),
         )
-    except QuebraDeCaixaError as exc:
-        return _erro(str(exc), 409, detalhe=exc.detalhe)
+    except QuebraDeCaixaError:
+        return _erro(
+            "Valor incoerente com o esperado. Informe o motivo para enviar à aprovação.",
+            409,
+            approval_required=True,
+        )
     except (ValueError, TypeError) as exc:
         return _erro(str(exc))
-    expected_cash = float(shift.closing_expected_amount or 0)
-    counted_cash = float(shift.closing_counted_amount or 0)
-    expected_pix = float(shift.closing_expected_pix or 0)
-    counted_pix = float(shift.closing_counted_pix or 0)
     return jsonify({
         "shift_id": shift.id,
         "status": shift.status.value,
-        "closing_expected_amount": expected_cash,
-        "closing_counted_amount": counted_cash,
-        "difference": round(counted_cash - expected_cash, 2),
-        "closing_expected_pix": expected_pix,
-        "closing_counted_pix": counted_pix,
-        "difference_pix": round(counted_pix - expected_pix, 2),
-        "discrepancy_reason": shift.discrepancy_reason,
-        "approved_by_id": shift.approved_by_id,
+        "approval_required": shift.status.value == "PENDING_APPROVAL",
+        "message": (
+            "Fechamento enviado para aprovação de supervisor."
+            if shift.status.value == "PENDING_APPROVAL"
+            else "Turno fechado com sucesso."
+        ),
     })
 
 

@@ -251,15 +251,18 @@
   <div id="view-shift" class="hidden flex-1 items-start justify-center p-6">
     <div class="pdv-panel w-full max-w-md rounded-2xl p-6 mt-8" style="box-shadow:var(--shadow-sm)">
       <h2 class="text-lg font-bold pdv-title mb-1">Abrir turno de caixa</h2>
-      <p class="text-sm pdv-muted mb-5">Informe o venue e o fundo de troco na gaveta.</p>
+      <p class="text-sm pdv-muted mb-5">Informe o venue e os fundos de troco do turno.</p>
 
       <div id="shift-report" class="hidden mb-5 rounded-xl p-4 text-sm pdv-title" style="border:1px solid var(--c-border)"></div>
 
       <label class="block text-xs font-semibold pdv-muted uppercase tracking-wide mb-1.5">Local (venue)</label>
       <select id="shift-source" class="pdv-input mb-4" style="min-height:44px"></select>
 
-      <label class="block text-xs font-semibold pdv-muted uppercase tracking-wide mb-1.5">Fundo de troco (R$)</label>
-      <input id="shift-float" type="number" min="0" step="0.01" value="0" class="pdv-input mb-5" style="min-height:44px" />
+      <label class="block text-xs font-semibold pdv-muted uppercase tracking-wide mb-1.5">Fundo de troco na gaveta (R$)</label>
+      <input id="shift-float" type="number" min="0" step="0.01" value="0" class="pdv-input mb-4" style="min-height:44px" />
+
+      <label class="block text-xs font-semibold pdv-muted uppercase tracking-wide mb-1.5">Fundo PIX para troco (R$)</label>
+      <input id="shift-float-pix" type="number" min="0" step="0.01" value="0" class="pdv-input mb-5" style="min-height:44px" />
 
       <div id="shift-error" class="hidden pdv-err mb-4"></div>
 
@@ -1279,7 +1282,7 @@ function updateStatusBar() {
   $("st-dot").className = `w-2 h-2 rounded-full ${on ? "bg-emerald-400" : "bg-amber-400"}`;
   $("st-conn").textContent = on ? "online" : "OFFLINE — modo restrito";
   $("status-bar").classList.toggle("pdv-offline-tint", !on);
-  if (S.shift) $("st-shift").textContent = `turno #${S.shift.shift_id} · ${S.shift.source_name} · fundo ${fmt(Math.round(S.shift.opening_float_amount * 100))}`;
+  if (S.shift) $("st-shift").textContent = `turno #${S.shift.shift_id} · ${S.shift.source_name} · gaveta ${fmt(Math.round(S.shift.opening_float_amount * 100))} · PIX ${fmt(Math.round((S.shift.opening_float_pix || 0) * 100))}`;
   const q = $("st-queue");
   const qm = $("st-queue-meta");
   const syncBtn = $("btn-sync-now");
@@ -1306,12 +1309,13 @@ function updateStatusBar() {
 
 /* ── Fechar turno ──────────────────────────────────────────────── */
 function openCloseShiftModal() {
+  const hasQueue = S.queue.length > 0;
   const queueMeta = S.queueMeta?.lastAttemptAt
     ? `<div class="text-[11px] pdv-muted">Última tentativa: ${fmtTime(S.queueMeta.lastAttemptAt)}${S.queueMeta.lastError ? " · " + esc(S.queueMeta.lastError) : ""}</div>`
     : "";
   openModal(`
     <div class="px-5 py-4 border-b pdv-divide font-bold pdv-title text-sm">Fechar turno #${S.shift.shift_id}</div>
-    <div class="p-4 space-y-3">
+    <div class="p-4 space-y-3 overflow-y-auto" style="max-height:calc(80vh - 56px)">
       ${S.queue.length ? `<div class="pdv-warn"><b>${S.queue.length} venda(s) na fila offline.</b> Sincronize antes de fechar — a conferência de gaveta ficará incorreta.${queueMeta}<button id="cs-sync-now" class="pdv-sync-btn mt-3" type="button">Sincronizar agora</button></div>` : ""}
       <label class="block text-xs font-semibold pdv-muted uppercase tracking-wide">Dinheiro contado na gaveta (R$)</label>
       <input id="cs-counted" type="number" min="0" step="0.01" class="pdv-input" style="min-height:48px;text-align:right;font-size:18px;font-weight:700" />
@@ -1323,7 +1327,7 @@ function openCloseShiftModal() {
         <textarea id="cs-reason" class="pdv-input" rows="3" minlength="10" placeholder="Informe o motivo para enviar à aprovação" style="resize:vertical;min-height:82px;padding:12px"></textarea>
       </div>
       <div id="cs-error" class="hidden pdv-err"></div>
-      <button id="cs-confirm" class="pdv-checkout" style="min-height:50px;font-size:15px">Fechar turno</button>
+      <button id="cs-confirm" class="pdv-checkout" ${hasQueue ? "disabled" : ""} style="min-height:50px;font-size:15px">${hasQueue ? "Sincronize a fila para fechar" : "Verificar fechamento"}</button>
     </div>`);
   $("cs-counted").focus();
   const modalSync = $("cs-sync-now");
@@ -1332,49 +1336,76 @@ function openCloseShiftModal() {
     closeModal();
     openCloseShiftModal();
   });
+  let approvalMode = false;
+  function setCloseError(msg) {
+    $("cs-error").textContent = msg;
+    $("cs-error").classList.remove("hidden");
+  }
+  function clearCloseError() {
+    $("cs-error").classList.add("hidden");
+    $("cs-error").textContent = "";
+  }
+  ["cs-counted", "cs-counted-pix", "cs-reason"].forEach((id) => {
+    const el = $(id);
+    if (el) el.addEventListener("input", clearCloseError);
+  });
   $("cs-confirm").addEventListener("click", async () => {
-    const counted = Number($("cs-counted").value);
-    const countedPix = Number($("cs-counted-pix").value || 0);
-    if (Number.isNaN(counted)) { $("cs-error").textContent = "Informe o valor contado."; $("cs-error").classList.remove("hidden"); return; }
-    if (Number.isNaN(countedPix)) { $("cs-error").textContent = "Informe o saldo PIX contado."; $("cs-error").classList.remove("hidden"); return; }
+    if (hasQueue) return;
+    const countedRaw = $("cs-counted").value.trim();
+    const countedPixRaw = $("cs-counted-pix").value.trim();
+    if (!countedRaw) { setCloseError("Informe o valor contado na gaveta."); return; }
+    if (!countedPixRaw) { setCloseError("Informe o saldo PIX contado."); return; }
+    const counted = Number(countedRaw);
+    const countedPix = Number(countedPixRaw);
+    if (!Number.isFinite(counted) || counted < 0) { setCloseError("Valor contado na gaveta inválido."); return; }
+    if (!Number.isFinite(countedPix) || countedPix < 0) { setCloseError("Saldo PIX contado inválido."); return; }
     const reasonEl = $("cs-reason");
     const reason = reasonEl ? reasonEl.value.trim() : "";
+    if (approvalMode && reason.length < 10) {
+      setCloseError("Informe o motivo da quebra de caixa com pelo menos 10 caracteres.");
+      return;
+    }
     const body = { closing_counted_amount: counted, closing_counted_pix: countedPix };
     if (reason) body.discrepancy_reason = reason;
-    const res = await api(`/shifts/${S.shift.shift_id}/close`, { method: "POST", body: JSON.stringify(body) });
+    const btn = $("cs-confirm");
+    btn.disabled = true;
+    btn.textContent = approvalMode ? "Enviando para aprovação..." : "Verificando...";
+    let res;
+    try {
+      res = await api(`/shifts/${S.shift.shift_id}/close`, { method: "POST", body: JSON.stringify(body) });
+    } catch {
+      btn.disabled = false;
+      btn.textContent = approvalMode ? "Enviar para aprovação" : "Verificar fechamento";
+      setCloseError("Sem conexão — não foi possível fechar o turno.");
+      return;
+    }
     if (!res.ok) {
-      if (res.status === 409 && res.body?.detalhe) {
-        const d = res.body.detalhe;
+      btn.disabled = false;
+      if (res.status === 409 && res.body?.approval_required) {
+        approvalMode = true;
         $("cs-discrepancy").innerHTML = `
-          <b>Quebra de caixa detectada.</b>
+          <b>Valor incoerente com o esperado.</b>
           <div class="mt-2 text-xs leading-5">
-            Gaveta: esperado ${fmt(Math.round(d.expected_cash * 100))}, contado ${fmt(Math.round(d.counted_cash * 100))}, diferença ${fmt(Math.round(d.diff_cash * 100))}.<br/>
-            PIX: esperado ${fmt(Math.round(d.expected_pix * 100))}, contado ${fmt(Math.round(d.counted_pix * 100))}, diferença ${fmt(Math.round(d.diff_pix * 100))}.
+            O fechamento precisa ser enviado para aprovação de supervisor.
+            Informe o motivo da divergência para registrar a solicitação.
           </div>`;
         $("cs-discrepancy").classList.remove("hidden");
         $("cs-reason-wrap").classList.remove("hidden");
-        $("cs-error").textContent = "Informe o motivo da quebra de caixa para enviar à aprovação.";
-        $("cs-error").classList.remove("hidden");
-        $("cs-confirm").textContent = "Enviar para aprovação";
+        setCloseError("Informe o motivo da quebra de caixa para enviar à aprovação.");
+        btn.textContent = "Enviar para aprovação";
         $("cs-reason").focus();
         return;
       }
-      $("cs-error").textContent = res.body?.erro || "Erro ao fechar."; $("cs-error").classList.remove("hidden"); return;
+      btn.textContent = approvalMode ? "Enviar para aprovação" : "Verificar fechamento";
+      setCloseError(res.body?.erro || "Erro ao fechar.");
+      return;
     }
     closeModal();
     const r = res.body;
-    const diffC = Math.round(r.difference * 100);
-    const diffPixC = Math.round((r.difference_pix || 0) * 100);
     const pending = r.status === "PENDING_APPROVAL";
     $("shift-report").innerHTML = `
       <div class="font-bold pdv-title mb-2">Turno #${r.shift_id} ${pending ? "aguardando aprovação" : "fechado"}</div>
-      <div class="flex justify-between"><span class="pdv-muted">Esperado na gaveta</span><b>${fmt(Math.round(r.closing_expected_amount * 100))}</b></div>
-      <div class="flex justify-between"><span class="pdv-muted">Contado na gaveta</span><b>${fmt(Math.round(r.closing_counted_amount * 100))}</b></div>
-      <div class="flex justify-between" style="color:${diffC === 0 ? "var(--c-success-fg)" : "var(--c-danger-fg)"}"><span>Diferença gaveta</span><b>${fmt(diffC)}</b></div>
-      <div class="flex justify-between mt-2"><span class="pdv-muted">PIX esperado</span><b>${fmt(Math.round((r.closing_expected_pix || 0) * 100))}</b></div>
-      <div class="flex justify-between"><span class="pdv-muted">PIX contado</span><b>${fmt(Math.round((r.closing_counted_pix || 0) * 100))}</b></div>
-      <div class="flex justify-between" style="color:${diffPixC === 0 ? "var(--c-success-fg)" : "var(--c-danger-fg)"}"><span>Diferença PIX</span><b>${fmt(diffPixC)}</b></div>
-      ${pending ? `<div class="pdv-warn mt-3">Fechamento enviado para aprovação de supervisor.</div>` : ""}`;
+      ${pending ? `<div class="pdv-warn mt-3">Fechamento enviado para aprovação de supervisor.</div>` : `<div class="pdv-muted">Turno fechado com sucesso.</div>`}`;
     $("shift-report").classList.remove("hidden");
     S.shift = null;
     localStorage.removeItem(LS_SHIFT);   // turno fechado — não restaurar em boot offline
@@ -1417,6 +1448,7 @@ async function openShift() {
     res = await api("/shifts/open", { method: "POST", body: JSON.stringify({
       source_id: Number($("shift-source").value),
       opening_float_amount: Number($("shift-float").value || 0),
+      opening_float_pix: Number($("shift-float-pix").value || 0),
     })});
   } catch {
     $("shift-error").textContent = "Sem conexão — não foi possível abrir o turno.";

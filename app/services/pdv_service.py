@@ -123,13 +123,14 @@ class PdvService(BaseService):
         aberto = db.session.query(PdvShift).filter(
             PdvShift.source_id == source_id,
             PdvShift.operador_id == operador_id,
-            PdvShift.status == PdvShiftStatus.OPEN,
+            PdvShift.status.in_([PdvShiftStatus.OPEN, PdvShiftStatus.PENDING_APPROVAL]),
             PdvShift.deleted_at.is_(None),
         ).first()
         if aberto:
+            estado = "aberto" if aberto.status == PdvShiftStatus.OPEN else "aguardando aprovação"
             raise ValueError(
-                f"Operador já possui turno aberto (#{aberto.id}) neste venue. "
-                "Feche o turno atual antes de abrir outro."
+                f"Operador já possui turno {estado} (#{aberto.id}) neste venue. "
+                "Resolva o turno atual antes de abrir outro."
             )
 
         shift = PdvShift(
@@ -237,8 +238,12 @@ class PdvService(BaseService):
         previous = cls._snapshot(shift, _SHIFT_SNAPSHOT_FIELDS)
 
         esperado_cash, esperado_pix = cls._esperados_fechamento(shift)
-        contado_cash = Decimal(str(closing_counted_amount))
-        contado_pix = Decimal(str(closing_counted_pix or 0))
+        contado_cash = Decimal(str(closing_counted_amount)).quantize(Decimal("0.01"))
+        contado_pix = Decimal(str(closing_counted_pix or 0)).quantize(Decimal("0.01"))
+        if contado_cash < 0:
+            raise ValueError("Dinheiro contado na gaveta não pode ser negativo.")
+        if contado_pix < 0:
+            raise ValueError("Saldo PIX contado não pode ser negativo.")
         diff_cash = contado_cash - esperado_cash
         diff_pix = contado_pix - esperado_pix
 
