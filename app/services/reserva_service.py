@@ -332,6 +332,14 @@ class ReservaService(BaseService):
                     raise ValueError(
                         f"Item {item_id}: recurso ID {resource_id} não encontrado."
                     )
+                if resource.source_id != source.id:
+                    raise ValueError(
+                        f"Item {item_id}: recurso '{resource.name}' não pertence ao venue selecionado."
+                    )
+                if item.group_id is None or resource.group_id != item.group_id:
+                    raise ValueError(
+                        f"Item {item_id}: recurso '{resource.name}' não pertence ao mesmo agrupamento do item."
+                    )
 
                 # Prevenir dupla reserva do mesmo ativo na mesma requisição
                 if resource_id in seen_resource_ids:
@@ -350,10 +358,15 @@ class ReservaService(BaseService):
                     )
                     resource_consumed_in_payload[resource_id] = extra + quantity
 
+            if item.requires_resource and item.group_id is None:
+                raise ValueError(
+                    f"Item {item_id}: marque um grupo para exigir vínculo a recurso físico."
+                )
+
             # Smart assignment: atribui automaticamente um recurso disponível
             # quando o item pertence a um grupo e nenhum recurso foi especificado.
             # Ocorre quando o cliente escolhe "qualquer churrasqueira" no wizard.
-            if resource_id is None and item.group_id is not None:
+            if resource_id is None and item.requires_resource and item.group_id is not None:
                 auto_resource = cls._auto_selecionar_recurso(
                     source_id=source.id,
                     group_id=item.group_id,
@@ -368,6 +381,12 @@ class ReservaService(BaseService):
                     seen_resource_ids.add(resource_id)
                     extra = resource_consumed_in_payload.get(resource_id, 0)
                     resource_consumed_in_payload[resource_id] = extra + quantity
+                else:
+                    raise OverbookingError(
+                        "Nenhum recurso físico disponível para este item no período.",
+                        resource_name=item.name,
+                        conflitos=[],
+                    )
 
             price_override_decimal = Decimal(str(price_override))
             frontend_total_price += price_override_decimal
@@ -819,6 +838,46 @@ class ReservaService(BaseService):
             item_ids = [it["item_id"] for it in items_payload]
             first_item = db.session.get(ReservaItem, item_ids[0])
             source_id = first_item.category.source_id if first_item else reserva_anterior.source_id
+            seen_resource_ids: set[int] = set()
+            resource_consumed_in_payload: dict[int, int] = {}
+            for entry in items_payload:
+                item = db.session.get(ReservaItem, entry["item_id"])
+                if not item or item.deleted_at is not None:
+                    raise ValueError(f"Item {entry['item_id']} não encontrado.")
+                resource_id = entry.get("resource_id")
+                if item.requires_resource and not resource_id:
+                    raise ValueError(
+                        f"Item {item.id}: selecione um recurso físico antes de confirmar."
+                    )
+                if not resource_id:
+                    continue
+                resource = db.session.get(ReservaResource, int(resource_id))
+                if not resource or resource.deleted_at is not None:
+                    raise ValueError(f"Item {item.id}: recurso ID {resource_id} não encontrado.")
+                if resource.source_id != source_id:
+                    raise ValueError(
+                        f"Item {item.id}: recurso '{resource.name}' não pertence ao venue selecionado."
+                    )
+                if item.group_id is None or resource.group_id != item.group_id:
+                    raise ValueError(
+                        f"Item {item.id}: recurso '{resource.name}' não pertence ao mesmo agrupamento do item."
+                    )
+                if resource.id in seen_resource_ids:
+                    raise ValueError(
+                        f"Recurso '{resource.name}' aparece mais de uma vez no payload."
+                    )
+                seen_resource_ids.add(resource.id)
+                if resource.stock_quantity is not None:
+                    extra = resource_consumed_in_payload.get(resource.id, 0)
+                    cls._verificar_estoque(
+                        resource,
+                        efetivo_check_in,
+                        efetivo_check_out,
+                        int(entry.get("quantity", 1)),
+                        extra_consumed=extra,
+                        exclude_reserva_id=reserva_anterior.id,
+                    )
+                    resource_consumed_in_payload[resource.id] = extra + int(entry.get("quantity", 1))
 
             pricing = ReservaPricingService.calculate(
                 source_id=source_id,
@@ -1249,6 +1308,7 @@ class ReservaService(BaseService):
                         "price": float(item.price),
                         "billing_type": item.billing_type.value,
                         "requires_deposit": item.requires_deposit,
+                        "requires_resource": item.requires_resource,
                         "group_id": item.group_id,
                     })
                 categories_out.append({

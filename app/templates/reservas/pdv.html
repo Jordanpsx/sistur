@@ -715,6 +715,8 @@ async function loadCatalog(sourceId) {
         slug: it.internal_slug || "",
         price_c: Math.round((it.price || 0) * 100),
         category: cat.name,
+        requires_resource: !!it.requires_resource,
+        resources: it.pdv_resources || [],
         offline_ok: it.pdv_offline_allowed !== false,
         norm: norm(`${it.name} ${it.internal_slug || ""} ${it.id}`),
       });
@@ -764,26 +766,69 @@ function persistCart() {
   persistT = setTimeout(() => saveJSON(LS_CART, S.cart), 150);
 }
 
+function lineKey(itemId, resourceId = null) {
+  return `${itemId}:${resourceId || ""}`;
+}
+
+function saleItemsPayload(lines = S.cart.lines) {
+  return lines.map((l) => ({
+    item_id: l.item_id,
+    quantity: l.qty,
+    ...(l.resource_id ? { resource_id: l.resource_id } : {}),
+  }));
+}
+
+function addItemWithResource(it, resource = null) {
+  const key = lineKey(it.id, resource?.resource_id || null);
+  const line = S.cart.lines.find((l) => l.key === key);
+  if (line) line.qty += 1;
+  else S.cart.lines.push({
+    key,
+    item_id: it.id,
+    resource_id: resource?.resource_id || null,
+    resource_name: resource?.name || null,
+    resource_available: resource?.available ?? null,
+    name: it.name,
+    qty: 1,
+    price_c: it.price_c,
+    category: it.category,
+    offline_ok: it.offline_ok,
+    requires_resource: it.requires_resource,
+  });
+  S.cart.lastTouched = key;
+  persistCart(); renderCart();
+  $("pdv-search").value = ""; runSearch(); focusSearch();
+}
+
 function addItem(it) {
   if (!it) return;
   if (!online() && !it.offline_ok && !S.cart.offlineOverride) {
     openOfflineOverrideModal(it);
     return;
   }
-  const line = S.cart.lines.find((l) => l.item_id === it.id);
-  if (line) line.qty += 1;
-  else S.cart.lines.push({ item_id: it.id, name: it.name, qty: 1, price_c: it.price_c, category: it.category, offline_ok: it.offline_ok });
-  S.cart.lastTouched = it.id;
-  persistCart(); renderCart();
-  $("pdv-search").value = ""; runSearch(); focusSearch();
+  if (it.requires_resource) {
+    openResourcePicker(it);
+    return;
+  }
+  addItemWithResource(it);
 }
 
-function changeQty(itemId, delta) {
-  const line = S.cart.lines.find((l) => l.item_id === itemId);
+function changeQty(key, delta) {
+  const line = S.cart.lines.find((l) => l.key === key || (!l.key && String(l.item_id) === String(key)));
   if (!line) return;
+  if (
+    delta > 0
+    && line.requires_resource
+    && line.resource_available !== null
+    && line.resource_available !== undefined
+    && line.qty + delta > line.resource_available
+  ) {
+    toast("Quantidade acima da disponibilidade conhecida do recurso.", true);
+    return;
+  }
   line.qty += delta;
   if (line.qty <= 0) S.cart.lines = S.cart.lines.filter((l) => l !== line);
-  S.cart.lastTouched = itemId;
+  S.cart.lastTouched = line.key || lineKey(line.item_id, line.resource_id);
   persistCart(); renderCart();
 }
 
@@ -799,14 +844,14 @@ function renderCart() {
     ? `<div class="pdv-warn" style="margin:4px 4px 8px">Autorização gerencial offline ativa (${esc(S.cart.offlineOverride.cpf)}). O servidor ainda pode rejeitar por estoque no sync.</div>`
     : "";
   box.innerHTML = overrideStrip + S.cart.lines.map((l) => `
-    <div data-line="${l.item_id}" class="pdv-cartline ${S.cart.lastTouched === l.item_id ? "pdv-line-flash" : ""}">
+    <div data-line="${esc(l.key || lineKey(l.item_id, l.resource_id))}" class="pdv-cartline ${S.cart.lastTouched === (l.key || lineKey(l.item_id, l.resource_id)) ? "pdv-line-flash" : ""}">
       <div style="flex:1;min-width:0">
         <div class="nm">${esc(l.name)}</div>
-        <div class="un">${fmt(l.price_c)} un.</div>
+        <div class="un">${fmt(l.price_c)} un.${l.resource_name ? " · " + esc(l.resource_name) : ""}</div>
       </div>
-      <button data-qty="-1" data-item="${l.item_id}" class="pdv-qty-btn">−</button>
+      <button data-qty="-1" data-line-key="${esc(l.key || lineKey(l.item_id, l.resource_id))}" class="pdv-qty-btn">−</button>
       <span class="pdv-qty">${l.qty}</span>
-      <button data-qty="1" data-item="${l.item_id}" class="pdv-qty-btn">+</button>
+      <button data-qty="1" data-line-key="${esc(l.key || lineKey(l.item_id, l.resource_id))}" class="pdv-qty-btn">+</button>
       <div class="tt">${fmt(l.qty * l.price_c)}</div>
     </div>`).join("") ||
     `<div class="pdv-empty-cart">Carrinho vazio.<br/>Busque um item e pressione <kbd>Enter</kbd>.</div>`;
@@ -898,6 +943,37 @@ function openOfflineOverrideModal(item) {
     toast("Override autorizado — itens de estoque limitado liberados neste carrinho.");
     addItem(item);
   });
+}
+
+function openResourcePicker(item) {
+  const resources = (item.resources || []).filter((r) => r.is_available);
+  if (!resources.length) {
+    showCartError(`<b>${esc(item.name)}</b> não possui recurso físico disponível neste agrupamento agora.`);
+    toast("Sem recurso físico disponível.", true);
+    return;
+  }
+  S.resourcePicking = item;
+  openModal(`
+    <div class="px-5 py-4 border-b pdv-divide font-bold pdv-title text-sm">Selecionar recurso físico</div>
+    <div class="p-4 space-y-2">
+      <div class="text-sm font-bold pdv-title">${esc(item.name)}</div>
+      <div class="text-xs pdv-muted">Escolha um recurso do mesmo agrupamento para validar disponibilidade antes de criar a reserva.</div>
+      <div class="space-y-1.5 max-h-72 overflow-y-auto pt-2">
+        ${resources.map((r) => `
+          <button data-resource-pick='${esc(JSON.stringify(r))}'
+                  class="pdv-modal-row w-full text-left px-3 py-2.5 rounded-lg border"
+                  style="border-color:var(--c-border);min-height:52px">
+            <div class="flex items-center justify-between gap-3">
+              <div class="min-w-0">
+                <div class="text-sm font-bold pdv-title truncate">${esc(r.name)}</div>
+                <div class="text-[11px] pdv-muted truncate">${esc(r.group_path || "Mesmo agrupamento")}</div>
+              </div>
+              <div class="text-xs font-bold pdv-title">${r.stock_quantity === null ? "Livre" : `${r.available} disp.`}</div>
+            </div>
+          </button>
+        `).join("")}
+      </div>
+    </div>`);
 }
 
 function openComandaModal() {
@@ -1000,7 +1076,7 @@ async function fetchQuote() {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         source_id: S.shift.source_id,
-        items: S.cart.lines.map((l) => ({ item_id: l.item_id, quantity: l.qty })),
+        items: saleItemsPayload(),
         manual_discount_percent: Number($("cart-discount").value || 0),
       }),
     });
@@ -1060,10 +1136,10 @@ async function confirmSale() {
 
   const payload = method === "COMANDA"
     ? { client_sale_uuid: uuid, shift_id: S.shift.shift_id, reserva_id: S.cart.customer.reserva_id,
-        items: S.cart.lines.map((l) => ({ item_id: l.item_id, quantity: l.qty })) }
+        items: saleItemsPayload() }
     : { client_sale_uuid: uuid, shift_id: S.shift.shift_id,
         source_name: S.shift.source_name, category_name: S.cart.lines[0].category,
-        items: S.cart.lines.map((l) => ({ item_id: l.item_id, quantity: l.qty })),
+        items: saleItemsPayload(),
         payment_method: method,
         customer_name: S.cart.customer?.name || null,
         amount_tendered: tenderedC != null ? tenderedC / 100 : null,
@@ -1373,7 +1449,7 @@ document.addEventListener("click", (e) => {
   const r = e.target.closest("[data-ridx]");
   if (r) { addItem(S.results[Number(r.dataset.ridx)]); return; }
   const qb = e.target.closest("[data-qty]");
-  if (qb) { changeQty(Number(qb.dataset.item), Number(qb.dataset.qty)); focusSearch(); return; }
+  if (qb) { changeQty(qb.dataset.lineKey, Number(qb.dataset.qty)); focusSearch(); return; }
   const fp = e.target.closest("[data-fastpay]");
   if (fp && !fp.disabled) { enterPayment(fp.dataset.fastpay); return; }
   const act = e.target.closest("[data-action]");
@@ -1388,6 +1464,16 @@ document.addEventListener("click", (e) => {
   }
   const held = e.target.closest("[data-held]");
   if (held) { restoreHeld(Number(held.dataset.held)); return; }
+  const resourcePick = e.target.closest("[data-resource-pick]");
+  if (resourcePick && S.resourcePicking) {
+    const resource = JSON.parse(resourcePick.dataset.resourcePick);
+    const item = S.resourcePicking;
+    S.resourcePicking = null;
+    closeModal();
+    addItemWithResource(item, resource);
+    toast(`Recurso vinculado: ${resource.name}`);
+    return;
+  }
   const cust = e.target.closest("[data-cust]");
   if (cust) {
     S.cart.customer = JSON.parse(cust.dataset.cust);
@@ -1445,12 +1531,12 @@ document.addEventListener("keydown", (e) => {
     else if ((e.key === "+" || e.key === "-") && !$("pdv-search").value && S.cart.lines.length) {
       e.preventDefault();
       const last = S.cart.lines[S.cart.lines.length - 1];
-      changeQty(last.item_id, e.key === "+" ? 1 : -1);
+      changeQty(last.key || lineKey(last.item_id, last.resource_id), e.key === "+" ? 1 : -1);
     }
     else if (e.key === "Delete" && S.cart.lines.length) {
       e.preventDefault();
       const last = S.cart.lines[S.cart.lines.length - 1];
-      changeQty(last.item_id, -last.qty);
+      changeQty(last.key || lineKey(last.item_id, last.resource_id), -last.qty);
     }
   } else if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey
              && !["INPUT", "SELECT", "TEXTAREA"].includes(document.activeElement.tagName)) {

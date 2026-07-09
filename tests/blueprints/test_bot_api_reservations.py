@@ -121,6 +121,7 @@ def _make_item(
     price: float = 100.0,
     billing_type: str = "FIXED",
     group_id: int | None = None,
+    requires_resource: bool = False,
 ) -> ReservaItem:
     item = ReservaItem(
         category_id=category.id,
@@ -129,6 +130,7 @@ def _make_item(
         billing_type=billing_type,
         requires_deposit=False,
         group_id=group_id,
+        requires_resource=requires_resource,
     )
     db.session.add(item)
     db.session.flush()
@@ -214,8 +216,17 @@ def source_com_recurso(db):
     _seed_status_config(db)
     src = _make_source(db, name="VenueRecurso")
     cat = _make_category(db, src, name="Camping")
-    resource = _make_resource(db, src, stock=1)
-    item = _make_item(db, cat, name="Site", price=200.0, billing_type="FIXED")
+    grupo = _make_group(db, src, name="Sites")
+    resource = _make_resource(db, src, stock=1, group_id=grupo.id)
+    item = _make_item(
+        db,
+        cat,
+        name="Site",
+        price=200.0,
+        billing_type="FIXED",
+        group_id=grupo.id,
+        requires_resource=True,
+    )
     db.session.commit()
     return {"source": src, "category": cat, "item": item, "resource": resource}
 
@@ -234,6 +245,7 @@ def source_com_churrasqueira_agrupada(db):
         price=65.0,
         billing_type="FIXED",
         group_id=grupo.id,
+        requires_resource=True,
     )
     a2 = _make_resource(db, src, stock=1, name="Churrasqueira A2", group_id=grupo.id)
     a3 = _make_resource(db, src, stock=1, name="Churrasqueira A3", group_id=grupo.id)

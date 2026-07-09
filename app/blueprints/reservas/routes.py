@@ -5262,6 +5262,7 @@ def admin_criar_item():
     price_input = request.form.get("price", "").strip()
     billing_type = request.form.get("billing_type", "").strip()
     requires_deposit = request.form.get("requires_deposit") == "on"
+    requires_resource = request.form.get("requires_resource") == "on"
     is_entry_ticket = request.form.get("is_entry_ticket") == "on"
     visible_to_bot = request.form.get("visible_to_bot") == "on"
     bot_description = request.form.get("bot_description", "").strip() or None
@@ -5380,6 +5381,14 @@ def admin_criar_item():
                 group_id = None
         except (ValueError, TypeError):
             group_id = None
+    if requires_resource and group_id is None:
+        return render_template(
+            "reservas/admin/item_form.html",
+            item=None,
+            categories=categories,
+            groups=groups,
+            error="Itens que exigem recurso físico precisam estar em um grupo."
+        ), 400
 
     # Check unique constraint (category_id, name)
     existing = db.session.query(ReservaItem).filter(
@@ -5409,6 +5418,7 @@ def admin_criar_item():
         price_holiday=price_holiday,
         billing_type=billing_type,
         requires_deposit=requires_deposit,
+        requires_resource=requires_resource,
         is_entry_ticket=is_entry_ticket,
         visible_to_bot=visible_to_bot,
         bot_description=bot_description,
@@ -5466,6 +5476,7 @@ def admin_editar_item(item_id):
     price_input = request.form.get("price", "").strip()
     billing_type = request.form.get("billing_type", "").strip()
     requires_deposit = request.form.get("requires_deposit") == "on"
+    requires_resource = request.form.get("requires_resource") == "on"
     is_entry_ticket = request.form.get("is_entry_ticket") == "on"
     visible_to_bot = request.form.get("visible_to_bot") == "on"
     bot_description = request.form.get("bot_description", "").strip() or None
@@ -5584,6 +5595,14 @@ def admin_editar_item(item_id):
                 group_id = None
         except (ValueError, TypeError):
             group_id = None
+    if requires_resource and group_id is None:
+        return render_template(
+            "reservas/admin/item_form.html",
+            item=item,
+            categories=categories,
+            groups=groups,
+            error="Itens que exigem recurso físico precisam estar em um grupo."
+        ), 400
 
     # Check unique constraint (category_id, name) excluding current item
     existing = db.session.query(ReservaItem).filter(
@@ -5613,6 +5632,7 @@ def admin_editar_item(item_id):
     item.price_holiday = price_holiday
     item.billing_type = billing_type
     item.requires_deposit = requires_deposit
+    item.requires_resource = requires_resource
     item.is_entry_ticket = is_entry_ticket
     item.visible_to_bot = visible_to_bot
     item.bot_description = bot_description

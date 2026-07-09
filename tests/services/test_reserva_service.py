@@ -408,6 +408,7 @@ def churrasqueiras(db):
         price=100.0,
         category=cat,
         group_id=grupo.id,
+        requires_resource=True,
     )
     db.session.add(item)
     db.session.commit()
@@ -568,6 +569,7 @@ def test_dois_itens_mesmo_grupo_recebem_recursos_distintos(db, churrasqueiras):
         price=100.0,
         category=g["cat"],
         group_id=g["grupo"].id,
+        requires_resource=True,
     )
     db.session.add(item2)
     db.session.commit()
