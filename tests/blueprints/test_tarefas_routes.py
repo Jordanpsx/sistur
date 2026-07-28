@@ -244,3 +244,26 @@ class TestDestaqueDeMencaoPropria:
 
         corpo = client.get(f"/tarefas/{t_a_id}/detalhe").get_data(as_text=True)
         assert 'id="comentario-' in corpo
+
+
+class TestNomeDaCitacaoNaTela:
+
+    def test_citacao_mostra_o_titulo_e_nao_o_token(self, app, db, client):
+        with app.app_context():
+            membro_a_id, t_a_id, _ = _cenario_duas_equipes()
+        _login(client, membro_a_id)
+        client.post(f"/tarefas/{t_a_id}/comentar", data={"texto": f"ver #{t_a_id}"})
+
+        corpo = client.get(f"/tarefas/{t_a_id}/detalhe").get_data(as_text=True)
+        assert "Tarefa Alfa" in corpo          # título da tarefa citada
+        assert "mencao-tarefa" in corpo
+
+    def test_citacao_de_outra_equipe_nao_vaza_o_titulo(self, app, db, client):
+        with app.app_context():
+            membro_a_id, t_a_id, t_b_id = _cenario_duas_equipes()
+        _login(client, membro_a_id)
+        client.post(f"/tarefas/{t_a_id}/comentar", data={"texto": f"ver #{t_b_id}"})
+
+        corpo = client.get(f"/tarefas/{t_a_id}/detalhe").get_data(as_text=True)
+        assert "Tarefa Beta" not in corpo      # título da equipe B fica oculto
+        assert f"#{t_b_id}" in corpo           # mas a referência aparece

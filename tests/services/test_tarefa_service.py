@@ -848,3 +848,50 @@ class TestAvisoApontaParaOComentario:
             aviso = _db.session.query(Aviso).filter_by(destinatario_id=dono.id).one()
             assert aviso.referencia_tipo == "tarefa"
             assert aviso.referencia_id == citada.id
+
+
+class TestNomeDoAlvoNaMencao:
+    """`#12` não informa nada na conversa — o nome é que informa."""
+
+    def test_tarefa_traz_o_titulo(self, app, db):
+        with app.app_context():
+            autor = _func("Autor Um", "52998224725")
+            citada = TarefaService.criar("Contagem de estoque", ator_id=autor.id)
+            seg = [s for s in TarefaService.segmentos_mencoes(f"ver #{citada.id}")
+                   if s["tipo"] == "tarefa"][0]
+            assert seg["nome"] == "Contagem de estoque"
+            assert seg["texto"] == f"#{citada.id}"   # token cru preservado
+
+    def test_item_traz_a_descricao(self, app, db):
+        with app.app_context():
+            autor = _func("Autor Um", "52998224725")
+            t = TarefaService.criar("Obra", ator_id=autor.id)
+            item = TarefaService.adicionar_item_checklist(t.id, "Trocar o filtro", ator_id=autor.id)
+            seg = [s for s in TarefaService.segmentos_mencoes(f"ver #i{item.id}")
+                   if s["tipo"] == "item"][0]
+            assert seg["nome"] == "Trocar o filtro"
+
+    def test_visor_sem_acesso_nao_recebe_o_titulo(self, app, db):
+        # Escopo do 2.10a: citar tarefa de outra equipe não pode vazar o título.
+        with app.app_context():
+            from app.services.organizacao_service import OrganizacaoService
+
+            autor = _func("Autor Um", "52998224725")
+            forasteiro = _func("De Fora", "11144477735")
+            eq = OrganizacaoService.criar_equipe("Equipe Fechada", ator_id=None)
+            OrganizacaoService.adicionar_membro(eq.id, autor.id, ator_id=None)
+
+            secreta = TarefaService.criar("Segredo da equipe", equipe_id=eq.id, ator_id=autor.id)
+            publica = TarefaService.criar("Conversa", ator_id=autor.id)
+            TarefaService.comentar(publica.id, f"ver #{secreta.id}", autor_id=autor.id)
+
+            # quem enxerga tudo vê o título
+            arvore = TarefaService.arvore_comentarios(publica.id, visor_id=None)
+            seg = [s for s in arvore[0]["segmentos"] if s["tipo"] == "tarefa"][0]
+            assert seg["nome"] == "Segredo da equipe"
+
+            # o forasteiro recebe o token, sem o título
+            arvore = TarefaService.arvore_comentarios(publica.id, visor_id=forasteiro.id)
+            seg = [s for s in arvore[0]["segmentos"] if s["tipo"] == "tarefa"][0]
+            assert seg["nome"] is None
+            assert seg["texto"] == f"#{secreta.id}"

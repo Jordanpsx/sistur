@@ -164,13 +164,19 @@
       {%- for seg in no.segmentos -%}
         {%- if seg.tipo == 'funcionario' -%}
           <span class="mencao-pessoa{{ ' mencao-pessoa--eu' if seg.alvo_id == session.get('funcionario_id') else '' }}">{{ seg.texto }}</span>
+        {#- Mostra o NOME do alvo; `#12` sozinho não informa nada na conversa.
+            Sem nome = fora do escopo de quem lê: cai no token, sem vazar título. -#}
         {%- elif seg.tipo == 'tarefa' -%}
           <a href="#" class="mencao-tarefa" data-tarefa-id="{{ seg.alvo_id }}"
-             title="Abrir tarefa {{ seg.texto }}">{{ seg.texto }}</a>
+             title="Abrir tarefa {{ seg.texto }}"><svg class="mencao-ico" viewBox="0 0 24 24" fill="none"
+             stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"
+             aria-hidden="true"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg>{{ seg.nome or seg.texto }}</a>
         {%- elif seg.tipo == 'item' -%}
           <a href="#" class="mencao-item" data-tarefa-id="{{ seg.tarefa_id }}"
              data-item-id="{{ seg.alvo_id }}"
-             title="Abrir item de checklist {{ seg.texto }}">{{ seg.texto }}</a>
+             title="Abrir item de checklist {{ seg.texto }}"><svg class="mencao-ico" viewBox="0 0 24 24" fill="none"
+             stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"
+             aria-hidden="true"><polyline points="9 11 12 14 20 6"/><path d="M20 12v7a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h9"/></svg>{{ seg.nome or seg.texto }}</a>
         {%- else -%}
           {{ seg.texto }}
         {%- endif -%}

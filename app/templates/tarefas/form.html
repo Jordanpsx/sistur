@@ -229,7 +229,10 @@
               <span class="mencao-pessoa">{{ seg.texto }}</span>
             {%- elif seg.tipo == 'tarefa' -%}
               <a href="{{ url_for('tarefas.editar_tarefa', tarefa_id=seg.alvo_id) }}"
-                 class="mencao-tarefa">{{ seg.texto }}</a>
+                 class="mencao-tarefa">{{ seg.nome or seg.texto }}</a>
+            {%- elif seg.tipo == 'item' -%}
+              <a href="{{ url_for('tarefas.editar_tarefa', tarefa_id=seg.tarefa_id) }}"
+                 class="mencao-item">{{ seg.nome or seg.texto }}</a>
             {%- else -%}
               {{ seg.texto }}
             {%- endif -%}

@@ -641,7 +641,7 @@ class TarefaService(BaseService):
         return comentario
 
     @staticmethod
-    def arvore_comentarios(tarefa_id: int) -> list[dict]:
+    def arvore_comentarios(tarefa_id: int, visor_id: int | None = None) -> list[dict]:
         """Monta a árvore de comentários da tarefa, com poda de removidos.
 
         Regra de visibilidade (estilo Reddit): comentário ativo aparece;
@@ -650,10 +650,16 @@ class TarefaService(BaseService):
 
         Args:
             tarefa_id: PK da tarefa.
+            visor_id:  Escopo de quem lê (2.10a). Quando informado, o **nome**
+                da tarefa/item citado só acompanha a menção se essa pessoa
+                puder ver a tarefa citada — senão o link mostra apenas o
+                token. Sem isso, uma citação vazaria títulos de quadros de
+                outras equipes para dentro da conversa. None = enxerga tudo.
 
         Returns:
             Lista de nós raiz, cada um: {"c": TarefaComentario,
-            "removido": bool, "respostas": [nós filhos...]}.
+            "removido": bool, "respostas": [nós filhos...],
+            "segmentos": [...]}.
         """
         comentarios = (
             db.session.query(TarefaComentario)
@@ -684,10 +690,49 @@ class TarefaService(BaseService):
                 "segmentos": [] if removido else TarefaService.segmentos_mencoes(c.texto, indice),
             }
 
-        return [
+        raizes = [
             no for raiz in filhos.get(None, [])
             if (no := montar(raiz)) is not None
         ]
+
+        if visor_id is not None:
+            TarefaService._ocultar_nomes_fora_do_escopo(raizes, visor_id)
+        return raizes
+
+    @staticmethod
+    def _ocultar_nomes_fora_do_escopo(nos: list[dict], visor_id: int) -> None:
+        """Apaga o `nome` das citações cujo alvo o leitor não pode ver.
+
+        A visibilidade é consultada uma vez por tarefa distinta da thread, não
+        por menção — uma thread que cita a mesma tarefa dez vezes faz uma
+        consulta, não dez.
+        """
+        alvos: set[int] = set()
+
+        def coletar(lista):
+            for no in lista:
+                for seg in no["segmentos"]:
+                    if seg.get("tarefa_id"):
+                        alvos.add(seg["tarefa_id"])
+                coletar(no["respostas"])
+
+        coletar(nos)
+        if not alvos:
+            return
+
+        visivel = {
+            tid: TarefaService.visivel_para(tid, visor_id) for tid in alvos
+        }
+
+        def aplicar(lista):
+            for no in lista:
+                for seg in no["segmentos"]:
+                    tid = seg.get("tarefa_id")
+                    if tid is not None and not visivel.get(tid):
+                        seg["nome"] = None
+                aplicar(no["respostas"])
+
+        aplicar(nos)
 
     @staticmethod
     def deletar_comentario(
@@ -796,7 +841,12 @@ class TarefaService(BaseService):
                 "texto": span["rotulo"],
                 "alvo_id": span["alvo"].id,
             }
-            if span["tipo"] == "item":
+            if span["tipo"] == "tarefa":
+                # `#12` não diz nada na conversa — o nome é que informa.
+                seg["nome"] = span["alvo"].titulo
+                seg["tarefa_id"] = span["alvo"].id
+            elif span["tipo"] == "item":
+                seg["nome"] = span["alvo"].descricao
                 # O link do item precisa da tarefa dona para poder navegar
                 seg["tarefa_id"] = span["alvo"].tarefa_id
             segmentos.append(seg)

@@ -217,7 +217,7 @@ def editar_tarefa(tarefa_id: int):
     if request.method == "GET":
         return render_template(
             "tarefas/form.html", tarefa=tarefa,
-            arvore=TarefaService.arvore_comentarios(tarefa_id),
+            arvore=TarefaService.arvore_comentarios(tarefa_id, visor_id=_visor_id()),
             referenciaveis=_referenciaveis(_visor_id()),
             **_contexto_form(),
         )
@@ -240,7 +240,7 @@ def editar_tarefa(tarefa_id: int):
         flash(str(exc), "erro")
         return render_template(
             "tarefas/form.html", tarefa=tarefa,
-            arvore=TarefaService.arvore_comentarios(tarefa_id),
+            arvore=TarefaService.arvore_comentarios(tarefa_id, visor_id=_visor_id()),
             referenciaveis=_referenciaveis(_visor_id()),
             **_contexto_form(),
         ), 400
@@ -318,7 +318,7 @@ def detalhe_tarefa(tarefa_id: int):
     return render_template(
         "tarefas/_detalhe.html",
         tarefa=tarefa,
-        arvore=TarefaService.arvore_comentarios(tarefa_id),
+        arvore=TarefaService.arvore_comentarios(tarefa_id, visor_id=_visor_id()),
         pode_editar=has_permission(fid, "tarefas", "edit"),
         pode_moderar=has_permission(fid, "tarefas", "edit"),
         hoje=date.today(),

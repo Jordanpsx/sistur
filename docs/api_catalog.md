@@ -2403,6 +2403,14 @@ destacado é exatamente o que gerou aviso.
 | `#<id>` | Tarefa existente e não deletada | Aviso a responsáveis + criador **da tarefa citada** (`referencia_id` = a citada); vira link `.mencao-tarefa` |
 | `#i<id>` | Item de checklist existente | Vira link `.mencao-item` que abre a tarefa dona ancorada no item |
 
+**A citação exibe o nome, não o token.** `#12` não informa nada dentro da
+conversa, então o link mostra o título da tarefa (ou a descrição do item), com
+um ícone que distingue os dois. O token cru continua em `texto`, e vira o
+rótulo de fallback. `arvore_comentarios(tarefa_id, visor_id=...)` **apaga o
+nome** quando o leitor não pode ver a tarefa citada (escopo 2.10a) — sem isso
+uma citação vazaria títulos de quadros de outras equipes para dentro da
+conversa. A visibilidade é consultada uma vez por tarefa distinta da thread.
+
 O composer tem autocomplete nos dois gatilhos: `@` lista colaboradores, `#`
 lista tarefas **e** itens de checklist — restrito ao escopo do quadro (2.10a),
 para o autocomplete não virar um índice de tarefas de outras equipes.
