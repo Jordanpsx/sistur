@@ -119,10 +119,20 @@ def dashboard():
     )
     areas = db.session.query(Area).filter_by(is_active=True).order_by(Area.name).all()
 
+    # Integridade do banco de horas (2.9c) — só para quem opera folha de ponto,
+    # que é quem pode acionar o recálculo. Divergência é sinal de dado financeiro
+    # inconsistente, não informação de dashboard geral.
+    divergencias_banco = (
+        RHService.divergencias_banco_horas()
+        if has_permission(session["funcionario_id"], "folha_ponto", "view")
+        else []
+    )
+
     return render_template(
         "rh/index.html",
         resumo=resumo,
         alertas=alertas,
+        divergencias_banco=divergencias_banco,
         folgas_hoje=folgas_hoje,
         presenca_hoje=presenca_hoje,
         equipes_hoje=equipes_hoje,
@@ -630,6 +640,43 @@ def reprocessar_ponto(funcionario_id: int):
 
     # Idealmente poderia redirecionar para a página de edição do funcionário, mantemos na listagem por padrão
     return redirect(url_for("rh.editar_funcionario", funcionario_id=funcionario_id))
+
+
+@bp.route("/funcionarios/<int:funcionario_id>/recalcular-banco", methods=["POST"])
+@login_required
+@require_permission("ponto", "edit_admin")
+def recalcular_banco_horas(funcionario_id: int):
+    """Refaz o `banco_horas_acumulado` do zero, corrigindo divergência (2.9c).
+
+    Contrapartida do detector `RHService.divergencias_banco_horas`: o cache é
+    mantido por delta e pode divergir da soma real; aqui ele é reconstruído a
+    partir dos TimeDay menos os abatimentos. Auditado pelo PontoService.
+
+    Args:
+        funcionario_id: PK do funcionário a reconciliar.
+
+    Returns:
+        Redirect para o dashboard de RH com mensagem de resultado.
+    """
+    from app.services.ponto_service import PontoService
+
+    try:
+        anterior = int(
+            (db.session.get(Funcionario, funcionario_id) or Funcionario()).banco_horas_acumulado or 0
+        )
+        novo = PontoService.recalcular_banco_global(funcionario_id, ator_id=_get_ator_id())
+        if novo == anterior:
+            flash("Banco de horas já estava correto — nenhum ajuste necessário.", "aviso")
+        else:
+            flash(
+                f"Banco de horas recalculado: {anterior} min → {novo} min "
+                f"({novo - anterior:+d} min).",
+                "sucesso",
+            )
+    except ValueError as exc:
+        flash(str(exc), "erro")
+
+    return redirect(url_for("rh.dashboard") + "#integridade-banco")
 
 
 # ---------------------------------------------------------------------------

@@ -339,6 +339,20 @@ def create_app(config_name: str = "default") -> Flask:
                 with scheduler.app.app_context():
                     AvisoService.finalizar_ausencias()
 
+            @scheduler.task("cron", id="integridade_banco_horas", hour=3, minute=30, misfire_grace_time=1800)
+            def job_integridade_banco_horas():
+                """Job diário às 3h30: detecta drift no banco de horas e avisa quem corrige (2.9c)."""
+                from app.services.aviso_service import AvisoService
+                with scheduler.app.app_context():
+                    report = AvisoService.verificar_integridade_banco_horas()
+                    if report["divergencias"] or report["erros"]:
+                        scheduler.app.logger.warning(
+                            "integridade_banco_horas: divergencias=%s avisos=%s erros=%s",
+                            report["divergencias"],
+                            report["avisos_criados"],
+                            report["erros"],
+                        )
+
             @scheduler.task("interval", id="bot_verificar_pagamentos_pendentes", hours=1, misfire_grace_time=300)
             def job_bot_verificar_pagamentos_pendentes():
                 """Job periódico: reconcilia pagamentos pendentes do bot quando webhook falha."""

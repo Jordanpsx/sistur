@@ -604,6 +604,38 @@ Remove uma notificação.
 
 ---
 
+### Job: `integridade_banco_horas` (Hour-Bank Drift Detection — 2.9c)
+
+**Trigger:** Cron — daily at 03:30
+**Handler:** `AvisoService.verificar_integridade_banco_horas()`
+
+`Funcionario.banco_horas_acumulado` is a **materialized sum**: every writer
+(`processar_dia`, provisional absence debit, its reversal, deductions) adjusts it
+by *delta*. A failure mid-transaction — or a direct DB edit — makes the cache
+drift from the truth with no signal. This job is the alarm; the repair
+(`PontoService.recalcular_banco_global`) already existed but nobody knew when to run it.
+
+**Logic:**
+1. `RHService.divergencias_banco_horas()` checks, in **3 queries total**, the invariant
+   `banco_horas_acumulado == Σ TimeDay.saldo_final_minutos − Σ TimeBankDeduction.minutos_abatidos`
+2. For each divergent employee, notify the area's supervisors (same
+   `avisos.receber_alertas` rule as tardiness alerts) **plus all super admins** — drift is a
+   cross-cutting financial issue, so area-scoped recipients alone would miss whoever can act
+3. The affected employee is never notified (they are not who fixes it)
+4. **Anti-spam:** skips a recipient who already has an **unread** notice about the same
+   employee; the alert stops on its own once the divergence is corrected
+
+**Returns:** `{"divergencias": int, "avisos_criados": int, "erros": list[str]}`
+
+**Surfaces:**
+- Dashboard panel at `/rh/#integridade-banco` — requires `folha_ponto.view`; rendered
+  **only when there is drift** (exception condition, not a routine metric)
+- `POST /rh/funcionarios/<id>/recalcular-banco` — requires `ponto.edit_admin`; rebuilds the
+  value from the ponto records and redirects back to the panel. Audited by `PontoService`
+  as `AuditAction.update` on module `ponto`
+
+---
+
 ## Context Processor: `inject_avisos()`
 
 > Injected into every template request via Flask `@app.context_processor`.
