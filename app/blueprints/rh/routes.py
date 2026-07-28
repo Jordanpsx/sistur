@@ -113,7 +113,10 @@ def dashboard():
     except (ValueError, TypeError):
         page = 1
 
-    funcionarios = RHService.listar_com_filtros(q=q, area_id=area_id, status=status, page=page)
+    funcionarios = RHService.listar_com_filtros(
+        q=q, area_id=area_id, status=status, page=page,
+        escopo_area_id=_escopo_area_listagem(),
+    )
     areas = db.session.query(Area).filter_by(is_active=True).order_by(Area.name).all()
 
     return render_template(
@@ -150,6 +153,23 @@ def dashboard():
 def _get_ator_id() -> int:
     """Retorna o ID do funcionário logado a partir da sessão Flask."""
     return session["funcionario_id"]
+
+
+def _escopo_area_listagem() -> int | None:
+    """Restrição de área na listagem de funcionários (D17).
+
+    Espelha o padrão do audit viewer: super admin e quem tem
+    `funcionarios.view_all` enxergam todas as áreas (None); qualquer outro
+    supervisor com `funcionarios.view` fica restrito à própria área.
+
+    Returns:
+        area_id do ator para restringir a query, ou None se sem restrição.
+    """
+    fid = session.get("funcionario_id")
+    if not fid or has_permission(fid, "funcionarios", "view_all"):
+        return None
+    ator = db.session.get(Funcionario, fid)
+    return ator.area_id if ator else None
 
 
 def _popular_selects() -> tuple[list[Area], list]:
@@ -264,7 +284,10 @@ def listar_funcionarios():
     except (ValueError, TypeError):
         page = 1
 
-    funcionarios = RHService.listar_com_filtros(q=q, area_id=area_id, status=status, page=page)
+    funcionarios = RHService.listar_com_filtros(
+        q=q, area_id=area_id, status=status, page=page,
+        escopo_area_id=_escopo_area_listagem(),
+    )
     areas = db.session.query(Area).filter_by(is_active=True).order_by(Area.name).all()
 
     return render_template(

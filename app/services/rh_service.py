@@ -228,6 +228,7 @@ class RHService(BaseService):
         status: str = "ativo",
         page: int = 1,
         per_page: int = 25,
+        escopo_area_id: int | None = None,
     ):
         """Lista funcionários com filtros combinados de busca, área e status.
 
@@ -236,10 +237,15 @@ class RHService(BaseService):
 
         Args:
             q: Termo livre para filtrar por nome ou CPF (case-insensitive).
-            area_id: ID da área para filtrar. None = todas as áreas.
+            area_id: ID da área para filtrar (escolha do usuário). None = todas
+                as áreas visíveis ao ator.
             status: "ativo" | "inativo" | "todos". Padrão: "ativo".
             page: Página atual (1-indexed). Padrão: 1.
             per_page: Itens por página. Padrão: 25.
+            escopo_area_id: Restrição de visibilidade do ator (D17) — quando
+                informado, a listagem nunca extrapola essa área, mesmo que
+                `area_id` peça outra. None = sem restrição (super admin ou
+                `funcionarios.view_all`), mesmo padrão do audit viewer.
 
         Returns:
             Objeto Pagination com `.items`, `.total`, `.pages`, `.has_prev`, `.has_next`.
@@ -255,7 +261,9 @@ class RHService(BaseService):
             query = query.filter(Funcionario.ativo == False)
         # "todos" → sem filtro de status
 
-        if area_id:
+        if escopo_area_id is not None:
+            query = query.filter(Funcionario.area_id == escopo_area_id)
+        elif area_id:
             query = query.filter(Funcionario.area_id == area_id)
 
         if q:

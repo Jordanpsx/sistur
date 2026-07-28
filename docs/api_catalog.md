@@ -179,6 +179,15 @@ bloqueios por permissão.
 | `403` | `{ "ok": false, "erro": "Sem permissão..." }` | Não-super-admin |
 | `503` | `{ "ok": false, "erro": "..." }` | IA desabilitada ou indisponível |
 
+**Tools de RH disponíveis ao assistente (1.3, in-process — `AIToolsService`):**
+`listar_funcionarios_ativos`, `saldo_banco_horas`, `folha_ponto_resumo`,
+`funcionarios_de_folga(data, area_id?)` e `escala_do_dia(data, area_id?)` — as
+duas últimas dependiam dos módulos 2.1–2.4 (concluídos). Todas exigem
+`funcionarios.view`/`folha_ponto.view` e aplicam **escopo por área** (D17):
+sem `funcionarios.view_all`/super admin, o operador só vê funcionários da
+própria área — mesmo padrão do audit viewer, também aplicado a
+`RHService.listar_com_filtros` (páginas `/rh/funcionarios` e dashboard).
+
 ---
 
 ### `GET /admin/ia/segredos`

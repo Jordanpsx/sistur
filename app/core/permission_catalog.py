@@ -11,7 +11,9 @@ from __future__ import annotations
 
 PERMISSOES_DO_SISTEMA: dict[str, list[str]] = {
     "dashboard": ["view"],
-    "funcionarios": ["view", "create", "edit", "desativar"],
+    # view_all = enxerga funcionários de todas as áreas (padrão audit.view/view_all);
+    # sem view_all, supervisor não-super-admin fica restrito à própria área (D17)
+    "funcionarios": ["view", "view_all", "create", "edit", "desativar"],
     "ponto": ["view", "create", "edit_admin"],
     "estoque": ["view", "create", "edit", "delete", "registrar_entrada"],
     "restaurante": ["view", "create", "edit", "delete"],
