@@ -47,8 +47,14 @@ _STATUS_LABELS = {
 
 
 def _notificar(funcionario_id: int, titulo: str, mensagem: str,
-               referencia_id: int, ator_id: int | None) -> None:
-    """Aviso de tarefa ao funcionário (melhor esforço, nunca bloqueia)."""
+               referencia_id: int, ator_id: int | None,
+               referencia_tipo: str = "tarefa") -> None:
+    """Aviso de tarefa ao funcionário (melhor esforço, nunca bloqueia).
+
+    `referencia_tipo="tarefa_comentario"` faz o aviso apontar para o
+    **comentário**, e não para a tarefa: é o que permite ao módulo de Avisos
+    levar a pessoa direto ao trecho da conversa em que ela foi mencionada.
+    """
     from app.models.avisos import Aviso, TipoAviso
     from app.models.funcionario import Funcionario
 
@@ -61,7 +67,7 @@ def _notificar(funcionario_id: int, titulo: str, mensagem: str,
         titulo=titulo,
         mensagem=mensagem,
         tipo=TipoAviso.SISTEMA,
-        referencia_tipo="tarefa",
+        referencia_tipo=referencia_tipo,
         referencia_id=referencia_id,
     ))
 
@@ -594,8 +600,9 @@ class TarefaService(BaseService):
                 "Responderam seu comentário",
                 f"{autor.nome} respondeu seu comentário na tarefa "
                 f"'{tarefa.titulo}': \"{resumo}\"",
-                tarefa.id,
+                comentario.id,
                 autor_id,
+                referencia_tipo="tarefa_comentario",
             )
             ja_avisados.add(pai.autor_id)
 
@@ -606,8 +613,9 @@ class TarefaService(BaseService):
                 mencionado.id,
                 "Você foi mencionado em uma tarefa",
                 f"{autor.nome} mencionou você na tarefa '{tarefa.titulo}': \"{resumo}\"",
-                tarefa.id,
+                comentario.id,
                 autor_id,
+                referencia_tipo="tarefa_comentario",
             )
             ja_avisados.add(mencionado.id)
 
@@ -783,11 +791,15 @@ class TarefaService(BaseService):
                 continue  # homônimo já coberto por um span anterior
             if span["inicio"] > cursor:
                 segmentos.append({"tipo": "texto", "texto": texto[cursor:span["inicio"]]})
-            segmentos.append({
+            seg = {
                 "tipo": span["tipo"],
                 "texto": span["rotulo"],
                 "alvo_id": span["alvo"].id,
-            })
+            }
+            if span["tipo"] == "item":
+                # O link do item precisa da tarefa dona para poder navegar
+                seg["tarefa_id"] = span["alvo"].tarefa_id
+            segmentos.append(seg)
             cursor = span["fim"]
 
         if cursor < len(texto):
@@ -873,6 +885,30 @@ class TarefaService(BaseService):
                         "tipo": "funcionario",
                         "alvo": alvo,
                         "rotulo": texto[m.start():fim],
+                    })
+
+        # ── Itens de checklist ─────────────────────────────────────────────
+        # `#i<id>` — não colide com `#<id>` de tarefa, que exige dígito logo
+        # após o `#`. Permite apontar para um subitem específico, não só para
+        # a tarefa inteira.
+        refs_item = list(re.finditer(r"#i(\d+)", texto))
+        if refs_item:
+            ids_item = {int(r.group(1)) for r in refs_item}
+            itens = {
+                i.id: i
+                for i in db.session.query(TarefaChecklistItem)
+                .filter(TarefaChecklistItem.id.in_(ids_item))
+                .all()
+            }
+            for r in refs_item:
+                alvo = itens.get(int(r.group(1)))
+                if alvo is not None:
+                    spans.append({
+                        "inicio": r.start(),
+                        "fim": r.end(),
+                        "tipo": "item",
+                        "alvo": alvo,
+                        "rotulo": r.group(0),
                     })
 
         # ── Tarefas ────────────────────────────────────────────────────────

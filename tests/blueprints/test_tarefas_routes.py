@@ -164,7 +164,7 @@ class TestMencoesNaTela:
         client.post(f"/tarefas/{t_a_id}/comentar", data={"texto": "confere @Membro A"})
 
         corpo = client.get(f"/tarefas/{t_a_id}/detalhe").get_data(as_text=True)
-        assert 'class="mencao-pessoa"' in corpo
+        assert 'mencao-pessoa' in corpo
         assert "@Membro A" in corpo
 
     def test_referencia_de_tarefa_vira_link_clicavel(self, app, db, client):
@@ -174,7 +174,7 @@ class TestMencoesNaTela:
         client.post(f"/tarefas/{t_a_id}/comentar", data={"texto": f"igual à #{t_a_id}"})
 
         corpo = client.get(f"/tarefas/{t_a_id}/detalhe").get_data(as_text=True)
-        assert 'class="mencao-tarefa"' in corpo
+        assert 'mencao-tarefa' in corpo
         assert f'data-tarefa-id="{t_a_id}"' in corpo
 
     def test_texto_comum_nao_ganha_marcacao(self, app, db, client):
@@ -198,7 +198,7 @@ class TestMencoesNaTela:
         assert "<script>alert(1)</script>" not in corpo
         assert "&lt;script&gt;" in corpo
         # a menção ao lado do HTML continua funcionando
-        assert 'class="mencao-pessoa"' in corpo
+        assert 'mencao-pessoa' in corpo
 
     def test_quadro_carrega_o_picker_de_mencao(self, app, db, client):
         with app.app_context():
@@ -207,3 +207,40 @@ class TestMencoesNaTela:
         corpo = client.get("/tarefas/").get_data(as_text=True)
         assert "mp-sugestoes" in corpo          # CSS do autocomplete
         assert "__mencaoPickerPronto" in corpo  # guarda de include duplicado
+
+
+class TestDestaqueDeMencaoPropria:
+    """Quem foi citado precisa achar o trecho de relance."""
+
+    def test_mencao_a_mim_ganha_classe_propria(self, app, db, client):
+        with app.app_context():
+            membro_a_id, t_a_id, _ = _cenario_duas_equipes()
+        _login(client, membro_a_id)
+        client.post(f"/tarefas/{t_a_id}/comentar", data={"texto": "confere @Membro A"})
+
+        corpo = client.get(f"/tarefas/{t_a_id}/detalhe").get_data(as_text=True)
+        assert "mencao-pessoa--eu" in corpo
+        assert "comentario--me-citou" in corpo
+
+    def test_mencao_a_outra_pessoa_nao_destaca_para_mim(self, app, db, client):
+        with app.app_context():
+            membro_a_id, t_a_id, _ = _cenario_duas_equipes()
+            outro = Funcionario(nome="Zeca Terceiro", cpf="64792940557", ativo=True)
+            _db.session.add(outro)
+            _db.session.commit()
+        _login(client, membro_a_id)
+        client.post(f"/tarefas/{t_a_id}/comentar", data={"texto": "avisa o @Zeca"})
+
+        corpo = client.get(f"/tarefas/{t_a_id}/detalhe").get_data(as_text=True)
+        assert "mencao-pessoa" in corpo          # destacado como menção
+        assert "mencao-pessoa--eu" not in corpo  # mas não como minha
+        assert "comentario--me-citou" not in corpo
+
+    def test_comentario_tem_ancora_para_o_link_do_aviso(self, app, db, client):
+        with app.app_context():
+            membro_a_id, t_a_id, _ = _cenario_duas_equipes()
+        _login(client, membro_a_id)
+        client.post(f"/tarefas/{t_a_id}/comentar", data={"texto": "oi"})
+
+        corpo = client.get(f"/tarefas/{t_a_id}/detalhe").get_data(as_text=True)
+        assert 'id="comentario-' in corpo

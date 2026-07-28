@@ -26,6 +26,47 @@
 
   .mencao-tarefa:hover { background: color-mix(in srgb, var(--primary) 10%, transparent); }
 
+  /* Menção a mim: mais forte que a dos outros, para saltar aos olhos */
+  .mencao-pessoa--eu {
+    background: var(--primary);
+    color: #fff;
+    font-weight: 700;
+  }
+
+  /* Item de checklist citado */
+  .mencao-item {
+    color: var(--primary);
+    font-weight: 600;
+    text-decoration: none;
+    border-bottom: 1px dotted currentColor;
+  }
+
+  .mencao-item:hover { background: color-mix(in srgb, var(--primary) 10%, transparent); }
+
+  /* Comentário em que EU fui citado */
+  .comentario--me-citou {
+    border-color: var(--primary) !important;
+    box-shadow: inset 3px 0 0 var(--primary);
+    background: color-mix(in srgb, var(--primary) 7%, var(--c-surface-2)) !important;
+  }
+
+  /* Alvo vindo do link do aviso — pisca e sossega */
+  @keyframes mp-piscar {
+    0%, 100% { box-shadow: inset 3px 0 0 var(--primary); }
+    30%      { box-shadow: inset 3px 0 0 var(--primary), 0 0 0 4px color-mix(in srgb, var(--primary) 35%, transparent); }
+  }
+
+  .comentario--alvo {
+    animation: mp-piscar 1.1s ease-in-out 2;
+    scroll-margin-top: 90px;
+  }
+
+  .checklist-item--alvo {
+    animation: mp-piscar 1.1s ease-in-out 2;
+    border-radius: 8px;
+    scroll-margin-top: 90px;
+  }
+
   /* Lista de sugestões flutuante do @-picker */
   .mp-sugestoes {
     position: absolute;
@@ -69,6 +110,14 @@
       {% endfor %}
     ];
 
+    // Alvos de `#`: tarefas e itens de checklist. `token` é o que entra no
+    // texto — o servidor resolve `#<id>` como tarefa e `#i<id>` como item.
+    var ALVOS = [
+      {% for t in (referenciaveis or []) %}
+      { token: {{ t.token | tojson }}, rotulo: {{ t.rotulo | tojson }}, extra: {{ t.extra | tojson }} },
+      {% endfor %}
+    ];
+
     // Mesma normalização do servidor (TarefaService._normalizar): sem acento, minúscula.
     function normalizar(s) {
       return s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
@@ -82,23 +131,27 @@
       alvoAtual = null;
     }
 
-    // Token @ imediatamente antes do cursor (só letras, aceita 1 espaço interno
-    // para permitir nome composto durante a digitação).
+    // Token imediatamente antes do cursor. `@` busca pessoas (aceita 1 espaço
+    // interno, para nome composto); `#` busca tarefas e itens de checklist.
     function tokenAtivo(ta) {
       var pos = ta.selectionStart;
       if (pos !== ta.selectionEnd) return null;
       var antes = ta.value.slice(0, pos);
-      var m = antes.match(/@([^\s@]*(?:[ ][^\s@]*)?)$/);
-      if (!m) return null;
-      return { termo: m[1], inicio: pos - m[0].length, fim: pos };
+
+      var m = antes.match(/@([^\s@#]*(?:[ ][^\s@#]*)?)$/);
+      if (m) return { gatilho: '@', termo: m[1], inicio: pos - m[0].length, fim: pos };
+
+      m = antes.match(/#([^\s@#]*)$/);
+      if (m) return { gatilho: '#', termo: m[1], inicio: pos - m[0].length, fim: pos };
+
+      return null;
     }
 
-    function aplicar(ta, tok, nome) {
+    function aplicar(ta, tok, inserido) {
       var antes = ta.value.slice(0, tok.inicio);
       var depois = ta.value.slice(tok.fim);
-      var inserido = '@' + nome + ' ';
-      ta.value = antes + inserido + depois;
-      var cursor = antes.length + inserido.length;
+      ta.value = antes + inserido + ' ' + depois;
+      var cursor = antes.length + inserido.length + 1;
       ta.setSelectionRange(cursor, cursor);
       fechar();
       ta.focus();
@@ -106,9 +159,21 @@
 
     function render(ta, tok) {
       var termo = normalizar(tok.termo.trim());
-      var achados = FUNCIONARIOS.filter(function (f) {
-        return termo === '' || normalizar(f.nome).indexOf(termo) !== -1;
-      }).slice(0, 6);
+      var achados;
+
+      if (tok.gatilho === '@') {
+        achados = FUNCIONARIOS.filter(function (f) {
+          return termo === '' || normalizar(f.nome).indexOf(termo) !== -1;
+        }).slice(0, 6).map(function (f) {
+          return { texto: f.nome, extra: '', inserir: '@' + f.nome };
+        });
+      } else {
+        achados = ALVOS.filter(function (a) {
+          return termo === '' || normalizar(a.rotulo + ' ' + a.token).indexOf(termo) !== -1;
+        }).slice(0, 6).map(function (a) {
+          return { texto: a.rotulo, extra: a.extra, inserir: a.token };
+        });
+      }
 
       if (!achados.length) { fechar(); return; }
 
@@ -119,14 +184,19 @@
       }
       caixa.replaceChildren();
 
-      achados.forEach(function (f, i) {
+      achados.forEach(function (item, i) {
         var b = document.createElement('button');
         b.type = 'button';
         b.className = 'mp-sugestao' + (i === 0 ? ' mp-sugestao--ativa' : '');
-        b.appendChild(document.createTextNode(f.nome));
+        b.appendChild(document.createTextNode(item.texto));
+        if (item.extra) {
+          var s = document.createElement('small');
+          s.appendChild(document.createTextNode(' · ' + item.extra));
+          b.appendChild(s);
+        }
         b.addEventListener('mousedown', function (e) {
           e.preventDefault();              // não tira o foco do textarea
-          aplicar(ta, tok, f.nome);
+          aplicar(ta, tok, item.inserir);
         });
         caixa.appendChild(b);
       });

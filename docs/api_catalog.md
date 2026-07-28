@@ -2401,6 +2401,23 @@ destacado é exatamente o que gerou aviso.
 |---|---|---|
 | `@nome` | Nome **mais longo** que bater (até 5 palavras), senão primeiro **ou** último nome. Sem acento/caixa. | Aviso ao mencionado; destaque `.mencao-pessoa` |
 | `#<id>` | Tarefa existente e não deletada | Aviso a responsáveis + criador **da tarefa citada** (`referencia_id` = a citada); vira link `.mencao-tarefa` |
+| `#i<id>` | Item de checklist existente | Vira link `.mencao-item` que abre a tarefa dona ancorada no item |
+
+O composer tem autocomplete nos dois gatilhos: `@` lista colaboradores, `#`
+lista tarefas **e** itens de checklist — restrito ao escopo do quadro (2.10a),
+para o autocomplete não virar um índice de tarefas de outras equipes.
+
+**Destaque de quem lê.** Menção ao próprio usuário logado recebe
+`.mencao-pessoa--eu` e o comentário inteiro ganha `.comentario--me-citou`,
+para a pessoa achar de relance onde foi citada sem ler a thread toda.
+
+**Link do aviso.** Avisos de menção e de resposta gravam
+`referencia_tipo='tarefa_comentario'` com `referencia_id` = **id do
+comentário** (não da tarefa). O módulo de Avisos resolve isso em
+`/tarefas/?tarefa=<id>&comentario=<id>`, e o quadro abre o modal já rolando
+até o comentário, que pisca. Referência órfã (comentário ou tarefa apagados)
+simplesmente não vira link. Citação `#<id>` continua referenciando a tarefa
+citada, pois é o contexto dela que mudou.
 
 Casar o nome mais longo importa porque nome brasileiro tem partícula:
 `@Alice Rodrigues de Araujo` casa inteiro, enquanto `@Alice falou que sim`

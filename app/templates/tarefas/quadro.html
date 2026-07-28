@@ -342,7 +342,7 @@
     var fundo = document.getElementById('modal-tarefa-fundo');
     var tarefaAberta = null;
 
-    window.abrirDetalhe = function (id) {
+    window.abrirDetalhe = function (id, alvo) {
       tarefaAberta = id;
       fetch('/tarefas/' + id + '/detalhe')
         .then(function (r) { return r.ok ? r.text() : Promise.reject(); })
@@ -350,9 +350,25 @@
           corpo.innerHTML = html;
           modal.hidden = false;
           document.body.style.overflow = 'hidden';
+          if (alvo) destacarAlvo(alvo);
         })
         .catch(function () { alert('Não foi possível abrir a tarefa.'); });
     };
+
+    // Rola até o comentário/item citado e o faz piscar — sem isso o link do
+    // aviso só abriria a tarefa e a pessoa teria de caçar o trecho na thread.
+    function destacarAlvo(alvo) {
+      var sel = alvo.comentario ? '#comentario-' + alvo.comentario
+              : alvo.item ? '#checklist-item-' + alvo.item
+              : null;
+      if (!sel) return;
+      requestAnimationFrame(function () {
+        var el = corpo.querySelector(sel);
+        if (!el) return;
+        el.classList.add(alvo.comentario ? 'comentario--alvo' : 'checklist-item--alvo');
+        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      });
+    }
 
     function fecharDetalhe() {
       modal.hidden = true;
@@ -462,15 +478,30 @@
     }
   })();
 
-  // Clique numa menção #tarefa troca o modal para a tarefa citada (2.10f).
+  // Clique numa menção #tarefa / #i<item> troca o modal para o alvo citado.
   // Delegado no document porque o fragmento do modal é recarregado a cada submit.
   document.addEventListener('click', function (e) {
-    var ref = e.target.closest && e.target.closest('.mencao-tarefa');
+    var ref = e.target.closest && e.target.closest('.mencao-tarefa, .mencao-item');
     if (!ref) return;
     e.preventDefault();
     var id = ref.dataset.tarefaId;
-    if (id) window.abrirDetalhe(id);
+    if (id) window.abrirDetalhe(id, { item: ref.dataset.itemId || null });
   });
+
+  // Chegada pelo link do aviso: ?tarefa=<id>&comentario=<id>
+  // Abre o modal já ancorado no trecho da conversa que gerou a notificação.
+  (function () {
+    var p = new URLSearchParams(window.location.search);
+    var tid = p.get('tarefa');
+    if (!tid) return;
+    window.abrirDetalhe(tid, { comentario: p.get('comentario') });
+    // Limpa a querystring para o F5 não reabrir sempre
+    var limpa = window.location.pathname;
+    var resto = new URLSearchParams(window.location.search);
+    resto.delete('tarefa'); resto.delete('comentario');
+    var qs = resto.toString();
+    history.replaceState(null, '', limpa + (qs ? '?' + qs : ''));
+  })();
 </script>
 
 {% include "tarefas/_mencao_picker.html" %}

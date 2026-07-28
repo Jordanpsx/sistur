@@ -70,6 +70,36 @@ def _contexto_form() -> dict:
     }
 
 
+def _referenciaveis(visor_id: int | None) -> list[dict]:
+    """Alvos que o `#` do composer pode citar: tarefas e itens de checklist.
+
+    Só entra o que o usuário já poderia ver (mesmo escopo do quadro, 2.10a) —
+    o autocomplete não pode virar um índice de tarefas de outras equipes.
+
+    Args:
+        visor_id: Escopo de visibilidade; None enxerga tudo.
+
+    Returns:
+        Lista de dicts com `token` (o que é inserido no texto), `rotulo` e
+        `extra` (contexto exibido em cinza na sugestão).
+    """
+    tarefas = TarefaService.listar(visor_id=visor_id)
+    alvos: list[dict] = []
+    for t in tarefas:
+        alvos.append({
+            "token": f"#{t.id}",
+            "rotulo": t.titulo,
+            "extra": f"tarefa #{t.id}",
+        })
+        for item in t.checklist_itens:
+            alvos.append({
+                "token": f"#i{item.id}",
+                "rotulo": item.descricao,
+                "extra": f"item de '{t.titulo}'",
+            })
+    return alvos
+
+
 def _parse_date(valor: str | None) -> date | None:
     if not valor:
         return None
@@ -121,6 +151,8 @@ def quadro():
             db.session.query(EquipeMembro.equipe_id).filter_by(funcionario_id=visor).all()
         }
         contexto["equipes"] = [eq for eq in contexto["equipes"] if eq.id in minhas]
+
+    contexto["referenciaveis"] = _referenciaveis(visor)
 
     return render_template(
         "tarefas/quadro.html",
@@ -186,6 +218,7 @@ def editar_tarefa(tarefa_id: int):
         return render_template(
             "tarefas/form.html", tarefa=tarefa,
             arvore=TarefaService.arvore_comentarios(tarefa_id),
+            referenciaveis=_referenciaveis(_visor_id()),
             **_contexto_form(),
         )
 
@@ -208,6 +241,7 @@ def editar_tarefa(tarefa_id: int):
         return render_template(
             "tarefas/form.html", tarefa=tarefa,
             arvore=TarefaService.arvore_comentarios(tarefa_id),
+            referenciaveis=_referenciaveis(_visor_id()),
             **_contexto_form(),
         ), 400
 

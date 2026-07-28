@@ -97,7 +97,8 @@
   </div>
   <div class="space-y-1 mb-3">
     {% for item in cl_itens %}
-    <div class="flex items-center gap-2" style="min-height:36px;">
+    {# id serve de âncora para menções #i<id> vindas de comentários/avisos #}
+    <div id="checklist-item-{{ item.id }}" class="flex items-center gap-2" style="min-height:36px;">
       <form method="post" action="{{ url_for('tarefas.alternar_checklist', item_id=item.id) }}" style="display:flex;">
         <button type="submit" aria-label="{{ 'Desmarcar' if item.concluido else 'Marcar' }} item"
                 style="min-width:36px;min-height:36px;border:none;background:none;cursor:pointer;
@@ -131,8 +132,14 @@
 
 <!-- Comentários em threads (estilo Reddit) -->
 {% macro no_comentario(no, prof) %}
+{# "me citaram aqui": o card inteiro ganha realce para a pessoa achar de
+   relance onde foi mencionada, sem ler a thread toda. #}
+{% set me_citou = no.segmentos | selectattr('tipo', 'equalto', 'funcionario')
+                               | selectattr('alvo_id', 'equalto', session.get('funcionario_id'))
+                               | list | length > 0 %}
 <div>
-  <div class="px-3 py-2 rounded-xl {{ 'bg-surface border border-dashed border-line' if no.removido else 'bg-surface-2 border border-line' }}">
+  <div id="comentario-{{ no.c.id }}"
+       class="px-3 py-2 rounded-xl {{ 'bg-surface border border-dashed border-line' if no.removido else 'bg-surface-2 border border-line' }}{{ ' comentario--me-citou' if me_citou else '' }}">
     {% if no.removido %}
     <p class="text-xs text-content-muted" style="margin:0;font-style:italic;">— comentário removido —</p>
     {% else %}
@@ -156,10 +163,14 @@
     <p class="text-sm text-content" style="margin:0;white-space:pre-wrap;">
       {%- for seg in no.segmentos -%}
         {%- if seg.tipo == 'funcionario' -%}
-          <span class="mencao-pessoa">{{ seg.texto }}</span>
+          <span class="mencao-pessoa{{ ' mencao-pessoa--eu' if seg.alvo_id == session.get('funcionario_id') else '' }}">{{ seg.texto }}</span>
         {%- elif seg.tipo == 'tarefa' -%}
           <a href="#" class="mencao-tarefa" data-tarefa-id="{{ seg.alvo_id }}"
              title="Abrir tarefa {{ seg.texto }}">{{ seg.texto }}</a>
+        {%- elif seg.tipo == 'item' -%}
+          <a href="#" class="mencao-item" data-tarefa-id="{{ seg.tarefa_id }}"
+             data-item-id="{{ seg.alvo_id }}"
+             title="Abrir item de checklist {{ seg.texto }}">{{ seg.texto }}</a>
         {%- else -%}
           {{ seg.texto }}
         {%- endif -%}

@@ -17,7 +17,7 @@ from app.core.models import AuditLog, AuditAction
 from app.extensions import db as _db
 from app.models.avisos import Aviso
 from app.models.funcionario import Funcionario
-from app.models.tarefa import PrioridadeTarefa, StatusTarefa, Tarefa
+from app.models.tarefa import PrioridadeTarefa, StatusTarefa, Tarefa, TarefaComentario
 from app.services.tarefa_service import TarefaService
 
 
@@ -355,8 +355,13 @@ class TestComentarios:
             jose = _func("José Carlos", "11144477735")
             t = TarefaService.criar("Tarefa", ator_id=autor.id)
             TarefaService.comentar(t.id, "Confere isso @jose por favor", autor_id=autor.id)
+            c = _db.session.query(TarefaComentario).order_by(
+                TarefaComentario.id.desc()
+            ).first()
             avisos = _db.session.query(Aviso).filter_by(
-                destinatario_id=jose.id, referencia_tipo="tarefa", referencia_id=t.id
+                destinatario_id=jose.id,
+                referencia_tipo="tarefa_comentario",
+                referencia_id=c.id,
             ).all()
             assert len(avisos) == 1
             assert "mencionou você" in avisos[0].mensagem
@@ -772,3 +777,74 @@ class TestNomeLongoComParticulas:
             t = TarefaService.criar("T", ator_id=autor.id)
             TarefaService.comentar(t.id, "@Alice Rodrigues confere", autor_id=autor.id)
             assert _db.session.query(Aviso).filter_by(destinatario_id=alice.id).count() == 1
+
+
+class TestMencaoDeItemDeChecklist:
+    """`#i<id>` aponta para um subitem específico, não só para a tarefa."""
+
+    def test_item_vira_mencao_com_a_tarefa_dona(self, app, db):
+        with app.app_context():
+            autor = _func("Autor Um", "52998224725")
+            t = TarefaService.criar("Obra", ator_id=autor.id)
+            item = TarefaService.adicionar_item_checklist(t.id, "Trocar o filtro", ator_id=autor.id)
+
+            segmentos = TarefaService.segmentos_mencoes(f"falta o #i{item.id}")
+            alvo = [s for s in segmentos if s["tipo"] == "item"]
+            assert len(alvo) == 1
+            assert alvo[0]["alvo_id"] == item.id
+            assert alvo[0]["tarefa_id"] == t.id      # o link precisa da tarefa dona
+
+    def test_item_inexistente_e_ignorado(self, app, db):
+        with app.app_context():
+            assert TarefaService.segmentos_mencoes("veja o #i99999") == [
+                {"tipo": "texto", "texto": "veja o #i99999"}
+            ]
+
+    def test_nao_colide_com_mencao_de_tarefa(self, app, db):
+        with app.app_context():
+            autor = _func("Autor Um", "52998224725")
+            t = TarefaService.criar("Obra", ator_id=autor.id)
+            item = TarefaService.adicionar_item_checklist(t.id, "Item", ator_id=autor.id)
+
+            segmentos = TarefaService.segmentos_mencoes(f"#{t.id} e #i{item.id}")
+            tipos = [s["tipo"] for s in segmentos if s["tipo"] != "texto"]
+            assert tipos == ["tarefa", "item"]
+
+
+class TestAvisoApontaParaOComentario:
+    """O aviso precisa levar ao trecho da conversa, não só à tarefa."""
+
+    def test_mencao_referencia_o_comentario(self, app, db):
+        with app.app_context():
+            autor = _func("Autor Um", "52998224725")
+            ana = _func("Ana Gonçalves", "11144477735")
+            t = TarefaService.criar("T", ator_id=autor.id)
+            c = TarefaService.comentar(t.id, "oi @Ana", autor_id=autor.id)
+
+            aviso = _db.session.query(Aviso).filter_by(destinatario_id=ana.id).one()
+            assert aviso.referencia_tipo == "tarefa_comentario"
+            assert aviso.referencia_id == c.id
+
+    def test_resposta_referencia_a_resposta(self, app, db):
+        with app.app_context():
+            a = _func("Autor Um", "52998224725")
+            b = _func("Outro Dois", "11144477735")
+            t = TarefaService.criar("T", ator_id=a.id)
+            pai = TarefaService.comentar(t.id, "pergunta", autor_id=a.id)
+            resp = TarefaService.comentar(t.id, "resposta", autor_id=b.id, parent_id=pai.id)
+
+            aviso = _db.session.query(Aviso).filter_by(destinatario_id=a.id).one()
+            assert aviso.referencia_tipo == "tarefa_comentario"
+            assert aviso.referencia_id == resp.id     # a resposta, não o pai
+
+    def test_citacao_de_tarefa_continua_referenciando_a_tarefa(self, app, db):
+        with app.app_context():
+            autor = _func("Autor Um", "52998224725")
+            dono = _func("Dono Da Outra", "11144477735")
+            citada = TarefaService.criar("Outra", ator_id=dono.id, responsaveis_ids=[dono.id])
+            atual = TarefaService.criar("Atual", ator_id=autor.id)
+            TarefaService.comentar(atual.id, f"ver #{citada.id}", autor_id=autor.id)
+
+            aviso = _db.session.query(Aviso).filter_by(destinatario_id=dono.id).one()
+            assert aviso.referencia_tipo == "tarefa"
+            assert aviso.referencia_id == citada.id
