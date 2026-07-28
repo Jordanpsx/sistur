@@ -2168,6 +2168,88 @@ Cria ou atualiza (upsert) o contexto do bot para uma categoria.
 
 ---
 
+### Assistente de autoria de contexto (1.4)
+
+> Aba "Assistente de contexto" no painel do Bot (`#assistente`). O operador
+> escreve a regra em português corrido; a IA devolve um rascunho estruturado no
+> schema de `BotContextTopic` para **revisão humana**. A IA nunca publica
+> sozinha — a publicação é sempre uma ação explícita do operador.
+> Service: `app/services/bot_context_author_service.py`.
+
+#### `POST /admin/configuracoes/bot/assistente/gerar`
+
+Gera o rascunho a partir do texto livre. **Nada é persistido.**
+
+**Auth required:** Sessão ativa + `Role.is_super_admin = True`
+
+**Body (JSON):**
+
+```json
+{ "source_id": 1, "texto": "As visitas ao vinhedo são de seg a sex, 10h-17h..." }
+```
+
+**Resposta `200`:**
+
+```json
+{
+  "ok": true,
+  "rascunho": {
+    "slug": "visitas-guiadas", "title": "Visitas Guiadas ao Vinhedo",
+    "selector_summary": "...", "content": "VISITAS GUIADAS...\n- ...",
+    "priority": "informational",
+    "topics": ["visitas guiadas", "degustação"], "negative_topics": ["preços"],
+    "sample_questions": ["Quais são os horários?"],
+    "applies_to": [], "dependencies": [], "conflicts": []
+  },
+  "avisos": [
+    {"tipo": "redundancia", "severidade": "aviso", "mensagem": "Possível redundância com 'cancelamento' ..."}
+  ]
+}
+```
+
+O prompt recebe o catálogo ativo do venue (slugs, títulos, tópicos e
+modalidades conhecidas), para que `dependencies`/`conflicts`/`applies_to`
+referenciem apenas valores que existem. O slug é transliterado para ASCII
+(`"Preços do Day Use"` → `precos-do-day-use`) e vírgulas dentro de itens de
+lista viram ponto e vírgula — o catálogo serializa listas como string
+separada por vírgula, então uma vírgula interna viraria dois itens.
+
+**Avisos (`analisar_rascunho`)** — informativos, nunca bloqueiam:
+
+| `tipo` | Quando |
+|---|---|
+| `versao` | O slug já existe → publicar cria uma **nova versão**, não um contexto novo |
+| `redundancia` | ≥ 2 tópicos em comum com outro contexto ativo |
+| `referencia` | `dependencies`/`conflicts` apontando para slug inexistente |
+
+#### `POST /admin/configuracoes/bot/assistente/publicar`
+
+Publica o rascunho **já revisado e corrigido** pelo operador.
+
+**Auth required:** Sessão ativa + `Role.is_super_admin = True`
+
+**Form fields:** `source_id`, `slug`, `title`, `selector_summary`, `content`,
+`priority` + as seis listas (`topics`, `negative_topics`, `sample_questions`,
+`applies_to`, `dependencies`, `conflicts`) separadas por vírgula.
+
+Slug novo → `BotContextCatalogService.criar` (v1). Slug existente →
+`nova_versao` (desativa as anteriores). Diferente do CRUD manual do catálogo,
+este caminho **registra AuditLog** (`create`/`update`, módulo
+`bot_intelligence`) com `origem: "ia_assistida"` no `new_state`.
+
+**Resposta:** Redirect para `/admin/configuracoes/bot#catalogo` com flash.
+
+**Erros:**
+
+| Status | Situação |
+|---|---|
+| 400 | `source_id` ausente/inválido, ou texto vazio (rota `gerar`) |
+| 400 | A IA não devolveu JSON válido |
+| 403 | Usuário não é super_admin |
+| 503 | Kill switch `ia.habilitado=false` ou IA sem chave configurada |
+
+---
+
 ## Module: Organização — Timeline de Equipes (`/rh/organizacao`)
 
 > Equipes dinâmicas (2.1b): agendamento de equipes por período + timeline visual.

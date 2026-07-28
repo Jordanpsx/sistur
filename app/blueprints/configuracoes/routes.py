@@ -2057,6 +2057,111 @@ def bot_catalogo_restaurar(topic_id: int):
 
 
 # ---------------------------------------------------------------------------
+# Assistente de autoria de contexto (1.4) — a IA propõe, o humano publica
+# POST /admin/configuracoes/bot/assistente/gerar    (JSON, AJAX)
+# POST /admin/configuracoes/bot/assistente/publicar (form)
+# ---------------------------------------------------------------------------
+
+@bp.route("/bot/assistente/gerar", methods=["POST"])
+@_login_required
+@_super_admin_required
+def bot_assistente_gerar():
+    """Gera um rascunho estruturado de contexto a partir de texto livre.
+
+    Nada é persistido: o rascunho volta para o operador revisar na tela.
+
+    JSON body:
+        source_id (int): ID do ReservaSource proprietário.
+        texto (str): Regra escrita em linguagem natural.
+
+    Returns:
+        JSON {ok, rascunho, avisos} em caso de sucesso; {ok: false, erro}
+        com 400 (entrada inválida) ou 503 (IA desligada/indisponível).
+    """
+    from app.services.bot_context_author_service import BotContextAuthorService
+    from app.services.llm_service import LLMDesabilitadoError, LLMIndisponivelError
+
+    dados = request.get_json(silent=True) or {}
+    source_id = dados.get("source_id")
+    if not isinstance(source_id, int):
+        return jsonify({"ok": False, "erro": "Local inválido."}), 400
+
+    try:
+        rascunho = BotContextAuthorService.gerar_rascunho(
+            dados.get("texto", ""),
+            source_id=source_id,
+            ator_id=_get_ator_id(),
+        )
+        avisos = BotContextAuthorService.analisar_rascunho(rascunho, source_id=source_id)
+    except ValueError as exc:
+        return jsonify({"ok": False, "erro": str(exc)}), 400
+    except LLMDesabilitadoError:
+        return jsonify({
+            "ok": False,
+            "erro": "A IA está desabilitada (kill switch ia.habilitado=false).",
+        }), 503
+    except LLMIndisponivelError:
+        return jsonify({
+            "ok": False,
+            "erro": (
+                "IA indisponível. Configure a chave da OpenAI em "
+                "Segredos / Integrações e tente novamente."
+            ),
+        }), 503
+
+    return jsonify({"ok": True, "rascunho": rascunho, "avisos": avisos})
+
+
+@bp.route("/bot/assistente/publicar", methods=["POST"])
+@_login_required
+@_super_admin_required
+def bot_assistente_publicar():
+    """Publica no catálogo o rascunho já revisado e aprovado pelo operador.
+
+    Slug novo cria um contexto (v1); slug existente cria uma nova versão.
+
+    Form fields:
+        source_id (int): ID do ReservaSource proprietário.
+        slug, title, selector_summary, content (str): campos obrigatórios.
+        topics, negative_topics, sample_questions, applies_to,
+        dependencies, conflicts (str): listas separadas por vírgula.
+        priority (str): critical | operational | informational.
+
+    Returns:
+        Redirect para configuracoes.bot_index com mensagem de resultado.
+    """
+    from app.services.bot_context_author_service import BotContextAuthorService
+
+    source_id_raw = request.form.get("source_id", "")
+    if not source_id_raw.isdigit():
+        flash("Local inválido.", "erro")
+        return redirect(url_for("configuracoes.bot_index"))
+    source_id = int(source_id_raw)
+
+    rascunho = {
+        campo: request.form.get(campo, "")
+        for campo in (
+            "slug", "title", "selector_summary", "content", "priority",
+            "topics", "negative_topics", "sample_questions",
+            "applies_to", "dependencies", "conflicts",
+        )
+    }
+
+    try:
+        topico = BotContextAuthorService.publicar(
+            rascunho, source_id=source_id, ator_id=_get_ator_id()
+        )
+        flash(
+            f"Contexto '{topico.slug}' v{topico.version} publicado a partir do assistente.",
+            "sucesso",
+        )
+    except ValueError as exc:
+        flash(str(exc), "erro")
+
+    return redirect(url_for("configuracoes.bot_index", source_id=source_id) + "#catalogo")
+
+
+# ---------------------------------------------------------------------------
 # Escalações — atualização de status pelo painel admin
 # POST /admin/configuracoes/bot/escalacoes/<id>/status
 # ---------------------------------------------------------------------------

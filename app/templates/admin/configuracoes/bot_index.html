@@ -451,6 +451,29 @@
     .modal-catalog .field-row2 { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
     @media (max-width:560px) { .modal-catalog .field-row2 { grid-template-columns:1fr; } }
     .modal-catalog .modal-actions { display:flex; gap:8px; margin-top:16px; }
+
+    /* ── Assistente de autoria (1.4) ── */
+    .ia-form .field { margin-bottom:12px; }
+    .ia-form .field label { display:block; font-size:.8125rem; font-weight:600; color:var(--c-text); margin-bottom:4px; }
+    .ia-form .field .fhint { font-weight:400; font-size:.75rem; color:var(--c-text-muted); }
+    .ia-form .field input[type="text"], .ia-form .field select { width:100%; padding:8px 10px; border:1px solid var(--c-border); border-radius:7px; font-size:.875rem; font-family:'Inter',sans-serif; background:var(--c-surface-2); color:var(--c-text); min-height:38px; }
+    .ia-form .field textarea { width:100%; padding:8px 10px; border:1px solid var(--c-border); border-radius:7px; font-size:.875rem; font-family:'Inter',sans-serif; background:var(--c-surface-2); color:var(--c-text); resize:vertical; }
+    .ia-form .field input:focus, .ia-form .field select:focus, .ia-form .field textarea:focus { outline:none; border-color:var(--bot); box-shadow:0 0 0 3px color-mix(in srgb, var(--bot) 15%, transparent); background:var(--c-surface); }
+    .ia-form .field textarea.content-area { min-height:140px; font-family:'DM Mono',monospace; font-size:.8125rem; }
+    .ia-form .field-row2 { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+    @media (max-width:560px) { .ia-form .field-row2 { grid-template-columns:1fr; } }
+    .ia-actions { display:flex; gap:8px; margin-top:14px; flex-wrap:wrap; }
+    .ia-actions .btn-confirm { flex:1; min-width:160px; }
+    .ia-status { font-size:.8125rem; padding:10px 12px; border-radius:8px; margin-top:10px; line-height:1.5; display:none; }
+    .ia-status.erro { display:block; background:color-mix(in srgb, #dc2626 10%, var(--c-surface)); border:1px solid color-mix(in srgb, #dc2626 32%, transparent); color:#b91c1c; }
+    .ia-status.carregando { display:block; background:var(--c-surface-2); border:1px solid var(--c-border); color:var(--c-text-muted); }
+    .ia-review { display:none; margin-top:16px; border-top:1px solid var(--c-border); padding-top:14px; }
+    .ia-review.visivel { display:block; }
+    .ia-review-title { font-size:.875rem; font-weight:800; color:var(--c-text); margin:0 0 4px; }
+    .ia-review-sub { font-size:.8125rem; color:var(--c-text-muted); margin:0 0 14px; line-height:1.5; }
+    .ia-aviso { font-size:.8125rem; border-radius:8px; padding:8px 11px; margin-bottom:7px; line-height:1.5; }
+    .ia-aviso.info { background:color-mix(in srgb, var(--bot) 8%, var(--c-surface)); border:1px solid color-mix(in srgb, var(--bot) 28%, transparent); color:var(--c-text); }
+    .ia-aviso.aviso { background:color-mix(in srgb, #d97706 10%, var(--c-surface)); border:1px solid color-mix(in srgb, #d97706 32%, transparent); color:var(--c-text); }
   </style>
 </head>
 <body>
@@ -550,6 +573,10 @@
             onclick="switchMainTab('catalog')" role="tab" aria-controls="panel-catalog" aria-selected="false">
       Catálogo de Contextos
       <span class="main-tab-count">{{ context_catalog | selectattr('is_active') | list | length }}</span>
+    </button>
+    <button type="button" class="main-tab-btn" id="mainTabAssistant"
+            onclick="switchMainTab('assistant')" role="tab" aria-controls="panel-assistant" aria-selected="false">
+      Assistente de contexto
     </button>
     <button type="button" class="main-tab-btn" id="mainTabEscalacoes"
             onclick="switchMainTab('escalacoes')" role="tab" aria-controls="panel-escalacoes" aria-selected="false">
@@ -1142,6 +1169,127 @@
 
   </section>
 
+  <!-- ─── Assistente de autoria de contexto (1.4) ─── -->
+  <section class="main-tab-panel" id="panel-assistant" role="tabpanel" aria-labelledby="mainTabAssistant">
+
+    <div class="catalog-header">
+      <div class="catalog-header-left">
+        <span class="catalog-section-title">Assistente de Contexto</span>
+        <span class="catalog-count">a IA propõe · você revisa e publica</span>
+      </div>
+    </div>
+
+    <div class="catalog-hint-box">
+      <strong>Escreva a regra do jeito que você falaria.</strong>
+      A IA organiza no formato que o bot entende — slug, tópicos, exemplos de perguntas e prioridade —
+      e avisa se o assunto já estiver coberto por outro contexto.
+      <strong>Nada é publicado sem a sua aprovação:</strong> você revisa e corrige tudo antes de salvar.
+    </div>
+
+    {% if selected_source %}
+    <div class="ia-form">
+      <div class="field">
+        <label for="ia_texto">O que o bot precisa saber?</label>
+        <textarea id="ia_texto" rows="5"
+                  placeholder="Ex.: As visitas ao vinhedo acontecem de segunda a sexta, das 10h às 17h. Para participar da degustação é preciso ter no mínimo 18 anos."></textarea>
+      </div>
+
+      <div class="ia-actions">
+        <button type="button" class="btn-confirm" id="iaBtnGerar" onclick="gerarRascunhoIA()">
+          Gerar rascunho
+        </button>
+      </div>
+
+      <div class="ia-status" id="iaStatus"></div>
+
+      <!-- Revisão humana: preenchido pela IA, editável antes de publicar -->
+      <div class="ia-review" id="iaReview">
+        <h3 class="ia-review-title">Revise antes de publicar</h3>
+        <p class="ia-review-sub">
+          Tudo abaixo é uma sugestão — corrija o que estiver errado. Confira principalmente o
+          <strong>conteúdo</strong>: a IA não deve ter inventado nenhum horário, preço ou prazo.
+        </p>
+
+        <div id="iaAvisos"></div>
+
+        <form method="POST" action="{{ url_for('configuracoes.bot_assistente_publicar') }}">
+          <input type="hidden" name="source_id" value="{{ selected_source.id }}" />
+
+          <div class="field-row2 field">
+            <div class="field">
+              <label for="ia_slug">Slug <span class="fhint">— identificador único</span></label>
+              <input type="text" id="ia_slug" name="slug" pattern="[a-z0-9_-]+" maxlength="100" autocomplete="off" required />
+            </div>
+            <div class="field">
+              <label for="ia_priority">Prioridade</label>
+              <select id="ia_priority" name="priority">
+                <option value="informational">Informacional</option>
+                <option value="operational">Operacional</option>
+                <option value="critical">Crítico</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="field">
+            <label for="ia_title">Título <span class="fhint">— nome de exibição</span></label>
+            <input type="text" id="ia_title" name="title" maxlength="160" required />
+          </div>
+
+          <div class="field">
+            <label for="ia_selector_summary">Selector Summary <span class="fhint">— o que o bot lê para decidir se usa este contexto</span></label>
+            <textarea id="ia_selector_summary" name="selector_summary" rows="3" required></textarea>
+          </div>
+
+          <div class="field">
+            <label for="ia_content">Conteúdo completo <span class="fhint">— injetado no prompt quando selecionado</span></label>
+            <textarea id="ia_content" name="content" class="content-area" rows="8" required></textarea>
+          </div>
+
+          <div class="field">
+            <label for="ia_topics">Tópicos cobertos <span class="fhint">— separados por vírgula</span></label>
+            <input type="text" id="ia_topics" name="topics" />
+          </div>
+
+          <div class="field">
+            <label for="ia_negative_topics">Não pertence a <span class="fhint">— separados por vírgula</span></label>
+            <input type="text" id="ia_negative_topics" name="negative_topics" />
+          </div>
+
+          <div class="field-row2 field">
+            <div class="field">
+              <label for="ia_applies_to">Aplica-se a <span class="fhint">— modalidades</span></label>
+              <input type="text" id="ia_applies_to" name="applies_to" />
+            </div>
+            <div class="field">
+              <label for="ia_sample_questions">Exemplos de perguntas <span class="fhint">— separados por vírgula</span></label>
+              <input type="text" id="ia_sample_questions" name="sample_questions" />
+            </div>
+          </div>
+
+          <div class="field-row2 field">
+            <div class="field">
+              <label for="ia_dependencies">Dependências <span class="fhint">— slugs obrigatórios juntos</span></label>
+              <input type="text" id="ia_dependencies" name="dependencies" />
+            </div>
+            <div class="field">
+              <label for="ia_conflicts">Conflitos <span class="fhint">— slugs incompatíveis</span></label>
+              <input type="text" id="ia_conflicts" name="conflicts" />
+            </div>
+          </div>
+
+          <div class="ia-actions">
+            <button type="button" class="btn-cancel" onclick="descartarRascunhoIA()">Descartar</button>
+            <button type="submit" class="btn-confirm">Publicar no catálogo</button>
+          </div>
+        </form>
+      </div>
+    </div>
+    {% else %}
+    <div class="catalog-hint-box">Selecione um local acima para usar o assistente.</div>
+    {% endif %}
+
+  </section>
+
   <!-- ─── Perguntas sem resposta (Escalações) ─── -->
   <section class="main-tab-panel" id="panel-escalacoes" role="tabpanel" aria-labelledby="mainTabEscalacoes">
 
@@ -1476,7 +1624,7 @@
 <script>
 // ── Main page tabs ──────────────────────────────────────────────────────────
 function switchMainTab(tab) {
-  const tabs = ['prompts', 'drafts', 'catalog', 'escalacoes'];
+  const tabs = ['prompts', 'drafts', 'catalog', 'assistant', 'escalacoes'];
   tabs.forEach(function(t) {
     const key   = t === 'escalacoes' ? 'Escalacoes' : t.charAt(0).toUpperCase() + t.slice(1);
     const btn   = document.getElementById('mainTab' + key);
@@ -1490,10 +1638,81 @@ function switchMainTab(tab) {
 
   if (tab === 'drafts')     history.replaceState(null, '', window.location.pathname + window.location.search + '#rascunhos');
   if (tab === 'catalog')    history.replaceState(null, '', window.location.pathname + window.location.search + '#catalogo');
+  if (tab === 'assistant')  history.replaceState(null, '', window.location.pathname + window.location.search + '#assistente');
   if (tab === 'escalacoes') history.replaceState(null, '', window.location.pathname + window.location.search + '#escalacoes');
-  if (tab === 'prompts' && ['#rascunhos','#catalogo','#escalacoes'].includes(window.location.hash)) {
+  if (tab === 'prompts' && ['#rascunhos','#catalogo','#assistente','#escalacoes'].includes(window.location.hash)) {
     history.replaceState(null, '', window.location.pathname + window.location.search);
   }
+}
+
+// ── Assistente de autoria de contexto (1.4) ─────────────────────────────────
+const IA_CAMPOS_LISTA = ['topics', 'negative_topics', 'sample_questions',
+                         'applies_to', 'dependencies', 'conflicts'];
+
+function iaStatus(texto, classe) {
+  const el = document.getElementById('iaStatus');
+  el.textContent = texto || '';
+  el.className = 'ia-status' + (classe ? ' ' + classe : '');
+}
+
+function descartarRascunhoIA() {
+  document.getElementById('iaReview').classList.remove('visivel');
+  document.getElementById('iaAvisos').replaceChildren();
+  iaStatus('', '');
+}
+
+async function gerarRascunhoIA() {
+  const texto = document.getElementById('ia_texto').value.trim();
+  if (!texto) { iaStatus('Escreva a regra antes de gerar o rascunho.', 'erro'); return; }
+
+  const btn = document.getElementById('iaBtnGerar');
+  btn.disabled = true;
+  descartarRascunhoIA();
+  iaStatus('Gerando rascunho…', 'carregando');
+
+  try {
+    const resp = await fetch("{{ url_for('configuracoes.bot_assistente_gerar') }}", {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ source_id: {{ selected_source.id if selected_source else 0 }}, texto: texto })
+    });
+    const data = await resp.json();
+    if (!resp.ok || !data.ok) {
+      iaStatus(data.erro || 'Não foi possível gerar o rascunho.', 'erro');
+      return;
+    }
+    preencherRascunhoIA(data.rascunho, data.avisos || []);
+    iaStatus('', '');
+  } catch (e) {
+    iaStatus('Falha de rede ao falar com o servidor.', 'erro');
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+function preencherRascunhoIA(rascunho, avisos) {
+  ['slug', 'title', 'selector_summary', 'content', 'priority'].forEach(function(campo) {
+    const el = document.getElementById('ia_' + campo);
+    if (el) el.value = rascunho[campo] || '';
+  });
+  IA_CAMPOS_LISTA.forEach(function(campo) {
+    const el = document.getElementById('ia_' + campo);
+    if (el) el.value = (rascunho[campo] || []).join(', ');
+  });
+
+  // Avisos montados via DOM (sem innerHTML) — o texto vem do servidor
+  const box = document.getElementById('iaAvisos');
+  box.replaceChildren();
+  avisos.forEach(function(aviso) {
+    const div = document.createElement('div');
+    div.className = 'ia-aviso ' + (aviso.severidade === 'info' ? 'info' : 'aviso');
+    div.textContent = aviso.mensagem;
+    box.appendChild(div);
+  });
+
+  const review = document.getElementById('iaReview');
+  review.classList.add('visivel');
+  review.scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
 
 // ── Global block card ───────────────────────────────────────────────────────
@@ -1776,6 +1995,8 @@ window.addEventListener('DOMContentLoaded', () => {
     switchMainTab('drafts');
   } else if (window.location.hash === '#catalogo') {
     switchMainTab('catalog');
+  } else if (window.location.hash === '#assistente') {
+    switchMainTab('assistant');
   } else if (window.location.hash === '#escalacoes') {
     switchMainTab('escalacoes');
   }
