@@ -118,11 +118,14 @@ class RelatorioService(BaseService):
 
         _validar_periodo(data_inicio, data_fim)
 
+        # Lote: 3 queries para todo o período, em vez de 3 por dia.
+        por_dia = RHService.folgas_no_periodo(data_inicio, data_fim)
+
         total_dias = (data_fim - data_inicio).days + 1
         dias = []
         for i in range(total_dias):
             dia = data_inicio + timedelta(days=i)
-            itens = RHService.funcionarios_de_folga(dia)
+            itens = por_dia.get(dia, [])
             if area_id:
                 itens = [it for it in itens if it["funcionario"].area_id == area_id]
             dias.append({"data": dia, "folgas": itens})
@@ -249,23 +252,33 @@ class RelatorioService(BaseService):
 
         # Custo de diaristas: dias trabalhados (escala NORMAL) no período × valor_diaria,
         # restrito aos membros atuais da equipe (não ao filtro de área do 2.5).
-        custo_linhas = []
-        custo_total = Decimal("0")
-        custo_sem_valor = []
-        for m in composicao["membros"]:
-            f = m["funcionario"]
-            if f.tipo_contrato != "DIARISTA":
-                continue
-            dias_trabalhados = (
-                db.session.query(EscalaEntrada)
+        diaristas = [
+            m["funcionario"] for m in composicao["membros"]
+            if m["funcionario"].tipo_contrato == "DIARISTA"
+        ]
+        # Uma agregação para todos os diaristas, em vez de um COUNT por membro.
+        dias_por_funcionario: dict[int, int] = {}
+        if diaristas:
+            dias_por_funcionario = dict(
+                db.session.query(
+                    EscalaEntrada.funcionario_id,
+                    db.func.count(EscalaEntrada.id),
+                )
                 .filter(
-                    EscalaEntrada.funcionario_id == f.id,
+                    EscalaEntrada.funcionario_id.in_([f.id for f in diaristas]),
                     EscalaEntrada.data >= data_inicio,
                     EscalaEntrada.data <= data_fim,
                     EscalaEntrada.tipo == "NORMAL",
                 )
-                .count()
+                .group_by(EscalaEntrada.funcionario_id)
+                .all()
             )
+
+        custo_linhas = []
+        custo_total = Decimal("0")
+        custo_sem_valor = []
+        for f in diaristas:
+            dias_trabalhados = dias_por_funcionario.get(f.id, 0)
             if dias_trabalhados == 0:
                 continue
             if not f.valor_diaria:

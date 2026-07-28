@@ -1054,10 +1054,11 @@ class OrganizacaoService(BaseService):
         membros_ativos = [m for m in equipe.membros if m.funcionario.ativo]
         ids_membros = {m.funcionario_id for m in membros_ativos}
 
-        # Motivo de indisponibilidade por (funcionario_id, dia) — uma chamada por dia.
+        # Motivo de indisponibilidade por (funcionario_id, dia) — lote: 3 queries
+        # para todo o período, em vez de 3 por dia.
         motivo_por_dia: dict[tuple[int, object], str] = {}
-        for dia in dias:
-            for item in RHService.funcionarios_de_folga(dia):
+        for dia, itens in RHService.folgas_no_periodo(data_inicio, data_fim).items():
+            for item in itens:
                 fid = item["funcionario"].id
                 if fid in ids_membros:
                     motivo_por_dia[(fid, dia)] = item["motivo"]
