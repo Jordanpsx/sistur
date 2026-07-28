@@ -461,5 +461,17 @@
       });
     }
   })();
+
+  // Clique numa menção #tarefa troca o modal para a tarefa citada (2.10f).
+  // Delegado no document porque o fragmento do modal é recarregado a cada submit.
+  document.addEventListener('click', function (e) {
+    var ref = e.target.closest && e.target.closest('.mencao-tarefa');
+    if (!ref) return;
+    e.preventDefault();
+    var id = ref.dataset.tarefaId;
+    if (id) window.abrirDetalhe(id);
+  });
 </script>
+
+{% include "tarefas/_mencao_picker.html" %}
 {% endblock %}

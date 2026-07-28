@@ -151,7 +151,20 @@
         {% endif %}
       </span>
     </div>
-    <p class="text-sm text-content" style="margin:0;white-space:pre-wrap;">{{ no.c.texto }}</p>
+    {# Menções (2.10f): cada segmento é escapado normalmente pelo Jinja —
+       nenhum HTML vem do service, então não há superfície de XSS. #}
+    <p class="text-sm text-content" style="margin:0;white-space:pre-wrap;">
+      {%- for seg in no.segmentos -%}
+        {%- if seg.tipo == 'funcionario' -%}
+          <span class="mencao-pessoa">{{ seg.texto }}</span>
+        {%- elif seg.tipo == 'tarefa' -%}
+          <a href="#" class="mencao-tarefa" data-tarefa-id="{{ seg.alvo_id }}"
+             title="Abrir tarefa {{ seg.texto }}">{{ seg.texto }}</a>
+        {%- else -%}
+          {{ seg.texto }}
+        {%- endif -%}
+      {%- endfor -%}
+    </p>
 
     <details style="margin-top:.3rem;">
       <summary class="text-xs font-medium" style="cursor:pointer;color:var(--primary);list-style:none;

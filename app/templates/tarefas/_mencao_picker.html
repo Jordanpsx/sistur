@@ -1,0 +1,180 @@
+{# Autocomplete de menções nos composers de comentário (2.10f).
+
+   Incluído tanto no quadro (modal) quanto na tela de edição. Todo o
+   comportamento é por DELEGAÇÃO no document: o fragmento do modal é
+   substituído inteiro a cada submit, então listeners presos ao textarea
+   morreriam junto com ele.
+
+   Requer no contexto: `funcionarios` (lista de Funcionario ativos).
+#}
+<style>
+  /* Menção já publicada dentro do texto do comentário */
+  .mencao-pessoa {
+    color: var(--primary);
+    font-weight: 600;
+    background: color-mix(in srgb, var(--primary) 10%, transparent);
+    border-radius: 4px;
+    padding: 0 3px;
+  }
+
+  .mencao-tarefa {
+    color: var(--primary);
+    font-weight: 600;
+    text-decoration: none;
+    border-bottom: 1px dashed currentColor;
+  }
+
+  .mencao-tarefa:hover { background: color-mix(in srgb, var(--primary) 10%, transparent); }
+
+  /* Lista de sugestões flutuante do @-picker */
+  .mp-sugestoes {
+    position: absolute;
+    z-index: 60;
+    min-width: 200px;
+    max-width: 320px;
+    background: var(--c-surface);
+    border: 1px solid var(--c-border);
+    border-radius: 10px;
+    box-shadow: 0 10px 26px rgba(0, 0, 0, .16);
+    overflow: hidden;
+  }
+
+  .mp-sugestao {
+    display: block;
+    width: 100%;
+    text-align: left;
+    padding: 9px 12px;
+    border: none;
+    background: none;
+    font: inherit;
+    font-size: .82rem;
+    color: var(--c-text);
+    cursor: pointer;
+    min-height: 40px;
+  }
+
+  .mp-sugestao:hover,
+  .mp-sugestao--ativa { background: var(--c-surface-2); }
+
+  .mp-sugestao small { color: var(--c-text-muted); font-size: .72rem; }
+</style>
+
+<script>
+  (function () {
+    if (window.__mencaoPickerPronto) return;   // include duplicado é no-op
+    window.__mencaoPickerPronto = true;
+
+    var FUNCIONARIOS = [
+      {% for f in funcionarios %}{ id: {{ f.id }}, nome: {{ f.nome | tojson }} },
+      {% endfor %}
+    ];
+
+    // Mesma normalização do servidor (TarefaService._normalizar): sem acento, minúscula.
+    function normalizar(s) {
+      return s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+    }
+
+    var caixa = null;
+    var alvoAtual = null;
+
+    function fechar() {
+      if (caixa) { caixa.remove(); caixa = null; }
+      alvoAtual = null;
+    }
+
+    // Token @ imediatamente antes do cursor (só letras, aceita 1 espaço interno
+    // para permitir nome composto durante a digitação).
+    function tokenAtivo(ta) {
+      var pos = ta.selectionStart;
+      if (pos !== ta.selectionEnd) return null;
+      var antes = ta.value.slice(0, pos);
+      var m = antes.match(/@([^\s@]*(?:[ ][^\s@]*)?)$/);
+      if (!m) return null;
+      return { termo: m[1], inicio: pos - m[0].length, fim: pos };
+    }
+
+    function aplicar(ta, tok, nome) {
+      var antes = ta.value.slice(0, tok.inicio);
+      var depois = ta.value.slice(tok.fim);
+      var inserido = '@' + nome + ' ';
+      ta.value = antes + inserido + depois;
+      var cursor = antes.length + inserido.length;
+      ta.setSelectionRange(cursor, cursor);
+      fechar();
+      ta.focus();
+    }
+
+    function render(ta, tok) {
+      var termo = normalizar(tok.termo.trim());
+      var achados = FUNCIONARIOS.filter(function (f) {
+        return termo === '' || normalizar(f.nome).indexOf(termo) !== -1;
+      }).slice(0, 6);
+
+      if (!achados.length) { fechar(); return; }
+
+      if (!caixa) {
+        caixa = document.createElement('div');
+        caixa.className = 'mp-sugestoes';
+        document.body.appendChild(caixa);
+      }
+      caixa.replaceChildren();
+
+      achados.forEach(function (f, i) {
+        var b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'mp-sugestao' + (i === 0 ? ' mp-sugestao--ativa' : '');
+        b.appendChild(document.createTextNode(f.nome));
+        b.addEventListener('mousedown', function (e) {
+          e.preventDefault();              // não tira o foco do textarea
+          aplicar(ta, tok, f.nome);
+        });
+        caixa.appendChild(b);
+      });
+
+      var r = ta.getBoundingClientRect();
+      caixa.style.left = (window.scrollX + r.left) + 'px';
+      caixa.style.top = (window.scrollY + r.bottom + 4) + 'px';
+      caixa.style.width = Math.min(r.width, 320) + 'px';
+      alvoAtual = ta;
+    }
+
+    function eComposer(el) {
+      return el && el.tagName === 'TEXTAREA' && el.name === 'texto';
+    }
+
+    document.addEventListener('input', function (e) {
+      if (!eComposer(e.target)) return;
+      var tok = tokenAtivo(e.target);
+      if (tok) { render(e.target, tok); } else { fechar(); }
+    });
+
+    document.addEventListener('keydown', function (e) {
+      if (!caixa || e.target !== alvoAtual) return;
+      var itens = Array.from(caixa.querySelectorAll('.mp-sugestao'));
+      var ativo = caixa.querySelector('.mp-sugestao--ativa');
+      var idx = itens.indexOf(ativo);
+
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        if (ativo) ativo.classList.remove('mp-sugestao--ativa');
+        idx = e.key === 'ArrowDown'
+          ? (idx + 1) % itens.length
+          : (idx - 1 + itens.length) % itens.length;
+        itens[idx].classList.add('mp-sugestao--ativa');
+      } else if (e.key === 'Enter' || e.key === 'Tab') {
+        e.preventDefault();               // não envia o formulário ao escolher
+        if (ativo) ativo.dispatchEvent(new MouseEvent('mousedown'));
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        fechar();
+      }
+    });
+
+    document.addEventListener('click', function (e) {
+      if (caixa && e.target !== alvoAtual && !caixa.contains(e.target)) fechar();
+    });
+    document.addEventListener('scroll', fechar, true);
+    // O fragmento do modal some junto com o composer
+    document.addEventListener('submit', fechar, true);
+  })();
+</script>

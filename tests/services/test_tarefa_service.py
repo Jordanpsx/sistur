@@ -580,3 +580,195 @@ class TestChecklist:
                 action=AuditAction.update, entity_id=t.id, module="tarefas"
             ).order_by(AuditLog.id.desc()).first()
             assert log.previous_state["descricao"] == "Vai sumir"
+
+
+# ---------------------------------------------------------------------------
+# 2.10f — BUG: marcar pessoas e tarefas nas threads
+# ---------------------------------------------------------------------------
+
+class TestMencoesNomeComposto:
+    """Antes, `@([A-Za-zÀ-ÖØ-öø-ÿ]+)` casava só uma palavra: nome composto virava no-op."""
+
+    def test_nome_composto_e_reconhecido(self, app, db):
+        with app.app_context():
+            autor = _func("Autor Um", "52998224725")
+            ana = _func("Ana Gonçalves", "11144477735")
+            t = TarefaService.criar("Tarefa", ator_id=autor.id)
+            TarefaService.comentar(t.id, "@Ana Gonçalves pode ver isso?", autor_id=autor.id)
+            assert _db.session.query(Aviso).filter_by(destinatario_id=ana.id).count() == 1
+
+    def test_segunda_palavra_nao_e_engolida_quando_nao_casa(self, app, db):
+        with app.app_context():
+            autor = _func("Autor Um", "52998224725")
+            ana = _func("Ana Gonçalves", "11144477735")
+            t = TarefaService.criar("Tarefa", ator_id=autor.id)
+            # "@Ana falou" → casa só "Ana"; "falou" continua texto comum
+            TarefaService.comentar(t.id, "@Ana falou que sim", autor_id=autor.id)
+            assert _db.session.query(Aviso).filter_by(destinatario_id=ana.id).count() == 1
+
+            segmentos = TarefaService.segmentos_mencoes("@Ana falou que sim")
+            assert segmentos[0]["tipo"] == "funcionario"
+            assert segmentos[0]["texto"] == "@Ana"
+            assert segmentos[1]["texto"] == " falou que sim"
+
+    def test_nome_com_hifen_e_reconhecido(self, app, db):
+        with app.app_context():
+            autor = _func("Autor Um", "52998224725")
+            jm = _func("Jean-Pierre Souza", "11144477735")
+            t = TarefaService.criar("Tarefa", ator_id=autor.id)
+            TarefaService.comentar(t.id, "obrigado @Jean-Pierre", autor_id=autor.id)
+            assert _db.session.query(Aviso).filter_by(destinatario_id=jm.id).count() == 1
+
+
+class TestReferenciaDeTarefa:
+
+    def test_referencia_notifica_responsavel_da_tarefa_citada(self, app, db):
+        with app.app_context():
+            autor = _func("Autor Um", "52998224725")
+            dono = _func("Dono Da Outra", "11144477735")
+            citada = TarefaService.criar("Trocar bomba", ator_id=dono.id,
+                                         responsaveis_ids=[dono.id])
+            atual = TarefaService.criar("Manutenção geral", ator_id=autor.id)
+
+            TarefaService.comentar(atual.id, f"depende da #{citada.id}", autor_id=autor.id)
+
+            avisos = _db.session.query(Aviso).filter_by(destinatario_id=dono.id).all()
+            citacoes = [a for a in avisos if "citou a tarefa" in (a.mensagem or "")]
+            assert len(citacoes) == 1
+            # o aviso aponta para a tarefa CITADA — é o contexto dela que mudou
+            assert citacoes[0].referencia_id == citada.id
+
+    def test_autorreferencia_nao_notifica(self, app, db):
+        with app.app_context():
+            autor = _func("Autor Um", "52998224725")
+            t = TarefaService.criar("Tarefa", ator_id=autor.id, responsaveis_ids=[autor.id])
+            TarefaService.comentar(t.id, f"isto aqui é a #{t.id}", autor_id=autor.id)
+            citacoes = [
+                a for a in _db.session.query(Aviso).all()
+                if "citou a tarefa" in (a.mensagem or "")
+            ]
+            assert citacoes == []
+
+    def test_referencia_inexistente_e_ignorada(self, app, db):
+        with app.app_context():
+            autor = _func("Autor Um", "52998224725")
+            t = TarefaService.criar("Tarefa", ator_id=autor.id)
+            TarefaService.comentar(t.id, "veja a #99999", autor_id=autor.id)
+            assert TarefaService.segmentos_mencoes("veja a #99999") == [
+                {"tipo": "texto", "texto": "veja a #99999"}
+            ]
+
+    def test_tarefa_deletada_nao_vira_link(self, app, db):
+        with app.app_context():
+            autor = _func("Autor Um", "52998224725")
+            morta = TarefaService.criar("Some", ator_id=autor.id)
+            TarefaService.deletar(morta.id, ator_id=autor.id)
+            segmentos = TarefaService.segmentos_mencoes(f"olha a #{morta.id}")
+            assert all(s["tipo"] == "texto" for s in segmentos)
+
+
+class TestSegmentosMencoes:
+    """Fatiamento usado pela renderização — o destaque tem de bater com o aviso."""
+
+    def test_texto_sem_mencao_vira_um_segmento(self, app, db):
+        with app.app_context():
+            assert TarefaService.segmentos_mencoes("nada aqui") == [
+                {"tipo": "texto", "texto": "nada aqui"}
+            ]
+
+    def test_texto_vazio_nao_gera_segmento(self, app, db):
+        with app.app_context():
+            assert TarefaService.segmentos_mencoes("") == []
+
+    def test_reconstroi_o_texto_original(self, app, db):
+        with app.app_context():
+            autor = _func("Autor Um", "52998224725")
+            _func("Ana Gonçalves", "11144477735")
+            t = TarefaService.criar("T", ator_id=autor.id)
+            texto = f"@Ana Gonçalves veja a #{t.id} por favor"
+            segmentos = TarefaService.segmentos_mencoes(texto)
+            assert "".join(s["texto"] for s in segmentos) == texto
+
+    def test_marcacao_html_no_texto_permanece_como_texto(self, app, db):
+        # O service nunca devolve HTML — quem escapa é o Jinja, por segmento.
+        with app.app_context():
+            texto = "<script>alert(1)</script> e @ninguem"
+            segmentos = TarefaService.segmentos_mencoes(texto)
+            assert all(s["tipo"] == "texto" for s in segmentos)
+            assert "".join(s["texto"] for s in segmentos) == texto
+
+    def test_arvore_traz_segmentos(self, app, db):
+        with app.app_context():
+            autor = _func("Autor Um", "52998224725")
+            _func("Ana Gonçalves", "11144477735")
+            t = TarefaService.criar("T", ator_id=autor.id)
+            TarefaService.comentar(t.id, "oi @Ana", autor_id=autor.id)
+            arvore = TarefaService.arvore_comentarios(t.id)
+            tipos = [s["tipo"] for s in arvore[0]["segmentos"]]
+            assert "funcionario" in tipos
+
+
+class TestMencoesNaoFazemNMaisUm:
+    """Guarda de regressão: o índice de nomes é montado UMA vez por thread."""
+
+    def test_custo_em_queries_nao_cresce_com_o_numero_de_comentarios(self, app, db):
+        from sqlalchemy import event
+
+        with app.app_context():
+            autor = _func("Autor Um", "52998224725")
+            _func("Ana Gonçalves", "11144477735")
+            t = TarefaService.criar("T", ator_id=autor.id)
+            for i in range(12):
+                TarefaService.comentar(t.id, f"@Ana veja o item {i}", autor_id=autor.id)
+
+            contador = []
+
+            def before(conn, cursor, stmt, params, ctx, many):
+                contador.append(1)
+
+            event.listen(_db.engine, "before_cursor_execute", before)
+            try:
+                arvore = TarefaService.arvore_comentarios(t.id)
+            finally:
+                event.remove(_db.engine, "before_cursor_execute", before)
+
+            assert len(arvore) == 12
+            # 1 query de comentários + 1 do índice de nomes (+ folga p/ lazy loads)
+            assert len(contador) <= 5, f"N+1 de volta: {len(contador)} queries"
+
+
+class TestNomeLongoComParticulas:
+    """Nome real brasileiro tem partículas — o picker insere o nome inteiro,
+    então o render precisa destacar o nome inteiro (achado em staging)."""
+
+    def test_nome_de_quatro_palavras_casa_inteiro(self, app, db):
+        with app.app_context():
+            autor = _func("Autor Um", "52998224725")
+            alice = _func("Alice Rodrigues de Araujo", "11144477735")
+            t = TarefaService.criar("T", ator_id=autor.id)
+            texto = "@Alice Rodrigues de Araujo pode ver isso?"
+            TarefaService.comentar(t.id, texto, autor_id=autor.id)
+
+            assert _db.session.query(Aviso).filter_by(destinatario_id=alice.id).count() == 1
+            segmentos = TarefaService.segmentos_mencoes(texto)
+            assert segmentos[0]["texto"] == "@Alice Rodrigues de Araujo"
+            assert segmentos[1]["texto"] == " pode ver isso?"
+
+    def test_primeiro_nome_sozinho_nao_engole_a_frase(self, app, db):
+        with app.app_context():
+            autor = _func("Autor Um", "52998224725")
+            _func("Alice Rodrigues de Araujo", "11144477735")
+            with app.app_context():
+                pass
+            segmentos = TarefaService.segmentos_mencoes("@Alice falou que sim")
+            assert segmentos[0]["texto"] == "@Alice"
+            assert segmentos[1]["texto"] == " falou que sim"
+
+    def test_prefixo_parcial_do_nome_cai_para_primeiro_nome(self, app, db):
+        # "@Alice Rodrigues" não é o nome completo; casa pelo primeiro nome.
+        with app.app_context():
+            autor = _func("Autor Um", "52998224725")
+            alice = _func("Alice Rodrigues de Araujo", "11144477735")
+            t = TarefaService.criar("T", ator_id=autor.id)
+            TarefaService.comentar(t.id, "@Alice Rodrigues confere", autor_id=autor.id)
+            assert _db.session.query(Aviso).filter_by(destinatario_id=alice.id).count() == 1

@@ -183,7 +183,11 @@ def editar_tarefa(tarefa_id: int):
         return redirect(url_for("tarefas.quadro"))
 
     if request.method == "GET":
-        return render_template("tarefas/form.html", tarefa=tarefa, **_contexto_form())
+        return render_template(
+            "tarefas/form.html", tarefa=tarefa,
+            arvore=TarefaService.arvore_comentarios(tarefa_id),
+            **_contexto_form(),
+        )
 
     ator_id = _get_ator_id()
     try:
@@ -201,7 +205,11 @@ def editar_tarefa(tarefa_id: int):
         )
     except ValueError as exc:
         flash(str(exc), "erro")
-        return render_template("tarefas/form.html", tarefa=tarefa, **_contexto_form()), 400
+        return render_template(
+            "tarefas/form.html", tarefa=tarefa,
+            arvore=TarefaService.arvore_comentarios(tarefa_id),
+            **_contexto_form(),
+        ), 400
 
     # Sincroniza responsáveis (adiciona novos, remove ausentes)
     ids_form = {int(x) for x in request.form.getlist("responsaveis") if x.isdigit()}

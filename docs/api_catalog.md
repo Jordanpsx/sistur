@@ -2389,10 +2389,28 @@ Exclui (soft-delete). **Auth:** `tarefas.delete`
 
 Adiciona comentário à tarefa (2.10b). **Auth:** `tarefas.view` + escopo (2.10a).
 
-**Form fields:** `texto` (obrigatório). `@nome` (primeiro ou último nome,
-sem distinção de acentos/caixa) menciona um colaborador ativo, que recebe
-Aviso com `referencia_tipo='tarefa'`; o autor nunca é notificado; token sem
-correspondência é ignorado.
+**Form fields:** `texto` (obrigatório). `@nome` menciona um colaborador ativo,
+que recebe Aviso com `referencia_tipo='tarefa'`; o autor nunca é notificado;
+token sem correspondência é ignorado.
+
+**Menções (2.10f).** `TarefaService.resolver_mencoes` é a fonte única — a
+notificação e a renderização consomem o mesmo resultado, então o que aparece
+destacado é exatamente o que gerou aviso.
+
+| Sintaxe | Casa | Efeito |
+|---|---|---|
+| `@nome` | Nome **mais longo** que bater (até 5 palavras), senão primeiro **ou** último nome. Sem acento/caixa. | Aviso ao mencionado; destaque `.mencao-pessoa` |
+| `#<id>` | Tarefa existente e não deletada | Aviso a responsáveis + criador **da tarefa citada** (`referencia_id` = a citada); vira link `.mencao-tarefa` |
+
+Casar o nome mais longo importa porque nome brasileiro tem partícula:
+`@Alice Rodrigues de Araujo` casa inteiro, enquanto `@Alice falou que sim`
+casa só `@Alice` e o resto segue texto comum. Autorreferência (`#` da própria
+tarefa), id inexistente ou deletado e token desconhecido não geram nada — o
+texto é preservado como estava.
+
+O service devolve **segmentos**, nunca HTML; quem escapa é o Jinja, por
+segmento. `arvore_comentarios` já traz `segmentos` em cada nó, montando o
+índice de nomes uma vez por thread (não por comentário).
 
 ### `POST /tarefas/comentarios/<id>/deletar`
 

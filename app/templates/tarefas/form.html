@@ -190,6 +190,11 @@
   <!-- Comentários (2.10b) — fora do form principal (forms não aninham) -->
   {% if tarefa %}
   {% set comentarios_ativos = tarefa.comentarios | rejectattr('deleted_at') | list %}
+  {# Segmentos de menção vêm da árvore (um índice para todos os comentários) #}
+  {% set segmentos_por_comentario = {} %}
+  {% macro _coletar(nos) %}{% for no in nos %}
+    {% set _ = segmentos_por_comentario.update({no.c.id: no.segmentos}) %}{{ _coletar(no.respostas) }}
+  {% endfor %}{% endmacro %}{{ _coletar(arvore or []) }}
   <div id="comentarios" class="mt-4 bg-surface p-5 rounded-2xl border border-line shadow-sm">
     <h2 class="text-sm font-semibold text-content mb-3">
       Comentários
@@ -217,7 +222,19 @@
             </form>
           </span>
         </div>
-        <p class="text-sm text-content" style="margin:0;white-space:pre-wrap;">{{ c.texto }}</p>
+        {# Menções destacadas (2.10f) — cada segmento é escapado pelo Jinja #}
+        <p class="text-sm text-content" style="margin:0;white-space:pre-wrap;">
+          {%- for seg in (segmentos_por_comentario.get(c.id) or [{'tipo': 'texto', 'texto': c.texto}]) -%}
+            {%- if seg.tipo == 'funcionario' -%}
+              <span class="mencao-pessoa">{{ seg.texto }}</span>
+            {%- elif seg.tipo == 'tarefa' -%}
+              <a href="{{ url_for('tarefas.editar_tarefa', tarefa_id=seg.alvo_id) }}"
+                 class="mencao-tarefa">{{ seg.texto }}</a>
+            {%- else -%}
+              {{ seg.texto }}
+            {%- endif -%}
+          {%- endfor -%}
+        </p>
       </div>
       {% endfor %}
     </div>
@@ -338,4 +355,6 @@
     atualizar();
   })();
 </script>
+
+{% include "tarefas/_mencao_picker.html" %}
 {% endblock %}

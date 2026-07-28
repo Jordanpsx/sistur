@@ -27,6 +27,11 @@ from app.models.tarefa import (
 )
 from app.services.base import BaseService
 
+# Palavras consideradas após um `@` ao casar nome completo (2.10f). Cobre
+# nomes brasileiros com partículas ("Alice Rodrigues de Araujo") sem deixar o
+# regex varrer a frase inteira atrás de um nome que não existe.
+_MAX_PALAVRAS_NOME = 5
+
 _AUDIT_TAREFA = [
     "id", "titulo", "status", "prioridade", "prazo", "modulo",
     "source_id", "area_id", "equipe_id", "periodo_tipo",
@@ -606,6 +611,24 @@ class TarefaService(BaseService):
             )
             ja_avisados.add(mencionado.id)
 
+        # Referência cruzada `#<id>` (2.10f): quem cuida da tarefa citada precisa
+        # saber que ela foi puxada para outra discussão. O aviso aponta para a
+        # tarefa CITADA — é o contexto dela que mudou.
+        for citada in TarefaService._tarefas_referenciadas(texto, excluir_id=tarefa.id):
+            interessados = {r.funcionario_id for r in citada.responsaveis}
+            if citada.criado_por_id:
+                interessados.add(citada.criado_por_id)
+            for dest_id in sorted(interessados - ja_avisados):
+                _notificar(
+                    dest_id,
+                    "Sua tarefa foi citada em outra",
+                    f"{autor.nome} citou a tarefa '{citada.titulo}' "
+                    f"em '{tarefa.titulo}': \"{resumo}\"",
+                    citada.id,
+                    autor_id,
+                )
+                ja_avisados.add(dest_id)
+
         db.session.commit()
         return comentario
 
@@ -634,6 +657,10 @@ class TarefaService(BaseService):
         for c in comentarios:
             filhos.setdefault(c.parent_id, []).append(c)
 
+        # Um índice para a thread inteira — resolver por comentário varreria os
+        # funcionários ativos N vezes.
+        indice = TarefaService.indice_mencoes() if comentarios else None
+
         def montar(c: TarefaComentario) -> dict | None:
             respostas = [
                 no for filho in filhos.get(c.id, [])
@@ -642,7 +669,12 @@ class TarefaService(BaseService):
             removido = c.deleted_at is not None
             if removido and not respostas:
                 return None
-            return {"c": c, "removido": removido, "respostas": respostas}
+            return {
+                "c": c,
+                "removido": removido,
+                "respostas": respostas,
+                "segmentos": [] if removido else TarefaService.segmentos_mencoes(c.texto, indice),
+            }
 
         return [
             no for raiz in filhos.get(None, [])
@@ -699,32 +731,218 @@ class TarefaService(BaseService):
         ).lower()
 
     @staticmethod
-    def _mencionados(texto: str, excluir_id: int | None = None) -> list:
-        """Resolve os tokens `@nome` do texto em funcionários ativos.
+    def indice_mencoes() -> dict:
+        """Pré-carrega o índice de nomes usado por `resolver_mencoes`.
 
-        Compara cada token (sem acentos/caixa) com o primeiro e o último
-        nome de cada colaborador ativo. Tokens ambíguos notificam todos os
-        correspondentes; tokens sem correspondência são ignorados.
+        Quem resolve vários textos (uma thread inteira, por exemplo) monta o
+        índice **uma vez** e o injeta, em vez de varrer os funcionários ativos
+        por comentário.
+
+        Returns:
+            Dict com `por_completo` e `por_parte` (nome normalizado → lista de
+            Funcionario).
         """
         from app.models.funcionario import Funcionario
 
-        tokens = {
-            TarefaService._normalizar(t)
-            for t in re.findall(r"@([A-Za-zÀ-ÖØ-öø-ÿ]+)", texto)
-        }
-        if not tokens:
+        por_completo: dict[str, list] = {}
+        por_parte: dict[str, list] = {}
+        for f in db.session.query(Funcionario).filter_by(ativo=True).all():
+            partes = f.nome.split()
+            if not partes:
+                continue
+            por_completo.setdefault(TarefaService._normalizar(f.nome), []).append(f)
+            por_parte.setdefault(TarefaService._normalizar(partes[0]), []).append(f)
+            if len(partes) > 1:
+                por_parte.setdefault(TarefaService._normalizar(partes[-1]), []).append(f)
+        return {"por_completo": por_completo, "por_parte": por_parte}
+
+    @staticmethod
+    def segmentos_mencoes(texto: str, indice: dict | None = None) -> list[dict]:
+        """Fatia o texto em segmentos para renderização com menções destacadas.
+
+        O template itera os segmentos e escapa cada `texto` normalmente — nada
+        de HTML montado no service, então não há superfície de XSS.
+
+        Args:
+            texto:  Corpo do comentário.
+            indice: Índice de `indice_mencoes()`, quando já pré-carregado.
+
+        Returns:
+            Lista de dicts em ordem, cada um com `tipo`
+            ("texto" | "funcionario" | "tarefa"), `texto` (str) e, nas menções,
+            `alvo_id` (int) — o id do funcionário ou da tarefa citada.
+        """
+        spans = TarefaService.resolver_mencoes(texto, indice=indice)
+        if not spans:
+            return [{"tipo": "texto", "texto": texto}] if texto else []
+
+        segmentos: list[dict] = []
+        cursor = 0
+        for span in spans:
+            if span["inicio"] < cursor:
+                continue  # homônimo já coberto por um span anterior
+            if span["inicio"] > cursor:
+                segmentos.append({"tipo": "texto", "texto": texto[cursor:span["inicio"]]})
+            segmentos.append({
+                "tipo": span["tipo"],
+                "texto": span["rotulo"],
+                "alvo_id": span["alvo"].id,
+            })
+            cursor = span["fim"]
+
+        if cursor < len(texto):
+            segmentos.append({"tipo": "texto", "texto": texto[cursor:]})
+        return segmentos
+
+    @staticmethod
+    def resolver_mencoes(texto: str, indice: dict | None = None) -> list[dict]:
+        """Resolve `@pessoa` e `#tarefa` do texto, devolvendo os trechos casados (2.10f).
+
+        **Fonte única** de menções: a notificação e a renderização consomem este
+        mesmo resultado, para que o que é destacado na tela seja exatamente o que
+        gerou aviso — antes, o parser vivia só no caminho da notificação e a tela
+        não tinha como saber o que havia casado.
+
+        Pessoas: aceita nome composto (`@Ana Gonçalves`), casando o token de duas
+        palavras contra o nome completo antes de cair para uma palavra só
+        (primeiro ou último nome). Sem acento e sem caixa. Token ambíguo casa
+        todos os homônimos; token desconhecido é ignorado (vira texto comum).
+
+        Tarefas: `#<id>` de tarefa existente e não deletada. Só o número é
+        exposto — nunca o título — para que a referência não vaze o conteúdo de
+        uma tarefa fora do escopo de quem lê.
+
+        Args:
+            texto:  Corpo do comentário.
+            indice: Índice de `indice_mencoes()` já pré-carregado. None monta
+                um por chamada — passe o índice ao resolver vários textos.
+
+        Returns:
+            Lista de dicts ordenada pela posição no texto, cada um com:
+            `inicio` (int), `fim` (int), `tipo` ("funcionario" | "tarefa"),
+            `alvo` (Funcionario | Tarefa) e `rotulo` (str, trecho casado).
+        """
+        if not texto:
             return []
 
+        spans: list[dict] = []
+
+        # ── Pessoas ────────────────────────────────────────────────────────
+        # Captura o @ seguido de até _MAX_PALAVRAS_NOME palavras e casa o nome
+        # MAIS LONGO possível: nomes reais têm partículas ("Alice Rodrigues de
+        # Araujo"), então parar em duas palavras destacaria só o primeiro nome
+        # enquanto o resto do que o usuário escolheu ficaria como texto solto.
+        palavra = r"[^\W\d_]+(?:['’\-][^\W\d_]+)*"
+        padrao_pessoa = re.compile(
+            rf"@({palavra}(?:[ \t]+{palavra}){{0,{_MAX_PALAVRAS_NOME - 1}}})",
+            re.UNICODE,
+        )
+        matches = list(padrao_pessoa.finditer(texto))
+        if matches:
+            idx = indice if indice is not None else TarefaService.indice_mencoes()
+            por_completo = idx["por_completo"]
+            por_parte = idx["por_parte"]
+
+            for m in matches:
+                # Recorta as palavras preservando as posições exatas no texto
+                partes = [
+                    (w.group(0), w.start() + m.start(1), w.end() + m.start(1))
+                    for w in re.finditer(palavra, m.group(1), re.UNICODE)
+                ]
+                achados, fim = [], None
+
+                # Do nome completo mais longo para o mais curto
+                for k in range(len(partes), 0, -1):
+                    tentativa = TarefaService._normalizar(
+                        " ".join(p[0] for p in partes[:k])
+                    )
+                    if tentativa in por_completo:
+                        achados, fim = por_completo[tentativa], partes[k - 1][2]
+                        break
+
+                # Sem nome completo: cai para primeiro/último nome (1 palavra)
+                if not achados:
+                    simples = TarefaService._normalizar(partes[0][0])
+                    achados = por_parte.get(simples) or []
+                    fim = partes[0][2]
+
+                for alvo in achados:
+                    spans.append({
+                        "inicio": m.start(),
+                        "fim": fim,
+                        "tipo": "funcionario",
+                        "alvo": alvo,
+                        "rotulo": texto[m.start():fim],
+                    })
+
+        # ── Tarefas ────────────────────────────────────────────────────────
+        refs = list(re.finditer(r"#(\d+)", texto))
+        if refs:
+            ids = {int(r.group(1)) for r in refs}
+            encontradas = {
+                t.id: t
+                for t in db.session.query(Tarefa).filter(
+                    Tarefa.id.in_(ids), Tarefa.deleted_at.is_(None)
+                ).all()
+            }
+            for r in refs:
+                alvo = encontradas.get(int(r.group(1)))
+                if alvo is not None:
+                    spans.append({
+                        "inicio": r.start(),
+                        "fim": r.end(),
+                        "tipo": "tarefa",
+                        "alvo": alvo,
+                        "rotulo": r.group(0),
+                    })
+
+        spans.sort(key=lambda s: (s["inicio"], s["fim"]))
+        return spans
+
+    @staticmethod
+    def _mencionados(texto: str, excluir_id: int | None = None) -> list:
+        """Funcionários ativos mencionados via `@nome`, sem repetição.
+
+        Args:
+            texto:      Corpo do comentário.
+            excluir_id: Não retorna este funcionário (tipicamente o autor).
+
+        Returns:
+            Lista de Funcionario, na ordem em que aparecem no texto.
+        """
+        vistos: set[int] = set()
         achados = []
-        for f in db.session.query(Funcionario).filter_by(ativo=True).all():
-            if f.id == excluir_id:
+        for span in TarefaService.resolver_mencoes(texto):
+            if span["tipo"] != "funcionario":
                 continue
-            partes = f.nome.split()
-            candidatos = {TarefaService._normalizar(partes[0])}
-            if len(partes) > 1:
-                candidatos.add(TarefaService._normalizar(partes[-1]))
-            if candidatos & tokens:
-                achados.append(f)
+            alvo = span["alvo"]
+            if alvo.id == excluir_id or alvo.id in vistos:
+                continue
+            vistos.add(alvo.id)
+            achados.append(alvo)
+        return achados
+
+    @staticmethod
+    def _tarefas_referenciadas(texto: str, excluir_id: int | None = None) -> list:
+        """Tarefas citadas via `#<id>`, sem repetição.
+
+        Args:
+            texto:      Corpo do comentário.
+            excluir_id: Não retorna esta tarefa (a própria em que se comenta).
+
+        Returns:
+            Lista de Tarefa, na ordem em que aparecem no texto.
+        """
+        vistos: set[int] = set()
+        achados = []
+        for span in TarefaService.resolver_mencoes(texto):
+            if span["tipo"] != "tarefa":
+                continue
+            alvo = span["alvo"]
+            if alvo.id == excluir_id or alvo.id in vistos:
+                continue
+            vistos.add(alvo.id)
+            achados.append(alvo)
         return achados
 
     # ------------------------------------------------------------------

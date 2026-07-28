@@ -149,3 +149,61 @@ class TestDetalheModal:
         assert resp.status_code == 302
         detalhe = client.get(f"/tarefas/{t_a_id}/detalhe")
         assert b"primeiro!" in detalhe.data
+
+
+# ---------------------------------------------------------------------------
+# 2.10f — menções visíveis no HTML + @-picker disponível
+# ---------------------------------------------------------------------------
+
+class TestMencoesNaTela:
+
+    def test_mencao_de_pessoa_sai_destacada_no_detalhe(self, app, db, client):
+        with app.app_context():
+            membro_a_id, t_a_id, _ = _cenario_duas_equipes()
+        _login(client, membro_a_id)
+        client.post(f"/tarefas/{t_a_id}/comentar", data={"texto": "confere @Membro A"})
+
+        corpo = client.get(f"/tarefas/{t_a_id}/detalhe").get_data(as_text=True)
+        assert 'class="mencao-pessoa"' in corpo
+        assert "@Membro A" in corpo
+
+    def test_referencia_de_tarefa_vira_link_clicavel(self, app, db, client):
+        with app.app_context():
+            membro_a_id, t_a_id, _ = _cenario_duas_equipes()
+        _login(client, membro_a_id)
+        client.post(f"/tarefas/{t_a_id}/comentar", data={"texto": f"igual à #{t_a_id}"})
+
+        corpo = client.get(f"/tarefas/{t_a_id}/detalhe").get_data(as_text=True)
+        assert 'class="mencao-tarefa"' in corpo
+        assert f'data-tarefa-id="{t_a_id}"' in corpo
+
+    def test_texto_comum_nao_ganha_marcacao(self, app, db, client):
+        with app.app_context():
+            membro_a_id, t_a_id, _ = _cenario_duas_equipes()
+        _login(client, membro_a_id)
+        client.post(f"/tarefas/{t_a_id}/comentar", data={"texto": "sem mencao nenhuma"})
+
+        corpo = client.get(f"/tarefas/{t_a_id}/detalhe").get_data(as_text=True)
+        assert "mencao-pessoa" not in corpo
+        assert "sem mencao nenhuma" in corpo
+
+    def test_html_no_comentario_e_escapado(self, app, db, client):
+        with app.app_context():
+            membro_a_id, t_a_id, _ = _cenario_duas_equipes()
+        _login(client, membro_a_id)
+        client.post(f"/tarefas/{t_a_id}/comentar",
+                    data={"texto": "<script>alert(1)</script> @Membro A"})
+
+        corpo = client.get(f"/tarefas/{t_a_id}/detalhe").get_data(as_text=True)
+        assert "<script>alert(1)</script>" not in corpo
+        assert "&lt;script&gt;" in corpo
+        # a menção ao lado do HTML continua funcionando
+        assert 'class="mencao-pessoa"' in corpo
+
+    def test_quadro_carrega_o_picker_de_mencao(self, app, db, client):
+        with app.app_context():
+            membro_a_id, _, _ = _cenario_duas_equipes()
+        _login(client, membro_a_id)
+        corpo = client.get("/tarefas/").get_data(as_text=True)
+        assert "mp-sugestoes" in corpo          # CSS do autocomplete
+        assert "__mencaoPickerPronto" in corpo  # guarda de include duplicado
