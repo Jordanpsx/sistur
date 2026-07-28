@@ -285,6 +285,9 @@ def create_app(config_name: str = "default") -> Flask:
     from app.blueprints.tarefas.routes import bp as tarefas_bp
     app.register_blueprint(tarefas_bp, url_prefix="/tarefas")
 
+    from app.blueprints.relatorios.routes import bp as relatorios_bp
+    app.register_blueprint(relatorios_bp, url_prefix="/rh/relatorios")
+
     from app.blueprints.api_public import bp as api_public_bp
     app.register_blueprint(api_public_bp, url_prefix="/api/public")
 

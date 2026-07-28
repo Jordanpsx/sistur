@@ -2397,3 +2397,63 @@ respostas ativas vira placeholder na árvore; removido sem respostas some.
 **`POST /tarefas/checklist/<item_id>/remover`** — remove (conteúdo preservado
 na auditoria). Todas atrás de `tarefas.view` + escopo 2.10a (resolvido via a
 tarefa do item).
+
+## Module: Relatórios — Central de Relatórios do RH (`/rh/relatorios`)
+
+> Caminho A do 2.6: relatórios estruturados somente leitura, montados por
+> `RelatorioService` a partir de dados já existentes (RH, Escala,
+> Organização, Tarefas) — sem nova migration. Preview e PDF renderizam o
+> mesmo template Jinja2 (WeasyPrint), então o que aparece na tela é
+> exatamente o que sai no PDF. Todas as rotas exigem sessão ativa +
+> `relatorios.view` (preview) ou `relatorios.imprimir` (PDF).
+
+### `GET /rh/relatorios/`
+
+Tela única de seleção: tipo de relatório + filtros (data/período/área/equipe)
+→ botões "Pré-visualizar" e "Baixar PDF". Campos exibidos/ocultados via JS
+conforme o tipo escolhido. Sem `relatorios.view_all`, a lista de equipes é
+restrita às equipes das quais o ator é membro.
+
+### `GET /rh/relatorios/preview`
+
+Renderiza o relatório em HTML na tela (não gera PDF, não audita — é apenas
+visualização). Requer `relatorios.view`.
+
+**Query params:**
+- `tipo` (obrigatório): `funcionarios_ativos` | `folgas` | `escala` | `equipe`
+- `data` — usado por `funcionarios_ativos` (padrão: hoje)
+- `data_inicio`, `data_fim` — usados por `folgas`, `escala`, `equipe`
+- `area_id` — filtro opcional (`funcionarios_ativos`, `folgas`, `escala`)
+- `equipe_id` — filtro (`escala`) ou obrigatório (`equipe`)
+
+**Escopo:** sem `relatorios.view_all`, `area_id` fica restrito à própria área
+do ator e `equipe_id` às equipes das quais ele é membro (`EquipeMembro`) —
+tentativa fora do escopo retorna `404`. `tipo` inválido retorna `400`.
+Período inválido (fim antes do início, ou acima de 62 dias) faz *flash* +
+redirect para a central.
+
+### `GET /rh/relatorios/pdf`
+
+Mesmos query params e regras de escopo de `preview`, mas requer
+`relatorios.imprimir` e gera o PDF via WeasyPrint a partir do mesmo template.
+Cada download é auditado como `AuditAction.export` no módulo `relatorios`
+(sem `entity_id` — é uma consulta agregada, não uma entidade única),
+guardando `tipo` e os filtros aplicados em `new_state`.
+
+**Resposta:** `application/pdf`, `Content-Disposition: inline`.
+
+### Tipos de relatório
+
+| Tipo | Dados | Fonte |
+|---|---|---|
+| `funcionarios_ativos` | Roster do dia: quem está ativo, de folga ou escalado | `RHService.funcionarios_de_folga` + `EscalaService.presenca_dia` |
+| `folgas` | Folgas dia a dia num período | `RHService.funcionarios_de_folga` |
+| `escala` | Escala publicada num período, por dia | `EscalaEntrada` |
+| `equipe` | Relatório "flagship": agenda, composição, custo de diaristas, tarefas concluídas e observações da coordenação | `OrganizacaoService.composicao_no_periodo`/`listar_agendamentos` + `TarefaService.listar` |
+
+### RBAC
+
+`relatorios: ["view", "view_all", "imprimir"]` — `view_all` remove a
+restrição de escopo por área/equipe (mesmo padrão de `audit.view_all` e
+`tarefas.view_all`); `imprimir` é exigido apenas para o download em PDF,
+não para o preview em tela.

@@ -1228,6 +1228,27 @@
       </a>
       {% endif %}
 
+      <!-- Relatórios (2.6) -->
+      {% if perms.relatorios.view %}
+      <a href="{{ url_for('relatorios.central') }}" class="mod-card mod-active" style="--mod-accent:#0891b2;">
+        <div class="mod-card-header">
+          <div class="mod-icon" style="background:#cffafe;color:#0891b2;">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
+              <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" stroke="currentColor"
+                stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+              <path d="M14 2v6h6M9 13h6M9 17h6M9 9h1" stroke="currentColor" stroke-width="2" stroke-linecap="round"
+                stroke-linejoin="round" />
+            </svg>
+          </div>
+          <div class="mod-card-titles">
+            <h2 class="mod-card-title">{{ nomes_modulos.get('relatorios', 'Relatórios') }}</h2>
+            <span class="mod-badge" style="background:#cffafe;color:#0891b2;">RH</span>
+          </div>
+        </div>
+        <p class="mod-card-desc">Central de relatórios: escala, folgas, equipe e roster do dia em PDF.</p>
+      </a>
+      {% endif %}
+
       <!-- Holerite (sempre desabilitado por ora) -->
       <div class="mod-card mod-disabled mod-holerite">
         <div class="mod-card-header">

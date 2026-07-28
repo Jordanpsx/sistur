@@ -31,6 +31,9 @@ PERMISSOES_DO_SISTEMA: dict[str, list[str]] = {
     # view = quadro escopado (equipes do usuário + responsável + criadas por ele);
     # view_all = enxerga todos os quadros (padrão audit.view/view_all)
     "tarefas": ["view", "view_all", "create", "edit", "atribuir", "concluir", "delete"],
+    # view = gera relatórios de si/da própria área/equipe; view_all = qualquer equipe/área;
+    # imprimir = baixar PDF (distinto de só pré-visualizar em tela)
+    "relatorios": ["view", "view_all", "imprimir"],
     "roles": [
         "manage_reservas",
         "manage_rh",
@@ -102,6 +105,7 @@ _LABELS_MODULO: dict[str, str] = {
     "ajuste_ponto": "Ajuste de Ponto",
     "avisos": "Avisos",
     "tarefas": "Tarefas",
+    "relatorios": "Relatórios",
     "roles": "Administração de Permissões",
     "reservas": "Reservas",
     "bot_intelligence": "Bot Intelligence",
