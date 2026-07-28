@@ -9,6 +9,8 @@ guard de IDOR nas mutações e visão completa via tarefas.view_all.
 
 from __future__ import annotations
 
+from datetime import date
+
 from app.extensions import db as _db
 from app.models.funcionario import Funcionario
 from app.models.role import Role, RolePermission
@@ -267,3 +269,65 @@ class TestNomeDaCitacaoNaTela:
         corpo = client.get(f"/tarefas/{t_a_id}/detalhe").get_data(as_text=True)
         assert "Tarefa Beta" not in corpo      # título da equipe B fica oculto
         assert f"#{t_b_id}" in corpo           # mas a referência aparece
+
+
+class TestNavegadorDePeriodo:
+    """2.13a — recorte temporal no quadro."""
+
+    def test_sem_periodo_nao_mostra_navegador(self, app, db, client):
+        with app.app_context():
+            membro_a_id, _, _ = _cenario_duas_equipes()
+        _login(client, membro_a_id)
+        corpo = client.get("/tarefas/").get_data(as_text=True)
+        assert 'aria-label="Navegação de período"' not in corpo
+
+    def test_periodo_semana_mostra_rotulo_e_setas(self, app, db, client):
+        with app.app_context():
+            membro_a_id, _, _ = _cenario_duas_equipes()
+        _login(client, membro_a_id)
+        corpo = client.get("/tarefas/?periodo=SEMANA&ref=2026-07-29").get_data(as_text=True)
+        assert "Semana de 27/07 a 02/08" in corpo
+        assert "ref=2026-07-22" in corpo   # seta anterior
+        assert "ref=2026-08-05" in corpo   # seta seguinte
+
+    def test_periodo_mes_rotula_o_mes(self, app, db, client):
+        with app.app_context():
+            membro_a_id, _, _ = _cenario_duas_equipes()
+        _login(client, membro_a_id)
+        corpo = client.get("/tarefas/?periodo=MES&ref=2026-02-15").get_data(as_text=True)
+        assert "Fevereiro de 2026" in corpo
+
+    def test_periodo_invalido_e_ignorado(self, app, db, client):
+        with app.app_context():
+            membro_a_id, _, _ = _cenario_duas_equipes()
+        _login(client, membro_a_id)
+        resp = client.get("/tarefas/?periodo=XPTO")
+        assert resp.status_code == 200
+        assert 'aria-label="Navegação de período"' not in resp.get_data(as_text=True)
+
+    def test_navegador_preserva_os_demais_filtros(self, app, db, client):
+        with app.app_context():
+            membro_a_id, _, _ = _cenario_duas_equipes()
+            from app.core.models import Area
+            area = Area(name="Cozinha", slug="cozinha-nav")
+            _db.session.add(area)
+            _db.session.commit()
+            area_id = area.id
+        _login(client, membro_a_id)
+        corpo = client.get(
+            f"/tarefas/?periodo=SEMANA&ref=2026-07-29&area_id={area_id}"
+        ).get_data(as_text=True)
+        assert f"area_id={area_id}" in corpo   # filtro sobrevive à navegação
+
+    def test_tarefa_fora_da_janela_some_do_quadro(self, app, db, client):
+        with app.app_context():
+            membro_a_id, t_a_id, _ = _cenario_duas_equipes()
+            from app.models.tarefa import Tarefa
+            t = _db.session.get(Tarefa, t_a_id)
+            t.prazo = date(2026, 1, 15)
+            _db.session.commit()
+        _login(client, membro_a_id)
+        corpo = client.get("/tarefas/?periodo=SEMANA&ref=2026-07-29").get_data(as_text=True)
+        # o card some do quadro; o nome ainda aparece no picker de `#`,
+        # que é deliberadamente independente do recorte temporal
+        assert f'data-tarefa-id="{t_a_id}"' not in corpo

@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 
 from app.core.audit import AuditService
 from app.extensions import db
@@ -411,6 +411,8 @@ class TarefaService(BaseService):
         responsavel_id: int | None = None,
         incluir_encerradas: bool = False,
         visor_id: int | None = None,
+        janela_inicio: date | None = None,
+        janela_fim: date | None = None,
     ) -> list[Tarefa]:
         """Lista tarefas ativas com filtros combináveis e escopo por visor.
 
@@ -429,6 +431,12 @@ class TarefaService(BaseService):
             incluir_encerradas: Se False (padrão), oculta CONCLUIDA/CANCELADA —
                 exceto quando `status` pede explicitamente uma delas.
             visor_id: Funcionário cujo escopo de visibilidade limita o resultado.
+            janela_inicio/janela_fim: Recorte temporal (2.13a). A tarefa entra
+                se a **periodicidade** (`periodo_referencia`) cair na janela
+                **ou** se o **prazo** cair nela. A união é deliberada: só um
+                dos critérios esconderia metade das tarefas — a rotulada como
+                "da semana" mas sem prazo, ou a que vence na semana mas sem
+                rótulo. Ambos None = sem recorte.
 
         Returns:
             Lista ordenada por prioridade (URGENTE primeiro) e prazo.
@@ -484,6 +492,20 @@ class TarefaService(BaseService):
                 TarefaResponsavel.funcionario_id == responsavel_id
             )
 
+        if janela_inicio is not None and janela_fim is not None:
+            q = q.filter(or_(
+                db.and_(
+                    Tarefa.periodo_referencia.isnot(None),
+                    Tarefa.periodo_referencia >= janela_inicio,
+                    Tarefa.periodo_referencia <= janela_fim,
+                ),
+                db.and_(
+                    Tarefa.prazo.isnot(None),
+                    Tarefa.prazo >= janela_inicio,
+                    Tarefa.prazo <= janela_fim,
+                ),
+            ))
+
         ordem_prioridade = db.case(
             (Tarefa.prioridade == PrioridadeTarefa.URGENTE, 0),
             (Tarefa.prioridade == PrioridadeTarefa.ALTA, 1),
@@ -491,6 +513,60 @@ class TarefaService(BaseService):
             else_=3,
         )
         return q.order_by(ordem_prioridade, Tarefa.prazo.is_(None), Tarefa.prazo).all()
+
+    @staticmethod
+    def janela_periodo(tipo: str, referencia: date) -> tuple[date, date, str]:
+        """Calcula a janela de datas de um período e seu rótulo (2.13a).
+
+        Args:
+            tipo: "DIA" | "SEMANA" | "MES". Valor desconhecido cai em DIA.
+            referencia: Qualquer data dentro do período desejado.
+
+        Returns:
+            Tupla (inicio, fim, rotulo) — `fim` é inclusivo e o rótulo já vem
+            pronto para o navegador ("Semana de 28/07 a 03/08").
+        """
+        import calendar as _cal
+
+        tipo = (tipo or "DIA").upper()
+
+        if tipo == "SEMANA":
+            inicio = referencia - timedelta(days=referencia.weekday())  # segunda
+            fim = inicio + timedelta(days=6)
+            return inicio, fim, f"Semana de {inicio.strftime('%d/%m')} a {fim.strftime('%d/%m')}"
+
+        if tipo == "MES":
+            inicio = referencia.replace(day=1)
+            fim = referencia.replace(day=_cal.monthrange(referencia.year, referencia.month)[1])
+            meses = ["", "Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho",
+                     "Julho", "Agosto", "Setembro", "Outubro", "Novembro", "Dezembro"]
+            return inicio, fim, f"{meses[referencia.month]} de {referencia.year}"
+
+        return referencia, referencia, referencia.strftime("%d/%m/%Y")
+
+    @staticmethod
+    def periodo_adjacente(tipo: str, referencia: date, passo: int) -> date:
+        """Data de referência do período anterior/seguinte (navegação ◀ ▶).
+
+        Args:
+            tipo: "DIA" | "SEMANA" | "MES".
+            referencia: Data de referência atual.
+            passo: -1 para o anterior, +1 para o seguinte.
+
+        Returns:
+            Nova data de referência.
+        """
+        tipo = (tipo or "DIA").upper()
+        if tipo == "SEMANA":
+            return referencia + timedelta(weeks=passo)
+        if tipo == "MES":
+            # Anda pelas bordas do mês para não estourar em dia 29-31
+            primeiro = referencia.replace(day=1)
+            return (
+                (primeiro + timedelta(days=32)).replace(day=1) if passo > 0
+                else (primeiro - timedelta(days=1)).replace(day=1)
+            )
+        return referencia + timedelta(days=passo)
 
     @staticmethod
     def deletar(tarefa_id: int, ator_id: int | None = None) -> Tarefa:

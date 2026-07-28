@@ -17,7 +17,7 @@ from app.core.models import AuditLog, AuditAction
 from app.extensions import db as _db
 from app.models.avisos import Aviso
 from app.models.funcionario import Funcionario
-from app.models.tarefa import PrioridadeTarefa, StatusTarefa, Tarefa, TarefaComentario
+from app.models.tarefa import PeriodoTarefa, PrioridadeTarefa, StatusTarefa, Tarefa, TarefaComentario
 from app.services.tarefa_service import TarefaService
 
 
@@ -895,3 +895,98 @@ class TestNomeDoAlvoNaMencao:
             seg = [s for s in arvore[0]["segmentos"] if s["tipo"] == "tarefa"][0]
             assert seg["nome"] is None
             assert seg["texto"] == f"#{secreta.id}"
+
+
+# ---------------------------------------------------------------------------
+# 2.13a — eixo temporal (dia / semana / mês)
+# ---------------------------------------------------------------------------
+
+class TestJanelaPeriodo:
+
+    def test_semana_vai_de_segunda_a_domingo(self, app, db):
+        with app.app_context():
+            # 2026-07-29 é uma quarta-feira
+            ini, fim, rot = TarefaService.janela_periodo("SEMANA", date(2026, 7, 29))
+            assert ini == date(2026, 7, 27)   # segunda
+            assert fim == date(2026, 8, 2)    # domingo
+            assert "27/07" in rot and "02/08" in rot
+
+    def test_mes_cobre_o_mes_inteiro(self, app, db):
+        with app.app_context():
+            ini, fim, rot = TarefaService.janela_periodo("MES", date(2026, 2, 15))
+            assert ini == date(2026, 2, 1)
+            assert fim == date(2026, 2, 28)
+            assert rot == "Fevereiro de 2026"
+
+    def test_dia_e_janela_de_um_dia(self, app, db):
+        with app.app_context():
+            ini, fim, _ = TarefaService.janela_periodo("DIA", date(2026, 7, 29))
+            assert ini == fim == date(2026, 7, 29)
+
+    def test_tipo_desconhecido_cai_em_dia(self, app, db):
+        with app.app_context():
+            ini, fim, _ = TarefaService.janela_periodo("XPTO", date(2026, 7, 29))
+            assert ini == fim == date(2026, 7, 29)
+
+
+class TestPeriodoAdjacente:
+
+    def test_navega_semanas(self, app, db):
+        with app.app_context():
+            assert TarefaService.periodo_adjacente("SEMANA", date(2026, 7, 29), -1) == date(2026, 7, 22)
+            assert TarefaService.periodo_adjacente("SEMANA", date(2026, 7, 29), +1) == date(2026, 8, 5)
+
+    def test_navega_meses_sem_estourar_em_dia_31(self, app, db):
+        # 31/jan +1 não pode virar 31/fev
+        with app.app_context():
+            assert TarefaService.periodo_adjacente("MES", date(2026, 1, 31), +1) == date(2026, 2, 1)
+            assert TarefaService.periodo_adjacente("MES", date(2026, 3, 31), -1) == date(2026, 2, 1)
+
+
+class TestFiltroPorJanela:
+    """A união periodo_referencia OU prazo é o ponto do 2.13a."""
+
+    def test_pega_por_periodo_referencia(self, app, db):
+        with app.app_context():
+            autor = _func("Autor Um", "52998224725")
+            t = TarefaService.criar("Da semana", ator_id=autor.id,
+                                    periodo_tipo="SEMANA",
+                                    periodo_referencia=date(2026, 7, 27))
+            achadas = TarefaService.listar(
+                janela_inicio=date(2026, 7, 27), janela_fim=date(2026, 8, 2))
+            assert [x.id for x in achadas] == [t.id]
+
+    def test_pega_por_prazo_mesmo_sem_periodicidade(self, app, db):
+        with app.app_context():
+            autor = _func("Autor Um", "52998224725")
+            t = TarefaService.criar("Vence na semana", ator_id=autor.id,
+                                    prazo=date(2026, 7, 30))
+            achadas = TarefaService.listar(
+                janela_inicio=date(2026, 7, 27), janela_fim=date(2026, 8, 2))
+            assert [x.id for x in achadas] == [t.id]
+
+    def test_ignora_o_que_esta_fora_da_janela(self, app, db):
+        with app.app_context():
+            autor = _func("Autor Um", "52998224725")
+            TarefaService.criar("Semana passada", ator_id=autor.id,
+                                periodo_tipo="SEMANA",
+                                periodo_referencia=date(2026, 7, 20))
+            TarefaService.criar("Sem data nenhuma", ator_id=autor.id)
+            achadas = TarefaService.listar(
+                janela_inicio=date(2026, 7, 27), janela_fim=date(2026, 8, 2))
+            assert achadas == []
+
+    def test_sem_janela_traz_tudo(self, app, db):
+        with app.app_context():
+            autor = _func("Autor Um", "52998224725")
+            TarefaService.criar("Sem data", ator_id=autor.id)
+            TarefaService.criar("Com prazo", ator_id=autor.id, prazo=date(2026, 1, 1))
+            assert len(TarefaService.listar()) == 2
+
+    def test_mes_aceito_como_periodicidade(self, app, db):
+        with app.app_context():
+            autor = _func("Autor Um", "52998224725")
+            t = TarefaService.criar("Do mês", ator_id=autor.id,
+                                    periodo_tipo="MES",
+                                    periodo_referencia=date(2026, 7, 1))
+            assert t.periodo_tipo == PeriodoTarefa.MES

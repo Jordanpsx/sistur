@@ -127,15 +127,17 @@
         </div>
       </div>
 
-      <!-- Recorrência: o campo de referência só aparece quando se repete -->
+      <!-- Periodicidade: o "balde" de tempo da tarefa (2.13a). Não gera nada
+           automaticamente — é o rótulo que a visão temporal do quadro usa. -->
       <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
         <div>
-          <label for="periodo_tipo" class="block text-sm font-medium text-content mb-1">Recorrência</label>
+          <label for="periodo_tipo" class="block text-sm font-medium text-content mb-1">Periodicidade</label>
           <select id="periodo_tipo" name="periodo_tipo" onchange="alternarReferencia()"
                   class="w-full px-4 py-2.5 rounded-xl border border-line bg-surface text-sm text-content">
-            <option value="">Não se repete</option>
-            <option value="DIA" {% if tarefa and tarefa.periodo_tipo and tarefa.periodo_tipo.value == 'DIA' %}selected{% endif %}>Diária</option>
-            <option value="SEMANA" {% if tarefa and tarefa.periodo_tipo and tarefa.periodo_tipo.value == 'SEMANA' %}selected{% endif %}>Semanal</option>
+            <option value="">Sem periodicidade</option>
+            <option value="DIA" {% if tarefa and tarefa.periodo_tipo and tarefa.periodo_tipo.value == 'DIA' %}selected{% endif %}>Do dia</option>
+            <option value="SEMANA" {% if tarefa and tarefa.periodo_tipo and tarefa.periodo_tipo.value == 'SEMANA' %}selected{% endif %}>Da semana</option>
+            <option value="MES" {% if tarefa and tarefa.periodo_tipo and tarefa.periodo_tipo.value == 'MES' %}selected{% endif %}>Do mês</option>
           </select>
         </div>
         <div id="campo-referencia" hidden>
@@ -262,14 +264,16 @@
 {% include '_confirm_modal.html' %}
 
 <script>
-  // ── Recorrência: revelação progressiva do campo de referência ──
+  // ── Periodicidade: revelação progressiva do campo de referência ──
   function alternarReferencia() {
     var tipo = document.getElementById('periodo_tipo').value;
     var campo = document.getElementById('campo-referencia');
     var rotulo = document.getElementById('rotulo-referencia');
     campo.hidden = !tipo;
     if (!tipo) document.getElementById('periodo_referencia').value = '';
-    rotulo.textContent = tipo === 'SEMANA' ? 'Início da semana (segunda-feira)' : 'Dia de referência';
+    rotulo.textContent = tipo === 'SEMANA' ? 'Início da semana (segunda-feira)'
+                       : tipo === 'MES'    ? 'Qualquer dia do mês'
+                       : 'Dia de referência';
   }
   alternarReferencia();
 

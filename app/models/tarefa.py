@@ -40,10 +40,19 @@ class PrioridadeTarefa(str, enum.Enum):
 
 
 class PeriodoTarefa(str, enum.Enum):
-    """Checklist por período dentro de uma equipe agendada (2.1b)."""
+    """Periodicidade da tarefa — o "balde" de tempo a que ela pertence (2.13a).
+
+    Não é motor de recorrência: nada é gerado automaticamente. É o rótulo que
+    diz "esta tarefa é do dia/semana/mês de `periodo_referencia`", e é o que a
+    visão temporal do quadro usa para agrupar e navegar.
+
+    `MES` cabe no schema sem migration: a coluna é `Enum(native_enum=False)`
+    sem CHECK constraint no banco — VARCHAR puro.
+    """
 
     DIA    = "DIA"
     SEMANA = "SEMANA"
+    MES    = "MES"
 
 
 class Tarefa(db.Model):

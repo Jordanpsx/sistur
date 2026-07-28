@@ -15,6 +15,53 @@
 <div class="max-w-6xl mx-auto px-4 py-6">
 
   <style>
+    /* ── Navegador de período (2.13a) ── */
+    .kb-periodo {
+      display: flex;
+      align-items: center;
+      gap: .5rem;
+      margin: 0 0 .9rem;
+      flex-wrap: wrap;
+    }
+
+    .kb-periodo__seta {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-width: 44px;
+      min-height: 44px;
+      border: 1px solid var(--c-border);
+      border-radius: 10px;
+      background: var(--c-surface);
+      color: var(--c-text);
+      font-size: 1.15rem;
+      line-height: 1;
+      text-decoration: none;
+    }
+
+    .kb-periodo__seta:hover { background: var(--c-surface-2); }
+
+    .kb-periodo__rotulo {
+      font-size: .875rem;
+      font-weight: 700;
+      color: var(--c-text);
+      min-width: 11rem;
+      text-align: center;
+    }
+
+    .kb-periodo__hoje {
+      min-height: 44px;
+      display: inline-flex;
+      align-items: center;
+      padding: 0 .8rem;
+      border-radius: 10px;
+      background: color-mix(in srgb, var(--primary) 12%, transparent);
+      color: var(--primary);
+      font-size: .8rem;
+      font-weight: 700;
+      text-decoration: none;
+    }
+
     /* ── Toolbar de filtros: pílulas compactas, desvinculadas das colunas ── */
     .kb-toolbar {
       display: flex; flex-wrap: wrap; align-items: center; gap: .5rem;
@@ -171,7 +218,34 @@
       <option value="{{ f.id }}" {% if responsavel_id_filtro == f.id %}selected{% endif %}>{{ f.nome }}</option>
       {% endfor %}
     </select>
+
+    {# Recorte temporal (2.13a). `ref` acompanha o form para a troca de
+       período não jogar o usuário de volta para hoje. #}
+    <select name="periodo" onchange="this.form.submit()" class="kb-filtro">
+      <option value="">Período: tudo</option>
+      <option value="DIA" {% if periodo == 'DIA' %}selected{% endif %}>Dia</option>
+      <option value="SEMANA" {% if periodo == 'SEMANA' %}selected{% endif %}>Semana</option>
+      <option value="MES" {% if periodo == 'MES' %}selected{% endif %}>Mês</option>
+    </select>
+    {% if periodo %}<input type="hidden" name="ref" value="{{ ref.isoformat() }}" />{% endif %}
   </form>
+
+  {% if periodo %}
+  {# Navegador do período escolhido — preserva os demais filtros nos links #}
+  {% set _base = {'area_id': area_id_filtro or '', 'equipe_id': equipe_id_filtro or '',
+                  'responsavel_id': responsavel_id_filtro or '', 'periodo': periodo} %}
+  <nav class="kb-periodo" aria-label="Navegação de período">
+    <a class="kb-periodo__seta" aria-label="Período anterior"
+       href="{{ url_for('tarefas.quadro', ref=ref_anterior.isoformat(), **_base) }}">‹</a>
+    <span class="kb-periodo__rotulo">{{ rotulo_periodo }}</span>
+    <a class="kb-periodo__seta" aria-label="Próximo período"
+       href="{{ url_for('tarefas.quadro', ref=ref_proximo.isoformat(), **_base) }}">›</a>
+    {% if ref != hoje %}
+    <a class="kb-periodo__hoje"
+       href="{{ url_for('tarefas.quadro', ref=hoje.isoformat(), **_base) }}">Hoje</a>
+    {% endif %}
+  </nav>
+  {% endif %}
 
   <!-- Flash -->
   {% with msgs = get_flashed_messages(with_categories=true) %}

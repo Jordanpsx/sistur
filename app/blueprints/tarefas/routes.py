@@ -120,20 +120,33 @@ def quadro():
         equipe_id (int):      Filtro por equipe.
         responsavel_id (int): Filtro por responsável.
         encerradas (str):     "1" inclui concluídas/canceladas na coluna final.
+        periodo (str):        "DIA" | "SEMANA" | "MES" — recorte temporal (2.13a).
+                              Vazio/inválido = sem recorte.
+        ref (str):            Data ISO de referência do período. Padrão: hoje.
     """
     area_id = int(request.args["area_id"]) if request.args.get("area_id", "").isdigit() else None
     equipe_id = int(request.args["equipe_id"]) if request.args.get("equipe_id", "").isdigit() else None
     responsavel_id = int(request.args["responsavel_id"]) if request.args.get("responsavel_id", "").isdigit() else None
 
+    # Recorte temporal (2.13a) — só aplica quando o usuário escolhe um período
+    periodo = (request.args.get("periodo") or "").upper()
+    if periodo not in ("DIA", "SEMANA", "MES"):
+        periodo = ""
+    ref = _parse_date(request.args.get("ref")) or date.today()
+    janela_ini = janela_fim = None
+    rotulo_periodo = ""
+    if periodo:
+        janela_ini, janela_fim, rotulo_periodo = TarefaService.janela_periodo(periodo, ref)
+
     visor = _visor_id()
     ativas = TarefaService.listar(
         area_id=area_id, equipe_id=equipe_id, responsavel_id=responsavel_id,
-        visor_id=visor,
+        visor_id=visor, janela_inicio=janela_ini, janela_fim=janela_fim,
     )
     concluidas = TarefaService.listar(
         status=StatusTarefa.CONCLUIDA,
         area_id=area_id, equipe_id=equipe_id, responsavel_id=responsavel_id,
-        visor_id=visor,
+        visor_id=visor, janela_inicio=janela_ini, janela_fim=janela_fim,
     )
 
     colunas = {
@@ -160,6 +173,11 @@ def quadro():
         area_id_filtro=area_id,
         equipe_id_filtro=equipe_id,
         responsavel_id_filtro=responsavel_id,
+        periodo=periodo,
+        ref=ref,
+        rotulo_periodo=rotulo_periodo,
+        ref_anterior=TarefaService.periodo_adjacente(periodo, ref, -1) if periodo else None,
+        ref_proximo=TarefaService.periodo_adjacente(periodo, ref, +1) if periodo else None,
         hoje=date.today(),
         **contexto,
     )
