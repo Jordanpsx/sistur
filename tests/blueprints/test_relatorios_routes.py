@@ -1,20 +1,23 @@
 # Copyright (c) 2026 Jordan Barbosa Machado — All Rights Reserved
 
 """
-Testes de integração das rotas de Relatórios (2.6, Caminho A).
+Testes de integração das rotas de Relatórios (2.6, Caminho A e B).
 
 Cobre: gate de sessão/permissão, preview HTML, PDF (content-type + audit
-log de export) e o guard de escopo por equipe (view_all vs. membro).
+log de export), o guard de escopo por equipe (view_all vs. membro) e a
+análise por IA opcional (?ia=1) — kill switch e happy path mockado.
 """
 
 from __future__ import annotations
 
 from datetime import date
+from unittest.mock import patch
 
 from app.core.models import AuditAction, AuditLog
 from app.extensions import db as _db
 from app.models.funcionario import Funcionario
 from app.models.role import Role, RolePermission
+from app.services.configuracao_service import ConfiguracaoService
 from app.services.organizacao_service import OrganizacaoService
 
 
@@ -143,3 +146,55 @@ class TestEscopoEquipe:
         _login(client, fid)
         resp = client.get(f"/rh/relatorios/preview?tipo=equipe&equipe_id={eq_id}")
         assert resp.status_code == 200
+
+
+class TestAnaliseIA:
+
+    def test_sem_ia_flag_nao_chama_llm(self, app, db, client):
+        with app.app_context():
+            fid = _com_permissao(seed=12).id
+        _login(client, fid)
+        with patch("app.blueprints.relatorios.routes.RelatorioIAService.gerar_analise") as mock_gerar:
+            resp = client.get(f"/rh/relatorios/preview?tipo=funcionarios_ativos&data={date.today().isoformat()}")
+        assert resp.status_code == 200
+        mock_gerar.assert_not_called()
+
+    def test_ia_flag_com_kill_switch_desligado_relatorio_segue_200(self, app, db, client):
+        with app.app_context():
+            fid = _com_permissao(seed=13).id
+        _login(client, fid)
+        with patch.object(ConfiguracaoService, "get", return_value=False):
+            resp = client.get(f"/rh/relatorios/preview?tipo=funcionarios_ativos&ia=1&data={date.today().isoformat()}")
+        assert resp.status_code == 200
+        assert "kill switch" in resp.get_data(as_text=True)
+
+    def test_ia_flag_happy_path_inclui_analise_no_html(self, app, db, client):
+        with app.app_context():
+            fid = _com_permissao(seed=14).id
+        _login(client, fid)
+        with patch(
+            "app.blueprints.relatorios.routes.RelatorioIAService.gerar_analise",
+            return_value="Texto de análise gerado pela IA.",
+        ):
+            resp = client.get(f"/rh/relatorios/preview?tipo=funcionarios_ativos&ia=1&data={date.today().isoformat()}")
+        assert resp.status_code == 200
+        assert "Texto de análise gerado pela IA." in resp.get_data(as_text=True)
+
+    def test_pdf_com_ia_registra_flag_no_audit_log(self, app, db, client):
+        with app.app_context():
+            fid = _com_permissao(seed=15).id
+        _login(client, fid)
+        with patch(
+            "app.blueprints.relatorios.routes.RelatorioIAService.gerar_analise",
+            return_value="Análise ok.",
+        ):
+            resp = client.get(f"/rh/relatorios/pdf?tipo=funcionarios_ativos&ia=1&data={date.today().isoformat()}")
+        assert resp.status_code == 200
+        with app.app_context():
+            log = (
+                _db.session.query(AuditLog)
+                .filter_by(action=AuditAction.export, module="relatorios")
+                .order_by(AuditLog.id.desc())
+                .first()
+            )
+            assert log.new_state["com_analise_ia"] is True

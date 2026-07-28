@@ -29,7 +29,9 @@ from app.services.configuracao_service import (
     CHAVE_EMPRESA_RAZAO_SOCIAL,
     ConfiguracaoService,
 )
+from app.services.llm_service import LLMDesabilitadoError, LLMIndisponivelError
 from app.services.organizacao_service import OrganizacaoService
+from app.services.relatorio_ia_service import RelatorioIAService
 from app.services.relatorio_service import RelatorioService
 
 bp = Blueprint("relatorios", __name__)
@@ -99,6 +101,30 @@ def _contexto_branding() -> dict:
         "empresa_cnpj": ConfiguracaoService.get(CHAVE_EMPRESA_CNPJ) or "",
         "empresa_endereco": ConfiguracaoService.get(CHAVE_EMPRESA_ENDERECO) or "",
     }
+
+
+def _contexto_ia(tipo: str, dados: dict) -> dict:
+    """Análise (IA) opcional (Caminho B/2.6): só roda se `?ia=1` foi pedido.
+
+    Erros do LLMService (kill switch, sem chave) não quebram o relatório —
+    o documento é servido normalmente, só sem a seção de análise, com uma
+    mensagem explicando o motivo.
+    """
+    if request.args.get("ia") != "1":
+        return {"analise_ia": None, "analise_ia_erro": None}
+    try:
+        texto = RelatorioIAService.gerar_analise(tipo, dados, ator_id=_get_ator_id())
+        return {"analise_ia": texto, "analise_ia_erro": None}
+    except LLMDesabilitadoError:
+        return {
+            "analise_ia": None,
+            "analise_ia_erro": "Análise por IA desabilitada (kill switch ia.habilitado=false).",
+        }
+    except LLMIndisponivelError:
+        return {
+            "analise_ia": None,
+            "analise_ia_erro": "IA indisponível no momento — o relatório segue completo sem a análise.",
+        }
 
 
 @bp.route("/")
@@ -195,7 +221,8 @@ def preview():
         abort(404)
 
     return render_template(
-        template, gerado_em=None, modo="preview", tipo=tipo, **contexto, **_contexto_branding()
+        template, gerado_em=None, modo="preview", tipo=tipo, **contexto,
+        **_contexto_branding(), **_contexto_ia(tipo, contexto["dados"]),
     )
 
 
@@ -225,8 +252,10 @@ def pdf():
         abort(404)
 
     agora = datetime.now(timezone.utc)
+    ia_contexto = _contexto_ia(tipo, contexto["dados"])
     html_str = render_template(
-        template, gerado_em=agora, modo="pdf", tipo=tipo, **contexto, **_contexto_branding()
+        template, gerado_em=agora, modo="pdf", tipo=tipo, **contexto,
+        **_contexto_branding(), **ia_contexto,
     )
     pdf_bytes = HTML(string=html_str).write_pdf()
 
@@ -234,7 +263,11 @@ def pdf():
         AuditAction.export,
         "relatorios",
         entity_id=None,
-        new_state={"tipo": tipo, "filtros": dict(request.args)},
+        new_state={
+            "tipo": tipo,
+            "filtros": dict(request.args),
+            "com_analise_ia": bool(ia_contexto["analise_ia"]),
+        },
         actor_id=_get_ator_id(),
     )
 

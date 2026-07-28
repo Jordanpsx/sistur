@@ -96,6 +96,38 @@
             text-transform: uppercase;
         }
 
+        .ia-block {
+            border: .5pt solid #c7d2fe;
+            background: #eef2ff;
+            border-radius: 4pt;
+            padding: 7pt 10pt;
+            margin-bottom: 10pt;
+            page-break-inside: avoid;
+        }
+
+        .ia-block__label {
+            font-size: 7pt;
+            font-weight: bold;
+            text-transform: uppercase;
+            letter-spacing: .3pt;
+            color: #4f46e5;
+            margin-bottom: 3pt;
+        }
+
+        .ia-block__texto {
+            font-size: 8.5pt;
+            color: #312e81;
+            white-space: pre-wrap;
+        }
+
+        .ia-block--erro {
+            border-color: #e2e8f0;
+            background: #f8fafc;
+            font-size: 7.5pt;
+            color: #94a3b8;
+            font-style: italic;
+        }
+
         .footer {
             border-top: .5pt solid #e2e8f0;
             padding-top: 5pt;
@@ -143,6 +175,15 @@
         {% endif %}
     </div>
     {% endfor %}
+
+    {% if analise_ia %}
+    <div class="ia-block">
+        <div class="ia-block__label">Análise (Gerada por IA)</div>
+        <div class="ia-block__texto">{{ analise_ia }}</div>
+    </div>
+    {% elif analise_ia_erro %}
+    <div class="ia-block ia-block--erro">{{ analise_ia_erro }}</div>
+    {% endif %}
 
     <div class="footer">
         <span>Documento gerado em {{ (gerado_em.strftime('%d/%m/%Y %H:%M') ~ ' UTC') if gerado_em else 'pré-visualização' }} · SISTUR RH</span>

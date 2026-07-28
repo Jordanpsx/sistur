@@ -2457,3 +2457,20 @@ guardando `tipo` e os filtros aplicados em `new_state`.
 restrição de escopo por área/equipe (mesmo padrão de `audit.view_all` e
 `tarefas.view_all`); `imprimir` é exigido apenas para o download em PDF,
 não para o preview em tela.
+
+### Análise por IA (Caminho B)
+
+Query param opcional `ia=1` em `preview` e `pdf` adiciona a seção "Análise
+(Gerada por IA)" ao final do documento — mesmo template, sem rota separada.
+Implementado por `RelatorioIAService.gerar_analise(tipo, dados, ator_id=...)`
+(`app/services/relatorio_ia_service.py`): resume o mesmo dict que
+`RelatorioService` já calculou (nomes em vez de objetos SQLAlchemy) e chama
+`LLMService.completar(...)` (módulo `relatorios_ia` no log de uso) — a IA só
+interpreta números prontos, nunca recalcula nem inventa valores.
+
+Não há permissão nova: a seção de IA só narra dados que já passaram pelo
+guard de escopo de `relatorios.view`/`view_all`. Herda o kill switch
+`ia.habilitado` e o limite de tokens do `LLMService` (A6) — se a IA estiver
+desligada ou sem chave configurada, o relatório é servido normalmente
+(`200`), só sem a seção, com uma mensagem curta explicando o motivo no lugar
+dela. `pdf` grava `com_analise_ia` (bool) no `new_state` do `AuditAction.export`.
