@@ -926,7 +926,7 @@ módulo até documentar).
 | `POST /conversations/upsert-state`, `GET /conversations/state` | Estado da conversa persistido entre turnos do bot (separado do rascunho de reserva) |
 | `GET /conversations/draft`, `DELETE /conversations/draft` | Leitura/descarte do rascunho de reserva por `conversation_id` — complementa `POST /conversations/draft/upsert`, já documentado acima |
 | `GET /contexts/resolve`, `POST /contexts/select`, `GET /contexts/list`, `POST /contexts/expire`, `POST /contexts/feedback` | Ciclo de vida dos contextos do Bot Intelligence (o mesmo conceito por trás de `GET /context`) — seleção, expiração manual e feedback de qualidade |
-| `POST /escalations/*` | Escalonamento de conversa para atendimento humano (Chatwoot), complementar a `/agent-routing` |
+| `POST /escalations/*` | Escalonamento de conversa para atendimento humano (Chatwoot), complementar a `/agent-routing`. **Bug conhecido:** `escalation_log_create` tenta resolver `source_id` via `ReservaSource.query.filter_by(chatwoot_inbox_id=...)` — essa coluna não existe (`ReservaSource` só tem `inbox_id`). Levanta `AttributeError`, engolido por um `except Exception: pass` — `source_id` simplesmente fica `None` em silêncio, sem quebrar a escalação. Ver `docs/chatwoot/README.md` |
 | `POST /harness/cleanup`, `/harness/clock`, `/harness/run` | Infraestrutura de teste/harness do pipeline do bot — não é consumida pelo n8n em produção |
 
 Se for expandir alguma dessas famílias, documente o schema completo aqui antes do próximo push.
