@@ -87,3 +87,66 @@ conflitos especializados.
 5. Só depois promover o contrato para produção.
 
 Não executar `flask db migrate`; a migration já foi escrita manualmente.
+
+---
+
+## Autoria assistida por IA (planning 1.4)
+
+Aba **"Assistente de contexto"** em `/admin/configuracoes/bot#assistente`. Service:
+`app/services/bot_context_author_service.py`. Restrito a `Role.is_super_admin`.
+
+O operador escreve a regra em português corrido; a IA devolve um **rascunho** no schema de
+`BotContextTopic` para revisão humana. **A IA nunca publica sozinha** — publicar é sempre uma
+ação explícita do operador, sobre um formulário totalmente editável.
+
+### Fluxo
+
+| Rota | Papel |
+|---|---|
+| `POST /admin/configuracoes/bot/assistente/gerar` | Texto livre → rascunho + avisos. **Nada é persistido.** |
+| `POST /admin/configuracoes/bot/assistente/publicar` | Publica o rascunho **já revisado** |
+
+`gerar` leva no prompt o **catálogo ativo do venue** (slugs, títulos, tópicos e modalidades
+conhecidas), para que `dependencies`/`conflicts`/`applies_to` só citem valores que existem.
+
+### Normalizações que o catálogo não faz
+
+Duas armadilhas de round-trip que o `BotContextCatalogService` não trata, e que o author service
+corrige **antes** de delegar:
+
+1. **Slug com acento.** A regex do catálogo (`[^a-z0-9_-]+` → `_`) transformaria
+   `"Preços do Day Use"` em `pre_os_do_day_use`. O author service translitera para ASCII antes →
+   `precos-do-day-use`.
+2. **Vírgula dentro de item de lista.** O catálogo serializa listas **juntando por vírgula**, então
+   `"cachorro, gato ou pássaro?"` viraria dois itens. Vira ponto e vírgula na normalização.
+
+### Avisos (`analisar_rascunho`)
+
+Informativos — nunca bloqueiam; o humano decide:
+
+| `tipo` | Quando |
+|---|---|
+| `versao` | O slug já existe → publicar cria uma **nova versão**, não um contexto novo |
+| `redundancia` | ≥ 2 tópicos em comum com outro contexto ativo |
+| `referencia` | `dependencies`/`conflicts` apontando para slug inexistente |
+
+### Auditoria
+
+`publicar` delega a `BotContextCatalogService.criar` (slug novo) ou `nova_versao` (slug
+existente) e registra **`AuditLog`** com `origem: "ia_assistida"` no `new_state`.
+
+> O CRUD **manual** do catálogo (modais da aba "Catálogo de Contextos") **não audita** — gap
+> pré-existente. O caminho assistido audita; se você for uniformizar, o lugar é o
+> `BotContextCatalogService`.
+
+### Guardrails
+
+Herda do `LLMService` (A6): kill switch `ia.habilitado` e limite de tokens. IA desligada ou sem
+chave → `503` com mensagem clara, sem quebrar a tela.
+
+### Pendência conhecida
+
+As permissões `bot_intelligence.[view|test|draft|publish|version]` estão **declaradas** no
+catálogo de permissões mas **não são checadas por nenhuma rota** — todo o módulo Bot é gated por
+`is_super_admin`. Conectá-las é item à parte; ligar só nas rotas do assistente deixaria uma
+meia-porta inconsistente.

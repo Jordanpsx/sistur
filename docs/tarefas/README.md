@@ -1,0 +1,239 @@
+# Módulo Tarefas — quadro kanban, tarefas pessoais e hierarquia de visibilidade
+
+Prefixo: `/tarefas` · Blueprint: `app/blueprints/tarefas/routes.py` · Service:
+`app/services/tarefa_service.py` · Models: `app/models/tarefa.py`
+
+Planning: **2.10** (base + evoluções a–f) e **2.13** (tempo, pessoais, hierarquia a–d).
+Catálogo resumido de rotas: `docs/api_catalog.md`.
+
+---
+
+## Princípio de projeto — anti-engessamento
+
+Os vínculos de uma tarefa (**módulo, venue, área, equipe, responsáveis, periodicidade**) são
+todos **opcionais e combináveis**, nunca obrigatórios. Uma tarefa pode ser solta, de um módulo,
+de um venue, de uma área, de uma equipe ou de responsáveis específicos — **sem ramificar o schema
+por "tipo de tarefa"**. Qualquer feature nova deve preservar isso: se a solução exige uma coluna
+`tipo` ou uma tabela por variante, provavelmente há um desenho melhor.
+
+---
+
+## Modelos
+
+| Tabela | Papel | Migration |
+|---|---|---|
+| `sistur_tarefas` | Tarefa: status, prioridade, prazo, vínculos, periodicidade, `pessoal` | `0e21cb1d31aa`, `337b5fe75e92` |
+| `sistur_tarefa_responsaveis` | N:N Tarefa ↔ Funcionario | `0e21cb1d31aa` |
+| `sistur_tarefa_comentarios` | Comentários com threads (`parent_id`) e soft-delete | `85ed228309bb`, `939b2641c2b6` |
+| `sistur_tarefa_checklist_itens` | Subitens marcáveis | `939b2641c2b6` |
+| `sistur_tarefa_supervisao` | Árvore de supervisão pessoa-a-pessoa (2.13c) | `538f465d2a01` |
+| `sistur_tarefa_nivel` | Nível hierárquico por pessoa (2.13c) | `32755cb40c76` |
+
+### Enums
+
+| Enum | Valores | Nota |
+|---|---|---|
+| `StatusTarefa` | `ABERTA` · `EM_ANDAMENTO` · `CONCLUIDA` · `CANCELADA` | As três primeiras são as colunas do kanban |
+| `PrioridadeTarefa` | `BAIXA` · `NORMAL` · `ALTA` · `URGENTE` | Borda colorida no card; `URGENTE` ganha 🔥 |
+| `PeriodoTarefa` | `DIA` · `SEMANA` · `MES` | **Não é recorrência** — ver 2.13a abaixo |
+| `NivelTarefa` | `FUNCIONARIO` · `SUPERVISOR` · `GERENTE` · `SOCIO` | Ausência de linha em `sistur_tarefa_nivel` = `FUNCIONARIO` |
+
+---
+
+## Permissões (RBAC)
+
+Grupo `tarefas` em `app/core/permission_catalog.py`:
+
+| Permissão | Uso |
+|---|---|
+| `tarefas.view` | Acessar o quadro — **escopado** (ver 2.10a) |
+| `tarefas.view_all` | Ver o quadro completo, de todas as equipes |
+| `tarefas.create` | Criar tarefa |
+| `tarefas.edit` | Editar tarefa **e moderar comentários de terceiros** |
+| `tarefas.atribuir` | Adicionar/remover responsáveis |
+| `tarefas.concluir` | Mudar status (inclui o arrastar-e-soltar do kanban) |
+| `tarefas.delete` | Excluir (soft-delete) |
+
+> **`tarefas.view_all` é bypass de escopo de EQUIPE, nunca de privacidade pessoal.**
+> Ver "Firewall de tarefas pessoais" abaixo — essa distinção é o eixo do 2.13.
+
+A **árvore de supervisão** (2.13c) fica deliberadamente **fora** deste RBAC: é governada por
+`Role.is_super_admin` direto, para não virar mais um item a gerir em Roles.
+
+---
+
+## 2.10a — Isolamento de visibilidade do quadro
+
+Com `tarefas.view` (sem `view_all`), o usuário vê apenas:
+
+1. tarefas de **equipes em que é membro** (`EquipeMembro`);
+2. tarefas em que é **responsável** (mesmo de outra equipe);
+3. tarefas que ele **criou**.
+
+A policy vive no service (`TarefaService.listar(visor_id=...)` e `visivel_para`), não no
+blueprint — o blueprint só decide *se* passa o `visor_id`, conforme o RBAC. `visivel_para` é o
+guard de IDOR das mutações: **tarefa fora do escopo responde "não encontrada"**, nunca 403 (não
+revela existência).
+
+---
+
+## 2.10b/c — Comentários, threads e checklist
+
+- **Threads estilo Reddit:** `TarefaComentario.parent_id` permite N respostas por comentário.
+  `arvore_comentarios()` monta a árvore com **poda**: comentário removido **com respostas
+  visíveis** vira placeholder (preserva a ramificação); removido sem respostas some.
+- **Moderação:** o autor exclui o próprio comentário; terceiros precisam de `tarefas.edit`.
+- **Checklist:** `TarefaChecklistItem` com barra de progresso no modal e chip `n/m` no card.
+
+---
+
+## 2.10f — Menções (`@pessoa`, `#tarefa`, `#i<item>`)
+
+`TarefaService.resolver_mencoes` é a **fonte única** consumida pela notificação **e** pela
+renderização — destaque e aviso não podem discordar.
+
+| Sintaxe | Casa | Efeito |
+|---|---|---|
+| `@nome` | Nome **mais longo** possível (até 5 palavras), senão primeiro **ou** último nome. Sem acento/caixa. | Aviso ao mencionado |
+| `#<id>` | Tarefa existente e não deletada | Aviso a responsáveis + criador **da tarefa citada** |
+| `#i<id>` | Item de checklist | Link que abre a tarefa dona, ancorada no item |
+
+**Por que "nome mais longo":** nome brasileiro tem partícula. `@Alice Rodrigues de Araujo` casa
+inteiro; `@Alice falou que sim` casa só `@Alice` e o resto segue texto comum. A primeira versão
+parava em duas palavras e o picker inseria um nome que o render não sabia destacar.
+
+**Segurança e desempenho:**
+- O service devolve **segmentos**, nunca HTML — quem escapa é o Jinja, por segmento.
+- `arvore_comentarios` monta o índice de nomes **uma vez por thread** (não por comentário).
+  Há teste de regressão que falha se o N+1 voltar.
+- `arvore_comentarios(tarefa_id, visor_id=...)` **apaga o nome** da tarefa citada quando o leitor
+  não pode vê-la — senão uma citação vazaria títulos de quadros de outras equipes.
+
+**Notificação com link âncora:** avisos de menção/resposta gravam
+`referencia_tipo='tarefa_comentario'` com o **id do comentário** (não da tarefa). O módulo de
+Avisos resolve isso em `/tarefas/?tarefa=<id>&comentario=<id>`; o quadro abre o modal e rola até
+o comentário, que pisca. Referência órfã não vira link.
+
+---
+
+## 2.13a — Eixo temporal (dia / semana / mês)
+
+`periodo_tipo` + `periodo_referencia` existiam desde o 2.10 mas nenhuma tela os consumia, e o
+form os chamava de "Recorrência". **Não existe motor de recorrência** — nada é gerado
+automaticamente. É um **rótulo de balde** ("esta tarefa é da semana de X"), e a UI passou a
+chamá-lo de **Periodicidade**.
+
+**Filtro por união:** a tarefa entra na janela se `periodo_referencia` **ou** `prazo` cair nela.
+Só um dos critérios esconderia metade das tarefas — a rotulada como "da semana" mas sem prazo, ou
+a que vence na semana mas sem rótulo.
+
+Helpers: `TarefaService.janela_periodo(tipo, ref)` → `(inicio, fim, rotulo)` e
+`periodo_adjacente(tipo, ref, passo)`. A navegação de mês anda pelas **bordas** do mês, então
+avançar a partir do dia 31 não cai em data inválida.
+
+`MES` não exigiu migration: a coluna é `Enum(native_enum=False)` sem CHECK constraint no
+Postgres — VARCHAR puro.
+
+---
+
+## 2.13b — Tarefas pessoais
+
+`Tarefa.pessoal` (Boolean, **imutável após criação**).
+
+- `pessoal=True` ⇒ `equipe_id` obrigatoriamente NULL — validado em `criar` **e** em `atualizar`.
+  Sem o segundo check, um POST forjado na edição reintroduziria a equipe por baixo do capô.
+- *Descartada a derivação* ("sem equipe + só eu como responsável"): bastaria alguém me adicionar
+  como responsável para a tarefa virar pública em silêncio.
+- **Separação real de superfícies:** o quadro de equipe sempre passa `pessoal=False`; o picker de
+  menções `#` idem, **mesmo para quem tem `view_all`**.
+
+**`GET /tarefas/minhas`** renderiza o **mesmo `quadro.html`** com `modo_pessoal=True` — kanban,
+arrastar-e-soltar, navegador de período e modal idênticos. Duplicar o quadro faria as duas telas
+divergirem na primeira mudança de UI. Os filtros de área/equipe/responsável somem (a tela é de uma
+pessoa só); o de período fica. Tarefas de equipe onde o ator é responsável aparecem numa faixa
+**abaixo** do kanban — não são dele para arrastar.
+
+---
+
+## 2.13c — Hierarquia de visibilidade (árvore de supervisão)
+
+> **Exclusiva de Tarefas.** Não é RBAC, não toca `Role`/`RolePermission`, e não substitui o escopo
+> por equipe do 2.10a. Governa **apenas** a visibilidade de tarefas pessoais.
+
+**Por que não `Role.nivel`:** `Role` é compartilhado — duas pessoas com o mesmo cargo mas áreas
+diferentes ficariam presas ao mesmo escopo, e qualquer coisa pendurada em `RolePermission` toca o
+RBAC que os outros módulos leem.
+
+**Aresta** (`sistur_tarefa_supervisao`, `funcionario_id` único). Validada em
+`TarefaService.definir_supervisor`:
+
+- `supervisor_id != funcionario_id`; ambos ativos;
+- funcionário **não** pode ter nível `SOCIO` (Sócio não reporta a ninguém);
+- `nivel(supervisor)` **estritamente maior** que `nivel(funcionario)`;
+- **mesma área só quando o subordinado é `FUNCIONARIO`** — Supervisor↔Gerente e Gerente↔Sócio não
+  exigem área igual, porque Gerência acompanha várias áreas por natureza do cargo. É esta checagem
+  — não a ordem de nível — que isola a árvore por área **na base**;
+- sem ciclo (sobe a cadeia a partir do novo supervisor).
+
+Reatribuir substitui (audita como `update`), não duplica. Promover alguém a `SOCIO` **remove
+automaticamente** a aresta que ele tivesse.
+
+### Firewall de tarefas pessoais (D28/D29)
+
+`TarefaService.pode_ver_tarefas_pessoais(observador_id, alvo_id)` é a fonte única:
+
+```
+vejo as tarefas pessoais de F  ⟺
+      F == eu
+   ou meu nível == SOCIO                    (bypass por nível, não por aresta)
+   ou F está no meu SUBGRUPO na árvore       (descendente, transitivo)
+```
+
+> **`is_super_admin` propositalmente NÃO entra nesta regra.** Acesso de sistema não confere acesso
+> a conteúdo pessoal ou estratégico. Um super_admin sem nível `SOCIO` vê exatamente o que um
+> funcionário comum veria. Validado ao vivo no staging contra a conta super_admin real.
+
+Dois guards distintos no service, consumidos pelo blueprint:
+
+| Função | Responde |
+|---|---|
+| `pode_ver(tarefa_id, funcionario_id, visor_id)` | Compõe escopo de equipe (2.10a) + firewall pessoal |
+| `pode_gerenciar(tarefa_id, funcionario_id)` | **Só o dono** gerencia tarefa pessoal (D25) |
+
+| Ação sobre tarefa pessoal | Dono | Acima na árvore | `SOCIO` | Outros |
+|---|---|---|---|---|
+| Ver (`/detalhe`), comentar | ✅ | ✅ | ✅ | ❌ |
+| Criar / editar / status / excluir / checklist | ✅ | ❌ | ❌ | ❌ |
+
+**Desempenho:** `mapa_supervisao()` e `mapa_niveis()` carregam tudo em 1 query cada;
+`supervisiona()` sobe a cadeia em Python — sem CTE recursiva, sem N+1 por verificação.
+
+### Administração da árvore
+
+`GET /tarefas/supervisao` (+ `POST .../nivel`, `.../definir`, `.../<id>/remover`) — restrito a
+`Role.is_super_admin`. Quem **configura** a estrutura é distinto de quem **lê** o conteúdo que ela
+protege: o super_admin monta o organograma mas continua bloqueado do conteúdo pessoal.
+
+---
+
+## 2.13d — Histórico por colaborador
+
+Vive no `RelatorioService` (ver `docs/relatorios/README.md`), não neste módulo — reaproveita
+preview, PDF, auditoria de export e análise por IA da Central de Relatórios.
+
+---
+
+## Testes
+
+| Arquivo | Cobre |
+|---|---|
+| `tests/services/test_tarefa_service.py` | CRUD, responsáveis, status, comentários/threads, menções, checklist, período, árvore de supervisão, níveis, `pode_ver`/`pode_gerenciar` |
+| `tests/blueprints/test_tarefas_routes.py` | Escopo do quadro, guards de IDOR, modal, menções no HTML, tela de supervisão, superfícies separadas, paridade do kanban pessoal |
+| `tests/blueprints/test_avisos_link.py` | Link do aviso de menção para o comentário exato |
+
+Guards de regressão que valem conhecer antes de mexer:
+
+- `test_custo_em_queries_nao_cresce_com_o_numero_de_comentarios` — falha se o N+1 das menções voltar.
+- `test_superadmin_sem_nivel_socio_nao_tem_bypass` — falha se alguém "consertar" o firewall
+  adicionando `is_super_admin` à regra.
+- `test_view_all_nao_bypassa_pessoal_alheia` — falha se `view_all` passar a furar privacidade.

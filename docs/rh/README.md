@@ -148,6 +148,68 @@ Se a razão social não estiver configurada, o template faz fallback para `brand
 
 ---
 
+## Folgas em lote — `folgas_no_periodo` (2.9a′)
+
+`RHService.funcionarios_de_folga(data)` combina três fontes, na ordem de prioridade do motivo
+exibido:
+
+1. **Ausência justificada aprovada** na data (`Atestado` / `Férias` / `Folga justificada`);
+2. **Escala** com `tipo=FOLGA` (`Folga (escala)`);
+3. **Jornada semanal** do CLT inativa naquele dia (`Folga (jornada)`).
+
+Quem tem escala `NORMAL` na data está trabalhando e **nunca aparece** — a escala publicada
+sobrepõe a jornada. Diaristas só aparecem por ausência justificada ou folga de escala.
+
+> **Use `folgas_no_periodo(inicio, fim)` para intervalos.** Custa **3 queries no total**, contra
+> 3 **por dia** do laço ingênuo — um relatório de 30 dias caía de 90 para 3 queries. Mesma regra
+> de negócio, mesmo resultado (equivalência provada contra dados reais: 61 dias, 121 folgas, zero
+> divergências, inclusive na ordem). Consumido por `RelatorioService.folgas_periodo` e
+> `OrganizacaoService.composicao_no_periodo`.
+
+---
+
+## Integridade do Banco de Horas (2.9c)
+
+`Funcionario.banco_horas_acumulado` é um **somatório materializado**: toda escrita
+(`processar_dia`, débito provisório de ausência, sua reversão, abatimento manual) o ajusta por
+**delta**. Uma falha no meio de uma transação — ou uma edição direta no banco — faz o cache
+divergir da verdade **sem nenhum sinal**.
+
+**Invariante:**
+
+```
+banco_horas_acumulado == Σ TimeDay.saldo_final_minutos − Σ TimeBankDeduction.minutos_abatidos
+```
+
+| Peça | Papel |
+|---|---|
+| `RHService.divergencias_banco_horas(apenas_ativos=True)` | **Detector.** Verifica o invariante para todos os funcionários em **3 queries**, independentemente da quantidade; devolve só quem divergiu, ordenado pela maior diferença absoluta |
+| `PontoService.recalcular_banco_global(funcionario_id, ator_id)` | **Corretor** (já existia). Reconstrói o valor do zero e audita |
+| Job `integridade_banco_horas` | Cron diário 03h30 → `AvisoService.verificar_integridade_banco_horas()` |
+| Painel `/rh/#integridade-banco` | Visível só com `folha_ponto.view`; **só aparece quando há divergência** — condição de exceção, não métrica de rotina |
+| `POST /rh/funcionarios/<id>/recalcular-banco` | Correção pela UI. Exige `ponto.edit_admin` — mais restritivo que o `funcionarios.edit` do `reprocessar_ponto`, por reescrever um número financeiro |
+
+**Quem é notificado:** supervisores da área do afetado (regra `avisos.receber_alertas`) **+ todos
+os super admins** (drift é problema transversal; o lookup por área sozinho deixaria de fora quem
+pode agir). O próprio afetado nunca é notificado — não é ele quem corrige.
+
+**Anti-spam:** se o destinatário já tem um aviso **não lido** sobre o mesmo funcionário, o job não
+cria outro. O alerta some sozinho quando a divergência é corrigida.
+
+---
+
+## Desempenho da listagem (2.9a/2.9b — verificado)
+
+Medido por contagem de queries, não por leitura de código:
+
+- `listar_com_filtros` → **2 queries** (já usa `joinedload(area, role)` + `.paginate()`).
+- `matriz_batidas_mes` → **3 queries** (pagina por funcionário e agrega as batidas com um único
+  `GROUP BY` escopado à página).
+
+Ambos já estavam otimizados; o N+1 real do módulo estava nas folgas dia-a-dia (acima).
+
+---
+
 ## Regras de arquitetura aplicadas
 
 Ver `.claude/skills/architecture.md` para a especificação completa.
