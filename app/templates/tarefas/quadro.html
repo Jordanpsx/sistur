@@ -179,22 +179,37 @@
     }
   </style>
 
+  {# Mesma tela serve o quadro de equipe e "Minhas Tarefas" (2.13b) — só muda
+     a fonte dos dados e quais filtros fazem sentido. Duplicar o kanban levaria
+     as duas a divergirem na primeira mudança de UI. #}
+  {% set pessoal = modo_pessoal | default(false) %}
+  {% set rota_atual = 'tarefas.minhas_tarefas' if pessoal else 'tarefas.quadro' %}
+
   <!-- Cabeçalho: só título + ação (navegação fica no topbar) -->
   <div class="flex items-center justify-between gap-3 mb-4">
-    <h1 class="text-xl font-bold text-content">{{ nomes_modulos.get('tarefas', 'Tarefas') }}</h1>
+    <h1 class="text-xl font-bold text-content">
+      {{ 'Minhas Tarefas' if pessoal else nomes_modulos.get('tarefas', 'Tarefas') }}
+    </h1>
     {% if has_permission(session.get('funcionario_id'), 'tarefas', 'create') %}
-    <a href="{{ url_for('tarefas.nova_tarefa') }}"
+    <a href="{{ url_for('tarefas.nova_tarefa', pessoal=1) if pessoal else url_for('tarefas.nova_tarefa') }}"
        class="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-sm font-medium text-white"
        style="background:var(--primary);min-height:44px">
-      + Nova Tarefa
+      {{ '+ Nova Pessoal' if pessoal else '+ Nova Tarefa' }}
     </a>
     {% endif %}
-    <a href="{{ url_for('tarefas.minhas_tarefas') }}"
+    <a href="{{ url_for('tarefas.quadro') if pessoal else url_for('tarefas.minhas_tarefas') }}"
        class="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-sm font-medium"
        style="border:1px solid var(--c-border);color:var(--c-text);min-height:44px">
-      Minhas Tarefas
+      {{ 'Quadro da Equipe' if pessoal else 'Minhas Tarefas' }}
     </a>
   </div>
+
+  {% if pessoal %}
+  <p class="text-sm text-content-muted mb-3">
+    Suas tarefas pessoais — não aparecem no quadro da equipe. Visíveis só para você e para
+    quem está acima de você na árvore de supervisão.
+  </p>
+  {% endif %}
 
   <!-- Filtros: barra compacta única (aplica à tela inteira) -->
   <form method="get" class="kb-toolbar">
@@ -205,6 +220,9 @@
       </svg>
       Filtros
     </span>
+    {# Área/equipe/responsável não fazem sentido em "Minhas Tarefas" — a tela
+       é, por definição, de uma pessoa só. O período continua valendo. #}
+    {% if not pessoal %}
     <select name="area_id" onchange="this.form.submit()" class="kb-filtro">
       <option value="">Área: todas</option>
       {% for area in areas %}
@@ -223,6 +241,7 @@
       <option value="{{ f.id }}" {% if responsavel_id_filtro == f.id %}selected{% endif %}>{{ f.nome }}</option>
       {% endfor %}
     </select>
+    {% endif %}
 
     {# Recorte temporal (2.13a). `ref` acompanha o form para a troca de
        período não jogar o usuário de volta para hoje. #}
@@ -237,17 +256,18 @@
 
   {% if periodo %}
   {# Navegador do período escolhido — preserva os demais filtros nos links #}
-  {% set _base = {'area_id': area_id_filtro or '', 'equipe_id': equipe_id_filtro or '',
+  {% set _base = {'periodo': periodo} if pessoal else
+                 {'area_id': area_id_filtro or '', 'equipe_id': equipe_id_filtro or '',
                   'responsavel_id': responsavel_id_filtro or '', 'periodo': periodo} %}
   <nav class="kb-periodo" aria-label="Navegação de período">
     <a class="kb-periodo__seta" aria-label="Período anterior"
-       href="{{ url_for('tarefas.quadro', ref=ref_anterior.isoformat(), **_base) }}">‹</a>
+       href="{{ url_for(rota_atual, ref=ref_anterior.isoformat(), **_base) }}">‹</a>
     <span class="kb-periodo__rotulo">{{ rotulo_periodo }}</span>
     <a class="kb-periodo__seta" aria-label="Próximo período"
-       href="{{ url_for('tarefas.quadro', ref=ref_proximo.isoformat(), **_base) }}">›</a>
+       href="{{ url_for(rota_atual, ref=ref_proximo.isoformat(), **_base) }}">›</a>
     {% if ref != hoje %}
     <a class="kb-periodo__hoje"
-       href="{{ url_for('tarefas.quadro', ref=hoje.isoformat(), **_base) }}">Hoje</a>
+       href="{{ url_for(rota_atual, ref=hoje.isoformat(), **_base) }}">Hoje</a>
     {% endif %}
   </nav>
   {% endif %}
@@ -388,6 +408,41 @@
     </div>
     {% endfor %}
   </div>
+
+  {% if pessoal %}
+  {# Tarefas de EQUIPE em que sou responsável — fora do kanban de propósito:
+     não são minhas para arrastar, o quadro delas é o da equipe. Aqui só
+     centralizam "o que é meu" num lugar só. #}
+  <div style="margin-top:2rem;">
+    <div class="kb-col__titulo" style="margin-bottom:.6rem;">
+      <span>Atribuídas a mim — no quadro da equipe</span>
+      <span>{{ atribuidas | length }}</span>
+    </div>
+    {% if atribuidas %}
+    <div class="kb-lane" style="min-height:0;">
+      {% for t in atribuidas %}
+      {% set prio = t.prioridade.value %}
+      <div class="kb-card {{ 'kb-card--urgente' if prio == 'URGENTE' else 'kb-card--alta' if prio == 'ALTA' else '' }}"
+           data-tarefa-id="{{ t.id }}" data-status="{{ t.status.value }}">
+        <p class="kb-titulo">{% if prio == 'URGENTE' %}🔥 {% endif %}{{ t.titulo }}</p>
+        <div class="kb-meta">
+          <span class="kb-data">{{ t.status.value.replace('_', ' ') | capitalize }}</span>
+          {% if t.area %}<span class="area-chip area-c{{ t.area.cor_indice }}">{{ t.area.name }}</span>{% endif %}
+          {% if t.equipe %}<span class="kb-data">{{ t.equipe.nome }}</span>{% endif %}
+          {% if t.prazo %}
+          <span class="kb-data {{ 'kb-data--atrasada' if t.prazo < hoje and t.status.value != 'CONCLUIDA' }}">
+            {{ t.prazo.strftime('%d/%m') }}
+          </span>
+          {% endif %}
+        </div>
+      </div>
+      {% endfor %}
+    </div>
+    {% else %}
+    <p class="text-sm text-content-muted">Nenhuma tarefa de equipe atribuída a você{{ ' neste período' if periodo else '' }}.</p>
+    {% endif %}
+  </div>
+  {% endif %}
 
 </div>
 

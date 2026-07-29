@@ -2366,10 +2366,17 @@ Nunca mostra tarefas pessoais (2.13b) — elas têm tela própria, ver abaixo.
 
 **`GET /tarefas/minhas`** — tela "Minhas Tarefas". **Auth:** `tarefas.view`.
 
-Duas listas, sempre restritas ao próprio ator:
-- **Pessoais** — tudo que o ator criou com `pessoal=True`.
-- **Atribuídas a mim** — tarefas de equipe onde o ator é responsável (governadas pelo RBAC
-  normal do 2.10a; aqui só centraliza "o que é meu").
+Renderiza o **mesmo `quadro.html`** do quadro de equipe, com `modo_pessoal=True` — kanban com as
+três colunas, arrastar-e-soltar e navegador de período (2.13a) idênticos. Os filtros de
+área/equipe/responsável não aparecem (a tela é de uma pessoa só); o de período sim.
+
+**Query params:** `periodo` ("DIA" | "SEMANA" | "MES"), `ref` (ISO) — mesmo recorte do quadro.
+
+Conteúdo, sempre restrito ao próprio ator:
+- **Kanban** — tudo que o ator criou com `pessoal=True`.
+- **Atribuídas a mim** (faixa abaixo do kanban) — tarefas de equipe onde o ator é responsável,
+  fora do kanban de propósito: não são dele para arrastar, o quadro delas é o da equipe. Governadas
+  pelo RBAC normal do 2.10a; aqui só centralizam "o que é meu".
 
 `tarefas.view_all` **nunca** é aplicado à lista de pessoais — mesmo quem tem essa permissão só
 vê as próprias (D28/D29: view_all é bypass de escopo de equipe, não de privacidade pessoal).

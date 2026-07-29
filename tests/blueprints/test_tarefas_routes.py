@@ -562,14 +562,20 @@ class TestSuperficiesSeparadas:
         corpo = client.get("/tarefas/minhas").get_data(as_text=True)
         assert "Minha lista pessoal" in corpo
 
-    def test_tarefa_de_equipe_nao_aparece_em_minhas_pessoais(self, app, db, client):
+    def test_tarefa_de_equipe_nao_entra_no_kanban_pessoal(self, app, db, client):
+        """A tarefa de equipe não pode virar card do kanban pessoal.
+
+        Checa no service (fonte da verdade das colunas) em vez de no HTML —
+        o nome ainda pode aparecer legitimamente na faixa "Atribuídas a mim"
+        ou no picker de menções, então procurar a string no corpo daria um
+        falso negativo.
+        """
         with app.app_context():
             membro_a_id, t_a_id, _ = _cenario_duas_equipes()
+            pessoais = TarefaService.listar(visor_id=membro_a_id, pessoal=True)
+            assert t_a_id not in [t.id for t in pessoais]
         _login(client, membro_a_id)
-        corpo = client.get("/tarefas/minhas").get_data(as_text=True)
-        # não está na seção de pessoais — mas nada garante que não apareça em
-        # "atribuídas", então confirmamos via a seção específica:
-        assert "Nenhuma tarefa pessoal ainda" in corpo
+        assert client.get("/tarefas/minhas").status_code == 200
 
     def test_atribuida_a_mim_aparece_em_minhas_tarefas(self, app, db, client):
         with app.app_context():
@@ -693,3 +699,76 @@ class TestGuardsDeGerenciarPessoal:
             t_id, gestor_id = t.id, gestor.id
         _login(client, gestor_id)
         assert client.get(f"/tarefas/{t_id}/detalhe").status_code == 404
+
+
+class TestMinhasTarefasParidade:
+    """2.13b: Minhas Tarefas reusa o quadro — kanban + período, não lista."""
+
+    def test_tem_kanban_e_colunas(self, app, db, client):
+        with app.app_context():
+            f = _com_permissoes_completas()
+            TarefaService.criar("Pessoal aberta", pessoal=True, ator_id=f.id)
+            fid = f.id
+        _login(client, fid)
+        corpo = client.get("/tarefas/minhas").get_data(as_text=True)
+        assert "kb-grid" in corpo
+        assert "Não iniciada" in corpo
+        assert "Em andamento" in corpo
+        assert "Pessoal aberta" in corpo
+
+    def test_tarefa_cai_na_coluna_do_status(self, app, db, client):
+        with app.app_context():
+            f = _com_permissoes_completas()
+            t = TarefaService.criar("Em progresso", pessoal=True, ator_id=f.id)
+            TarefaService.mudar_status(t.id, "EM_ANDAMENTO", ator_id=f.id)
+            fid, t_id = f.id, t.id
+        _login(client, fid)
+        corpo = client.get("/tarefas/minhas").get_data(as_text=True)
+        assert f'data-tarefa-id="{t_id}" data-status="EM_ANDAMENTO"' in corpo
+
+    def test_navegador_de_periodo_aponta_para_minhas(self, app, db, client):
+        with app.app_context():
+            f = _com_permissoes_completas()
+            fid = f.id
+        _login(client, fid)
+        corpo = client.get("/tarefas/minhas?periodo=SEMANA&ref=2026-07-29").get_data(as_text=True)
+        assert "Semana de 27/07 a 02/08" in corpo
+        # as setas navegam dentro de /tarefas/minhas, não do quadro de equipe
+        assert "/tarefas/minhas?ref=2026-07-22" in corpo   # anterior
+        assert "/tarefas/minhas?ref=2026-08-05" in corpo   # seguinte
+
+    def test_filtro_de_periodo_recorta_as_pessoais(self, app, db, client):
+        with app.app_context():
+            f = _com_permissoes_completas()
+            TarefaService.criar("Fora da janela", pessoal=True, ator_id=f.id,
+                                prazo=date(2026, 1, 15))
+            fid = f.id
+        _login(client, fid)
+        corpo = client.get("/tarefas/minhas?periodo=SEMANA&ref=2026-07-29").get_data(as_text=True)
+        assert "Fora da janela" not in corpo
+
+    def test_nao_mostra_filtros_de_equipe(self, app, db, client):
+        with app.app_context():
+            f = _com_permissoes_completas()
+            fid = f.id
+        _login(client, fid)
+        corpo = client.get("/tarefas/minhas").get_data(as_text=True)
+        assert 'name="equipe_id"' not in corpo
+        assert 'name="responsavel_id"' not in corpo
+        assert 'name="periodo"' in corpo          # período continua valendo
+
+    def test_quadro_de_equipe_mantem_os_filtros(self, app, db, client):
+        with app.app_context():
+            membro_a_id, _, _ = _cenario_duas_equipes()
+        _login(client, membro_a_id)
+        corpo = client.get("/tarefas/").get_data(as_text=True)
+        assert 'name="equipe_id"' in corpo
+        assert 'name="responsavel_id"' in corpo
+
+    def test_botao_nova_aponta_para_pessoal(self, app, db, client):
+        with app.app_context():
+            f = _com_permissoes_completas()
+            fid = f.id
+        _login(client, fid)
+        corpo = client.get("/tarefas/minhas").get_data(as_text=True)
+        assert "/tarefas/nova?pessoal=1" in corpo

@@ -229,31 +229,76 @@ def quadro():
 @login_required
 @require_permission("tarefas", "view")
 def minhas_tarefas():
-    """Minhas Tarefas (2.13b): autogerenciamento, separado do quadro de equipe.
+    """Minhas Tarefas (2.13b): mesmo kanban do quadro, mas do campo pessoal.
 
-    Duas listas, sempre restritas ao próprio ator — nunca ao bypass de
-    `tarefas.view_all`, que é escopo de EQUIPE, não desta tela (D28/D29):
+    Reaproveita `tarefas/quadro.html` com `modo_pessoal=True` — mesmas
+    colunas, mesmo arrastar-e-soltar, mesmo navegador de período (2.13a) e
+    mesmo modal. Duplicar o quadro só para trocar a fonte dos dados levaria
+    as duas telas a divergirem na primeira mudança de UI.
 
-    1. **Pessoais** — tarefas que o ator criou com `pessoal=True`. Ninguém
-       além do dono e de quem está acima dele na árvore de supervisão
-       (2.13c) as vê; aqui é sempre a visão do próprio dono.
-    2. **Atribuídas a mim** — tarefas de equipe onde o ator é responsável.
-       Continuam regidas pelo RBAC normal (2.10a); aparecem aqui só para
-       centralizar "o que é meu" num único lugar.
+    Sempre restrito ao próprio ator — nunca ao bypass de `tarefas.view_all`,
+    que é escopo de EQUIPE, não desta tela (D28/D29):
+
+    1. **Pessoais** — no kanban, tarefas que o ator criou com `pessoal=True`.
+    2. **Atribuídas a mim** — abaixo do kanban, tarefas de equipe onde o ator
+       é responsável. Continuam regidas pelo RBAC normal (2.10a); aparecem
+       aqui só para centralizar "o que é meu" num único lugar.
+
+    Query params:
+        periodo (str): "DIA" | "SEMANA" | "MES" — recorte temporal (2.13a).
+        ref (str): Data ISO de referência do período. Padrão: hoje.
     """
     ator_id = _get_ator_id()
-    pessoais = TarefaService.listar(visor_id=ator_id, pessoal=True, incluir_encerradas=True)
-    atribuidas = TarefaService.listar(
-        visor_id=_visor_id(), pessoal=False, responsavel_id=ator_id, incluir_encerradas=True,
+
+    periodo = (request.args.get("periodo") or "").upper()
+    if periodo not in ("DIA", "SEMANA", "MES"):
+        periodo = ""
+    ref = _parse_date(request.args.get("ref")) or date.today()
+    janela_ini = janela_fim = None
+    rotulo_periodo = ""
+    if periodo:
+        janela_ini, janela_fim, rotulo_periodo = TarefaService.janela_periodo(periodo, ref)
+
+    ativas = TarefaService.listar(
+        visor_id=ator_id, pessoal=True,
+        janela_inicio=janela_ini, janela_fim=janela_fim,
     )
+    concluidas = TarefaService.listar(
+        status=StatusTarefa.CONCLUIDA, visor_id=ator_id, pessoal=True,
+        janela_inicio=janela_ini, janela_fim=janela_fim,
+    )
+    colunas = {
+        "ABERTA": [t for t in ativas if t.status == StatusTarefa.ABERTA],
+        "EM_ANDAMENTO": [t for t in ativas if t.status == StatusTarefa.EM_ANDAMENTO],
+        "CONCLUIDA": concluidas[:30],
+    }
+
+    atribuidas = TarefaService.listar(
+        visor_id=_visor_id(), pessoal=False, responsavel_id=ator_id,
+        janela_inicio=janela_ini, janela_fim=janela_fim,
+    )
+
     return render_template(
-        "tarefas/minhas.html",
-        pessoais=pessoais,
+        "tarefas/quadro.html",
+        modo_pessoal=True,
+        colunas=colunas,
         atribuidas=atribuidas,
-        # Tarefas de equipe continuam sob o RBAC normal — só linka pro editor
-        # quem de fato tem tarefas.edit (evita 403 ao clicar).
-        pode_editar_equipe=has_permission(ator_id, "tarefas", "edit"),
+        # Filtros de área/equipe/responsável não fazem sentido aqui — a tela
+        # é, por definição, de uma pessoa só. O período continua valendo.
+        area_id_filtro=None,
+        equipe_id_filtro=None,
+        responsavel_id_filtro=None,
+        periodo=periodo,
+        ref=ref,
+        rotulo_periodo=rotulo_periodo,
+        ref_anterior=TarefaService.periodo_adjacente(periodo, ref, -1) if periodo else None,
+        ref_proximo=TarefaService.periodo_adjacente(periodo, ref, +1) if periodo else None,
         hoje=date.today(),
+        referenciaveis=_referenciaveis(_visor_id()),
+        # `funcionarios` alimenta o @-picker de menções (2.10f) no modal —
+        # precisa da lista real mesmo aqui; os selects de filtro é que somem,
+        # via `modo_pessoal` no template.
+        **_contexto_form(),
     )
 
 
