@@ -36,7 +36,7 @@ from app.services.relatorio_service import RelatorioService
 
 bp = Blueprint("relatorios", __name__)
 
-_TIPOS_VALIDOS = ("funcionarios_ativos", "folgas", "escala", "equipe")
+_TIPOS_VALIDOS = ("funcionarios_ativos", "folgas", "escala", "equipe", "colaborador")
 
 
 def _get_ator_id() -> int:
@@ -69,6 +69,35 @@ def _area_no_escopo(area_id: int | None) -> bool:
     return bool(ator and ator.area_id == area_id)
 
 
+def _colaborador_no_escopo(funcionario_id: int) -> bool:
+    """Guard do relatório por colaborador (2.13d): sobre quem posso relatar.
+
+    Camada separada da visibilidade de tarefas pessoais — aqui é só "este
+    colaborador está no meu raio de alcance": eu mesmo, `relatorios.view_all`,
+    a minha própria área, ou alguém do meu subgrupo na árvore de supervisão
+    (2.13c), que pode ser de outra área quando sou Gerente.
+
+    Se as tarefas **pessoais** dele entram no relatório é outra decisão, do
+    `RelatorioService.historico_colaborador` — passar neste guard não implica
+    ver o conteúdo pessoal.
+    """
+    from app.models.funcionario import Funcionario
+    from app.services.tarefa_service import TarefaService
+
+    ator_id = session["funcionario_id"]
+    if funcionario_id == ator_id or _pode_tudo():
+        return True
+
+    alvo = db.session.get(Funcionario, funcionario_id)
+    if not alvo:
+        return False
+    if TarefaService.supervisiona(ator_id, funcionario_id):
+        return True
+
+    ator = db.session.get(Funcionario, ator_id)
+    return bool(ator and ator.area_id and ator.area_id == alvo.area_id)
+
+
 def _parse_date(valor: str | None, default: date) -> date:
     if not valor:
         return default
@@ -90,7 +119,18 @@ def _contexto_form():
             .filter_by(funcionario_id=session["funcionario_id"]).all()
         }
         equipes = [e for e in equipes if e.id in minhas]
-    return {"areas": areas, "equipes": equipes}
+
+    # Colaboradores sobre quem posso gerar relatório (2.13d) — mesmo critério
+    # de `_colaborador_no_escopo`, para o seletor não oferecer o que o
+    # servidor vai recusar depois.
+    from app.models.funcionario import Funcionario
+
+    colaboradores = [
+        f for f in db.session.query(Funcionario)
+        .filter_by(ativo=True).order_by(Funcionario.nome).all()
+        if _colaborador_no_escopo(f.id)
+    ]
+    return {"areas": areas, "equipes": equipes, "colaboradores": colaboradores}
 
 
 def _contexto_branding() -> dict:
@@ -193,6 +233,21 @@ def _montar_relatorio(tipo: str, args) -> tuple[str, dict] | tuple[None, None]:
         data_fim = _parse_date(args.get("data_fim"), hoje)
         dados = RelatorioService.relatorio_equipe(equipe_id, data_inicio, data_fim)
         return "rh/relatorios/equipe.html", {"dados": dados}
+
+    if tipo == "colaborador":
+        if not args.get("funcionario_id"):
+            raise ValueError("Selecione um colaborador.")
+        funcionario_id = int(args["funcionario_id"])
+        if not _colaborador_no_escopo(funcionario_id):
+            return None, None
+        data_inicio = _parse_date(args.get("data_inicio"), hoje - timedelta(days=29))
+        data_fim = _parse_date(args.get("data_fim"), hoje)
+        # `observador_id` decide se as tarefas PESSOAIS entram (2.13c/2.13d) —
+        # a decisão fica no service, o blueprint só informa quem está pedindo.
+        dados = RelatorioService.historico_colaborador(
+            funcionario_id, data_inicio, data_fim, observador_id=_get_ator_id()
+        )
+        return "rh/relatorios/colaborador.html", {"dados": dados}
 
     return None, None
 

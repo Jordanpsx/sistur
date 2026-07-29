@@ -134,11 +134,44 @@ def _resumir_equipe(dados: dict) -> dict:
     }
 
 
+def _resumir_colaborador(dados: dict) -> dict:
+    """Histórico de um colaborador (2.13d).
+
+    `pode_ver_pessoais` vai junto de propósito: sem ele, o modelo poderia
+    concluir que a pessoa não tem tarefas pessoais quando na verdade elas
+    foram omitidas por falta de permissão do observador.
+    """
+    return {
+        "colaborador": dados["funcionario"].nome,
+        "periodo": f'{dados["data_inicio"].isoformat()} a {dados["data_fim"].isoformat()}',
+        "tarefas_pessoais_incluidas": dados["pode_ver_pessoais"],
+        "totais": dados["totais"],
+        "concluidas": [
+            {
+                "titulo": t.titulo,
+                "pessoal": t.pessoal,
+                "concluida_em": t.atualizado_em.date().isoformat() if t.atualizado_em else None,
+            }
+            for t in dados["concluidas"]
+        ],
+        "em_aberto": [
+            {
+                "titulo": t.titulo,
+                "pessoal": t.pessoal,
+                "status": t.status.value,
+                "prazo": t.prazo.isoformat() if t.prazo else None,
+            }
+            for t in dados["em_aberto"]
+        ],
+    }
+
+
 _RESUMIDORES = {
     "funcionarios_ativos": _resumir_funcionarios_ativos,
     "folgas": _resumir_folgas,
     "escala": _resumir_escala,
     "equipe": _resumir_equipe,
+    "colaborador": _resumir_colaborador,
 }
 
 

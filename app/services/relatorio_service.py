@@ -13,7 +13,7 @@ Arquitetura em camadas: sem imports do Flask — puro Python, compatível com Cy
 
 from __future__ import annotations
 
-from datetime import date, timedelta
+from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 
 from app.extensions import db
@@ -321,4 +321,106 @@ class RelatorioService(BaseService):
             },
             "tarefas_concluidas": tarefas_periodo,
             "observacoes": observacoes,
+        }
+
+    @staticmethod
+    def historico_colaborador(
+        funcionario_id: int,
+        data_inicio: date,
+        data_fim: date,
+        observador_id: int,
+    ) -> dict:
+        """Histórico de tarefas de um colaborador no período (2.13d).
+
+        Fecha a metade que faltava do D23: o supervisor já **via** as tarefas
+        pessoais do subordinado (2.13c), mas não tinha onde ver *o que ele
+        fez*. Entra o colaborador + período, sai o consolidado.
+
+        **Duas camadas de visibilidade, de propósito:**
+
+        1. *Tarefas de equipe* entram sempre — são operacionais e já visíveis
+           no quadro para quem tem acesso ao relatório.
+        2. *Tarefas pessoais* só entram se `observador_id` puder vê-las pela
+           árvore de supervisão (`TarefaService.pode_ver_tarefas_pessoais`,
+           2.13c). Quando não pode, o relatório sai **sem** elas e diz isso
+           via `pode_ver_pessoais=False` — omitir em silêncio faria o leitor
+           concluir que a pessoa não tem tarefas pessoais.
+
+        Args:
+            funcionario_id: Colaborador analisado.
+            data_inicio: Primeiro dia do período.
+            data_fim: Último dia (inclusive). Máximo de 62 dias.
+            observador_id: Quem está gerando o relatório — define se as
+                tarefas pessoais entram.
+
+        Returns:
+            Dict com `funcionario`, `data_inicio`, `data_fim`,
+            `pode_ver_pessoais` (bool), `concluidas` e `em_aberto` (cada uma
+            list[Tarefa], já filtradas pela visibilidade acima),
+            `comentarios` (list[TarefaComentario] escritos no período) e
+            `totais` (dict com as contagens).
+
+        Raises:
+            ValueError: Funcionário não encontrado ou período inválido.
+        """
+        from app.models.tarefa import StatusTarefa, TarefaComentario
+        from app.services.tarefa_service import TarefaService
+
+        _validar_periodo(data_inicio, data_fim)
+
+        funcionario = db.session.get(Funcionario, funcionario_id)
+        if not funcionario:
+            raise ValueError("Funcionário não encontrado.")
+
+        pode_ver_pessoais = TarefaService.pode_ver_tarefas_pessoais(
+            observador_id, funcionario_id
+        )
+
+        def _do_periodo(tarefas):
+            """Concluídas dentro da janela — `atualizado_em` é quando mudou de status."""
+            return [
+                t for t in tarefas
+                if t.atualizado_em and data_inicio <= t.atualizado_em.date() <= data_fim
+            ]
+
+        # Tarefas de equipe em que ele é responsável (sempre entram)
+        concluidas = _do_periodo(TarefaService.listar(
+            status=StatusTarefa.CONCLUIDA, responsavel_id=funcionario_id, pessoal=False,
+        ))
+        em_aberto = TarefaService.listar(responsavel_id=funcionario_id, pessoal=False)
+
+        # Pessoais entram só se o observador puder vê-las (2.13c)
+        if pode_ver_pessoais:
+            concluidas += _do_periodo(TarefaService.listar(
+                status=StatusTarefa.CONCLUIDA, visor_id=funcionario_id, pessoal=True,
+            ))
+            em_aberto += TarefaService.listar(visor_id=funcionario_id, pessoal=True)
+
+        # Participação: comentários escritos por ele no período
+        comentarios = (
+            db.session.query(TarefaComentario)
+            .filter(
+                TarefaComentario.autor_id == funcionario_id,
+                TarefaComentario.deleted_at.is_(None),
+                TarefaComentario.criado_em >= datetime.combine(data_inicio, time.min),
+                TarefaComentario.criado_em <= datetime.combine(data_fim, time.max),
+            )
+            .order_by(TarefaComentario.criado_em)
+            .all()
+        )
+
+        return {
+            "funcionario": funcionario,
+            "data_inicio": data_inicio,
+            "data_fim": data_fim,
+            "pode_ver_pessoais": pode_ver_pessoais,
+            "concluidas": concluidas,
+            "em_aberto": em_aberto,
+            "comentarios": comentarios,
+            "totais": {
+                "concluidas": len(concluidas),
+                "em_aberto": len(em_aberto),
+                "comentarios": len(comentarios),
+                "pessoais_concluidas": len([t for t in concluidas if t.pessoal]),
+            },
         }

@@ -29,6 +29,7 @@
                 <option value="folgas" {{ 'selected' if tipo == 'folgas' }}>Folgas no Período</option>
                 <option value="escala" {{ 'selected' if tipo == 'escala' }}>Escala no Período</option>
                 <option value="equipe" {{ 'selected' if tipo == 'equipe' }}>Relatório de Equipe</option>
+                <option value="colaborador" {{ 'selected' if tipo == 'colaborador' }}>Histórico por Colaborador</option>
             </select>
         </div>
 
@@ -54,6 +55,16 @@
                 <option value="">Todas</option>
                 {% for area in areas %}
                 <option value="{{ area.id }}">{{ area.name }}</option>
+                {% endfor %}
+            </select>
+        </div>
+
+        <div id="campo-colaborador" style="display:none;">
+            <label for="funcionario_id" style="display:block; font-size:12px; font-weight:600; color:#64748b; margin-bottom:4px;">Colaborador</label>
+            <select id="funcionario_id" name="funcionario_id" style="width:100%; min-height:44px; padding:8px 10px; border:1px solid #e2e8f0; border-radius:8px; font-size:14px;">
+                <option value="">Selecione</option>
+                {% for c in colaboradores %}
+                <option value="{{ c.id }}">{{ c.nome }}</option>
                 {% endfor %}
             </select>
         </div>
@@ -95,8 +106,9 @@
         var tipo = document.getElementById('tipo').value;
         document.getElementById('campo-data').style.display = (tipo === 'funcionarios_ativos') ? 'block' : 'none';
         document.getElementById('campo-periodo').style.display = (tipo !== 'funcionarios_ativos') ? 'flex' : 'none';
-        document.getElementById('campo-area').style.display = (tipo === 'equipe') ? 'none' : 'block';
+        document.getElementById('campo-area').style.display = (tipo === 'equipe' || tipo === 'colaborador') ? 'none' : 'block';
         document.getElementById('campo-equipe').style.display = (tipo === 'escala' || tipo === 'equipe') ? 'block' : 'none';
+        document.getElementById('campo-colaborador').style.display = (tipo === 'colaborador') ? 'block' : 'none';
     }
     atualizarCampos();
 </script>

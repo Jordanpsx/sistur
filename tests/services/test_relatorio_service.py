@@ -179,3 +179,145 @@ class TestRelatorioEquipe:
 
             assert resultado["tarefas_concluidas"] == []
             assert resultado["observacoes"] == []
+
+
+# ---------------------------------------------------------------------------
+# 2.13d — Histórico por colaborador (fecha o D23: "e o que ele fez")
+# ---------------------------------------------------------------------------
+
+class TestHistoricoColaborador:
+
+    def _area(self, nome="Cozinha"):
+        from app.core.models import Area
+        a = Area(name=nome, slug=nome.lower() + "-hist")
+        _db.session.add(a)
+        _db.session.flush()
+        return a
+
+    def test_funcionario_inexistente_levanta(self, app, db):
+        with app.app_context():
+            with pytest.raises(ValueError, match="não encontrado"):
+                RelatorioService.historico_colaborador(
+                    99999, date(2026, 7, 1), date(2026, 7, 31), observador_id=1
+                )
+
+    def test_periodo_invalido_levanta(self, app, db):
+        with app.app_context():
+            f = Funcionario(nome="Ana", cpf=_cpf_unico(70), ativo=True)
+            _db.session.add(f)
+            _db.session.flush()
+            with pytest.raises(ValueError):
+                RelatorioService.historico_colaborador(
+                    f.id, date(2026, 7, 31), date(2026, 7, 1), observador_id=f.id
+                )
+
+    def test_proprio_ve_as_proprias_pessoais(self, app, db):
+        from app.services.tarefa_service import TarefaService
+        with app.app_context():
+            f = Funcionario(nome="Ana", cpf=_cpf_unico(71), ativo=True)
+            _db.session.add(f)
+            _db.session.flush()
+            TarefaService.criar("Minha pessoal", pessoal=True, ator_id=f.id)
+
+            dados = RelatorioService.historico_colaborador(
+                f.id, date(2026, 1, 1), date(2026, 2, 28), observador_id=f.id
+            )
+            assert dados["pode_ver_pessoais"] is True
+            assert "Minha pessoal" in [t.titulo for t in dados["em_aberto"]]
+
+    def test_estranho_nao_ve_pessoais_mas_recebe_o_relatorio(self, app, db):
+        """Omite as pessoais e SINALIZA — não finge que a pessoa não tem nenhuma."""
+        from app.services.tarefa_service import TarefaService
+        with app.app_context():
+            alvo = Funcionario(nome="Ana", cpf=_cpf_unico(72), ativo=True)
+            estranho = Funcionario(nome="Zeca", cpf=_cpf_unico(73), ativo=True)
+            _db.session.add_all([alvo, estranho])
+            _db.session.flush()
+            TarefaService.criar("Segredo dela", pessoal=True, ator_id=alvo.id)
+
+            dados = RelatorioService.historico_colaborador(
+                alvo.id, date(2026, 1, 1), date(2026, 2, 28), observador_id=estranho.id
+            )
+            assert dados["pode_ver_pessoais"] is False
+            assert "Segredo dela" not in [t.titulo for t in dados["em_aberto"]]
+
+    def test_supervisor_na_arvore_ve_as_pessoais(self, app, db):
+        from app.services.tarefa_service import TarefaService
+        with app.app_context():
+            area = self._area()
+            chefe = Funcionario(nome="Chefe", cpf=_cpf_unico(74), ativo=True, area_id=area.id)
+            sub = Funcionario(nome="Sub", cpf=_cpf_unico(75), ativo=True, area_id=area.id)
+            _db.session.add_all([chefe, sub])
+            _db.session.commit()
+            TarefaService.definir_nivel(chefe.id, "SUPERVISOR", ator_id=None)
+            TarefaService.definir_supervisor(sub.id, chefe.id, ator_id=None)
+            TarefaService.criar("Pessoal do sub", pessoal=True, ator_id=sub.id)
+
+            dados = RelatorioService.historico_colaborador(
+                sub.id, date(2026, 1, 1), date(2026, 2, 28), observador_id=chefe.id
+            )
+            assert dados["pode_ver_pessoais"] is True
+            assert "Pessoal do sub" in [t.titulo for t in dados["em_aberto"]]
+
+    def test_tarefas_de_equipe_entram_mesmo_sem_ver_pessoais(self, app, db):
+        from app.services.tarefa_service import TarefaService
+        with app.app_context():
+            alvo = Funcionario(nome="Ana", cpf=_cpf_unico(76), ativo=True)
+            estranho = Funcionario(nome="Zeca", cpf=_cpf_unico(77), ativo=True)
+            _db.session.add_all([alvo, estranho])
+            _db.session.flush()
+            t = TarefaService.criar("Tarefa de equipe", pessoal=False, ator_id=alvo.id)
+            TarefaService.atribuir_responsavel(t.id, alvo.id, ator_id=None)
+
+            dados = RelatorioService.historico_colaborador(
+                alvo.id, date(2026, 1, 1), date(2026, 2, 28), observador_id=estranho.id
+            )
+            assert dados["pode_ver_pessoais"] is False
+            assert "Tarefa de equipe" in [x.titulo for x in dados["em_aberto"]]
+
+    def test_conta_concluidas_no_periodo(self, app, db):
+        from app.services.tarefa_service import TarefaService
+        with app.app_context():
+            f = Funcionario(nome="Ana", cpf=_cpf_unico(78), ativo=True)
+            _db.session.add(f)
+            _db.session.flush()
+            t = TarefaService.criar("Feita", pessoal=True, ator_id=f.id)
+            TarefaService.mudar_status(t.id, "CONCLUIDA", ator_id=f.id)
+
+            hoje = date.today()
+            dados = RelatorioService.historico_colaborador(
+                f.id, hoje - timedelta(days=1), hoje + timedelta(days=1), observador_id=f.id
+            )
+            assert dados["totais"]["concluidas"] == 1
+            assert dados["totais"]["pessoais_concluidas"] == 1
+            assert "Feita" not in [x.titulo for x in dados["em_aberto"]]
+
+    def test_concluida_fora_do_periodo_nao_conta(self, app, db):
+        from app.services.tarefa_service import TarefaService
+        with app.app_context():
+            f = Funcionario(nome="Ana", cpf=_cpf_unico(79), ativo=True)
+            _db.session.add(f)
+            _db.session.flush()
+            t = TarefaService.criar("Feita", pessoal=True, ator_id=f.id)
+            TarefaService.mudar_status(t.id, "CONCLUIDA", ator_id=f.id)
+
+            dados = RelatorioService.historico_colaborador(
+                f.id, date(2020, 1, 1), date(2020, 2, 28), observador_id=f.id
+            )
+            assert dados["totais"]["concluidas"] == 0
+
+    def test_conta_comentarios_do_periodo(self, app, db):
+        from app.services.tarefa_service import TarefaService
+        with app.app_context():
+            f = Funcionario(nome="Ana", cpf=_cpf_unico(80), ativo=True)
+            _db.session.add(f)
+            _db.session.flush()
+            t = TarefaService.criar("Alguma", pessoal=True, ator_id=f.id)
+            TarefaService.comentar(t.id, "andei nisso hoje", autor_id=f.id)
+
+            hoje = date.today()
+            dados = RelatorioService.historico_colaborador(
+                f.id, hoje - timedelta(days=1), hoje + timedelta(days=1), observador_id=f.id
+            )
+            assert dados["totais"]["comentarios"] == 1
+            assert dados["comentarios"][0].texto == "andei nisso hoje"

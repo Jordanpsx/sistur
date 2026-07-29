@@ -1,0 +1,354 @@
+<!DOCTYPE html>
+<!--
+  Copyright (c) 2026 Jordan Barbosa Machado — All Rights Reserved
+  Relatórios — Histórico por Colaborador (2.13d, WeasyPrint + preview)
+  NÃO usar fontes externas, JS ou recursos de rede — apenas CSS inline.
+-->
+<html lang="pt-BR">
+
+<head>
+    <meta charset="UTF-8" />
+    <title>Histórico — {{ dados.funcionario.nome }}</title>
+    <style>
+        @page {
+            size: A4 portrait;
+            margin: 1.5cm 2cm;
+        }
+
+        body {
+            font-family: 'DejaVu Sans', Arial, Helvetica, sans-serif;
+            font-size: 9pt;
+            color: #1e293b;
+            line-height: 1.4;
+            margin: 0;
+            padding: 0;
+        }
+
+        .company-header {
+            border-bottom: 2pt solid #4f46e5;
+            padding-bottom: 6pt;
+            margin-bottom: 10pt;
+            display: flex;
+            justify-content: space-between;
+            align-items: flex-end;
+        }
+
+        .company-name {
+            font-size: 13pt;
+            font-weight: bold;
+            color: #312e81;
+        }
+
+        .company-meta {
+            font-size: 7pt;
+            color: #64748b;
+            margin-top: 2pt;
+        }
+
+        .doc-label {
+            text-align: right;
+            font-size: 9pt;
+            font-weight: bold;
+            color: #4f46e5;
+            text-transform: uppercase;
+            letter-spacing: .5pt;
+        }
+
+        .doc-period {
+            font-size: 7.5pt;
+            color: #64748b;
+            text-align: right;
+        }
+
+        .pessoa-block {
+            background: #f8fafc;
+            border: 1pt solid #e2e8f0;
+            border-radius: 4pt;
+            padding: 7pt 10pt;
+            margin-bottom: 10pt;
+        }
+
+        .pessoa-nome {
+            font-size: 11pt;
+            font-weight: bold;
+            color: #0f172a;
+        }
+
+        .pessoa-meta {
+            font-size: 7pt;
+            color: #64748b;
+            margin-top: 2pt;
+        }
+
+        .summary-row {
+            display: flex;
+            gap: 10pt;
+            margin-bottom: 10pt;
+        }
+
+        .sbox {
+            flex: 1;
+            border: .5pt solid #e2e8f0;
+            border-radius: 4pt;
+            padding: 5pt 8pt;
+            background: #f8fafc;
+        }
+
+        .sbox__label {
+            font-size: 7pt;
+            text-transform: uppercase;
+            letter-spacing: .3pt;
+            color: #64748b;
+        }
+
+        .sbox__val {
+            font-size: 12pt;
+            font-weight: bold;
+            color: #0f172a;
+        }
+
+        h2.sec {
+            font-size: 9.5pt;
+            font-weight: bold;
+            color: #4f46e5;
+            border-bottom: 1pt solid #e2e8f0;
+            padding-bottom: 3pt;
+            margin: 14pt 0 6pt;
+            text-transform: uppercase;
+            letter-spacing: .3pt;
+        }
+
+        table.rel {
+            width: 100%;
+            border-collapse: collapse;
+            margin-bottom: 6pt;
+        }
+
+        table.rel thead th {
+            background: #4f46e5;
+            color: #fff;
+            font-size: 7pt;
+            font-weight: bold;
+            text-transform: uppercase;
+            letter-spacing: .3pt;
+            padding: 4pt 6pt;
+            text-align: left;
+        }
+
+        table.rel tbody tr:nth-child(even) td {
+            background: #f8fafc;
+        }
+
+        table.rel td {
+            padding: 4pt 6pt;
+            border-bottom: .5pt solid #e2e8f0;
+            vertical-align: top;
+        }
+
+        .tag-pessoal {
+            display: inline-block;
+            padding: 1pt 5pt;
+            border-radius: 8pt;
+            font-size: 6.5pt;
+            font-weight: bold;
+            background: #ede9fe;
+            color: #6d28d9;
+        }
+
+        .empty {
+            font-size: 7.5pt;
+            color: #94a3b8;
+            font-style: italic;
+        }
+
+        /* Aviso de omissão — precisa ser visível, não uma nota de rodapé */
+        .aviso-omissao {
+            border: .5pt solid #fcd34d;
+            background: #fffbeb;
+            border-radius: 4pt;
+            padding: 6pt 9pt;
+            margin-bottom: 10pt;
+            font-size: 7.5pt;
+            color: #92400e;
+        }
+
+        .comentario {
+            border-left: 2pt solid #cbd5e1;
+            padding: 3pt 8pt;
+            margin-bottom: 5pt;
+            page-break-inside: avoid;
+        }
+
+        .comentario__cab {
+            font-size: 7pt;
+            color: #64748b;
+        }
+
+        .comentario__texto {
+            font-size: 8pt;
+            color: #475569;
+            white-space: pre-wrap;
+        }
+
+        .footer {
+            border-top: .5pt solid #e2e8f0;
+            padding-top: 5pt;
+            font-size: 6.5pt;
+            color: #94a3b8;
+            display: flex;
+            justify-content: space-between;
+            margin-top: 10pt;
+        }
+    </style>
+</head>
+
+<body>
+
+    <div class="company-header">
+        <div>
+            <div class="company-name">{{ empresa_razao_social or empresa_nome or 'Empresa' }}</div>
+            <div class="company-meta">
+                {% if empresa_cnpj %}CNPJ: {{ empresa_cnpj }}{% endif %}
+                {% if empresa_cnpj and empresa_endereco %} · {% endif %}
+                {% if empresa_endereco %}{{ empresa_endereco }}{% endif %}
+            </div>
+        </div>
+        <div>
+            <div class="doc-label">Histórico do Colaborador</div>
+            <div class="doc-period">{{ dados.data_inicio.strftime('%d/%m/%Y') }} a {{ dados.data_fim.strftime('%d/%m/%Y') }}</div>
+        </div>
+    </div>
+
+    <div class="pessoa-block">
+        <div class="pessoa-nome">{{ dados.funcionario.nome }}</div>
+        <div class="pessoa-meta">
+            {% if dados.funcionario.cargo %}Cargo: {{ dados.funcionario.cargo }}{% endif %}
+            {% if dados.funcionario.cargo and dados.funcionario.area %} · {% endif %}
+            {% if dados.funcionario.area %}Área: {{ dados.funcionario.area.name }}{% endif %}
+        </div>
+    </div>
+
+    {# Omitir em silêncio faria o leitor concluir que a pessoa não tem
+       tarefas pessoais — o relatório precisa dizer que elas foram excluídas. #}
+    {% if not dados.pode_ver_pessoais %}
+    <div class="aviso-omissao">
+        <strong>Tarefas pessoais não incluídas.</strong>
+        Este relatório mostra apenas tarefas de equipe. As tarefas pessoais de
+        {{ dados.funcionario.nome }} só aparecem para quem está acima dele na árvore de
+        supervisão do módulo de Tarefas.
+    </div>
+    {% endif %}
+
+    <div class="summary-row">
+        <div class="sbox">
+            <div class="sbox__label">Concluídas no período</div>
+            <div class="sbox__val">{{ dados.totais.concluidas }}</div>
+        </div>
+        <div class="sbox">
+            <div class="sbox__label">Em aberto hoje</div>
+            <div class="sbox__val">{{ dados.totais.em_aberto }}</div>
+        </div>
+        <div class="sbox">
+            <div class="sbox__label">Comentários</div>
+            <div class="sbox__val">{{ dados.totais.comentarios }}</div>
+        </div>
+        {% if dados.pode_ver_pessoais %}
+        <div class="sbox">
+            <div class="sbox__label">Pessoais concluídas</div>
+            <div class="sbox__val">{{ dados.totais.pessoais_concluidas }}</div>
+        </div>
+        {% endif %}
+    </div>
+
+    <!-- ── CONCLUÍDAS ── -->
+    <h2 class="sec">Concluídas no período</h2>
+    {% if dados.concluidas %}
+    <table class="rel">
+        <thead>
+            <tr>
+                <th>Tarefa</th>
+                <th>Origem</th>
+                <th>Concluída em</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for t in dados.concluidas %}
+            <tr>
+                <td>{{ t.titulo }}</td>
+                <td>
+                    {% if t.pessoal %}<span class="tag-pessoal">Pessoal</span>
+                    {% elif t.equipe %}{{ t.equipe.nome }}
+                    {% else %}—{% endif %}
+                </td>
+                <td>{{ t.atualizado_em.strftime('%d/%m/%Y') if t.atualizado_em else '—' }}</td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+    {% else %}
+    <div class="empty">Nenhuma tarefa concluída neste período.</div>
+    {% endif %}
+
+    <!-- ── EM ABERTO ── -->
+    <h2 class="sec">Em aberto</h2>
+    {% if dados.em_aberto %}
+    <table class="rel">
+        <thead>
+            <tr>
+                <th>Tarefa</th>
+                <th>Origem</th>
+                <th>Status</th>
+                <th>Prazo</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for t in dados.em_aberto %}
+            <tr>
+                <td>{{ t.titulo }}</td>
+                <td>
+                    {% if t.pessoal %}<span class="tag-pessoal">Pessoal</span>
+                    {% elif t.equipe %}{{ t.equipe.nome }}
+                    {% else %}—{% endif %}
+                </td>
+                <td>{{ t.status.value.replace('_', ' ') | capitalize }}</td>
+                <td>{{ t.prazo.strftime('%d/%m/%Y') if t.prazo else '—' }}</td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+    {% else %}
+    <div class="empty">Nenhuma tarefa em aberto.</div>
+    {% endif %}
+
+    <!-- ── PARTICIPAÇÃO ── -->
+    <h2 class="sec">Participação — comentários no período</h2>
+    {% if dados.comentarios %}
+    {% for c in dados.comentarios %}
+    <div class="comentario">
+        <div class="comentario__cab">
+            {{ c.criado_em.strftime('%d/%m/%Y %H:%M') }} · {{ c.tarefa.titulo if c.tarefa else 'tarefa removida' }}
+        </div>
+        <div class="comentario__texto">{{ c.texto }}</div>
+    </div>
+    {% endfor %}
+    {% else %}
+    <div class="empty">Nenhum comentário registrado no período.</div>
+    {% endif %}
+
+    {% if analise_ia %}
+    <h2 class="sec">Análise (Gerada por IA)</h2>
+    <div class="comentario">
+        <div class="comentario__texto">{{ analise_ia }}</div>
+    </div>
+    {% elif analise_ia_erro %}
+    <div class="empty">{{ analise_ia_erro }}</div>
+    {% endif %}
+
+    <div class="footer">
+        <span>Documento gerado em {{ (gerado_em.strftime('%d/%m/%Y %H:%M') ~ ' UTC') if gerado_em else 'pré-visualização' }} · SISTUR RH</span>
+        <span>{{ empresa_nome or '' }}</span>
+    </div>
+
+</body>
+
+</html>

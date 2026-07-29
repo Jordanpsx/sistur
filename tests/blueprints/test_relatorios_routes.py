@@ -198,3 +198,122 @@ class TestAnaliseIA:
                 .first()
             )
             assert log.new_state["com_analise_ia"] is True
+
+
+# ---------------------------------------------------------------------------
+# 2.13d — Histórico por colaborador
+# ---------------------------------------------------------------------------
+
+class TestRelatorioColaborador:
+
+    def _area(self, nome="Cozinha", slug="cozinha-relcol"):
+        from app.core.models import Area
+        a = Area(name=nome, slug=slug)
+        _db.session.add(a)
+        _db.session.flush()
+        return a
+
+    def test_sem_funcionario_id_redireciona(self, app, db, client):
+        with app.app_context():
+            fid = _com_permissao(seed=30).id
+        _login(client, fid)
+        resp = client.get("/rh/relatorios/preview?tipo=colaborador")
+        assert resp.status_code == 302
+
+    def test_proprio_historico_200(self, app, db, client):
+        with app.app_context():
+            fid = _com_permissao(seed=31).id
+        _login(client, fid)
+        resp = client.get(f"/rh/relatorios/preview?tipo=colaborador&funcionario_id={fid}")
+        assert resp.status_code == 200
+
+    def test_fora_do_escopo_404(self, app, db, client):
+        """Sem view_all, sem mesma área, sem estar no meu subgrupo → 404."""
+        with app.app_context():
+            outro = Funcionario(nome="De Outra Area", cpf=_cpf_unico(32), ativo=True)
+            _db.session.add(outro)
+            _db.session.commit()
+            outro_id = outro.id
+            fid = _com_permissao(seed=33).id
+        _login(client, fid)
+        resp = client.get(f"/rh/relatorios/preview?tipo=colaborador&funcionario_id={outro_id}")
+        assert resp.status_code == 404
+
+    def test_mesma_area_entra_no_escopo(self, app, db, client):
+        with app.app_context():
+            area = self._area()
+            ator = _com_permissao(seed=34)
+            ator.area_id = area.id
+            colega = Funcionario(nome="Colega", cpf=_cpf_unico(35), ativo=True, area_id=area.id)
+            _db.session.add(colega)
+            _db.session.commit()
+            fid, colega_id = ator.id, colega.id
+        _login(client, fid)
+        resp = client.get(f"/rh/relatorios/preview?tipo=colaborador&funcionario_id={colega_id}")
+        assert resp.status_code == 200
+
+    def test_view_all_alcanca_qualquer_um(self, app, db, client):
+        with app.app_context():
+            outro = Funcionario(nome="Qualquer", cpf=_cpf_unico(36), ativo=True)
+            _db.session.add(outro)
+            _db.session.commit()
+            outro_id = outro.id
+            fid = _com_permissao(view_all=True, seed=37).id
+        _login(client, fid)
+        resp = client.get(f"/rh/relatorios/preview?tipo=colaborador&funcionario_id={outro_id}")
+        assert resp.status_code == 200
+
+    def test_subordinado_de_outra_area_entra_pelo_subgrupo(self, app, db, client):
+        """Gerente cross-área alcança quem está no subgrupo, mesmo em outra área."""
+        from app.services.tarefa_service import TarefaService
+        with app.app_context():
+            a1 = self._area("Cozinha", "cozinha-sub")
+            a2 = self._area("Recepção", "recepcao-sub")
+            gerente = _com_permissao(seed=38)
+            gerente.area_id = a1.id
+            sub = Funcionario(nome="Sub Recepção", cpf=_cpf_unico(39), ativo=True, area_id=a2.id)
+            _db.session.add(sub)
+            _db.session.commit()
+            TarefaService.definir_nivel(gerente.id, "GERENTE", ator_id=None)
+            TarefaService.definir_nivel(sub.id, "SUPERVISOR", ator_id=None)
+            TarefaService.definir_supervisor(sub.id, gerente.id, ator_id=None)
+            fid, sub_id = gerente.id, sub.id
+        _login(client, fid)
+        resp = client.get(f"/rh/relatorios/preview?tipo=colaborador&funcionario_id={sub_id}")
+        assert resp.status_code == 200
+
+    def test_aviso_de_omissao_aparece_quando_nao_pode_ver_pessoais(self, app, db, client):
+        """Alcança pela área, mas não está acima na árvore → sem pessoais, COM aviso."""
+        from app.services.tarefa_service import TarefaService
+        with app.app_context():
+            area = self._area("Cozinha", "cozinha-omissao")
+            ator = _com_permissao(seed=40)
+            ator.area_id = area.id
+            colega = Funcionario(nome="Colega", cpf=_cpf_unico(41), ativo=True, area_id=area.id)
+            _db.session.add(colega)
+            _db.session.commit()
+            TarefaService.criar("Segredo do colega", pessoal=True, ator_id=colega.id)
+            fid, colega_id = ator.id, colega.id
+        _login(client, fid)
+        corpo = client.get(
+            f"/rh/relatorios/preview?tipo=colaborador&funcionario_id={colega_id}"
+        ).get_data(as_text=True)
+
+        assert "Tarefas pessoais não incluídas" in corpo
+        assert "Segredo do colega" not in corpo
+
+    def test_pdf_gera_application_pdf(self, app, db, client):
+        with app.app_context():
+            fid = _com_permissao(seed=42).id
+        _login(client, fid)
+        resp = client.get(f"/rh/relatorios/pdf?tipo=colaborador&funcionario_id={fid}")
+        assert resp.status_code == 200
+        assert resp.content_type == "application/pdf"
+
+    def test_seletor_lista_o_novo_tipo(self, app, db, client):
+        with app.app_context():
+            fid = _com_permissao(seed=43).id
+        _login(client, fid)
+        corpo = client.get("/rh/relatorios/").get_data(as_text=True)
+        assert "Histórico por Colaborador" in corpo
+        assert 'name="funcionario_id"' in corpo

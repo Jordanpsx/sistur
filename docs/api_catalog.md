@@ -2729,6 +2729,28 @@ guardando `tipo` e os filtros aplicados em `new_state`.
 | `folgas` | Folgas dia a dia num período | `RHService.funcionarios_de_folga` |
 | `escala` | Escala publicada num período, por dia | `EscalaEntrada` |
 | `equipe` | Relatório "flagship": agenda, composição, custo de diaristas, tarefas concluídas e observações da coordenação | `OrganizacaoService.composicao_no_periodo`/`listar_agendamentos` + `TarefaService.listar` |
+| `colaborador` | Histórico de uma pessoa no período (2.13d): concluídas, em aberto e comentários | `RelatorioService.historico_colaborador` + `TarefaService` |
+
+#### Histórico por Colaborador (`tipo=colaborador`, 2.13d)
+
+Fecha a metade que faltava do D23 — o supervisor já **via** as tarefas pessoais do subordinado
+(2.13c), mas não tinha onde ver *o que ele fez*.
+
+**Query params extras:** `funcionario_id` (int, obrigatório), `data_inicio`, `data_fim`
+(padrão: últimos 30 dias).
+
+**Duas camadas de permissão, deliberadamente distintas:**
+
+1. **Sobre quem posso relatar** (`_colaborador_no_escopo`): eu mesmo, `relatorios.view_all`, a
+   minha própria área, ou alguém do meu **subgrupo** na árvore de supervisão (2.13c) — que pode
+   ser de outra área, quando sou Gerente. Fora disso, `404`.
+2. **Se as tarefas pessoais dele entram**: só se `TarefaService.pode_ver_tarefas_pessoais`
+   permitir. Passar no guard acima **não** implica ver conteúdo pessoal.
+
+Quando as pessoais são omitidas, o relatório sai com `pode_ver_pessoais=False` e **um aviso
+visível no documento** — omitir em silêncio faria o leitor concluir que a pessoa não tem tarefas
+pessoais nenhuma. Tarefas de **equipe** entram sempre: são operacionais e já visíveis no quadro
+para quem tem acesso ao relatório.
 
 ### RBAC
 
