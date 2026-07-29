@@ -18,6 +18,7 @@ from app.extensions import db as _db
 from app.models.avisos import Aviso
 from app.models.funcionario import Funcionario
 from app.models.role import Role
+from app.services.organizacao_service import OrganizacaoService
 from app.models.tarefa import NivelTarefa, PeriodoTarefa, PrioridadeTarefa, StatusTarefa, Tarefa, TarefaComentario, TarefaSupervisao
 from app.services.tarefa_service import TarefaService
 
@@ -1415,3 +1416,174 @@ class TestPodeVerTarefasPessoais:
             assert TarefaService.pode_ver_tarefas_pessoais(
                 chefe.id, sub.id, mapa_supervisao=mapa_sup, mapa_niveis=mapa_niv
             ) is True
+
+
+# ---------------------------------------------------------------------------
+# 2.13b — tarefas pessoais (autogerenciamento, separadas do quadro de equipe)
+# ---------------------------------------------------------------------------
+
+class TestCriarPessoal:
+
+    def test_happy_path(self, app, db):
+        with app.app_context():
+            autor = _func("Autor Um", "52998224725")
+            t = TarefaService.criar("Ler livro", pessoal=True, ator_id=autor.id)
+            assert t.pessoal is True
+            assert t.equipe_id is None
+
+    def test_pessoal_com_equipe_levanta(self, app, db):
+        with app.app_context():
+            autor = _func("Autor Um", "52998224725")
+            eq = OrganizacaoService.criar_equipe("Equipe X", ator_id=None)
+            with pytest.raises(ValueError, match="não pode ter equipe"):
+                TarefaService.criar("X", pessoal=True, equipe_id=eq.id, ator_id=autor.id)
+
+    def test_nao_pessoal_aceita_equipe_normalmente(self, app, db):
+        with app.app_context():
+            eq = OrganizacaoService.criar_equipe("Equipe X", ator_id=None)
+            t = TarefaService.criar("X", pessoal=False, equipe_id=eq.id, ator_id=None)
+            assert t.equipe_id == eq.id
+
+    def test_audit_registra_pessoal(self, app, db):
+        with app.app_context():
+            t = TarefaService.criar("X", pessoal=True, ator_id=None)
+            log = _db.session.query(AuditLog).filter_by(
+                action=AuditAction.create, entity_id=t.id, module="tarefas"
+            ).first()
+            assert log.new_state["pessoal"] is True
+
+
+class TestAtualizarPessoal:
+
+    def test_nao_pode_reintroduzir_equipe(self, app, db):
+        with app.app_context():
+            eq = OrganizacaoService.criar_equipe("Equipe X", ator_id=None)
+            t = TarefaService.criar("X", pessoal=True, ator_id=None)
+            with pytest.raises(ValueError, match="não pode ter equipe"):
+                TarefaService.atualizar(t.id, titulo="X", equipe_id=eq.id, ator_id=None)
+
+    def test_demais_campos_editaveis_normalmente(self, app, db):
+        with app.app_context():
+            t = TarefaService.criar("X", pessoal=True, ator_id=None)
+            TarefaService.atualizar(t.id, titulo="Y", ator_id=None)
+            assert _db.session.get(Tarefa, t.id).titulo == "Y"
+            assert _db.session.get(Tarefa, t.id).pessoal is True  # continua imutável
+
+
+class TestListarPessoal:
+
+    def test_filtro_pessoal_true(self, app, db):
+        with app.app_context():
+            autor = _func("Autor Um", "52998224725")
+            TarefaService.criar("Pessoal", pessoal=True, ator_id=autor.id)
+            TarefaService.criar("Time", pessoal=False, ator_id=autor.id)
+            achadas = TarefaService.listar(visor_id=autor.id, pessoal=True)
+            assert [t.titulo for t in achadas] == ["Pessoal"]
+
+    def test_filtro_pessoal_false_exclui_pessoais(self, app, db):
+        with app.app_context():
+            autor = _func("Autor Um", "52998224725")
+            TarefaService.criar("Pessoal", pessoal=True, ator_id=autor.id)
+            TarefaService.criar("Time", pessoal=False, ator_id=autor.id)
+            achadas = TarefaService.listar(visor_id=autor.id, pessoal=False)
+            assert [t.titulo for t in achadas] == ["Time"]
+
+    def test_sem_filtro_traz_os_dois(self, app, db):
+        with app.app_context():
+            autor = _func("Autor Um", "52998224725")
+            TarefaService.criar("Pessoal", pessoal=True, ator_id=autor.id)
+            TarefaService.criar("Time", pessoal=False, ator_id=autor.id)
+            achadas = TarefaService.listar(visor_id=autor.id)
+            assert len(achadas) == 2
+
+
+class TestPodeVer:
+    """Compõe escopo de equipe (2.10a) com o firewall pessoal (2.13c)."""
+
+    def test_tarefa_de_equipe_segue_2_10a_normalmente(self, app, db):
+        with app.app_context():
+            autor = _func("Autor Um", "52998224725")
+            outro = _func("Outro", "11144477735")
+            t = TarefaService.criar("Time", pessoal=False, ator_id=autor.id)
+            assert TarefaService.pode_ver(t.id, autor.id, visor_id=autor.id) is True
+            assert TarefaService.pode_ver(t.id, outro.id, visor_id=outro.id) is False
+
+    def test_tarefa_de_equipe_com_view_all_bypassa(self, app, db):
+        with app.app_context():
+            autor = _func("Autor Um", "52998224725")
+            outro = _func("Outro", "11144477735")
+            t = TarefaService.criar("Time", pessoal=False, ator_id=autor.id)
+            assert TarefaService.pode_ver(t.id, outro.id, visor_id=None) is True
+
+    def test_pessoal_dono_sempre_ve(self, app, db):
+        with app.app_context():
+            autor = _func("Autor Um", "52998224725")
+            t = TarefaService.criar("Pessoal", pessoal=True, ator_id=autor.id)
+            assert TarefaService.pode_ver(t.id, autor.id, visor_id=autor.id) is True
+
+    def test_pessoal_view_all_nao_bypassa(self, app, db):
+        """O ponto central do 2.13b: view_all é bypass de equipe, não pessoal."""
+        with app.app_context():
+            autor = _func("Autor Um", "52998224725")
+            estranho = _func("Estranho", "11144477735")
+            t = TarefaService.criar("Pessoal", pessoal=True, ator_id=autor.id)
+            assert TarefaService.pode_ver(t.id, estranho.id, visor_id=None) is False
+
+    def test_pessoal_supervisor_na_arvore_ve(self, app, db):
+        with app.app_context():
+            area = _area()
+            supervisor = _func_com_area("Supervisor", "52998224725", area)
+            colaborador = _func_com_area("Colaborador", "11144477735", area)
+            TarefaService.definir_nivel(supervisor.id, "SUPERVISOR", ator_id=None)
+            TarefaService.definir_supervisor(colaborador.id, supervisor.id, ator_id=None)
+            t = TarefaService.criar("Pessoal", pessoal=True, ator_id=colaborador.id)
+            assert TarefaService.pode_ver(t.id, supervisor.id, visor_id=supervisor.id) is True
+
+    def test_pessoal_colega_nao_ve(self, app, db):
+        with app.app_context():
+            area = _area()
+            f1 = _func_com_area("F1", "52998224725", area)
+            f2 = _func_com_area("F2", "11144477735", area)
+            t = TarefaService.criar("Pessoal", pessoal=True, ator_id=f1.id)
+            assert TarefaService.pode_ver(t.id, f2.id, visor_id=f2.id) is False
+
+
+class TestPodeGerenciar:
+    """D25: só o dono gerencia a tarefa pessoal — mesmo quem vê não edita."""
+
+    def test_dono_pode_gerenciar(self, app, db):
+        with app.app_context():
+            autor = _func("Autor Um", "52998224725")
+            t = TarefaService.criar("Pessoal", pessoal=True, ator_id=autor.id)
+            assert TarefaService.pode_gerenciar(t.id, autor.id) is True
+
+    def test_supervisor_ve_mas_nao_gerencia(self, app, db):
+        with app.app_context():
+            area = _area()
+            supervisor = _func_com_area("Supervisor", "52998224725", area)
+            colaborador = _func_com_area("Colaborador", "11144477735", area)
+            TarefaService.definir_nivel(supervisor.id, "SUPERVISOR", ator_id=None)
+            TarefaService.definir_supervisor(colaborador.id, supervisor.id, ator_id=None)
+            t = TarefaService.criar("Pessoal", pessoal=True, ator_id=colaborador.id)
+
+            assert TarefaService.pode_ver(t.id, supervisor.id, visor_id=supervisor.id) is True
+            assert TarefaService.pode_gerenciar(t.id, supervisor.id) is False
+
+    def test_socio_ve_mas_nao_gerencia(self, app, db):
+        with app.app_context():
+            socio = _func("Socio", "52998224725")
+            outro = _func("Outro", "11144477735")
+            TarefaService.definir_nivel(socio.id, "SOCIO", ator_id=None)
+            t = TarefaService.criar("Pessoal", pessoal=True, ator_id=outro.id)
+
+            assert TarefaService.pode_ver(t.id, socio.id, visor_id=socio.id) is True
+            assert TarefaService.pode_gerenciar(t.id, socio.id) is False
+
+    def test_tarefa_de_equipe_qualquer_um_pode_gerenciar(self, app, db):
+        # Não é uma permissão real — só confirma que este método não
+        # restringe tarefa de equipe; o RBAC de tarefas.* já cobre isso.
+        with app.app_context():
+            autor = _func("Autor Um", "52998224725")
+            outro = _func("Outro", "11144477735")
+            t = TarefaService.criar("Time", pessoal=False, ator_id=autor.id)
+            assert TarefaService.pode_gerenciar(t.id, outro.id) is True

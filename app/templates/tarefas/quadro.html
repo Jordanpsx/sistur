@@ -189,6 +189,11 @@
       + Nova Tarefa
     </a>
     {% endif %}
+    <a href="{{ url_for('tarefas.minhas_tarefas') }}"
+       class="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-sm font-medium"
+       style="border:1px solid var(--c-border);color:var(--c-text);min-height:44px">
+      Minhas Tarefas
+    </a>
   </div>
 
   <!-- Filtros: barra compacta única (aplica à tela inteira) -->

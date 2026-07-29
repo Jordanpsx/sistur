@@ -75,6 +75,27 @@
                       focus:outline-none focus:ring-2 focus:ring-primary/30 focus:border-primary" />
       </div>
 
+      {% if not tarefa %}
+      {# Só na criação — pessoal é imutável depois (2.13b) #}
+      <div class="flex items-center gap-2 p-3 rounded-xl border border-line bg-surface-2">
+        <input type="checkbox" id="pessoal" name="pessoal" value="1" onchange="tfAlternarPessoal()"
+               {% if pessoal_padrao %}checked{% endif %}
+               style="width:20px;height:20px;flex-shrink:0;" />
+        <label for="pessoal" class="text-sm text-content" style="margin:0;">
+          <strong>Tarefa pessoal</strong>
+          <span class="text-content-muted font-normal">— autogerenciamento, não aparece no quadro da equipe</span>
+        </label>
+      </div>
+      {% elif tarefa.pessoal %}
+      <div class="text-xs font-semibold text-content-muted flex items-center gap-1">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"
+             stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>
+        </svg>
+        Tarefa pessoal — visível só para você e quem está acima na sua árvore de supervisão.
+      </div>
+      {% endif %}
+
       <div>
         <label for="descricao" class="block text-sm font-medium text-content mb-1">Descrição (opcional)</label>
         <textarea id="descricao" name="descricao" rows="2"
@@ -115,7 +136,7 @@
             {% endfor %}
           </select>
         </div>
-        <div>
+        <div id="campo-equipe-wrap">
           <label for="equipe_id" class="block text-sm font-medium text-content mb-1">Equipe (opcional)</label>
           <select id="equipe_id" name="equipe_id"
                   class="w-full px-4 py-2.5 rounded-xl border border-line bg-surface text-sm text-content">
@@ -276,6 +297,17 @@
                        : 'Dia de referência';
   }
   alternarReferencia();
+
+  // ── Tarefa pessoal: some com o campo de equipe (2.13b) ──
+  // Só existe no formulário de criação — pessoal é imutável depois.
+  function tfAlternarPessoal() {
+    var chk = document.getElementById('pessoal');
+    var wrap = document.getElementById('campo-equipe-wrap');
+    if (!chk || !wrap) return;
+    wrap.hidden = chk.checked;
+    if (chk.checked) document.getElementById('equipe_id').value = '';
+  }
+  tfAlternarPessoal();
 
   // ── Responsáveis: multi-select com pílulas e autocompletar ──
   (function () {

@@ -527,3 +527,169 @@ class TestTelaSupervisaoNivel:
 
         corpo = client.get("/tarefas/supervisao").get_data(as_text=True)
         assert "sv-nivel-GERENTE" in corpo
+
+
+# ---------------------------------------------------------------------------
+# 2.13b — tarefas pessoais nas rotas: separação de superfícies + guards
+# ---------------------------------------------------------------------------
+
+def _com_permissoes_completas(cpf="52998224725"):
+    _db.session.add(Role(nome="root_2_13b", descricao="x", is_super_admin=True, ativo=True))
+    role = _role("op_2_13b", ("view", "create", "edit", "atribuir", "concluir", "delete"))
+    f = Funcionario(nome="Operador", cpf=cpf, ativo=True, role_id=role.id)
+    _db.session.add(f)
+    _db.session.commit()
+    return f
+
+
+class TestSuperficiesSeparadas:
+
+    def test_pessoal_nao_aparece_no_quadro(self, app, db, client):
+        with app.app_context():
+            f = _com_permissoes_completas()
+            TarefaService.criar("Minha lista pessoal", pessoal=True, ator_id=f.id)
+            fid = f.id
+        _login(client, fid)
+        corpo = client.get("/tarefas/").get_data(as_text=True)
+        assert "Minha lista pessoal" not in corpo
+
+    def test_pessoal_aparece_em_minhas_tarefas(self, app, db, client):
+        with app.app_context():
+            f = _com_permissoes_completas()
+            TarefaService.criar("Minha lista pessoal", pessoal=True, ator_id=f.id)
+            fid = f.id
+        _login(client, fid)
+        corpo = client.get("/tarefas/minhas").get_data(as_text=True)
+        assert "Minha lista pessoal" in corpo
+
+    def test_tarefa_de_equipe_nao_aparece_em_minhas_pessoais(self, app, db, client):
+        with app.app_context():
+            membro_a_id, t_a_id, _ = _cenario_duas_equipes()
+        _login(client, membro_a_id)
+        corpo = client.get("/tarefas/minhas").get_data(as_text=True)
+        # não está na seção de pessoais — mas nada garante que não apareça em
+        # "atribuídas", então confirmamos via a seção específica:
+        assert "Nenhuma tarefa pessoal ainda" in corpo
+
+    def test_atribuida_a_mim_aparece_em_minhas_tarefas(self, app, db, client):
+        with app.app_context():
+            f = _com_permissoes_completas()
+            t = TarefaService.criar("Tarefa de equipe", pessoal=False, ator_id=f.id)
+            TarefaService.atribuir_responsavel(t.id, f.id, ator_id=f.id)
+            fid = f.id
+        _login(client, fid)
+        corpo = client.get("/tarefas/minhas").get_data(as_text=True)
+        assert "Tarefa de equipe" in corpo
+
+    def test_criar_pessoal_redireciona_para_minhas(self, app, db, client):
+        with app.app_context():
+            f = _com_permissoes_completas()
+            fid = f.id
+        _login(client, fid)
+        resp = client.post("/tarefas/nova", data={"titulo": "Nova pessoal", "pessoal": "1"})
+        assert resp.status_code == 302
+        assert resp.headers["Location"].endswith("/tarefas/minhas")
+
+    def test_criar_de_equipe_redireciona_para_quadro(self, app, db, client):
+        with app.app_context():
+            f = _com_permissoes_completas()
+            fid = f.id
+        _login(client, fid)
+        resp = client.post("/tarefas/nova", data={"titulo": "Nova de equipe"})
+        assert resp.status_code == 302
+        assert resp.headers["Location"].endswith("/tarefas/")
+
+
+class TestGuardsDeGerenciarPessoal:
+
+    def _dono_e_estranho_na_mesma_area(self):
+        from app.core.models import Area
+        area = Area(name="Cozinha", slug="cozinha-2-13b")
+        _db.session.add(area)
+        _db.session.flush()
+        role = _role("op_pess", ("view", "create", "edit", "concluir", "delete"))
+        dono = Funcionario(nome="Dono", cpf="52998224725", ativo=True, role_id=role.id, area_id=area.id)
+        estranho = Funcionario(nome="Estranho", cpf="11144477735", ativo=True, role_id=role.id, area_id=area.id)
+        _db.session.add_all([dono, estranho])
+        _db.session.commit()
+        return dono, estranho
+
+    def test_estranho_nao_ve_tarefa_pessoal_de_outro(self, app, db, client):
+        with app.app_context():
+            dono, estranho = self._dono_e_estranho_na_mesma_area()
+            t = TarefaService.criar("Segredo", pessoal=True, ator_id=dono.id)
+            t_id, estranho_id = t.id, estranho.id
+        _login(client, estranho_id)
+        assert client.get(f"/tarefas/{t_id}/detalhe").status_code == 404
+
+    def test_estranho_nao_edita_tarefa_pessoal_de_outro_mesmo_com_rbac_edit(self, app, db, client):
+        with app.app_context():
+            dono, estranho = self._dono_e_estranho_na_mesma_area()
+            t = TarefaService.criar("Segredo", pessoal=True, ator_id=dono.id)
+            t_id, estranho_id = t.id, estranho.id
+        _login(client, estranho_id)
+        # tarefas.edit não é suficiente — 2.13b bloqueia por ownership
+        resp = client.post(f"/tarefas/{t_id}/editar", data={"titulo": "Hackeado"})
+        assert resp.status_code == 302
+        with app.app_context():
+            assert _db.session.get(Tarefa, t_id).titulo == "Segredo"
+
+    def test_estranho_nao_muda_status_de_pessoal_alheia(self, app, db, client):
+        with app.app_context():
+            dono, estranho = self._dono_e_estranho_na_mesma_area()
+            t = TarefaService.criar("Segredo", pessoal=True, ator_id=dono.id)
+            t_id, estranho_id = t.id, estranho.id
+        _login(client, estranho_id)
+        client.post(f"/tarefas/{t_id}/status", data={"status": "CONCLUIDA"})
+        with app.app_context():
+            assert _db.session.get(Tarefa, t_id).status == StatusTarefa.ABERTA
+
+    def test_estranho_nao_deleta_pessoal_alheia(self, app, db, client):
+        with app.app_context():
+            dono, estranho = self._dono_e_estranho_na_mesma_area()
+            t = TarefaService.criar("Segredo", pessoal=True, ator_id=dono.id)
+            t_id, estranho_id = t.id, estranho.id
+        _login(client, estranho_id)
+        client.post(f"/tarefas/{t_id}/deletar")
+        with app.app_context():
+            assert _db.session.get(Tarefa, t_id).deleted_at is None
+
+    def test_dono_edita_a_propria_pessoal_normalmente(self, app, db, client):
+        with app.app_context():
+            dono, _ = self._dono_e_estranho_na_mesma_area()
+            t = TarefaService.criar("Original", pessoal=True, ator_id=dono.id)
+            t_id, dono_id = t.id, dono.id
+        _login(client, dono_id)
+        resp = client.post(f"/tarefas/{t_id}/editar", data={"titulo": "Editado"})
+        assert resp.status_code == 302
+        with app.app_context():
+            assert _db.session.get(Tarefa, t_id).titulo == "Editado"
+
+    def test_supervisor_ve_mas_nao_edita_pessoal_do_subordinado(self, app, db, client):
+        with app.app_context():
+            dono, supervisor = self._dono_e_estranho_na_mesma_area()
+            TarefaService.definir_nivel(supervisor.id, "SUPERVISOR", ator_id=None)
+            TarefaService.definir_supervisor(dono.id, supervisor.id, ator_id=None)
+            t = TarefaService.criar("Do subordinado", pessoal=True, ator_id=dono.id)
+            t_id, supervisor_id = t.id, supervisor.id
+        _login(client, supervisor_id)
+
+        assert client.get(f"/tarefas/{t_id}/detalhe").status_code == 200
+
+        resp = client.get(f"/tarefas/{t_id}/editar")
+        assert resp.status_code == 302
+        with app.app_context():
+            assert _db.session.get(Tarefa, t_id).titulo == "Do subordinado"
+
+    def test_view_all_nao_bypassa_pessoal_alheia(self, app, db, client):
+        with app.app_context():
+            _db.session.add(Role(nome="root_va", descricao="x", is_super_admin=True, ativo=True))
+            dono = Funcionario(nome="Dono", cpf="52998224725", ativo=True)
+            role_all = _role("gestor_va", ("view", "view_all"))
+            gestor = Funcionario(nome="Gestor", cpf="11144477735", ativo=True, role_id=role_all.id)
+            _db.session.add_all([dono, gestor])
+            _db.session.commit()
+            t = TarefaService.criar("Privadíssima", pessoal=True, ator_id=dono.id)
+            t_id, gestor_id = t.id, gestor.id
+        _login(client, gestor_id)
+        assert client.get(f"/tarefas/{t_id}/detalhe").status_code == 404

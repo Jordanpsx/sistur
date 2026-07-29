@@ -39,7 +39,7 @@ _MAX_PALAVRAS_NOME = 5
 _AUDIT_TAREFA = [
     "id", "titulo", "status", "prioridade", "prazo", "modulo",
     "source_id", "area_id", "equipe_id", "periodo_tipo",
-    "periodo_referencia", "deleted_at",
+    "periodo_referencia", "pessoal", "deleted_at",
 ]
 
 _STATUS_LABELS = {
@@ -107,6 +107,7 @@ class TarefaService(BaseService):
         periodo_tipo=None,
         periodo_referencia: date | None = None,
         responsaveis_ids: list[int] | None = None,
+        pessoal: bool = False,
         ator_id: int | None = None,
     ) -> Tarefa:
         """Cria uma tarefa com vínculos opcionais e responsáveis iniciais.
@@ -119,20 +120,29 @@ class TarefaService(BaseService):
             modulo: Módulo de origem (ex.: "rh", "reservas") — opcional.
             source_id: Venue (ReservaSource) — opcional.
             area_id: Área — opcional.
-            equipe_id: Equipe (2.1) — opcional.
+            equipe_id: Equipe (2.1) — opcional. Incompatível com `pessoal=True`.
             periodo_tipo: DIA/SEMANA para checklists por período — opcional.
             periodo_referencia: O dia, ou a segunda-feira da semana — opcional.
             responsaveis_ids: Funcionários responsáveis (notificados via Aviso).
-            ator_id: ID do ator (auditoria).
+            pessoal: Tarefa de autogerenciamento (2.13b) — separada do quadro
+                de equipe; visibilidade governada pela árvore de supervisão
+                (2.13c), não pelo escopo do 2.10a. **Imutável após criação.**
+            ator_id: ID do ator (auditoria) — também o dono, quando `pessoal=True`.
 
         Returns:
             Tarefa persistida.
 
         Raises:
-            ValueError: Se título vazio ou enum/valor inválido.
+            ValueError: Se título vazio, enum/valor inválido, ou `pessoal=True`
+                com `equipe_id` preenchido.
         """
         titulo = (titulo or "").strip()
         BaseService._require(titulo, "titulo")
+        if pessoal and equipe_id is not None:
+            raise ValueError(
+                "Tarefa pessoal não pode ter equipe — é para autogerenciamento, "
+                "separada do quadro de equipe."
+            )
 
         tarefa = Tarefa(
             titulo=titulo,
@@ -145,6 +155,7 @@ class TarefaService(BaseService):
             equipe_id=equipe_id,
             periodo_tipo=_parse_enum(periodo_tipo, PeriodoTarefa, "periodo_tipo"),
             periodo_referencia=periodo_referencia,
+            pessoal=pessoal,
             criado_por_id=ator_id,
         )
         db.session.add(tarefa)
@@ -188,12 +199,18 @@ class TarefaService(BaseService):
             Tarefa atualizada.
 
         Raises:
-            ValueError: Se tarefa não encontrada, título vazio ou enum inválido.
+            ValueError: Se tarefa não encontrada, título vazio, enum inválido,
+                ou tentativa de vincular equipe a uma tarefa pessoal.
         """
         titulo = (titulo or "").strip()
         BaseService._require(titulo, "titulo")
 
         tarefa = TarefaService._get_ativa(tarefa_id)
+        # `pessoal` é imutável (2.13b) — e por ser imutável, `equipe_id`
+        # nunca pode ser reintroduzido aqui, senão a tarefa voltaria a
+        # aparecer no quadro de equipe por baixo do capô.
+        if tarefa.pessoal and equipe_id is not None:
+            raise ValueError("Tarefa pessoal não pode ter equipe.")
         snap = BaseService._snapshot(tarefa, _AUDIT_TAREFA)
 
         tarefa.titulo = titulo
@@ -417,6 +434,7 @@ class TarefaService(BaseService):
         visor_id: int | None = None,
         janela_inicio: date | None = None,
         janela_fim: date | None = None,
+        pessoal: bool | None = None,
     ) -> list[Tarefa]:
         """Lista tarefas ativas com filtros combináveis e escopo por visor.
 
@@ -428,6 +446,13 @@ class TarefaService(BaseService):
         Com `visor_id=None` (supervisão com `tarefas.view_all` / uso interno),
         nenhum escopo é aplicado. A policy vive aqui no service — o blueprint
         só decide se passa o visor conforme o RBAC.
+
+        **`pessoal` não é coberto pelo escopo acima** (2.13b) — é um filtro à
+        parte. `visor_id=None` (`tarefas.view_all`) nunca deve ser combinado
+        com `pessoal=True`/`None` para listar tarefas de terceiros: view_all é
+        bypass de escopo de **equipe**, não de privacidade pessoal (D28/D29).
+        Quem chama para montar "Minhas Tarefas" deve sempre passar o próprio
+        id como `visor_id`, nunca `None`, mesmo que o ator tenha view_all.
 
         Args:
             status: Filtra por um status específico (opcional).
@@ -441,6 +466,9 @@ class TarefaService(BaseService):
                 dos critérios esconderia metade das tarefas — a rotulada como
                 "da semana" mas sem prazo, ou a que vence na semana mas sem
                 rótulo. Ambos None = sem recorte.
+            pessoal: True = só pessoais; False = só de equipe/gerais; None
+                (padrão) = sem filtro. O quadro de equipe usa `False`; "Minhas
+                Tarefas" usa `True` — as duas superfícies não se misturam.
 
         Returns:
             Lista ordenada por prioridade (URGENTE primeiro) e prazo.
@@ -495,6 +523,8 @@ class TarefaService(BaseService):
             q = q.join(TarefaResponsavel).filter(
                 TarefaResponsavel.funcionario_id == responsavel_id
             )
+        if pessoal is not None:
+            q = q.filter(Tarefa.pessoal.is_(pessoal))
 
         if janela_inicio is not None and janela_fim is not None:
             q = q.filter(or_(
@@ -1248,6 +1278,57 @@ class TarefaService(BaseService):
                 equipe_id=tarefa.equipe_id, funcionario_id=funcionario_id
             ).first() is not None
         return False
+
+    @staticmethod
+    def pode_ver(tarefa_id: int, funcionario_id: int, visor_id: int | None) -> bool:
+        """Guard de IDOR unificado (2.13b) — compõe escopo de equipe + firewall pessoal.
+
+        Tarefa pessoal usa **sempre** `pode_ver_tarefas_pessoais`, mesmo para
+        quem tem `tarefas.view_all` (`visor_id=None`): view_all é bypass de
+        escopo de **equipe** (2.10a), nunca de conteúdo pessoal (D28/D29).
+        Tarefa de equipe segue exatamente a regra existente do 2.10a, sem
+        nenhuma mudança — `visor_id=None` continua enxergando tudo.
+
+        Args:
+            tarefa_id: PK da tarefa.
+            funcionario_id: Quem está tentando ver.
+            visor_id: `None` = bypass do escopo de equipe (`tarefas.view_all`);
+                caso contrário, o próprio `funcionario_id` (escopo aplicado).
+
+        Returns:
+            True se `funcionario_id` pode ver a tarefa.
+        """
+        tarefa = db.session.get(Tarefa, tarefa_id)
+        if not tarefa or tarefa.deleted_at is not None:
+            return False
+        if tarefa.pessoal:
+            return TarefaService.pode_ver_tarefas_pessoais(funcionario_id, tarefa.criado_por_id)
+        if visor_id is None:
+            return True
+        return TarefaService.visivel_para(tarefa_id, visor_id)
+
+    @staticmethod
+    def pode_gerenciar(tarefa_id: int, funcionario_id: int) -> bool:
+        """Quem pode criar/editar/mudar status/excluir a tarefa (2.13b, D25).
+
+        Tarefa pessoal: **só o dono** — nem quem está acima na árvore de
+        supervisão pode gerenciar, só ver e comentar (D25). Tarefa de
+        equipe: sem restrição adicional aqui — continua inteiramente
+        governada pelo RBAC de `tarefas.*` já existente (2.10a).
+
+        Args:
+            tarefa_id: PK da tarefa.
+            funcionario_id: Quem está tentando agir.
+
+        Returns:
+            True se `funcionario_id` pode gerenciar a tarefa.
+        """
+        tarefa = db.session.get(Tarefa, tarefa_id)
+        if not tarefa or tarefa.deleted_at is not None:
+            return False
+        if tarefa.pessoal:
+            return tarefa.criado_por_id == funcionario_id
+        return True
 
     # ------------------------------------------------------------------
     # Árvore de supervisão (2.13c) — exclusiva de Tarefas, não é RBAC

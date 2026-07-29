@@ -101,6 +101,13 @@ class Tarefa(db.Model):
         index=True,
     )
 
+    # Tarefa pessoal (2.13b): autogerenciamento, separado do quadro de
+    # equipe. Imutável após criação — igual `criado_por_id`. `pessoal=True`
+    # exige `equipe_id=None` (validado no service); a visibilidade não usa
+    # o escopo do 2.10a, usa `TarefaService.pode_ver_tarefas_pessoais`
+    # (árvore de supervisão, 2.13c).
+    pessoal = db.Column(db.Boolean, nullable=False, default=False, index=True)
+
     # Checklist por período (brainstorming jul/2026)
     periodo_tipo = db.Column(db.Enum(PeriodoTarefa, native_enum=False), nullable=True)
     periodo_referencia = db.Column(db.Date, nullable=True)

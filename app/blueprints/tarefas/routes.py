@@ -57,9 +57,23 @@ def _visor_id() -> int | None:
 
 
 def _fora_do_escopo(tarefa_id: int) -> bool:
-    """Guard de IDOR: True se o usuário escopado não pode ver/agir na tarefa."""
-    visor = _visor_id()
-    return visor is not None and not TarefaService.visivel_para(tarefa_id, visor)
+    """Guard de IDOR: True se o usuário não pode ver a tarefa.
+
+    Compõe o escopo de equipe (2.10a) com o firewall de tarefas pessoais
+    (2.13b/c) via `TarefaService.pode_ver` — ver docstring de lá para a regra
+    completa, em especial por que `tarefas.view_all` não bypassa privacidade.
+    """
+    return not TarefaService.pode_ver(tarefa_id, _get_ator_id(), _visor_id())
+
+
+def _sem_permissao_de_gerenciar(tarefa_id: int) -> bool:
+    """Guard de mutação (2.13b, D25): True se não pode criar/editar/excluir.
+
+    Mais estrito que `_fora_do_escopo` — quem está acima na árvore de
+    supervisão VÊ uma tarefa pessoal alheia, mas só o dono pode mexer nela.
+    Tarefa de equipe: sempre False aqui (RBAC de `tarefas.*` já cobre).
+    """
+    return not TarefaService.pode_gerenciar(tarefa_id, _get_ator_id())
 
 
 def _redirect_quadro():
@@ -95,15 +109,19 @@ def _referenciaveis(visor_id: int | None) -> list[dict]:
 
     Só entra o que o usuário já poderia ver (mesmo escopo do quadro, 2.10a) —
     o autocomplete não pode virar um índice de tarefas de outras equipes.
+    `pessoal=False` de propósito (2.13b): mesmo quem tem `tarefas.view_all`
+    (`visor_id=None`, sem filtro de equipe nenhum) não pode ter o picker
+    sugerindo tarefas pessoais de terceiros — view_all é bypass de equipe,
+    não de privacidade pessoal (D28/D29).
 
     Args:
-        visor_id: Escopo de visibilidade; None enxerga tudo.
+        visor_id: Escopo de visibilidade; None enxerga tudo (exceto pessoais).
 
     Returns:
         Lista de dicts com `token` (o que é inserido no texto), `rotulo` e
         `extra` (contexto exibido em cinza na sugestão).
     """
-    tarefas = TarefaService.listar(visor_id=visor_id)
+    tarefas = TarefaService.listar(visor_id=visor_id, pessoal=False)
     alvos: list[dict] = []
     for t in tarefas:
         alvos.append({
@@ -159,14 +177,18 @@ def quadro():
         janela_ini, janela_fim, rotulo_periodo = TarefaService.janela_periodo(periodo, ref)
 
     visor = _visor_id()
+    # pessoal=False: o quadro de equipe nunca mostra tarefas pessoais (2.13b)
+    # — elas têm tela própria em /tarefas/minhas.
     ativas = TarefaService.listar(
         area_id=area_id, equipe_id=equipe_id, responsavel_id=responsavel_id,
         visor_id=visor, janela_inicio=janela_ini, janela_fim=janela_fim,
+        pessoal=False,
     )
     concluidas = TarefaService.listar(
         status=StatusTarefa.CONCLUIDA,
         area_id=area_id, equipe_id=equipe_id, responsavel_id=responsavel_id,
         visor_id=visor, janela_inicio=janela_ini, janela_fim=janela_fim,
+        pessoal=False,
     )
 
     colunas = {
@@ -203,6 +225,38 @@ def quadro():
     )
 
 
+@bp.route("/minhas")
+@login_required
+@require_permission("tarefas", "view")
+def minhas_tarefas():
+    """Minhas Tarefas (2.13b): autogerenciamento, separado do quadro de equipe.
+
+    Duas listas, sempre restritas ao próprio ator — nunca ao bypass de
+    `tarefas.view_all`, que é escopo de EQUIPE, não desta tela (D28/D29):
+
+    1. **Pessoais** — tarefas que o ator criou com `pessoal=True`. Ninguém
+       além do dono e de quem está acima dele na árvore de supervisão
+       (2.13c) as vê; aqui é sempre a visão do próprio dono.
+    2. **Atribuídas a mim** — tarefas de equipe onde o ator é responsável.
+       Continuam regidas pelo RBAC normal (2.10a); aparecem aqui só para
+       centralizar "o que é meu" num único lugar.
+    """
+    ator_id = _get_ator_id()
+    pessoais = TarefaService.listar(visor_id=ator_id, pessoal=True, incluir_encerradas=True)
+    atribuidas = TarefaService.listar(
+        visor_id=_visor_id(), pessoal=False, responsavel_id=ator_id, incluir_encerradas=True,
+    )
+    return render_template(
+        "tarefas/minhas.html",
+        pessoais=pessoais,
+        atribuidas=atribuidas,
+        # Tarefas de equipe continuam sob o RBAC normal — só linka pro editor
+        # quem de fato tem tarefas.edit (evita 403 ao clicar).
+        pode_editar_equipe=has_permission(ator_id, "tarefas", "edit"),
+        hoje=date.today(),
+    )
+
+
 @bp.route("/nova", methods=["GET", "POST"])
 @login_required
 @require_permission("tarefas", "create")
@@ -214,10 +268,17 @@ def nova_tarefa():
         descricao, prioridade, prazo, area_id, equipe_id,
         periodo_tipo, periodo_referencia: Opcionais.
         responsaveis (list[int]): IDs dos responsáveis (multi).
+        pessoal (str): "1" = tarefa de autogerenciamento (2.13b) — separada
+            do quadro de equipe; incompatível com `equipe_id`.
     """
     if request.method == "GET":
-        return render_template("tarefas/form.html", tarefa=None, **_contexto_form())
+        return render_template(
+            "tarefas/form.html", tarefa=None,
+            pessoal_padrao=request.args.get("pessoal") == "1",
+            **_contexto_form(),
+        )
 
+    pessoal = request.form.get("pessoal") == "1"
     try:
         t = TarefaService.criar(
             titulo=request.form.get("titulo", ""),
@@ -229,13 +290,17 @@ def nova_tarefa():
             periodo_tipo=request.form.get("periodo_tipo") or None,
             periodo_referencia=_parse_date(request.form.get("periodo_referencia")),
             responsaveis_ids=[int(x) for x in request.form.getlist("responsaveis") if x.isdigit()],
+            pessoal=pessoal,
             ator_id=_get_ator_id(),
         )
         flash(f"Tarefa '{t.titulo}' criada.", "sucesso")
-        return redirect(url_for("tarefas.quadro"))
+        # Pessoal não aparece no quadro de equipe — mandar pra lá seria confuso.
+        return redirect(url_for("tarefas.minhas_tarefas" if t.pessoal else "tarefas.quadro"))
     except ValueError as exc:
         flash(str(exc), "erro")
-        return render_template("tarefas/form.html", tarefa=None, **_contexto_form()), 400
+        return render_template(
+            "tarefas/form.html", tarefa=None, pessoal_padrao=pessoal, **_contexto_form()
+        ), 400
 
 
 @bp.route("/<int:tarefa_id>/editar", methods=["GET", "POST"])
@@ -250,6 +315,12 @@ def editar_tarefa(tarefa_id: int):
     tarefa = db.session.get(Tarefa, tarefa_id)
     if not tarefa or tarefa.deleted_at is not None or _fora_do_escopo(tarefa_id):
         flash("Tarefa não encontrada.", "erro")
+        return redirect(url_for("tarefas.quadro"))
+    if _sem_permissao_de_gerenciar(tarefa_id):
+        # Quem está acima na árvore de supervisão VÊ a tarefa pessoal (passou
+        # em _fora_do_escopo acima), mas só o dono edita (D25) — sem tela de
+        # edição própria pra isso ainda, então nega e explica.
+        flash("Você pode ver esta tarefa pessoal, mas só o dono pode editá-la.", "erro")
         return redirect(url_for("tarefas.quadro"))
 
     if request.method == "GET":
@@ -302,7 +373,7 @@ def editar_tarefa(tarefa_id: int):
         TarefaService.registrar_observacao(tarefa_id, observacao, ator_id)
 
     flash("Tarefa atualizada.", "sucesso")
-    return redirect(url_for("tarefas.quadro"))
+    return redirect(url_for("tarefas.minhas_tarefas" if tarefa.pessoal else "tarefas.quadro"))
 
 
 @bp.route("/<int:tarefa_id>/status", methods=["POST"])
@@ -314,7 +385,7 @@ def mudar_status(tarefa_id: int):
     Form fields:
         status (str): ABERTA | EM_ANDAMENTO | CONCLUIDA | CANCELADA.
     """
-    if _fora_do_escopo(tarefa_id):
+    if _fora_do_escopo(tarefa_id) or _sem_permissao_de_gerenciar(tarefa_id):
         flash("Tarefa não encontrada.", "erro")
         return _redirect_quadro()
     try:
@@ -329,7 +400,7 @@ def mudar_status(tarefa_id: int):
 @require_permission("tarefas", "delete")
 def deletar_tarefa(tarefa_id: int):
     """Exclui (soft-delete) uma tarefa."""
-    if _fora_do_escopo(tarefa_id):
+    if _fora_do_escopo(tarefa_id) or _sem_permissao_de_gerenciar(tarefa_id):
         flash("Tarefa não encontrada.", "erro")
         return _redirect_quadro()
     try:
@@ -432,7 +503,7 @@ def adicionar_checklist(tarefa_id: int):
     Form fields:
         descricao (str): Texto do item. Obrigatório.
     """
-    if _fora_do_escopo(tarefa_id):
+    if _fora_do_escopo(tarefa_id) or _sem_permissao_de_gerenciar(tarefa_id):
         flash("Tarefa não encontrada.", "erro")
         return _redirect_quadro()
     try:
@@ -445,9 +516,13 @@ def adicionar_checklist(tarefa_id: int):
 
 
 def _item_checklist_no_escopo(item_id: int) -> TarefaChecklistItem | None:
-    """Resolve o item e aplica o guard de escopo via a tarefa dele."""
+    """Resolve o item e aplica os guards de escopo/gerenciar via a tarefa dele.
+
+    Usado só por rotas de MUTAÇÃO (alternar/remover) — por isso checa
+    `_sem_permissao_de_gerenciar` também, não só a visibilidade.
+    """
     item = db.session.get(TarefaChecklistItem, item_id)
-    if not item or _fora_do_escopo(item.tarefa_id):
+    if not item or _fora_do_escopo(item.tarefa_id) or _sem_permissao_de_gerenciar(item.tarefa_id):
         return None
     return item
 

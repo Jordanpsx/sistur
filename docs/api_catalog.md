@@ -2356,6 +2356,38 @@ mutações (`/editar`, `/status`, `/deletar`): tarefa fora do escopo responde co
 "não encontrada".
 
 **Query params:** `area_id` (int), `equipe_id` (int), `responsavel_id` (int) — todos opcionais.
+Nunca mostra tarefas pessoais (2.13b) — elas têm tela própria, ver abaixo.
+
+### Tarefas pessoais (2.13b)
+
+> Autogerenciamento, separado do quadro de equipe. `Tarefa.pessoal` (bool, **imutável** após
+> criação) — `pessoal=True` exige `equipe_id=None` (`ValueError` caso contrário, na criação e
+> em qualquer tentativa de reintroduzir equipe na edição).
+
+**`GET /tarefas/minhas`** — tela "Minhas Tarefas". **Auth:** `tarefas.view`.
+
+Duas listas, sempre restritas ao próprio ator:
+- **Pessoais** — tudo que o ator criou com `pessoal=True`.
+- **Atribuídas a mim** — tarefas de equipe onde o ator é responsável (governadas pelo RBAC
+  normal do 2.10a; aqui só centraliza "o que é meu").
+
+`tarefas.view_all` **nunca** é aplicado à lista de pessoais — mesmo quem tem essa permissão só
+vê as próprias (D28/D29: view_all é bypass de escopo de equipe, não de privacidade pessoal).
+
+**Visibilidade e edição de uma tarefa pessoal** (`TarefaService.pode_ver` / `pode_gerenciar`,
+consumindo a árvore de supervisão do 2.13c):
+
+| Quem | Vê (`/detalhe`, comenta) | Gerencia (edita/muda status/exclui) |
+|---|---|---|
+| Dono | ✅ | ✅ |
+| Quem está acima na árvore de supervisão (2.13c) | ✅ | ❌ |
+| `SOCIO` (bypass por nível) | ✅ | ❌ |
+| Qualquer outro, mesmo com `tarefas.view_all` | ❌ | ❌ |
+
+`GET/POST /tarefas/<id>/editar` nega **ambos** os verbos para quem só pode ver (não é dono) —
+não existe hoje uma tela de edição parcial "só visualização"; quem tenta abrir o formulário de
+uma pessoal alheia é redirecionado com flash explicando o motivo. `/detalhe` (fragmento do
+modal) continua liberado para quem pode ver, incluindo comentar.
 
 ### `GET+POST /tarefas/nova`
 
@@ -2363,19 +2395,21 @@ Cria tarefa. **Auth:** `tarefas.create`
 
 **Form fields:** `titulo` (obrigatório), `descricao`, `prioridade` (BAIXA/NORMAL/ALTA/URGENTE),
 `prazo` (ISO), `area_id`, `equipe_id`, `periodo_tipo` (DIA/SEMANA), `periodo_referencia` (ISO),
-`responsaveis` (multi int — cada um é notificado via Aviso).
+`responsaveis` (multi int — cada um é notificado via Aviso), `pessoal` ("1" = tarefa pessoal,
+2.13b — incompatível com `equipe_id`). Redireciona para `/tarefas/minhas` quando `pessoal`,
+senão para o quadro.
 
 ### `GET+POST /tarefas/<id>/editar`
 
 Edita campos, sincroniza responsáveis e acrescenta observação do coordenador.
-**Auth:** `tarefas.edit`
+**Auth:** `tarefas.edit` **+** dono, se a tarefa for pessoal (2.13b — ver tabela acima).
 
-**Form fields:** os mesmos de `nova`, mais `observacao` (str — acrescentada ao
-histórico datado em `observacoes_coordenacao`).
+**Form fields:** os mesmos de `nova` (exceto `pessoal`, imutável), mais `observacao` (str —
+acrescentada ao histórico datado em `observacoes_coordenacao`).
 
 ### `POST /tarefas/<id>/status`
 
-Move a tarefa no quadro. **Auth:** `tarefas.concluir`
+Move a tarefa no quadro. **Auth:** `tarefas.concluir` **+** dono, se pessoal.
 
 **Form fields:** `status` (ABERTA | EM_ANDAMENTO | CONCLUIDA | CANCELADA).
 Concluir notifica o criador (se não for quem concluiu). Mudar para o mesmo
@@ -2383,7 +2417,7 @@ status retorna erro amigável via flash.
 
 ### `POST /tarefas/<id>/deletar`
 
-Exclui (soft-delete). **Auth:** `tarefas.delete`
+Exclui (soft-delete). **Auth:** `tarefas.delete` **+** dono, se pessoal.
 
 ### `POST /tarefas/<id>/comentar`
 
