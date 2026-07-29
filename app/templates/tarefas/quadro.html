@@ -78,6 +78,21 @@
       background: var(--c-surface-2); border: 1px solid var(--c-border);
     }
 
+    /* ── Seletor proeminente de equipe (2.10e) — abas roláveis, acima dos filtros ── */
+    .kb-equipes-nav {
+      display: flex; gap: .5rem; overflow-x: auto; -webkit-overflow-scrolling: touch;
+      margin-bottom: 1rem; padding-bottom: .2rem;
+    }
+    .kb-equipes-nav__item {
+      flex: 0 0 auto; display: inline-flex; align-items: center; min-height: 44px;
+      padding: 0 1rem; border-radius: 10px; font-size: .82rem; font-weight: 600;
+      color: var(--c-text); background: var(--c-surface); border: 1px solid var(--c-border);
+      text-decoration: none; white-space: nowrap;
+    }
+    .kb-equipes-nav__item.is-active {
+      background: var(--primary); border-color: var(--primary); color: #fff;
+    }
+
     /* ── Raias abertas: cabeçalho + fundo sutil, sem caixa fechada ── */
     .kb-grid { display: grid; grid-template-columns: 1fr; gap: 1.25rem; }
     @media (min-width: 768px) { .kb-grid { grid-template-columns: 1fr 1fr 1fr; } }
@@ -211,6 +226,28 @@
   </p>
   {% endif %}
 
+  {% if not pessoal and equipes %}
+  {# Seletor proeminente de quadro por equipe (2.10e) — substitui o antigo <select> discreto.
+     Persiste na URL via equipe_id, preservando os demais filtros ativos. #}
+  {% set _base_equipes = {'area_id': area_id_filtro or '', 'responsavel_id': responsavel_id_filtro or '',
+                           'periodo': periodo} %}
+  {% if periodo %}{% set _ = _base_equipes.update({'ref': ref.isoformat()}) %}{% endif %}
+  <nav class="kb-equipes-nav" role="tablist" aria-label="Selecionar quadro de equipe">
+    <a href="{{ url_for('tarefas.quadro', **_base_equipes) }}"
+       class="kb-equipes-nav__item {{ 'is-active' if not equipe_id_filtro }}"
+       role="tab" aria-selected="{{ 'true' if not equipe_id_filtro else 'false' }}">
+      Todas as equipes
+    </a>
+    {% for eq in equipes %}
+    <a href="{{ url_for('tarefas.quadro', equipe_id=eq.id, **_base_equipes) }}"
+       class="kb-equipes-nav__item {{ 'is-active' if equipe_id_filtro == eq.id }}"
+       role="tab" aria-selected="{{ 'true' if equipe_id_filtro == eq.id else 'false' }}">
+      {{ eq.nome }}
+    </a>
+    {% endfor %}
+  </nav>
+  {% endif %}
+
   <!-- Filtros: barra compacta única (aplica à tela inteira) -->
   <form method="get" class="kb-toolbar">
     <span class="kb-toolbar__rotulo">
@@ -220,8 +257,9 @@
       </svg>
       Filtros
     </span>
-    {# Área/equipe/responsável não fazem sentido em "Minhas Tarefas" — a tela
-       é, por definição, de uma pessoa só. O período continua valendo. #}
+    {# Área/responsável não fazem sentido em "Minhas Tarefas" — a tela é, por
+       definição, de uma pessoa só. O período continua valendo. A equipe saiu
+       daqui e virou o seletor proeminente acima (2.10e). #}
     {% if not pessoal %}
     <select name="area_id" onchange="this.form.submit()" class="kb-filtro">
       <option value="">Área: todas</option>
@@ -229,12 +267,7 @@
       <option value="{{ area.id }}" {% if area_id_filtro == area.id %}selected{% endif %}>{{ area.name }}</option>
       {% endfor %}
     </select>
-    <select name="equipe_id" onchange="this.form.submit()" class="kb-filtro">
-      <option value="">Equipe: todas</option>
-      {% for eq in equipes %}
-      <option value="{{ eq.id }}" {% if equipe_id_filtro == eq.id %}selected{% endif %}>{{ eq.nome }}</option>
-      {% endfor %}
-    </select>
+    {% if equipe_id_filtro %}<input type="hidden" name="equipe_id" value="{{ equipe_id_filtro }}" />{% endif %}
     <select name="responsavel_id" onchange="this.form.submit()" class="kb-filtro">
       <option value="">Responsável: todos</option>
       {% for f in funcionarios %}

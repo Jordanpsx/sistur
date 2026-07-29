@@ -84,6 +84,56 @@ class TestQuadroEscopado:
         assert "Tarefa Beta".encode() in resp.data
 
 
+class TestSeletorProeminenteDeEquipe:
+    """2.10e — seletor de quadro por equipe, promovido do <select> discreto para
+    abas roláveis persistidas na URL via `equipe_id`."""
+
+    def test_mostra_so_as_proprias_equipes_para_usuario_escopado(self, app, db, client):
+        with app.app_context():
+            membro_a_id, _, _ = _cenario_duas_equipes()
+        _login(client, membro_a_id)
+        corpo = client.get("/tarefas/").get_data(as_text=True)
+        assert "Equipe A" in corpo
+        assert "Equipe B" not in corpo
+
+    def test_todas_as_equipes_e_a_aba_ativa_por_padrao(self, app, db, client):
+        with app.app_context():
+            membro_a_id, _, _ = _cenario_duas_equipes()
+        _login(client, membro_a_id)
+        corpo = client.get("/tarefas/").get_data(as_text=True)
+        assert 'kb-equipes-nav__item is-active' in corpo
+        assert "Todas as equipes" in corpo
+
+    def test_selecionar_equipe_marca_aba_ativa_e_filtra(self, app, db, client):
+        with app.app_context():
+            membro_a_id, t_a_id, t_b_id = _cenario_duas_equipes()
+            eq_a_id = _db.session.get(Tarefa, t_a_id).equipe_id
+        _login(client, membro_a_id)
+        resp = client.get(f"/tarefas/?equipe_id={eq_a_id}")
+        corpo = resp.get_data(as_text=True)
+        assert resp.status_code == 200
+        assert f"equipe_id={eq_a_id}" in corpo
+        assert 'kb-equipes-nav__item is-active' in corpo
+        assert "Tarefa Alfa" in corpo
+
+    def test_troca_de_equipe_preserva_o_periodo_na_url(self, app, db, client):
+        with app.app_context():
+            membro_a_id, t_a_id, _ = _cenario_duas_equipes()
+            eq_a_id = _db.session.get(Tarefa, t_a_id).equipe_id
+        _login(client, membro_a_id)
+        corpo = client.get("/tarefas/?periodo=SEMANA").get_data(as_text=True)
+        assert f"equipe_id={eq_a_id}" in corpo
+        assert "periodo=SEMANA" in corpo
+
+    def test_minhas_tarefas_nao_exibe_o_seletor_de_equipe(self, app, db, client):
+        """A classe CSS fica no <style> global; o que importa é o elemento <nav> não renderizar."""
+        with app.app_context():
+            membro_a_id, _, _ = _cenario_duas_equipes()
+        _login(client, membro_a_id)
+        corpo = client.get("/tarefas/minhas").get_data(as_text=True)
+        assert '<nav class="kb-equipes-nav"' not in corpo
+
+
 class TestGuardIDOR:
 
     def test_status_fora_do_escopo_nao_muda(self, app, db, client):
@@ -758,11 +808,14 @@ class TestMinhasTarefasParidade:
         assert 'name="periodo"' in corpo          # período continua valendo
 
     def test_quadro_de_equipe_mantem_os_filtros(self, app, db, client):
+        """O filtro por equipe virou o seletor proeminente de abas (2.10e) —
+        não é mais um <select>, mas os links continuam levando `equipe_id` na URL."""
         with app.app_context():
             membro_a_id, _, _ = _cenario_duas_equipes()
         _login(client, membro_a_id)
         corpo = client.get("/tarefas/").get_data(as_text=True)
-        assert 'name="equipe_id"' in corpo
+        assert 'kb-equipes-nav' in corpo
+        assert 'equipe_id=' in corpo
         assert 'name="responsavel_id"' in corpo
 
     def test_botao_nova_aponta_para_pessoal(self, app, db, client):

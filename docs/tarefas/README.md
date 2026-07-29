@@ -155,6 +155,21 @@ pessoa só); o de período fica. Tarefas de equipe onde o ator é responsável a
 
 ---
 
+## 2.10e — Seletor proeminente de quadro por equipe
+
+No quadro de equipe (`modo_pessoal=False`), o filtro de equipe deixou de ser o `<select>`
+discreto ao lado de área/responsável e virou uma barra de abas roláveis (`kb-equipes-nav`) logo
+abaixo do cabeçalho — a equipe atual fica visível sem precisar abrir um dropdown. Persiste na
+URL via `equipe_id`, como antes; os links preservam `area_id`/`responsavel_id`/`periodo`/`ref`
+ativos. A lista de abas é a mesma `equipes` já escopada pelo backend (só as equipes do usuário,
+a menos que ele tenha `tarefas.view_all`) — nenhuma mudança de escopo, só de apresentação.
+
+Como a equipe saiu do `<form>` de filtros, um `<input type="hidden" name="equipe_id">` carrega o
+valor ativo quando o usuário troca área/responsável/período pelo form, para não perder o filtro
+de equipe ao submeter. Em "Minhas Tarefas" a barra não aparece — equipe não é filtro ali.
+
+---
+
 ## 2.13c — Hierarquia de visibilidade (árvore de supervisão)
 
 > **Exclusiva de Tarefas.** Não é RBAC, não toca `Role`/`RolePermission`, e não substitui o escopo
