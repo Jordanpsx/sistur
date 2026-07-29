@@ -19,7 +19,7 @@ from app.core.models import Area
 from app.core.permissions import has_permission, require_permission
 from app.extensions import db
 from app.models.funcionario import Funcionario
-from app.models.tarefa import StatusTarefa, Tarefa, TarefaChecklistItem, TarefaComentario
+from app.models.tarefa import ORDEM_NIVEL_TAREFA, NivelTarefa, StatusTarefa, Tarefa, TarefaChecklistItem, TarefaComentario
 from app.services.organizacao_service import OrganizacaoService
 from app.services.tarefa_service import TarefaService
 
@@ -489,19 +489,22 @@ def remover_checklist(item_id: int):
 def _montar_arvores_por_area() -> list[dict]:
     """Monta a floresta de supervisão de cada área, para a tela de admin.
 
-    Uma área com ninguém na árvore ainda simplesmente não aparece na lista —
+    Uma área sem ninguém na árvore/com nível atribuído não aparece na lista —
     a tela mostra só o que já tem alguma atribuição, mais o formulário para
-    começar uma nova.
+    começar uma nova. Raízes sem área (Gerência/Sócios cross-área, por
+    natureza do cargo — 2.13c revisão) caem no grupo "Liderança (sem área)".
 
     Returns:
-        Lista de dicts {area, raizes}, onde cada raiz é um nó
-        {funcionario, filhos: [nós...]} — quem não tem supervisor é raiz.
+        Lista de dicts {area, raizes}, onde `area` é None para o grupo sem
+        área, e cada raiz é um nó {funcionario, nivel, filhos: [nós...]} —
+        quem não tem supervisor é raiz.
     """
     mapa = TarefaService.mapa_supervisao()
-    if not mapa:
+    niveis = TarefaService.mapa_niveis()
+    ids = set(mapa.keys()) | set(mapa.values()) | set(niveis.keys())
+    if not ids:
         return []
 
-    ids = set(mapa.keys()) | set(mapa.values())
     funcionarios = {
         f.id: f
         for f in db.session.query(Funcionario).filter(Funcionario.id.in_(ids)).all()
@@ -516,26 +519,31 @@ def _montar_arvores_por_area() -> list[dict]:
         filhos = sorted(filhos_de.get(fid, []), key=lambda x: funcionarios[x].nome if x in funcionarios else "")
         return {
             "funcionario": f,
+            "nivel": niveis.get(fid, NivelTarefa.FUNCIONARIO),
             "filhos": [montar_no(cid) for cid in filhos if cid in funcionarios],
         }
 
     raizes_ids = [fid for fid in ids if fid not in mapa]  # sem supervisor = raiz
-    por_area: dict[int, list[dict]] = {}
+    por_area: dict[int | None, list[dict]] = {}
     for fid in raizes_ids:
         f = funcionarios.get(fid)
-        if not f or f.area_id is None:
+        if not f:
             continue
         por_area.setdefault(f.area_id, []).append(montar_no(fid))
 
+    areas_com_raiz = {aid for aid in por_area if aid is not None}
     areas = {
         a.id: a
-        for a in db.session.query(Area).filter(Area.id.in_(por_area.keys())).all()
+        for a in db.session.query(Area).filter(Area.id.in_(areas_com_raiz)).all()
     }
-    return [
+    blocos = [
         {"area": areas[area_id], "raizes": sorted(raizes, key=lambda n: n["funcionario"].nome)}
         for area_id, raizes in por_area.items()
-        if area_id in areas
+        if area_id is not None and area_id in areas
     ]
+    if None in por_area:
+        blocos.append({"area": None, "raizes": sorted(por_area[None], key=lambda n: n["funcionario"].nome)})
+    return blocos
 
 
 @bp.route("/supervisao", methods=["GET"])
@@ -544,21 +552,52 @@ def _montar_arvores_por_area() -> list[dict]:
 def supervisao():
     """Tela de administração da árvore de supervisão (2.13c).
 
-    Mostra a floresta de supervisão isolada por área e o formulário de
-    atribuição — o seletor de supervisor só lista quem está na mesma área do
-    funcionário escolhido (o service revalida no servidor).
+    Mostra a floresta de supervisão isolada por área e dois formulários:
+    atribuição de nível hierárquico e de supervisor direto. O seletor de
+    supervisor filtra por JS conforme a regra do nível (mesma área só quando
+    o funcionário escolhido é FUNCIONARIO); o service revalida tudo no
+    servidor de qualquer forma.
     """
     funcionarios = (
         db.session.query(Funcionario)
-        .filter(Funcionario.ativo.is_(True), Funcionario.area_id.isnot(None))
+        .filter(Funcionario.ativo.is_(True))
         .order_by(Funcionario.nome)
         .all()
     )
+    niveis = TarefaService.mapa_niveis()
     return render_template(
         "tarefas/supervisao.html",
         arvores=_montar_arvores_por_area(),
         funcionarios=funcionarios,
+        niveis=niveis,
+        NivelTarefa=NivelTarefa,
+        ordem_nivel=ORDEM_NIVEL_TAREFA,
     )
+
+
+@bp.route("/supervisao/nivel", methods=["POST"])
+@login_required
+@_super_admin_required
+def supervisao_nivel():
+    """Atribui o nível hierárquico de um funcionário na árvore de Tarefas.
+
+    Form fields:
+        funcionario_id (int): Obrigatório.
+        nivel (str): "FUNCIONARIO" | "SUPERVISOR" | "GERENTE" | "SOCIO".
+    """
+    try:
+        funcionario_id = int(request.form["funcionario_id"])
+        nivel = request.form["nivel"]
+    except (KeyError, ValueError):
+        flash("Selecione o funcionário e o nível.", "erro")
+        return redirect(url_for("tarefas.supervisao"))
+
+    try:
+        TarefaService.definir_nivel(funcionario_id, nivel, ator_id=_get_ator_id())
+        flash("Nível atribuído.", "sucesso")
+    except ValueError as exc:
+        flash(str(exc), "erro")
+    return redirect(url_for("tarefas.supervisao"))
 
 
 @bp.route("/supervisao/definir", methods=["POST"])

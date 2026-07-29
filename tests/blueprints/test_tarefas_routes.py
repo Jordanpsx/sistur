@@ -14,7 +14,7 @@ from datetime import date
 from app.extensions import db as _db
 from app.models.funcionario import Funcionario
 from app.models.role import Role, RolePermission
-from app.models.tarefa import StatusTarefa, Tarefa
+from app.models.tarefa import NivelTarefa, StatusTarefa, Tarefa
 from app.services.organizacao_service import OrganizacaoService
 from app.services.tarefa_service import TarefaService
 
@@ -393,6 +393,7 @@ class TestTelaSupervisao:
             sub = Funcionario(nome="Sub Um", cpf="35272227853", ativo=True, area_id=area.id)
             _db.session.add_all([chefe, sub])
             _db.session.commit()
+            TarefaService.definir_nivel(chefe.id, "SUPERVISOR", ator_id=None)
             chefe_id, sub_id = chefe.id, sub.id
             fid = _super_admin().id
         _login(client, fid)
@@ -400,6 +401,12 @@ class TestTelaSupervisao:
         resp = client.post("/tarefas/supervisao/definir",
                            data={"funcionario_id": sub_id, "supervisor_id": chefe_id})
         assert resp.status_code == 302
+
+        with app.app_context():
+            from app.models.tarefa import TarefaSupervisao
+            assert _db.session.query(TarefaSupervisao).filter_by(
+                funcionario_id=sub_id, supervisor_id=chefe_id
+            ).count() == 1
 
         corpo = client.get("/tarefas/supervisao").get_data(as_text=True)
         assert "Chefe Um" in corpo
@@ -412,6 +419,7 @@ class TestTelaSupervisao:
             sub = Funcionario(nome="Sub", cpf="35272227853", ativo=True, area_id=a2.id)
             _db.session.add_all([chefe, sub])
             _db.session.commit()
+            TarefaService.definir_nivel(chefe.id, "SUPERVISOR", ator_id=None)
             chefe_id, sub_id = chefe.id, sub.id
             fid = _super_admin().id
         _login(client, fid)
@@ -431,6 +439,7 @@ class TestTelaSupervisao:
             sub = Funcionario(nome="Sub", cpf="35272227853", ativo=True, area_id=area.id)
             _db.session.add_all([chefe, sub])
             _db.session.commit()
+            TarefaService.definir_nivel(chefe.id, "SUPERVISOR", ator_id=None)
             TarefaService.definir_supervisor(sub.id, chefe.id, ator_id=None)
             sub_id = sub.id
             fid = _super_admin().id
@@ -439,8 +448,13 @@ class TestTelaSupervisao:
         resp = client.post(f"/tarefas/supervisao/{sub_id}/remover")
         assert resp.status_code == 302
 
-        corpo = client.get("/tarefas/supervisao").get_data(as_text=True)
-        assert "Nenhum supervisor atribuído ainda." in corpo
+        with app.app_context():
+            from app.models.tarefa import TarefaSupervisao
+            # Sub vira raiz da própria árvore — a aresta some.
+            assert _db.session.query(TarefaSupervisao).filter_by(funcionario_id=sub_id).count() == 0
+
+        resp2 = client.get("/tarefas/supervisao")
+        assert resp2.status_code == 200
 
     def test_campos_ausentes_nao_quebra(self, app, db, client):
         with app.app_context():
@@ -448,3 +462,68 @@ class TestTelaSupervisao:
         _login(client, fid)
         resp = client.post("/tarefas/supervisao/definir", data={})
         assert resp.status_code == 302
+
+
+class TestTelaSupervisaoNivel:
+
+    def test_atribuir_nivel_happy_path(self, app, db, client):
+        with app.app_context():
+            f = Funcionario(nome="Alvo", cpf="07699220030", ativo=True)
+            _db.session.add(f)
+            _db.session.commit()
+            fid_alvo = f.id
+            fid_admin = _super_admin().id
+        _login(client, fid_admin)
+
+        resp = client.post("/tarefas/supervisao/nivel",
+                           data={"funcionario_id": fid_alvo, "nivel": "GERENTE"})
+        assert resp.status_code == 302
+        with app.app_context():
+            assert TarefaService.nivel_de(fid_alvo) == NivelTarefa.GERENTE
+
+    def test_atribuir_nivel_sem_super_admin_403(self, app, db, client):
+        with app.app_context():
+            f = Funcionario(nome="Alvo", cpf="07699220030", ativo=True)
+            _db.session.add(f)
+            _db.session.commit()
+            fid_alvo = f.id
+            fid = _sem_super_admin().id
+        _login(client, fid)
+        resp = client.post("/tarefas/supervisao/nivel",
+                           data={"funcionario_id": fid_alvo, "nivel": "GERENTE"})
+        assert resp.status_code == 403
+
+    def test_gerente_pode_supervisionar_area_diferente_pela_tela(self, app, db, client):
+        with app.app_context():
+            cozinha, recepcao = _area("Cozinha"), _area("Recepção")
+            gerente = Funcionario(nome="Gerente Geral", cpf="07699220030", ativo=True, area_id=cozinha.id)
+            supervisor = Funcionario(nome="Sup Recepção", cpf="35272227853", ativo=True, area_id=recepcao.id)
+            _db.session.add_all([gerente, supervisor])
+            _db.session.commit()
+            TarefaService.definir_nivel(gerente.id, "GERENTE", ator_id=None)
+            TarefaService.definir_nivel(supervisor.id, "SUPERVISOR", ator_id=None)
+            gerente_id, supervisor_id = gerente.id, supervisor.id
+            fid_admin = _super_admin().id
+        _login(client, fid_admin)
+
+        resp = client.post("/tarefas/supervisao/definir",
+                           data={"funcionario_id": supervisor_id, "supervisor_id": gerente_id})
+        assert resp.status_code == 302
+        with app.app_context():
+            from app.models.tarefa import TarefaSupervisao
+            assert _db.session.query(TarefaSupervisao).filter_by(
+                funcionario_id=supervisor_id, supervisor_id=gerente_id
+            ).count() == 1
+
+    def test_tela_mostra_badge_de_nivel(self, app, db, client):
+        with app.app_context():
+            area = _area()
+            gerente = Funcionario(nome="Gerente Badge", cpf="07699220030", ativo=True, area_id=area.id)
+            _db.session.add(gerente)
+            _db.session.commit()
+            TarefaService.definir_nivel(gerente.id, "GERENTE", ator_id=None)
+            fid_admin = _super_admin().id
+        _login(client, fid_admin)
+
+        corpo = client.get("/tarefas/supervisao").get_data(as_text=True)
+        assert "sv-nivel-GERENTE" in corpo

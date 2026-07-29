@@ -255,6 +255,70 @@ class TarefaChecklistItem(db.Model):
     tarefa = db.relationship("Tarefa", back_populates="checklist_itens")
 
 
+class NivelTarefa(str, enum.Enum):
+    """Nível hierárquico de uma pessoa na árvore de supervisão (2.13c, revisão jul/2026).
+
+    Exclusivo de Tarefas — não é `Role.nivel` nem qualquer coisa do RBAC
+    global. Determina duas coisas na validação de `TarefaSupervisao`:
+
+    1. **Se a aresta exige mesma área.** Só quando o subordinado é
+       `FUNCIONARIO` — Supervisor→Gerente e Gerente→Sócio não exigem área
+       igual, porque Gerência supervisiona várias áreas ao mesmo tempo.
+    2. **A ordem exigida na aresta.** O nível do supervisor precisa ser
+       estritamente maior que o do subordinado — sem isso um Gerente poderia
+       "reportar" a um Funcionário.
+
+    `SOCIO` nunca é subordinado de ninguém nesta árvore: a visibilidade de
+    Sócio vem de um bypass em `TarefaService.pode_ver_tarefas_pessoais`, não
+    de posição na árvore — não existem "vários chefes de Sócio" para
+    representar, e isso evita forçar uma aresta artificial.
+
+    Ausência de registro em `TarefaNivel` = `FUNCIONARIO` (padrão).
+    """
+
+    FUNCIONARIO = "FUNCIONARIO"
+    SUPERVISOR  = "SUPERVISOR"
+    GERENTE     = "GERENTE"
+    SOCIO       = "SOCIO"
+
+
+# Ordem hierárquica — não é o valor do enum (que é só a label). Usado para
+# validar que uma aresta sempre sobe de nível.
+ORDEM_NIVEL_TAREFA = {
+    NivelTarefa.FUNCIONARIO: 0,
+    NivelTarefa.SUPERVISOR: 1,
+    NivelTarefa.GERENTE: 2,
+    NivelTarefa.SOCIO: 3,
+}
+
+
+class TarefaNivel(db.Model):
+    """Nível hierárquico de um funcionário na árvore de Tarefas (2.13c).
+
+    Ausência de linha = `NivelTarefa.FUNCIONARIO` (o padrão, ver `NivelTarefa`).
+    Só é preciso gravar aqui quem está **acima** da base.
+    """
+
+    __tablename__ = "sistur_tarefa_nivel"
+
+    id = db.Column(db.Integer, primary_key=True)
+    funcionario_id = db.Column(
+        db.Integer,
+        db.ForeignKey("sistur_funcionarios.id", ondelete="CASCADE"),
+        nullable=False,
+        unique=True,
+        index=True,
+    )
+    nivel = db.Column(db.Enum(NivelTarefa, native_enum=False), nullable=False)
+    criado_em = db.Column(
+        db.DateTime,
+        default=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
+
+    funcionario = db.relationship("Funcionario", foreign_keys=[funcionario_id], lazy="select")
+
+
 class TarefaSupervisao(db.Model):
     """Árvore de supervisão pessoa-a-pessoa, exclusiva do módulo Tarefas (2.13c).
 
@@ -263,11 +327,12 @@ class TarefaSupervisao(db.Model):
     2.10a (tarefas de equipe continuam regidas por `EquipeMembro`).
 
     Cada funcionário tem no máximo um supervisor direto aqui (`funcionario_id`
-    é único). A aresta só é válida entre pessoas da **mesma área** — validado
-    no service (`TarefaService.definir_supervisor`), não por constraint, pois
-    exige ler os dois `Funcionario` e andar pela árvore para checar ciclo.
-    Isso isola a árvore por área por construção: não existe, na tabela, uma
-    aresta que atravesse duas áreas.
+    é único). A aresta exige `nivel(supervisor) > nivel(funcionario)`, e
+    **mesma área só quando o subordinado é `FUNCIONARIO`** — validado no
+    service (`TarefaService.definir_supervisor`), não por constraint, pois
+    exige ler os dois `Funcionario` (+ nível) e andar pela árvore para checar
+    ciclo. Isso isola a árvore por área na base (Funcionário↔Supervisor) sem
+    impedir Gerência de abranger várias áreas.
     """
 
     __tablename__ = "sistur_tarefa_supervisao"

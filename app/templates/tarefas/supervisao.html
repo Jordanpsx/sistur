@@ -21,6 +21,7 @@
 
     .sv-area-block { margin-bottom: 1.25rem; }
     .sv-area-header { display: flex; align-items: center; gap: .5rem; margin-bottom: .5rem; }
+    .sv-area-header--sem-area { font-size: .8125rem; font-weight: 700; color: var(--c-text-muted); text-transform: uppercase; letter-spacing: .04em; }
 
     .sv-no { margin-left: 0; }
     .sv-no__linha {
@@ -35,6 +36,23 @@
       margin-bottom: .3rem;
       min-height: 44px;
     }
+
+    .sv-no__nome { display: flex; align-items: center; gap: .4rem; font-size: .875rem; color: var(--c-text); }
+
+    .sv-nivel-badge {
+      font-size: .68rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: .02em;
+      padding: 2px 7px;
+      border-radius: 999px;
+      white-space: nowrap;
+    }
+
+    .sv-nivel-FUNCIONARIO { background: var(--c-surface-2); color: var(--c-text-muted); border: 1px solid var(--c-border); }
+    .sv-nivel-SUPERVISOR  { background: color-mix(in srgb, #2563eb 14%, transparent); color: #2563eb; }
+    .sv-nivel-GERENTE     { background: color-mix(in srgb, #7c3aed 14%, transparent); color: #7c3aed; }
+    .sv-nivel-SOCIO       { background: color-mix(in srgb, #d97706 16%, transparent); color: #b45309; }
 
     .sv-no__filhos { margin-left: 1.4rem; padding-left: .6rem; border-left: 2px dashed var(--c-border); }
 
@@ -56,9 +74,11 @@
   </a>
   <h1 class="text-xl font-bold text-content mt-1 mb-1">Árvore de Supervisão</h1>
   <p class="text-sm text-content-muted mb-6">
-    Define quem supervisiona quem para efeito das tarefas pessoais (2.13). A árvore é isolada
-    por área: um supervisor só enxerga quem está no próprio subgrupo, nunca outro supervisor
-    da mesma área.
+    Define quem vê as tarefas pessoais de quem (2.13) — hierarquia própria de Tarefas, isolada
+    do RBAC do sistema. Funcionário reporta a um Supervisor da <strong>mesma área</strong>;
+    Supervisor/Gerente podem reportar a alguém de <strong>qualquer área</strong>, porque Gerência
+    acompanha várias áreas ao mesmo tempo. Sócio enxerga tudo por nível, sem precisar de aresta.
+    Visibilidade sobe na cadeia — nunca desce: quem está abaixo nunca vê o pessoal de quem está acima.
   </p>
 
   {% with msgs = get_flashed_messages(with_categories=true) %}
@@ -69,6 +89,34 @@
   {% endfor %}
   {% endwith %}
 
+  <!-- ── Atribuir nível ── -->
+  <div class="bg-surface p-5 rounded-2xl border border-line shadow-sm mb-6">
+    <h2 class="text-sm font-bold text-content mb-3">Atribuir nível</h2>
+    <form method="post" action="{{ url_for('tarefas.supervisao_nivel') }}" class="sv-form">
+      <div class="campo">
+        <label for="nv_funcionario">Funcionário</label>
+        <select id="nv_funcionario" name="funcionario_id" required>
+          <option value="">Selecione...</option>
+          {% for f in funcionarios %}
+          <option value="{{ f.id }}">{{ f.nome }} — {{ (niveis.get(f.id, NivelTarefa.FUNCIONARIO)).value }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="campo">
+        <label for="nv_nivel">Nível</label>
+        <select id="nv_nivel" name="nivel" required>
+          <option value="FUNCIONARIO">Funcionário (padrão)</option>
+          <option value="SUPERVISOR">Supervisor</option>
+          <option value="GERENTE">Gerente</option>
+          <option value="SOCIO">Sócio</option>
+        </select>
+      </div>
+      <button type="submit" class="ds-btn ds-btn-primary" style="min-height:44px; width:100%;">
+        Salvar nível
+      </button>
+    </form>
+  </div>
+
   <!-- ── Atribuir supervisor ── -->
   <div class="bg-surface p-5 rounded-2xl border border-line shadow-sm mb-8">
     <h2 class="text-sm font-bold text-content mb-3">Atribuir supervisor</h2>
@@ -78,15 +126,16 @@
         <select id="sv_funcionario" name="funcionario_id" required onchange="svAtualizarSupervisores()">
           <option value="">Selecione...</option>
           {% for f in funcionarios %}
-          <option value="{{ f.id }}" data-area="{{ f.area_id }}">{{ f.nome }}</option>
+          <option value="{{ f.id }}">{{ f.nome }}</option>
           {% endfor %}
         </select>
       </div>
       <div class="campo">
-        <label for="sv_supervisor">Supervisor <span class="text-content-muted font-normal">— mesma área</span></label>
+        <label for="sv_supervisor">Supervisor</label>
         <select id="sv_supervisor" name="supervisor_id" required disabled>
           <option value="">Escolha o funcionário primeiro</option>
         </select>
+        <p class="text-xs text-content-muted mt-1" id="sv_regra_area"></p>
       </div>
       <button type="submit" class="ds-btn ds-btn-primary" style="min-height:44px; width:100%;">
         Atribuir
@@ -100,10 +149,13 @@
   {% macro sv_no(no) %}
   <div class="sv-no">
     <div class="sv-no__linha">
-      <span class="text-sm text-content">{{ no.funcionario.nome }}</span>
+      <span class="sv-no__nome">
+        {{ no.funcionario.nome }}
+        <span class="sv-nivel-badge sv-nivel-{{ no.nivel.value }}">{{ no.nivel.value }}</span>
+      </span>
       <form method="post"
             action="{{ url_for('tarefas.supervisao_remover', funcionario_id=no.funcionario.id) }}"
-            onsubmit="return confirm('Remover {{ no.funcionario.nome | e }} da árvore? Ele vira raiz da própria área.');">
+            onsubmit="return confirm('Remover {{ no.funcionario.nome | e }} da árvore? Ele vira raiz da própria árvore.');">
         <button type="submit" class="sv-remover" aria-label="Remover supervisor de {{ no.funcionario.nome }}">✕</button>
       </form>
     </div>
@@ -119,30 +171,41 @@
   {% for bloco in arvores %}
   <div class="sv-area-block">
     <div class="sv-area-header">
+      {% if bloco.area %}
       <span class="area-chip area-c{{ bloco.area.cor_indice }}">{{ bloco.area.name }}</span>
+      {% else %}
+      <span class="sv-area-header--sem-area">Liderança (sem área — cross-área por natureza do cargo)</span>
+      {% endif %}
     </div>
     {% for raiz in bloco.raizes %}{{ sv_no(raiz) }}{% endfor %}
   </div>
   {% endfor %}
   {% else %}
-  <p class="text-sm text-content-muted">Nenhum supervisor atribuído ainda.</p>
+  <p class="text-sm text-content-muted">Nenhum nível ou supervisor atribuído ainda.</p>
   {% endif %}
 
 </div>
 
 <script>
+  // FUNCIONARIO=0 … SOCIO=3, mesma ordem de app.models.tarefa.ORDEM_NIVEL_TAREFA
+  var SV_ORDEM = { FUNCIONARIO: 0, SUPERVISOR: 1, GERENTE: 2, SOCIO: 3 };
+
   var SV_FUNCIONARIOS = [
-    {% for f in funcionarios %}{ id: {{ f.id }}, nome: {{ f.nome | tojson }}, area: {{ f.area_id }} },
+    {% for f in funcionarios %}
+    { id: {{ f.id }}, nome: {{ f.nome | tojson }}, area: {{ f.area_id | tojson }},
+      nivel: {{ (niveis.get(f.id, NivelTarefa.FUNCIONARIO)).value | tojson }} },
     {% endfor %}
   ];
 
   function svAtualizarSupervisores() {
     var fSel = document.getElementById('sv_funcionario');
     var sSel = document.getElementById('sv_supervisor');
+    var regra = document.getElementById('sv_regra_area');
     var fid = parseInt(fSel.value, 10);
     var f = SV_FUNCIONARIOS.find(function (x) { return x.id === fid; });
 
     sSel.innerHTML = '';
+    regra.textContent = '';
     if (!f) {
       sSel.disabled = true;
       var op = document.createElement('option');
@@ -151,15 +214,35 @@
       return;
     }
 
-    var candidatos = SV_FUNCIONARIOS.filter(function (x) { return x.area === f.area && x.id !== f.id; });
+    if (f.nivel === 'SOCIO') {
+      sSel.disabled = true;
+      var opS = document.createElement('option');
+      opS.textContent = 'Sócio não reporta a ninguém';
+      sSel.appendChild(opS);
+      return;
+    }
+
+    var minhaOrdem = SV_ORDEM[f.nivel];
+    var eBase = f.nivel === 'FUNCIONARIO';
+    regra.textContent = eBase
+      ? 'Mesma área — Funcionário só reporta a alguém da própria área.'
+      : 'Qualquer área — cargo de liderança pode reportar a alguém de outra área.';
+
+    var candidatos = SV_FUNCIONARIOS.filter(function (x) {
+      if (x.id === f.id) return false;
+      if (SV_ORDEM[x.nivel] <= minhaOrdem) return false;   // supervisor precisa ter nível maior
+      if (eBase && x.area !== f.area) return false;         // área só trava na base
+      return true;
+    });
+
     var vazio = document.createElement('option');
     vazio.value = '';
-    vazio.textContent = candidatos.length ? 'Selecione...' : 'Ninguém mais nesta área';
+    vazio.textContent = candidatos.length ? 'Selecione...' : 'Nenhum candidato disponível — atribua um nível maior a alguém primeiro';
     sSel.appendChild(vazio);
     candidatos.forEach(function (c) {
       var op = document.createElement('option');
       op.value = c.id;
-      op.textContent = c.nome;
+      op.textContent = c.nome + ' (' + c.nivel + ')';
       sSel.appendChild(op);
     });
     sSel.disabled = candidatos.length === 0;

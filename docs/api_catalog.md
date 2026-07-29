@@ -2456,13 +2456,32 @@ deletada ou fora do escopo.
 > Grafo pessoa-a-pessoa **exclusivo de Tarefas** — governa só a visibilidade
 > de tarefas pessoais (2.13b); não é RBAC, não toca `Role`/`RolePermission`,
 > não substitui o escopo por equipe do 2.10a. Todas as rotas exigem
-> `Role.is_super_admin = True` (D26) — permissão fixa, não uma ação de
+> `Role.is_super_admin = True` (D26/D28) — permissão fixa, não uma ação de
 > `tarefas.*`, de propósito, para não virar mais um item a gerir em Roles.
+> Configurar a estrutura (quem reporta a quem) é distinto de **ver o
+> conteúdo** que ela protege — ver a seção de firewall abaixo.
 
-**`GET /tarefas/supervisao`** — tela de administração: formulário de
-atribuição (o `<select>` de supervisor é filtrado por JS à mesma área do
-funcionário escolhido — o servidor revalida) + a floresta de supervisão
-atual, uma árvore por área.
+**Quatro níveis** (`NivelTarefa`, tabela `sistur_tarefa_nivel` — ausência de
+linha = `FUNCIONARIO`, o padrão):
+
+| Nível | Papel |
+|---|---|
+| `FUNCIONARIO` | Base — reporta a um Supervisor da própria área |
+| `SUPERVISOR` | Chefia de uma área |
+| `GERENTE` | Acompanha várias áreas ao mesmo tempo |
+| `SOCIO` | Visibilidade absoluta do módulo — bypass por nível, não por aresta |
+
+**`GET /tarefas/supervisao`** — tela de administração: formulário de nível +
+formulário de supervisor (o `<select>` é filtrado por JS conforme a regra
+abaixo — o servidor revalida tudo) + a floresta de supervisão, agrupada por
+área (líderes sem área caem em "Liderança (sem área)").
+
+**`POST /tarefas/supervisao/nivel`** — atribui o nível de um funcionário.
+
+Form fields: `funcionario_id` (int), `nivel` (str).
+
+Promover alguém a `SOCIO` **remove automaticamente** qualquer supervisor que
+já tivesse — Sócio nunca é subordinado nesta árvore.
 
 **`POST /tarefas/supervisao/definir`** — atribui ou substitui o supervisor
 direto de um funcionário.
@@ -2470,33 +2489,48 @@ direto de um funcionário.
 Form fields: `funcionario_id` (int), `supervisor_id` (int).
 
 Validado em `TarefaService.definir_supervisor`:
-- `supervisor_id != funcionario_id`;
-- ambos ativos;
-- ambos com **área definida** e **a mesma área** — é esta checagem, e não
-  uma comparação de nível hierárquico, que isola a árvore por área: uma
-  aresta entre pessoas de áreas diferentes é estruturalmente impossível;
+- `supervisor_id != funcionario_id`; ambos ativos;
+- `funcionario` não pode ter nível `SOCIO` (Sócio não reporta a ninguém);
+- `nivel(supervisor)` precisa ser **estritamente maior** que `nivel(funcionario)`;
+- **mesma área só quando o funcionário é `FUNCIONARIO`** — Supervisor↔Gerente
+  e Gerente↔Sócio não exigem área igual, porque Gerência acompanha várias
+  áreas por natureza do cargo. Isso, e não a ordem de nível, é o que isola a
+  árvore por área **na base**: uma aresta Funcionário→Supervisor entre áreas
+  diferentes é rejeitada; a chefia pode legitimamente cruzar áreas;
 - sem ciclo (sobe a cadeia a partir do novo supervisor).
 
 Cada funcionário tem no máximo um supervisor direto — reatribuir substitui
 (audita como `update`), não duplica.
 
 **`POST /tarefas/supervisao/<funcionario_id>/remover`** — remove o
-supervisor direto; o funcionário vira raiz da própria árvore.
+supervisor direto; o funcionário vira raiz da própria árvore (o nível dele
+persiste).
 
-**Regra de visibilidade** (consumida pelo 2.13b):
+### Regra de visibilidade — o firewall ético (D28/D29)
+
+`TarefaService.pode_ver_tarefas_pessoais(observador_id, alvo_id)` é a
+**fonte única**, pronta para o 2.13b consumir:
 
 ```
 vejo as tarefas pessoais de F  ⟺
       F == eu
-   ou sou super_admin
-   ou F está no meu SUBGRUPO na árvore (descendente via supervisor_id, transitivo)
+   ou meu nível == SOCIO                       (bypass por nível, não por aresta)
+   ou F está no meu SUBGRUPO na árvore           (supervisiona, transitivo)
 ```
 
-`TarefaService.mapa_supervisao()` carrega a árvore inteira em 1 query;
-`supervisiona(supervisor_id, alvo_id, mapa=...)` sobe a cadeia em Python —
-sem CTE recursiva, sem N+1 por verificação. Não é reflexivo (`F == eu` é
-tratado à parte por quem chama) e supervisores da mesma área **não se veem
-entre si** — só quem está no subgrupo de cada um.
+**`is_super_admin` propositalmente NÃO entra nesta regra.** O pedido foi
+literal: acesso de sistema não confere acesso a conteúdo pessoal ou
+estratégico. Um super_admin sem nível `SOCIO` atribuído vê exatamente o que
+um funcionário comum veria — nada, a menos que esteja na árvore de alguém.
+Validado ao vivo contra o staging: o super_admin real do sistema, promovendo
+outra pessoa a `SOCIO` só na transação de teste, **não** enxergava as
+tarefas pessoais dela.
+
+`TarefaService.mapa_supervisao()` e `mapa_niveis()` carregam a árvore/os
+níveis inteiros em 1 query cada; `pode_ver_tarefas_pessoais` aceita os dois
+mapas pré-carregados para quem verifica em lote. Não é reflexivo por si só
+(`F == eu` é tratado dentro da própria função) e supervisores da mesma área
+**não se veem entre si** — só quem está no subgrupo de cada um.
 
 ---
 

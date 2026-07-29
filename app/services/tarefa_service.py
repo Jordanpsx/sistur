@@ -17,12 +17,15 @@ from datetime import date, datetime, timedelta, timezone
 from app.core.audit import AuditService
 from app.extensions import db
 from app.models.tarefa import (
+    ORDEM_NIVEL_TAREFA,
+    NivelTarefa,
     PeriodoTarefa,
     PrioridadeTarefa,
     StatusTarefa,
     Tarefa,
     TarefaChecklistItem,
     TarefaComentario,
+    TarefaNivel,
     TarefaResponsavel,
     TarefaSupervisao,
 )
@@ -1251,6 +1254,114 @@ class TarefaService(BaseService):
     # ------------------------------------------------------------------
 
     @staticmethod
+    def definir_nivel(funcionario_id: int, nivel, ator_id: int | None = None) -> TarefaNivel:
+        """Atribui o nível hierárquico de um funcionário na árvore de Tarefas.
+
+        Promover alguém a `SOCIO` remove automaticamente qualquer supervisor
+        que já tivesse: Sócio nunca é subordinado nesta árvore — a
+        visibilidade dele vem do bypass em `pode_ver_tarefas_pessoais`, não
+        de posição na árvore (não há "vários chefes de Sócio" a representar).
+
+        Restrito a super_admin no blueprint (D26/D28) — quem configura a
+        estrutura não necessariamente vê o conteúdo que ela protege.
+
+        Args:
+            funcionario_id: Quem recebe o nível.
+            nivel: "FUNCIONARIO" | "SUPERVISOR" | "GERENTE" | "SOCIO".
+            ator_id: ID do ator (auditoria).
+
+        Returns:
+            TarefaNivel persistido (criado ou atualizado).
+
+        Raises:
+            ValueError: Funcionário inexistente/inativo ou nível inválido.
+        """
+        from app.models.funcionario import Funcionario
+
+        nivel = _parse_enum(nivel, NivelTarefa, "nivel", obrigatorio=True)
+
+        funcionario = db.session.get(Funcionario, funcionario_id)
+        if not funcionario or not funcionario.ativo:
+            raise ValueError("Funcionário não encontrado ou inativo.")
+
+        existente = (
+            db.session.query(TarefaNivel)
+            .filter_by(funcionario_id=funcionario_id)
+            .first()
+        )
+        if existente:
+            snap = {"nivel": existente.nivel.value}
+            existente.nivel = nivel
+            db.session.flush()
+            AuditService.log_update(
+                "tarefas_nivel",
+                entity_id=existente.id,
+                previous_state=snap,
+                new_state={"funcionario_id": funcionario_id, "nivel": nivel.value},
+                actor_id=ator_id,
+            )
+            registro = existente
+        else:
+            registro = TarefaNivel(funcionario_id=funcionario_id, nivel=nivel)
+            db.session.add(registro)
+            db.session.flush()
+            AuditService.log_create(
+                "tarefas_nivel",
+                entity_id=registro.id,
+                new_state={"funcionario_id": funcionario_id, "nivel": nivel.value},
+                actor_id=ator_id,
+            )
+
+        if nivel == NivelTarefa.SOCIO:
+            edge = (
+                db.session.query(TarefaSupervisao)
+                .filter_by(funcionario_id=funcionario_id)
+                .first()
+            )
+            if edge:
+                AuditService.log_delete(
+                    "tarefas_supervisao",
+                    entity_id=edge.id,
+                    previous_state={"funcionario_id": funcionario_id, "supervisor_id": edge.supervisor_id},
+                    actor_id=ator_id,
+                )
+                db.session.delete(edge)
+
+        db.session.commit()
+        return registro
+
+    @staticmethod
+    def nivel_de(funcionario_id: int) -> NivelTarefa:
+        """Nível hierárquico de um funcionário na árvore de Tarefas.
+
+        Args:
+            funcionario_id: PK do funcionário.
+
+        Returns:
+            NivelTarefa — `FUNCIONARIO` se não houver registro (padrão).
+        """
+        registro = (
+            db.session.query(TarefaNivel)
+            .filter_by(funcionario_id=funcionario_id)
+            .first()
+        )
+        return registro.nivel if registro else NivelTarefa.FUNCIONARIO
+
+    @staticmethod
+    def mapa_niveis() -> dict[int, NivelTarefa]:
+        """Carrega os níveis atribuídos em uma query: {funcionario_id: nivel}.
+
+        Quem não aparece no dict é `NivelTarefa.FUNCIONARIO` (padrão).
+
+        Returns:
+            Dict funcionario_id → NivelTarefa.
+        """
+        return {
+            row.funcionario_id: row.nivel
+            for row in db.session.query(TarefaNivel).all()
+        }
+
+    @staticmethod
     def definir_supervisor(funcionario_id: int, supervisor_id: int, ator_id: int | None = None) -> TarefaSupervisao:
         """Atribui (ou substitui) o supervisor direto de um funcionário na árvore de Tarefas.
 
@@ -1267,8 +1378,9 @@ class TarefaService(BaseService):
 
         Raises:
             ValueError: Funcionário/supervisor inexistente ou inativo,
-                auto-supervisão, áreas diferentes (ou sem área definida),
-                ou ciclo na árvore.
+                auto-supervisão, Sócio como subordinado, nível do supervisor
+                não maior que o do funcionário, áreas diferentes quando o
+                funcionário é FUNCIONARIO (ou sem área definida), ou ciclo.
         """
         from app.models.funcionario import Funcionario
 
@@ -1283,16 +1395,33 @@ class TarefaService(BaseService):
         if not supervisor or not supervisor.ativo:
             raise ValueError("Supervisor não encontrado ou inativo.")
 
-        if funcionario.area_id is None or supervisor.area_id is None:
+        nivel_funcionario = TarefaService.nivel_de(funcionario_id)
+        nivel_supervisor = TarefaService.nivel_de(supervisor_id)
+
+        if nivel_funcionario == NivelTarefa.SOCIO:
             raise ValueError(
-                "Funcionário e supervisor precisam ter área definida — a árvore de "
-                "supervisão é isolada por área."
+                "Sócio não reporta a ninguém nesta hierarquia — a visibilidade dele "
+                "já é total por definição de nível."
             )
-        if funcionario.area_id != supervisor.area_id:
+        if ORDEM_NIVEL_TAREFA[nivel_supervisor] <= ORDEM_NIVEL_TAREFA[nivel_funcionario]:
             raise ValueError(
-                "Funcionário e supervisor precisam estar na mesma área — a árvore de "
-                "supervisão não atravessa áreas."
+                "O supervisor precisa ter nível hierárquico maior que o do funcionário "
+                f"({nivel_supervisor.value} não é maior que {nivel_funcionario.value})."
             )
+
+        # Mesma área só é exigido na base (Funcionário↔Supervisor) — Gerência
+        # supervisiona várias áreas ao mesmo tempo, por natureza do cargo.
+        if nivel_funcionario == NivelTarefa.FUNCIONARIO:
+            if funcionario.area_id is None or supervisor.area_id is None:
+                raise ValueError(
+                    "Funcionário e supervisor precisam ter área definida — a árvore de "
+                    "supervisão é isolada por área na base."
+                )
+            if funcionario.area_id != supervisor.area_id:
+                raise ValueError(
+                    "Funcionário e supervisor precisam estar na mesma área — a árvore de "
+                    "supervisão não atravessa áreas na base."
+                )
 
         # Sem ciclo: se `funcionario_id` aparece subindo a partir do novo
         # supervisor, esta aresta fecharia um laço.
@@ -1413,6 +1542,47 @@ class TarefaService(BaseService):
             visitados.add(cursor)
             cursor = mapa.get(cursor)
         return False
+
+    @staticmethod
+    def pode_ver_tarefas_pessoais(
+        observador_id: int,
+        alvo_id: int,
+        mapa_supervisao: dict[int, int] | None = None,
+        mapa_niveis: dict[int, "NivelTarefa"] | None = None,
+    ) -> bool:
+        """Fonte única de visibilidade de tarefas pessoais (2.13c/D28/D29).
+
+        Regra:
+            1. A própria pessoa sempre vê as suas.
+            2. `SOCIO` vê todo mundo — bypass por **nível**, independente de
+               posição na árvore (Sócios não precisam de aresta nenhuma).
+            3. Do contrário, só quem está no subgrupo do observador
+               (`supervisiona`, transitivo).
+
+        **`is_super_admin` propositalmente NÃO entra aqui.** O firewall ético
+        pedido é literal: acesso de sistema não confere acesso a conteúdo
+        pessoal/estratégico — só o nível `SOCIO`, atribuído explicitamente,
+        concede visão ampla. Um super_admin sem nível `SOCIO` vê exatamente
+        o que um funcionário comum veria: só o que está no próprio subgrupo
+        (nenhum, se ele não estiver na árvore de ninguém).
+
+        Args:
+            observador_id: Quem está tentando ver.
+            alvo_id: Dono da tarefa pessoal.
+            mapa_supervisao: `mapa_supervisao()` pré-carregado, opcional.
+            mapa_niveis: `mapa_niveis()` pré-carregado, opcional.
+
+        Returns:
+            True se `observador_id` pode ver as tarefas pessoais de `alvo_id`.
+        """
+        if observador_id == alvo_id:
+            return True
+
+        niveis = mapa_niveis if mapa_niveis is not None else TarefaService.mapa_niveis()
+        if niveis.get(observador_id, NivelTarefa.FUNCIONARIO) == NivelTarefa.SOCIO:
+            return True
+
+        return TarefaService.supervisiona(observador_id, alvo_id, mapa=mapa_supervisao)
 
     # ------------------------------------------------------------------
     # Helpers privados

@@ -17,7 +17,8 @@ from app.core.models import Area, AuditAction, AuditLog
 from app.extensions import db as _db
 from app.models.avisos import Aviso
 from app.models.funcionario import Funcionario
-from app.models.tarefa import PeriodoTarefa, PrioridadeTarefa, StatusTarefa, Tarefa, TarefaComentario, TarefaSupervisao
+from app.models.role import Role
+from app.models.tarefa import NivelTarefa, PeriodoTarefa, PrioridadeTarefa, StatusTarefa, Tarefa, TarefaComentario, TarefaSupervisao
 from app.services.tarefa_service import TarefaService
 
 
@@ -1013,10 +1014,14 @@ class TestFiltroPorJanela:
 
 class TestDefinirSupervisor:
 
+    def _promover(self, f, nivel):
+        TarefaService.definir_nivel(f.id, nivel, ator_id=None)
+
     def test_happy_path(self, app, db):
         with app.app_context():
             area = _area()
             chefe = _func_com_area("Chefe", "52998224725", area)
+            self._promover(chefe, "SUPERVISOR")
             sub = _func_com_area("Subordinado", "11144477735", area)
             reg = TarefaService.definir_supervisor(sub.id, chefe.id, ator_id=None)
             assert reg.funcionario_id == sub.id
@@ -1026,6 +1031,7 @@ class TestDefinirSupervisor:
         with app.app_context():
             area = _area()
             chefe = _func_com_area("Chefe", "52998224725", area)
+            self._promover(chefe, "SUPERVISOR")
             sub = _func_com_area("Sub", "11144477735", area)
             TarefaService.definir_supervisor(sub.id, chefe.id, ator_id=chefe.id)
             log = _db.session.query(AuditLog).filter_by(
@@ -1040,6 +1046,8 @@ class TestDefinirSupervisor:
             area = _area()
             chefe1 = _func_com_area("Chefe1", "52998224725", area)
             chefe2 = _func_com_area("Chefe2", "11144477735", area)
+            self._promover(chefe1, "SUPERVISOR")
+            self._promover(chefe2, "SUPERVISOR")
             sub = _func_com_area("Sub", "07699220030", area)
             TarefaService.definir_supervisor(sub.id, chefe1.id, ator_id=None)
             TarefaService.definir_supervisor(sub.id, chefe2.id, ator_id=None)
@@ -1064,6 +1072,7 @@ class TestDefinirSupervisor:
         with app.app_context():
             area = _area()
             chefe = _func_com_area("Chefe", "52998224725", area)
+            self._promover(chefe, "SUPERVISOR")
             with pytest.raises(ValueError, match="não encontrado"):
                 TarefaService.definir_supervisor(99999, chefe.id, ator_id=None)
 
@@ -1074,21 +1083,79 @@ class TestDefinirSupervisor:
             with pytest.raises(ValueError, match="não encontrado"):
                 TarefaService.definir_supervisor(sub.id, 99999, ator_id=None)
 
-    def test_sem_area_definida_levanta(self, app, db):
+    def test_mesmo_nivel_levanta(self, app, db):
+        # Dois FUNCIONARIO (padrão, sem promoção) — nível não é maior, deve rejeitar.
+        with app.app_context():
+            area = _area()
+            chefe = _func_com_area("Chefe", "52998224725", area)
+            sub = _func_com_area("Sub", "11144477735", area)
+            with pytest.raises(ValueError, match="nível hierárquico maior"):
+                TarefaService.definir_supervisor(sub.id, chefe.id, ator_id=None)
+
+    def test_sem_area_definida_levanta_para_funcionario_base(self, app, db):
         with app.app_context():
             chefe = _func("Chefe", "52998224725")   # sem area_id
+            self._promover(chefe, "SUPERVISOR")
             sub = _func("Sub", "11144477735")
             with pytest.raises(ValueError, match="área"):
                 TarefaService.definir_supervisor(sub.id, chefe.id, ator_id=None)
 
-    def test_areas_diferentes_levanta(self, app, db):
+    def test_areas_diferentes_levanta_para_funcionario_base(self, app, db):
         with app.app_context():
             cozinha = _area("Cozinha")
             recepcao = _area("Recepção")
             chefe = _func_com_area("Chefe", "52998224725", cozinha)
+            self._promover(chefe, "SUPERVISOR")
             sub = _func_com_area("Sub", "11144477735", recepcao)
             with pytest.raises(ValueError, match="mesma área"):
                 TarefaService.definir_supervisor(sub.id, chefe.id, ator_id=None)
+
+    def test_gerente_pode_supervisionar_supervisor_de_outra_area(self, app, db):
+        # A regra de "mesma área" só vale na base (Funcionário↔Supervisor).
+        with app.app_context():
+            cozinha = _area("Cozinha")
+            recepcao = _area("Recepção")
+            gerente = _func_com_area("Gerente", "52998224725", cozinha)
+            self._promover(gerente, "GERENTE")
+            supervisor_recepcao = _func_com_area("Sup Recepção", "11144477735", recepcao)
+            self._promover(supervisor_recepcao, "SUPERVISOR")
+
+            reg = TarefaService.definir_supervisor(supervisor_recepcao.id, gerente.id, ator_id=None)
+            assert reg.supervisor_id == gerente.id
+
+    def test_gerente_sem_area_pode_supervisionar(self, app, db):
+        # Gerência cross-área pode nem ter area_id — não é a base da hierarquia.
+        with app.app_context():
+            area = _area()
+            gerente = _func("Gerente", "52998224725")  # sem area
+            self._promover(gerente, "GERENTE")
+            supervisor = _func_com_area("Sup", "11144477735", area)
+            self._promover(supervisor, "SUPERVISOR")
+            reg = TarefaService.definir_supervisor(supervisor.id, gerente.id, ator_id=None)
+            assert reg.supervisor_id == gerente.id
+
+    def test_socio_nao_pode_ser_subordinado(self, app, db):
+        with app.app_context():
+            area = _area()
+            socio = _func_com_area("Socio", "52998224725", area)
+            self._promover(socio, "SOCIO")
+            gerente = _func_com_area("Gerente", "11144477735", area)
+            self._promover(gerente, "GERENTE")
+            with pytest.raises(ValueError, match="Sócio não reporta"):
+                TarefaService.definir_supervisor(socio.id, gerente.id, ator_id=None)
+
+    def test_promover_a_socio_remove_supervisor_existente(self, app, db):
+        with app.app_context():
+            area = _area()
+            gerente = _func_com_area("Gerente", "52998224725", area)
+            self._promover(gerente, "GERENTE")
+            futuro_socio = _func_com_area("Futuro Socio", "11144477735", area)
+            self._promover(futuro_socio, "SUPERVISOR")
+            TarefaService.definir_supervisor(futuro_socio.id, gerente.id, ator_id=None)
+            assert _db.session.query(TarefaSupervisao).filter_by(funcionario_id=futuro_socio.id).count() == 1
+
+            TarefaService.definir_nivel(futuro_socio.id, "SOCIO", ator_id=None)
+            assert _db.session.query(TarefaSupervisao).filter_by(funcionario_id=futuro_socio.id).count() == 0
 
     def test_ciclo_direto_levanta(self, app, db):
         # A supervisiona B; tentar fazer B supervisionar A fecharia um ciclo.
@@ -1096,8 +1163,10 @@ class TestDefinirSupervisor:
             area = _area()
             a = _func_com_area("A", "52998224725", area)
             b = _func_com_area("B", "11144477735", area)
+            self._promover(a, "GERENTE")
+            self._promover(b, "SUPERVISOR")
             TarefaService.definir_supervisor(b.id, a.id, ator_id=None)
-            with pytest.raises(ValueError, match="ciclo"):
+            with pytest.raises(ValueError, match="nível hierárquico maior"):
                 TarefaService.definir_supervisor(a.id, b.id, ator_id=None)
 
     def test_ciclo_transitivo_levanta(self, app, db):
@@ -1107,20 +1176,66 @@ class TestDefinirSupervisor:
             a = _func_com_area("A", "52998224725", area)
             b = _func_com_area("B", "11144477735", area)
             c = _func_com_area("C", "07699220030", area)
+            self._promover(a, "SOCIO")
+            self._promover(b, "GERENTE")
+            self._promover(c, "SUPERVISOR")
             TarefaService.definir_supervisor(b.id, a.id, ator_id=None)
             TarefaService.definir_supervisor(c.id, b.id, ator_id=None)
-            with pytest.raises(ValueError, match="ciclo"):
+            with pytest.raises(ValueError, match="Sócio não reporta"):
                 TarefaService.definir_supervisor(a.id, c.id, ator_id=None)
 
     def test_inativo_levanta(self, app, db):
         with app.app_context():
             area = _area()
             chefe = _func_com_area("Chefe", "52998224725", area)
+            self._promover(chefe, "SUPERVISOR")
             sub = _func_com_area("Sub", "11144477735", area)
             sub.ativo = False
             _db.session.flush()
             with pytest.raises(ValueError, match="não encontrado ou inativo"):
                 TarefaService.definir_supervisor(sub.id, chefe.id, ator_id=None)
+
+
+class TestDefinirNivel:
+
+    def test_happy_path_e_default(self, app, db):
+        with app.app_context():
+            f = _func("F", "52998224725")
+            assert TarefaService.nivel_de(f.id) == NivelTarefa.FUNCIONARIO   # sem linha = padrão
+            reg = TarefaService.definir_nivel(f.id, "GERENTE", ator_id=None)
+            assert reg.nivel == NivelTarefa.GERENTE
+            assert TarefaService.nivel_de(f.id) == NivelTarefa.GERENTE
+
+    def test_audit_create(self, app, db):
+        with app.app_context():
+            f = _func("F", "52998224725")
+            TarefaService.definir_nivel(f.id, "SUPERVISOR", ator_id=None)
+            log = _db.session.query(AuditLog).filter_by(
+                action=AuditAction.create, module="tarefas_nivel"
+            ).first()
+            assert log.new_state["nivel"] == "SUPERVISOR"
+
+    def test_reatribuir_audita_como_update(self, app, db):
+        with app.app_context():
+            f = _func("F", "52998224725")
+            TarefaService.definir_nivel(f.id, "SUPERVISOR", ator_id=None)
+            TarefaService.definir_nivel(f.id, "GERENTE", ator_id=None)
+            log = _db.session.query(AuditLog).filter_by(
+                action=AuditAction.update, module="tarefas_nivel"
+            ).first()
+            assert log.previous_state["nivel"] == "SUPERVISOR"
+            assert log.new_state["nivel"] == "GERENTE"
+
+    def test_nivel_invalido_levanta(self, app, db):
+        with app.app_context():
+            f = _func("F", "52998224725")
+            with pytest.raises(ValueError, match="nivel"):
+                TarefaService.definir_nivel(f.id, "REI", ator_id=None)
+
+    def test_inexistente_levanta(self, app, db):
+        with app.app_context():
+            with pytest.raises(ValueError, match="não encontrado"):
+                TarefaService.definir_nivel(99999, "SUPERVISOR", ator_id=None)
 
 
 class TestRemoverSupervisor:
@@ -1129,6 +1244,7 @@ class TestRemoverSupervisor:
         with app.app_context():
             area = _area()
             chefe = _func_com_area("Chefe", "52998224725", area)
+            TarefaService.definir_nivel(chefe.id, "SUPERVISOR", ator_id=None)
             sub = _func_com_area("Sub", "11144477735", area)
             TarefaService.definir_supervisor(sub.id, chefe.id, ator_id=None)
             TarefaService.remover_supervisor(sub.id, ator_id=None)
@@ -1138,6 +1254,7 @@ class TestRemoverSupervisor:
         with app.app_context():
             area = _area()
             chefe = _func_com_area("Chefe", "52998224725", area)
+            TarefaService.definir_nivel(chefe.id, "SUPERVISOR", ator_id=None)
             sub = _func_com_area("Sub", "11144477735", area)
             TarefaService.definir_supervisor(sub.id, chefe.id, ator_id=None)
             TarefaService.remover_supervisor(sub.id, ator_id=chefe.id)
@@ -1157,12 +1274,16 @@ class TestRemoverSupervisor:
 class TestSupervisiona:
     """A regra do 2.13c: transitivo, mas não entre pares."""
 
+    def _edge(self, sub, chefe, nivel_chefe="SUPERVISOR"):
+        TarefaService.definir_nivel(chefe.id, nivel_chefe, ator_id=None)
+        TarefaService.definir_supervisor(sub.id, chefe.id, ator_id=None)
+
     def test_direto(self, app, db):
         with app.app_context():
             area = _area()
             chefe = _func_com_area("Chefe", "52998224725", area)
             sub = _func_com_area("Sub", "11144477735", area)
-            TarefaService.definir_supervisor(sub.id, chefe.id, ator_id=None)
+            self._edge(sub, chefe)
             assert TarefaService.supervisiona(chefe.id, sub.id) is True
 
     def test_transitivo_dois_niveis(self, app, db):
@@ -1171,8 +1292,9 @@ class TestSupervisiona:
             gerente = _func_com_area("Gerente", "52998224725", area)
             chefe = _func_com_area("Chefe", "11144477735", area)
             sub = _func_com_area("Sub", "07699220030", area)
-            TarefaService.definir_supervisor(chefe.id, gerente.id, ator_id=None)
-            TarefaService.definir_supervisor(sub.id, chefe.id, ator_id=None)
+            TarefaService.definir_nivel(gerente.id, "GERENTE", ator_id=None)
+            self._edge(chefe, gerente, nivel_chefe="GERENTE")
+            self._edge(sub, chefe)
             assert TarefaService.supervisiona(gerente.id, sub.id) is True
 
     def test_pares_nao_se_supervisionam(self, app, db):
@@ -1182,6 +1304,9 @@ class TestSupervisiona:
             gerente = _func_com_area("Gerente", "52998224725", area)
             chefe_a = _func_com_area("ChefeA", "11144477735", area)
             chefe_b = _func_com_area("ChefeB", "07699220030", area)
+            TarefaService.definir_nivel(gerente.id, "GERENTE", ator_id=None)
+            TarefaService.definir_nivel(chefe_a.id, "SUPERVISOR", ator_id=None)
+            TarefaService.definir_nivel(chefe_b.id, "SUPERVISOR", ator_id=None)
             TarefaService.definir_supervisor(chefe_a.id, gerente.id, ator_id=None)
             TarefaService.definir_supervisor(chefe_b.id, gerente.id, ator_id=None)
             assert TarefaService.supervisiona(chefe_a.id, chefe_b.id) is False
@@ -1192,7 +1317,7 @@ class TestSupervisiona:
             area = _area()
             chefe = _func_com_area("Chefe", "52998224725", area)
             sub = _func_com_area("Sub", "11144477735", area)
-            TarefaService.definir_supervisor(sub.id, chefe.id, ator_id=None)
+            self._edge(sub, chefe)
             assert TarefaService.supervisiona(sub.id, chefe.id) is False
 
     def test_sem_relacao_e_falso(self, app, db):
@@ -1207,6 +1332,86 @@ class TestSupervisiona:
             area = _area()
             chefe = _func_com_area("Chefe", "52998224725", area)
             sub = _func_com_area("Sub", "11144477735", area)
-            TarefaService.definir_supervisor(sub.id, chefe.id, ator_id=None)
+            self._edge(sub, chefe)
             mapa = TarefaService.mapa_supervisao()
             assert TarefaService.supervisiona(chefe.id, sub.id, mapa=mapa) is True
+
+
+class TestPodeVerTarefasPessoais:
+    """Fonte única de visibilidade de conteúdo pessoal (D28/D29) — o
+    firewall ético: acesso de sistema (super_admin) NÃO substitui nível."""
+
+    def test_a_propria_pessoa_sempre_ve_as_suas(self, app, db):
+        with app.app_context():
+            f = _func("F", "52998224725")
+            assert TarefaService.pode_ver_tarefas_pessoais(f.id, f.id) is True
+
+    def test_socio_ve_qualquer_um_sem_estar_na_arvore(self, app, db):
+        # Sócio não precisa de aresta nenhuma — é bypass por nível.
+        with app.app_context():
+            socio = _func("Socio", "52998224725")
+            qualquer = _func("Qualquer", "11144477735")
+            TarefaService.definir_nivel(socio.id, "SOCIO", ator_id=None)
+            assert TarefaService.pode_ver_tarefas_pessoais(socio.id, qualquer.id) is True
+
+    def test_gerente_ve_subordinado_transitivo(self, app, db):
+        with app.app_context():
+            area = _area()
+            gerente = _func_com_area("Gerente", "52998224725", area)
+            supervisor = _func_com_area("Supervisor", "11144477735", area)
+            colaborador = _func_com_area("Colaborador", "07699220030", area)
+            TarefaService.definir_nivel(gerente.id, "GERENTE", ator_id=None)
+            TarefaService.definir_nivel(supervisor.id, "SUPERVISOR", ator_id=None)
+            TarefaService.definir_supervisor(supervisor.id, gerente.id, ator_id=None)
+            TarefaService.definir_supervisor(colaborador.id, supervisor.id, ator_id=None)
+            assert TarefaService.pode_ver_tarefas_pessoais(gerente.id, colaborador.id) is True
+
+    def test_colaborador_nao_ve_o_pessoal_do_proprio_supervisor(self, app, db):
+        # Privacidade condicional: visível pra cima na cadeia, nunca pra baixo.
+        with app.app_context():
+            area = _area()
+            supervisor = _func_com_area("Supervisor", "52998224725", area)
+            colaborador = _func_com_area("Colaborador", "11144477735", area)
+            TarefaService.definir_nivel(supervisor.id, "SUPERVISOR", ator_id=None)
+            TarefaService.definir_supervisor(colaborador.id, supervisor.id, ator_id=None)
+            assert TarefaService.pode_ver_tarefas_pessoais(colaborador.id, supervisor.id) is False
+
+    def test_gerente_nao_ve_o_pessoal_do_socio(self, app, db):
+        # Sócio nunca é subordinado de ninguém — não há como estar no subgrupo dele.
+        with app.app_context():
+            area = _area()
+            socio = _func_com_area("Socio", "52998224725", area)
+            gerente = _func_com_area("Gerente", "11144477735", area)
+            TarefaService.definir_nivel(socio.id, "SOCIO", ator_id=None)
+            TarefaService.definir_nivel(gerente.id, "GERENTE", ator_id=None)
+            assert TarefaService.pode_ver_tarefas_pessoais(gerente.id, socio.id) is False
+
+    def test_superadmin_sem_nivel_socio_nao_tem_bypass(self, app, db):
+        """O teste do firewall ético: acesso de sistema não é acesso a conteúdo."""
+        with app.app_context():
+            role = Role(nome="root_pv", descricao="x", is_super_admin=True, ativo=True)
+            _db.session.add(role)
+            _db.session.flush()
+            superadmin = Funcionario(nome="Dev", cpf="52998224725", ativo=True, role_id=role.id)
+            _db.session.add(superadmin)
+            _db.session.flush()
+
+            socio = _func("Socio", "11144477735")
+            TarefaService.definir_nivel(socio.id, "SOCIO", ator_id=None)
+
+            # superadmin não está na árvore, nem tem nível SOCIO — bloqueado
+            assert TarefaService.pode_ver_tarefas_pessoais(superadmin.id, socio.id) is False
+
+    def test_mapas_pre_carregados_sao_aceitos(self, app, db):
+        with app.app_context():
+            area = _area()
+            chefe = _func_com_area("Chefe", "52998224725", area)
+            sub = _func_com_area("Sub", "11144477735", area)
+            TarefaService.definir_nivel(chefe.id, "SUPERVISOR", ator_id=None)
+            TarefaService.definir_supervisor(sub.id, chefe.id, ator_id=None)
+
+            mapa_sup = TarefaService.mapa_supervisao()
+            mapa_niv = TarefaService.mapa_niveis()
+            assert TarefaService.pode_ver_tarefas_pessoais(
+                chefe.id, sub.id, mapa_supervisao=mapa_sup, mapa_niveis=mapa_niv
+            ) is True
