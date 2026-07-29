@@ -13,16 +13,31 @@ from datetime import date
 
 import pytest
 
-from app.core.models import AuditLog, AuditAction
+from app.core.models import Area, AuditAction, AuditLog
 from app.extensions import db as _db
 from app.models.avisos import Aviso
 from app.models.funcionario import Funcionario
-from app.models.tarefa import PeriodoTarefa, PrioridadeTarefa, StatusTarefa, Tarefa, TarefaComentario
+from app.models.tarefa import PeriodoTarefa, PrioridadeTarefa, StatusTarefa, Tarefa, TarefaComentario, TarefaSupervisao
 from app.services.tarefa_service import TarefaService
 
 
 def _func(nome: str = "Colaborador", cpf: str = "52998224725") -> Funcionario:
     f = Funcionario(nome=nome, cpf=cpf, ativo=True)
+    _db.session.add(f)
+    _db.session.flush()
+    return f
+
+
+def _area(nome: str = "Cozinha") -> Area:
+    slug = nome.lower().replace(" ", "-") + "-sup"
+    area = Area(name=nome, slug=slug)
+    _db.session.add(area)
+    _db.session.flush()
+    return area
+
+
+def _func_com_area(nome: str, cpf: str, area: Area) -> Funcionario:
+    f = Funcionario(nome=nome, cpf=cpf, ativo=True, area_id=area.id)
     _db.session.add(f)
     _db.session.flush()
     return f
@@ -990,3 +1005,208 @@ class TestFiltroPorJanela:
                                     periodo_tipo="MES",
                                     periodo_referencia=date(2026, 7, 1))
             assert t.periodo_tipo == PeriodoTarefa.MES
+
+
+# ---------------------------------------------------------------------------
+# 2.13c — árvore de supervisão pessoa-a-pessoa (exclusiva de Tarefas)
+# ---------------------------------------------------------------------------
+
+class TestDefinirSupervisor:
+
+    def test_happy_path(self, app, db):
+        with app.app_context():
+            area = _area()
+            chefe = _func_com_area("Chefe", "52998224725", area)
+            sub = _func_com_area("Subordinado", "11144477735", area)
+            reg = TarefaService.definir_supervisor(sub.id, chefe.id, ator_id=None)
+            assert reg.funcionario_id == sub.id
+            assert reg.supervisor_id == chefe.id
+
+    def test_audit_create(self, app, db):
+        with app.app_context():
+            area = _area()
+            chefe = _func_com_area("Chefe", "52998224725", area)
+            sub = _func_com_area("Sub", "11144477735", area)
+            TarefaService.definir_supervisor(sub.id, chefe.id, ator_id=chefe.id)
+            log = _db.session.query(AuditLog).filter_by(
+                action=AuditAction.create, module="tarefas_supervisao"
+            ).first()
+            assert log is not None
+            assert log.new_state["funcionario_id"] == sub.id
+            assert log.new_state["supervisor_id"] == chefe.id
+
+    def test_reatribuir_audita_como_update(self, app, db):
+        with app.app_context():
+            area = _area()
+            chefe1 = _func_com_area("Chefe1", "52998224725", area)
+            chefe2 = _func_com_area("Chefe2", "11144477735", area)
+            sub = _func_com_area("Sub", "07699220030", area)
+            TarefaService.definir_supervisor(sub.id, chefe1.id, ator_id=None)
+            TarefaService.definir_supervisor(sub.id, chefe2.id, ator_id=None)
+
+            regs = _db.session.query(TarefaSupervisao).filter_by(funcionario_id=sub.id).all()
+            assert len(regs) == 1                      # substitui, não duplica
+            assert regs[0].supervisor_id == chefe2.id
+
+            log = _db.session.query(AuditLog).filter_by(
+                action=AuditAction.update, module="tarefas_supervisao"
+            ).first()
+            assert log.previous_state["supervisor_id"] == chefe1.id
+
+    def test_auto_supervisao_levanta(self, app, db):
+        with app.app_context():
+            area = _area()
+            f = _func_com_area("F", "52998224725", area)
+            with pytest.raises(ValueError, match="próprio supervisor"):
+                TarefaService.definir_supervisor(f.id, f.id, ator_id=None)
+
+    def test_funcionario_inexistente_levanta(self, app, db):
+        with app.app_context():
+            area = _area()
+            chefe = _func_com_area("Chefe", "52998224725", area)
+            with pytest.raises(ValueError, match="não encontrado"):
+                TarefaService.definir_supervisor(99999, chefe.id, ator_id=None)
+
+    def test_supervisor_inexistente_levanta(self, app, db):
+        with app.app_context():
+            area = _area()
+            sub = _func_com_area("Sub", "52998224725", area)
+            with pytest.raises(ValueError, match="não encontrado"):
+                TarefaService.definir_supervisor(sub.id, 99999, ator_id=None)
+
+    def test_sem_area_definida_levanta(self, app, db):
+        with app.app_context():
+            chefe = _func("Chefe", "52998224725")   # sem area_id
+            sub = _func("Sub", "11144477735")
+            with pytest.raises(ValueError, match="área"):
+                TarefaService.definir_supervisor(sub.id, chefe.id, ator_id=None)
+
+    def test_areas_diferentes_levanta(self, app, db):
+        with app.app_context():
+            cozinha = _area("Cozinha")
+            recepcao = _area("Recepção")
+            chefe = _func_com_area("Chefe", "52998224725", cozinha)
+            sub = _func_com_area("Sub", "11144477735", recepcao)
+            with pytest.raises(ValueError, match="mesma área"):
+                TarefaService.definir_supervisor(sub.id, chefe.id, ator_id=None)
+
+    def test_ciclo_direto_levanta(self, app, db):
+        # A supervisiona B; tentar fazer B supervisionar A fecharia um ciclo.
+        with app.app_context():
+            area = _area()
+            a = _func_com_area("A", "52998224725", area)
+            b = _func_com_area("B", "11144477735", area)
+            TarefaService.definir_supervisor(b.id, a.id, ator_id=None)
+            with pytest.raises(ValueError, match="ciclo"):
+                TarefaService.definir_supervisor(a.id, b.id, ator_id=None)
+
+    def test_ciclo_transitivo_levanta(self, app, db):
+        # A -> B -> C; tentar fazer C supervisionar A fecharia o ciclo em 3 níveis.
+        with app.app_context():
+            area = _area()
+            a = _func_com_area("A", "52998224725", area)
+            b = _func_com_area("B", "11144477735", area)
+            c = _func_com_area("C", "07699220030", area)
+            TarefaService.definir_supervisor(b.id, a.id, ator_id=None)
+            TarefaService.definir_supervisor(c.id, b.id, ator_id=None)
+            with pytest.raises(ValueError, match="ciclo"):
+                TarefaService.definir_supervisor(a.id, c.id, ator_id=None)
+
+    def test_inativo_levanta(self, app, db):
+        with app.app_context():
+            area = _area()
+            chefe = _func_com_area("Chefe", "52998224725", area)
+            sub = _func_com_area("Sub", "11144477735", area)
+            sub.ativo = False
+            _db.session.flush()
+            with pytest.raises(ValueError, match="não encontrado ou inativo"):
+                TarefaService.definir_supervisor(sub.id, chefe.id, ator_id=None)
+
+
+class TestRemoverSupervisor:
+
+    def test_happy_path(self, app, db):
+        with app.app_context():
+            area = _area()
+            chefe = _func_com_area("Chefe", "52998224725", area)
+            sub = _func_com_area("Sub", "11144477735", area)
+            TarefaService.definir_supervisor(sub.id, chefe.id, ator_id=None)
+            TarefaService.remover_supervisor(sub.id, ator_id=None)
+            assert _db.session.query(TarefaSupervisao).filter_by(funcionario_id=sub.id).count() == 0
+
+    def test_audit_delete(self, app, db):
+        with app.app_context():
+            area = _area()
+            chefe = _func_com_area("Chefe", "52998224725", area)
+            sub = _func_com_area("Sub", "11144477735", area)
+            TarefaService.definir_supervisor(sub.id, chefe.id, ator_id=None)
+            TarefaService.remover_supervisor(sub.id, ator_id=chefe.id)
+            log = _db.session.query(AuditLog).filter_by(
+                action=AuditAction.delete, module="tarefas_supervisao"
+            ).first()
+            assert log is not None
+
+    def test_sem_supervisor_levanta(self, app, db):
+        with app.app_context():
+            area = _area()
+            sub = _func_com_area("Sub", "52998224725", area)
+            with pytest.raises(ValueError, match="não tem supervisor"):
+                TarefaService.remover_supervisor(sub.id, ator_id=None)
+
+
+class TestSupervisiona:
+    """A regra do 2.13c: transitivo, mas não entre pares."""
+
+    def test_direto(self, app, db):
+        with app.app_context():
+            area = _area()
+            chefe = _func_com_area("Chefe", "52998224725", area)
+            sub = _func_com_area("Sub", "11144477735", area)
+            TarefaService.definir_supervisor(sub.id, chefe.id, ator_id=None)
+            assert TarefaService.supervisiona(chefe.id, sub.id) is True
+
+    def test_transitivo_dois_niveis(self, app, db):
+        with app.app_context():
+            area = _area()
+            gerente = _func_com_area("Gerente", "52998224725", area)
+            chefe = _func_com_area("Chefe", "11144477735", area)
+            sub = _func_com_area("Sub", "07699220030", area)
+            TarefaService.definir_supervisor(chefe.id, gerente.id, ator_id=None)
+            TarefaService.definir_supervisor(sub.id, chefe.id, ator_id=None)
+            assert TarefaService.supervisiona(gerente.id, sub.id) is True
+
+    def test_pares_nao_se_supervisionam(self, app, db):
+        # Dois supervisores da mesma área, sem relação entre si — nem um vê o outro.
+        with app.app_context():
+            area = _area()
+            gerente = _func_com_area("Gerente", "52998224725", area)
+            chefe_a = _func_com_area("ChefeA", "11144477735", area)
+            chefe_b = _func_com_area("ChefeB", "07699220030", area)
+            TarefaService.definir_supervisor(chefe_a.id, gerente.id, ator_id=None)
+            TarefaService.definir_supervisor(chefe_b.id, gerente.id, ator_id=None)
+            assert TarefaService.supervisiona(chefe_a.id, chefe_b.id) is False
+            assert TarefaService.supervisiona(chefe_b.id, chefe_a.id) is False
+
+    def test_direcao_inversa_e_falsa(self, app, db):
+        with app.app_context():
+            area = _area()
+            chefe = _func_com_area("Chefe", "52998224725", area)
+            sub = _func_com_area("Sub", "11144477735", area)
+            TarefaService.definir_supervisor(sub.id, chefe.id, ator_id=None)
+            assert TarefaService.supervisiona(sub.id, chefe.id) is False
+
+    def test_sem_relacao_e_falso(self, app, db):
+        with app.app_context():
+            area = _area()
+            a = _func_com_area("A", "52998224725", area)
+            b = _func_com_area("B", "11144477735", area)
+            assert TarefaService.supervisiona(a.id, b.id) is False
+
+    def test_mapa_pre_carregado_e_aceito(self, app, db):
+        with app.app_context():
+            area = _area()
+            chefe = _func_com_area("Chefe", "52998224725", area)
+            sub = _func_com_area("Sub", "11144477735", area)
+            TarefaService.definir_supervisor(sub.id, chefe.id, ator_id=None)
+            mapa = TarefaService.mapa_supervisao()
+            assert TarefaService.supervisiona(chefe.id, sub.id, mapa=mapa) is True

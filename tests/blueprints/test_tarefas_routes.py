@@ -331,3 +331,120 @@ class TestNavegadorDePeriodo:
         # o card some do quadro; o nome ainda aparece no picker de `#`,
         # que é deliberadamente independente do recorte temporal
         assert f'data-tarefa-id="{t_a_id}"' not in corpo
+
+
+# ---------------------------------------------------------------------------
+# 2.13c — tela de administração da árvore de supervisão (super_admin only)
+# ---------------------------------------------------------------------------
+
+def _area(nome="Cozinha"):
+    from app.core.models import Area
+    a = Area(name=nome, slug=nome.lower().replace(" ", "-") + "-svr")
+    _db.session.add(a)
+    _db.session.flush()
+    return a
+
+
+def _super_admin():
+    role = Role(nome="root_sv", descricao="x", is_super_admin=True, ativo=True)
+    _db.session.add(role)
+    _db.session.flush()
+    f = Funcionario(nome="Root", cpf="52998224725", ativo=True, role_id=role.id)
+    _db.session.add(f)
+    _db.session.commit()
+    return f
+
+
+def _sem_super_admin():
+    role = Role(nome="comum_sv", descricao="x", is_super_admin=False, ativo=True)
+    _db.session.add(role)
+    _db.session.flush()
+    f = Funcionario(nome="Comum", cpf="11144477735", ativo=True, role_id=role.id)
+    _db.session.add(f)
+    _db.session.commit()
+    return f
+
+
+class TestTelaSupervisao:
+
+    def test_sem_sessao_redireciona(self, app, db, client):
+        resp = client.get("/tarefas/supervisao")
+        assert resp.status_code == 302
+
+    def test_sem_super_admin_403(self, app, db, client):
+        with app.app_context():
+            fid = _sem_super_admin().id
+        _login(client, fid)
+        resp = client.get("/tarefas/supervisao")
+        assert resp.status_code == 403
+
+    def test_super_admin_acessa(self, app, db, client):
+        with app.app_context():
+            fid = _super_admin().id
+        _login(client, fid)
+        resp = client.get("/tarefas/supervisao")
+        assert resp.status_code == 200
+        assert "Árvore de Supervisão" in resp.get_data(as_text=True)
+
+    def test_definir_supervisor_e_mostra_na_arvore(self, app, db, client):
+        with app.app_context():
+            area = _area()
+            chefe = Funcionario(nome="Chefe Um", cpf="07699220030", ativo=True, area_id=area.id)
+            sub = Funcionario(nome="Sub Um", cpf="35272227853", ativo=True, area_id=area.id)
+            _db.session.add_all([chefe, sub])
+            _db.session.commit()
+            chefe_id, sub_id = chefe.id, sub.id
+            fid = _super_admin().id
+        _login(client, fid)
+
+        resp = client.post("/tarefas/supervisao/definir",
+                           data={"funcionario_id": sub_id, "supervisor_id": chefe_id})
+        assert resp.status_code == 302
+
+        corpo = client.get("/tarefas/supervisao").get_data(as_text=True)
+        assert "Chefe Um" in corpo
+        assert "Sub Um" in corpo
+
+    def test_definir_com_areas_diferentes_flasheia_erro(self, app, db, client):
+        with app.app_context():
+            a1, a2 = _area("Cozinha"), _area("Recepção")
+            chefe = Funcionario(nome="Chefe", cpf="07699220030", ativo=True, area_id=a1.id)
+            sub = Funcionario(nome="Sub", cpf="35272227853", ativo=True, area_id=a2.id)
+            _db.session.add_all([chefe, sub])
+            _db.session.commit()
+            chefe_id, sub_id = chefe.id, sub.id
+            fid = _super_admin().id
+        _login(client, fid)
+
+        resp = client.post("/tarefas/supervisao/definir",
+                           data={"funcionario_id": sub_id, "supervisor_id": chefe_id})
+        assert resp.status_code == 302
+        # nada foi criado
+        with app.app_context():
+            from app.models.tarefa import TarefaSupervisao
+            assert _db.session.query(TarefaSupervisao).count() == 0
+
+    def test_remover_supervisor(self, app, db, client):
+        with app.app_context():
+            area = _area()
+            chefe = Funcionario(nome="Chefe", cpf="07699220030", ativo=True, area_id=area.id)
+            sub = Funcionario(nome="Sub", cpf="35272227853", ativo=True, area_id=area.id)
+            _db.session.add_all([chefe, sub])
+            _db.session.commit()
+            TarefaService.definir_supervisor(sub.id, chefe.id, ator_id=None)
+            sub_id = sub.id
+            fid = _super_admin().id
+        _login(client, fid)
+
+        resp = client.post(f"/tarefas/supervisao/{sub_id}/remover")
+        assert resp.status_code == 302
+
+        corpo = client.get("/tarefas/supervisao").get_data(as_text=True)
+        assert "Nenhum supervisor atribuído ainda." in corpo
+
+    def test_campos_ausentes_nao_quebra(self, app, db, client):
+        with app.app_context():
+            fid = _super_admin().id
+        _login(client, fid)
+        resp = client.post("/tarefas/supervisao/definir", data={})
+        assert resp.status_code == 302

@@ -9,9 +9,10 @@ Permissões: tarefas.[view|create|edit|atribuir|concluir|delete]
 
 from __future__ import annotations
 
+import functools
 from datetime import date
 
-from flask import Blueprint, flash, redirect, render_template, request, session, url_for
+from flask import Blueprint, abort, flash, redirect, render_template, request, session, url_for
 
 from app.blueprints.portal.routes import login_required
 from app.core.models import Area
@@ -23,6 +24,25 @@ from app.services.organizacao_service import OrganizacaoService
 from app.services.tarefa_service import TarefaService
 
 bp = Blueprint("tarefas", __name__)
+
+
+def _super_admin_required(fn):
+    """Aborta com 403 se o funcionário não for super_admin.
+
+    Restringe a atribuição da árvore de supervisão (2.13c, D26) — fica de
+    propósito fora do RBAC granular de `tarefas.*`, para não virar mais uma
+    permissão que precisa ser gerida em Roles.
+    """
+    @functools.wraps(fn)
+    def wrapper(*args, **kwargs):
+        fid = session.get("funcionario_id")
+        if not fid:
+            return redirect(url_for("portal.login"))
+        ator = db.session.get(Funcionario, fid)
+        if not ator or not ator.role or not ator.role.is_super_admin:
+            abort(403)
+        return fn(*args, **kwargs)
+    return wrapper
 
 
 def _get_ator_id() -> int:
@@ -460,3 +480,120 @@ def remover_checklist(item_id: int):
     except ValueError as exc:
         flash(str(exc), "erro")
     return _redirect_quadro()
+
+
+# ---------------------------------------------------------------------------
+# Árvore de supervisão (2.13c) — exclusiva de Tarefas, restrita a super_admin
+# ---------------------------------------------------------------------------
+
+def _montar_arvores_por_area() -> list[dict]:
+    """Monta a floresta de supervisão de cada área, para a tela de admin.
+
+    Uma área com ninguém na árvore ainda simplesmente não aparece na lista —
+    a tela mostra só o que já tem alguma atribuição, mais o formulário para
+    começar uma nova.
+
+    Returns:
+        Lista de dicts {area, raizes}, onde cada raiz é um nó
+        {funcionario, filhos: [nós...]} — quem não tem supervisor é raiz.
+    """
+    mapa = TarefaService.mapa_supervisao()
+    if not mapa:
+        return []
+
+    ids = set(mapa.keys()) | set(mapa.values())
+    funcionarios = {
+        f.id: f
+        for f in db.session.query(Funcionario).filter(Funcionario.id.in_(ids)).all()
+    }
+
+    filhos_de: dict[int, list[int]] = {}
+    for fid, sup_id in mapa.items():
+        filhos_de.setdefault(sup_id, []).append(fid)
+
+    def montar_no(fid: int) -> dict:
+        f = funcionarios.get(fid)
+        filhos = sorted(filhos_de.get(fid, []), key=lambda x: funcionarios[x].nome if x in funcionarios else "")
+        return {
+            "funcionario": f,
+            "filhos": [montar_no(cid) for cid in filhos if cid in funcionarios],
+        }
+
+    raizes_ids = [fid for fid in ids if fid not in mapa]  # sem supervisor = raiz
+    por_area: dict[int, list[dict]] = {}
+    for fid in raizes_ids:
+        f = funcionarios.get(fid)
+        if not f or f.area_id is None:
+            continue
+        por_area.setdefault(f.area_id, []).append(montar_no(fid))
+
+    areas = {
+        a.id: a
+        for a in db.session.query(Area).filter(Area.id.in_(por_area.keys())).all()
+    }
+    return [
+        {"area": areas[area_id], "raizes": sorted(raizes, key=lambda n: n["funcionario"].nome)}
+        for area_id, raizes in por_area.items()
+        if area_id in areas
+    ]
+
+
+@bp.route("/supervisao", methods=["GET"])
+@login_required
+@_super_admin_required
+def supervisao():
+    """Tela de administração da árvore de supervisão (2.13c).
+
+    Mostra a floresta de supervisão isolada por área e o formulário de
+    atribuição — o seletor de supervisor só lista quem está na mesma área do
+    funcionário escolhido (o service revalida no servidor).
+    """
+    funcionarios = (
+        db.session.query(Funcionario)
+        .filter(Funcionario.ativo.is_(True), Funcionario.area_id.isnot(None))
+        .order_by(Funcionario.nome)
+        .all()
+    )
+    return render_template(
+        "tarefas/supervisao.html",
+        arvores=_montar_arvores_por_area(),
+        funcionarios=funcionarios,
+    )
+
+
+@bp.route("/supervisao/definir", methods=["POST"])
+@login_required
+@_super_admin_required
+def supervisao_definir():
+    """Atribui (ou substitui) o supervisor direto de um funcionário.
+
+    Form fields:
+        funcionario_id (int): Obrigatório.
+        supervisor_id (int): Obrigatório.
+    """
+    try:
+        funcionario_id = int(request.form["funcionario_id"])
+        supervisor_id = int(request.form["supervisor_id"])
+    except (KeyError, ValueError):
+        flash("Selecione o funcionário e o supervisor.", "erro")
+        return redirect(url_for("tarefas.supervisao"))
+
+    try:
+        TarefaService.definir_supervisor(funcionario_id, supervisor_id, ator_id=_get_ator_id())
+        flash("Supervisor atribuído.", "sucesso")
+    except ValueError as exc:
+        flash(str(exc), "erro")
+    return redirect(url_for("tarefas.supervisao"))
+
+
+@bp.route("/supervisao/<int:funcionario_id>/remover", methods=["POST"])
+@login_required
+@_super_admin_required
+def supervisao_remover(funcionario_id: int):
+    """Remove o supervisor direto de um funcionário (ele vira raiz)."""
+    try:
+        TarefaService.remover_supervisor(funcionario_id, ator_id=_get_ator_id())
+        flash("Supervisor removido.", "sucesso")
+    except ValueError as exc:
+        flash(str(exc), "erro")
+    return redirect(url_for("tarefas.supervisao"))

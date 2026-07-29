@@ -2451,6 +2451,53 @@ e comentários com composer. Consumido via fetch pelo quadro; não é página
 completa. **Auth:** `tarefas.view` + escopo (2.10a). 404 se inexistente,
 deletada ou fora do escopo.
 
+### Árvore de supervisão (2.13c)
+
+> Grafo pessoa-a-pessoa **exclusivo de Tarefas** — governa só a visibilidade
+> de tarefas pessoais (2.13b); não é RBAC, não toca `Role`/`RolePermission`,
+> não substitui o escopo por equipe do 2.10a. Todas as rotas exigem
+> `Role.is_super_admin = True` (D26) — permissão fixa, não uma ação de
+> `tarefas.*`, de propósito, para não virar mais um item a gerir em Roles.
+
+**`GET /tarefas/supervisao`** — tela de administração: formulário de
+atribuição (o `<select>` de supervisor é filtrado por JS à mesma área do
+funcionário escolhido — o servidor revalida) + a floresta de supervisão
+atual, uma árvore por área.
+
+**`POST /tarefas/supervisao/definir`** — atribui ou substitui o supervisor
+direto de um funcionário.
+
+Form fields: `funcionario_id` (int), `supervisor_id` (int).
+
+Validado em `TarefaService.definir_supervisor`:
+- `supervisor_id != funcionario_id`;
+- ambos ativos;
+- ambos com **área definida** e **a mesma área** — é esta checagem, e não
+  uma comparação de nível hierárquico, que isola a árvore por área: uma
+  aresta entre pessoas de áreas diferentes é estruturalmente impossível;
+- sem ciclo (sobe a cadeia a partir do novo supervisor).
+
+Cada funcionário tem no máximo um supervisor direto — reatribuir substitui
+(audita como `update`), não duplica.
+
+**`POST /tarefas/supervisao/<funcionario_id>/remover`** — remove o
+supervisor direto; o funcionário vira raiz da própria árvore.
+
+**Regra de visibilidade** (consumida pelo 2.13b):
+
+```
+vejo as tarefas pessoais de F  ⟺
+      F == eu
+   ou sou super_admin
+   ou F está no meu SUBGRUPO na árvore (descendente via supervisor_id, transitivo)
+```
+
+`TarefaService.mapa_supervisao()` carrega a árvore inteira em 1 query;
+`supervisiona(supervisor_id, alvo_id, mapa=...)` sobe a cadeia em Python —
+sem CTE recursiva, sem N+1 por verificação. Não é reflexivo (`F == eu` é
+tratado à parte por quem chama) e supervisores da mesma área **não se veem
+entre si** — só quem está no subgrupo de cada um.
+
 ---
 
 ## Module: PDV — Ponto de Venda de Balcão (`/api/v1/pdv`)

@@ -253,3 +253,44 @@ class TarefaChecklistItem(db.Model):
     )
 
     tarefa = db.relationship("Tarefa", back_populates="checklist_itens")
+
+
+class TarefaSupervisao(db.Model):
+    """Árvore de supervisão pessoa-a-pessoa, exclusiva do módulo Tarefas (2.13c).
+
+    Governa **só** a visibilidade de tarefas pessoais (2.13b) — não é RBAC, não
+    toca `Role`/`RolePermission`, e não substitui o escopo por equipe do
+    2.10a (tarefas de equipe continuam regidas por `EquipeMembro`).
+
+    Cada funcionário tem no máximo um supervisor direto aqui (`funcionario_id`
+    é único). A aresta só é válida entre pessoas da **mesma área** — validado
+    no service (`TarefaService.definir_supervisor`), não por constraint, pois
+    exige ler os dois `Funcionario` e andar pela árvore para checar ciclo.
+    Isso isola a árvore por área por construção: não existe, na tabela, uma
+    aresta que atravesse duas áreas.
+    """
+
+    __tablename__ = "sistur_tarefa_supervisao"
+
+    id = db.Column(db.Integer, primary_key=True)
+    funcionario_id = db.Column(
+        db.Integer,
+        db.ForeignKey("sistur_funcionarios.id", ondelete="CASCADE"),
+        nullable=False,
+        unique=True,
+        index=True,
+    )
+    supervisor_id = db.Column(
+        db.Integer,
+        db.ForeignKey("sistur_funcionarios.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    criado_em = db.Column(
+        db.DateTime,
+        default=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
+
+    funcionario = db.relationship("Funcionario", foreign_keys=[funcionario_id], lazy="select")
+    supervisor = db.relationship("Funcionario", foreign_keys=[supervisor_id], lazy="select")

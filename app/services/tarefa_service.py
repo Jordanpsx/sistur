@@ -24,6 +24,7 @@ from app.models.tarefa import (
     TarefaChecklistItem,
     TarefaComentario,
     TarefaResponsavel,
+    TarefaSupervisao,
 )
 from app.services.base import BaseService
 
@@ -1243,6 +1244,174 @@ class TarefaService(BaseService):
             return db.session.query(EquipeMembro).filter_by(
                 equipe_id=tarefa.equipe_id, funcionario_id=funcionario_id
             ).first() is not None
+        return False
+
+    # ------------------------------------------------------------------
+    # Árvore de supervisão (2.13c) — exclusiva de Tarefas, não é RBAC
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def definir_supervisor(funcionario_id: int, supervisor_id: int, ator_id: int | None = None) -> TarefaSupervisao:
+        """Atribui (ou substitui) o supervisor direto de um funcionário na árvore de Tarefas.
+
+        Restrito a super_admin no blueprint (D26) — a árvore fica isolada do
+        RBAC dos demais módulos por não existir permissão granular própria.
+
+        Args:
+            funcionario_id: Quem passa a ter este supervisor.
+            supervisor_id:  O novo supervisor direto.
+            ator_id:        ID do ator (auditoria).
+
+        Returns:
+            TarefaSupervisao persistida (criada ou atualizada).
+
+        Raises:
+            ValueError: Funcionário/supervisor inexistente ou inativo,
+                auto-supervisão, áreas diferentes (ou sem área definida),
+                ou ciclo na árvore.
+        """
+        from app.models.funcionario import Funcionario
+
+        if funcionario_id == supervisor_id:
+            raise ValueError("Um funcionário não pode ser seu próprio supervisor.")
+
+        funcionario = db.session.get(Funcionario, funcionario_id)
+        if not funcionario or not funcionario.ativo:
+            raise ValueError("Funcionário não encontrado ou inativo.")
+
+        supervisor = db.session.get(Funcionario, supervisor_id)
+        if not supervisor or not supervisor.ativo:
+            raise ValueError("Supervisor não encontrado ou inativo.")
+
+        if funcionario.area_id is None or supervisor.area_id is None:
+            raise ValueError(
+                "Funcionário e supervisor precisam ter área definida — a árvore de "
+                "supervisão é isolada por área."
+            )
+        if funcionario.area_id != supervisor.area_id:
+            raise ValueError(
+                "Funcionário e supervisor precisam estar na mesma área — a árvore de "
+                "supervisão não atravessa áreas."
+            )
+
+        # Sem ciclo: se `funcionario_id` aparece subindo a partir do novo
+        # supervisor, esta aresta fecharia um laço.
+        mapa = TarefaService.mapa_supervisao()
+        cursor = supervisor_id
+        visitados = set()
+        while cursor is not None:
+            if cursor == funcionario_id:
+                raise ValueError("Esta atribuição criaria um ciclo na árvore de supervisão.")
+            if cursor in visitados:
+                break  # ciclo pré-existente alheio a esta aresta — não é problema desta chamada
+            visitados.add(cursor)
+            cursor = mapa.get(cursor)
+
+        existente = (
+            db.session.query(TarefaSupervisao)
+            .filter_by(funcionario_id=funcionario_id)
+            .first()
+        )
+        if existente:
+            snap = {"supervisor_id": existente.supervisor_id}
+            existente.supervisor_id = supervisor_id
+            db.session.flush()
+            AuditService.log_update(
+                "tarefas_supervisao",
+                entity_id=existente.id,
+                previous_state=snap,
+                new_state={"funcionario_id": funcionario_id, "supervisor_id": supervisor_id},
+                actor_id=ator_id,
+            )
+            registro = existente
+        else:
+            registro = TarefaSupervisao(funcionario_id=funcionario_id, supervisor_id=supervisor_id)
+            db.session.add(registro)
+            db.session.flush()
+            AuditService.log_create(
+                "tarefas_supervisao",
+                entity_id=registro.id,
+                new_state={"funcionario_id": funcionario_id, "supervisor_id": supervisor_id},
+                actor_id=ator_id,
+            )
+
+        db.session.commit()
+        return registro
+
+    @staticmethod
+    def remover_supervisor(funcionario_id: int, ator_id: int | None = None) -> None:
+        """Remove o supervisor direto de um funcionário (ele vira raiz da própria árvore).
+
+        Args:
+            funcionario_id: Funcionário a desvincular.
+            ator_id: ID do ator (auditoria).
+
+        Raises:
+            ValueError: Se não houver supervisor atribuído.
+        """
+        registro = (
+            db.session.query(TarefaSupervisao)
+            .filter_by(funcionario_id=funcionario_id)
+            .first()
+        )
+        if not registro:
+            raise ValueError("Este funcionário não tem supervisor atribuído.")
+
+        AuditService.log_delete(
+            "tarefas_supervisao",
+            entity_id=registro.id,
+            previous_state={"funcionario_id": funcionario_id, "supervisor_id": registro.supervisor_id},
+            actor_id=ator_id,
+        )
+        db.session.delete(registro)
+        db.session.commit()
+
+    @staticmethod
+    def mapa_supervisao() -> dict[int, int]:
+        """Carrega a árvore de supervisão inteira em uma query: {funcionario_id: supervisor_id}.
+
+        Quem verifica várias relações (uma tela de árvore, um filtro em lote)
+        monta este mapa uma vez e o injeta em `supervisiona`, em vez de uma
+        query por par verificado — mesmo padrão de `indice_mencoes` (2.10f).
+
+        Returns:
+            Dict funcionario_id → supervisor_id. Quem não está no dict é raiz
+            (sem supervisor).
+        """
+        return {
+            row.funcionario_id: row.supervisor_id
+            for row in db.session.query(TarefaSupervisao).all()
+        }
+
+    @staticmethod
+    def supervisiona(supervisor_id: int, alvo_id: int, mapa: dict[int, int] | None = None) -> bool:
+        """True se `alvo_id` está no subgrupo de `supervisor_id` na árvore (transitivo).
+
+        Sobe a cadeia a partir do alvo — se `supervisor_id` aparecer no
+        caminho até a raiz, o alvo é descendente dele. Não é reflexivo: uma
+        pessoa não "supervisiona" a si mesma por esta função (quem chama
+        trata `F == eu` como caso à parte, conforme a regra do 2.13c).
+
+        Args:
+            supervisor_id: Quem está verificando.
+            alvo_id:       Funcionário cuja posição na árvore se quer checar.
+            mapa:          Resultado de `mapa_supervisao()`, se já carregado.
+
+        Returns:
+            True se `alvo_id` é descendente (direto ou transitivo) de `supervisor_id`.
+        """
+        if mapa is None:
+            mapa = TarefaService.mapa_supervisao()
+
+        cursor = mapa.get(alvo_id)
+        visitados = set()
+        while cursor is not None:
+            if cursor == supervisor_id:
+                return True
+            if cursor in visitados:
+                return False  # ciclo pré-existente — não trava, apenas não encontra
+            visitados.add(cursor)
+            cursor = mapa.get(cursor)
         return False
 
     # ------------------------------------------------------------------
