@@ -1576,6 +1576,31 @@ Ver documentação completa em `docs/api_catalog.md`.
 
 ---
 
+## Superfície não coberta acima (auditoria 2026-07)
+
+O blueprint `reservas` cresceu para ~107 rotas; as seções anteriores cobrem o núcleo (3-tier,
+versionamento, precificação, pagamentos). As famílias abaixo existem no código e **não têm
+schema completo neste arquivo** — resumo de contrato está em `docs/api_catalog.md`; aqui vai
+só o propósito, para quem for expandir alguma delas escrever o schema no lugar certo.
+
+| Família de rotas | Prefixo | Propósito |
+|---|---|---|
+| **CRUD de configuração admin** | `/admin/config/status`, `/admin/sources`, `/admin/categorias`, `/admin/recursos` (+ `/todos`, `/restaurar`, `/excluir-definitivo` — soft-delete recuperável), `/admin/grupos`, `/admin/itens` (+ mesmo padrão de restore/purge), `/admin/config/banimentos`, `/admin/config/ajustes-preco` (+ `/tiers`, `/calendar`), `/admin/config/avisos` | Telas de administração do 3-tier inventory (Source→Category→Resource/Item), regras de banimento de clientes, regras de precificação dinâmica (incluindo overrides por calendário) e avisos configuráveis exibidos no checkout |
+| **Radar operacional** | `GET /radar/ativos` | Painel ao vivo de reservas ativas/check-ins do dia |
+| **Analytics** | `/analytics/`, `/analytics/export/fluxo-caixa.csv`, `/analytics/api/dados` | Dashboard de métricas (receita, ocupação) + export CSV de fluxo de caixa |
+| **Consumo/controle de itens** | `/consumo-itens` (+ `/reservas-detalhe`), `/controle-itens` (+ `/reservas-detalhe`, `/link/<id>/entregar`) | Consumo agregado por item (quanto foi vendido de cada tarifa) vs. controle de entrega física (quem já retirou o quê) — dois eixos distintos, não duplicação |
+| **Relatório do dia** | `GET /relatorio-dia/<date_str>` | Fechamento operacional de um dia específico |
+| **Chat** | `/chat`, `/chat/abrir-contato` | Integração com atendimento (Chatwoot) a partir do contexto de uma reserva |
+| **PDV** | `/pdv`, `/pdv/reconciliacao`, `/pdv-sw.js`, `/nova`, `/predefinicoes` | Balcão físico — ver `docs/pdv/README.md` para o fluxo de turno/venda; estas rotas são a ponte reservas↔PDV |
+| **Ingestão interna** | `POST /api/internal/ingest` | Mesmo padrão de validação server-side de preço do endpoint público, para integrações internas (POS/legado) |
+| **Timeline** | `GET /api/timeline` | Dados para visualização de ocupação ao longo do tempo |
+
+Se for expandir alguma dessas famílias, documente o schema completo aqui antes do próximo push —
+regra do `.claude/skills/architecture.md` (contrato de API é bloqueante para o módulo Reservas
+por ser headless, consumido por múltiplos frontends).
+
+---
+
 ## References
 
 - **Models:** `app/models/reservas.py`
