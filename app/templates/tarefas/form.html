@@ -182,21 +182,34 @@
       </div>
     </div>
 
-    <!-- Observações do coordenador (só na edição) -->
+    <!-- Observações do coordenador (só na edição) — campo restrito -->
     {% if tarefa %}
-    <div class="bg-surface p-5 rounded-2xl border border-line shadow-sm">
-      <h2 class="text-sm font-semibold text-content mb-1">Observações do coordenador</h2>
+    {# Campo restrito: não é visto pelo funcionário-base. O bloco ganha fundo
+       âmbar e escudo justamente para não parecer mais um input comum — quem
+       escreve aqui precisa saber que está num campo de gestão. Tom âmbar
+       (atenção), não vermelho: é restrito, não perigoso. #}
+    <div class="p-5 rounded-2xl shadow-sm"
+         style="background:color-mix(in srgb, var(--c-warning-bg) 55%, var(--c-surface));
+                border:1px solid var(--c-warning-bd);">
+      <h2 class="text-sm font-semibold mb-1" style="display:flex;align-items:center;gap:.4rem;color:var(--c-text);">
+        <span aria-hidden="true">🛡️</span> Observações do coordenador
+      </h2>
+      <p class="text-xs mb-3" style="color:var(--c-warning-fg);font-weight:600;">
+        Campo restrito à coordenação — não aparece para o funcionário-base.
+      </p>
       <p class="text-xs text-content-muted mb-3">
         Registros acumulados com data — alimentam os relatórios da equipe.
       </p>
       {% if tarefa.observacoes_coordenacao %}
-      <pre class="text-xs text-content bg-surface-2 border border-line rounded-xl p-3 mb-3"
-           style="white-space:pre-wrap;font-family:inherit;max-height:130px;overflow-y:auto;">{{ tarefa.observacoes_coordenacao }}</pre>
+      <pre class="text-xs text-content rounded-xl p-3 mb-3"
+           style="white-space:pre-wrap;font-family:inherit;max-height:130px;overflow-y:auto;
+                  background:var(--c-surface);border:1px solid var(--c-warning-bd);">{{ tarefa.observacoes_coordenacao }}</pre>
       {% endif %}
       <textarea name="observacao" rows="2" placeholder="Nova observação (opcional)"
                 oninput="this.style.height='auto';this.style.height=(this.scrollHeight)+'px';"
-                class="w-full px-4 py-2.5 rounded-xl border border-line text-sm text-content resize-none
-                       focus:outline-none focus:ring-2 focus:ring-primary/30 focus:border-primary"></textarea>
+                class="w-full px-4 py-2.5 rounded-xl text-sm text-content resize-none
+                       focus:outline-none focus:ring-2 focus:ring-primary/30 focus:border-primary"
+                style="background:var(--c-surface);border:1px solid var(--c-warning-bd);"></textarea>
     </div>
     {% endif %}
 

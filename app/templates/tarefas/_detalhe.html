@@ -20,9 +20,27 @@
         {% if prio == 'URGENTE' %}🔥 {% endif %}{{ tarefa.titulo }}
       </h2>
     </div>
-    <button type="button" data-fechar-modal aria-label="Fechar"
-            class="text-content-muted hover:text-content"
-            style="min-width:44px;min-height:44px;font-size:1.1rem;border:none;background:none;cursor:pointer;">✕</button>
+    {# Editar e fechar juntos no canto superior direito — é onde a mão procura
+       a ação de edição rápida. O lápis só aparece para quem realmente pode
+       gerenciar a tarefa: `pode_editar` sozinho é RBAC e deixaria o botão
+       visível numa tarefa pessoal de terceiro, que a rota recusa (D25). #}
+    <div class="flex items-center gap-1" style="flex:0 0 auto;">
+      {% if pode_editar and pode_gerenciar %}
+      <a href="{{ url_for('tarefas.editar_tarefa', tarefa_id=tarefa.id) }}"
+         aria-label="Editar tarefa completa" title="Editar tarefa completa"
+         class="text-content-muted hover:text-content"
+         style="min-width:44px;min-height:44px;display:inline-flex;align-items:center;
+                justify-content:center;border-radius:10px;text-decoration:none;">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+             stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M17 3a2.828 2.828 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z"/>
+        </svg>
+      </a>
+      {% endif %}
+      <button type="button" data-fechar-modal aria-label="Fechar"
+              class="text-content-muted hover:text-content"
+              style="min-width:44px;min-height:44px;font-size:1.1rem;border:none;background:none;cursor:pointer;">✕</button>
+    </div>
   </div>
 
   <div class="flex flex-wrap items-center gap-2 mt-3">
@@ -232,11 +250,9 @@
               class="w-full px-4 py-2.5 rounded-xl border border-line text-sm text-content resize-none
                      focus:outline-none focus:ring-2 focus:ring-primary/30 focus:border-primary"
               style="background:var(--c-surface);"></textarea>
-    <div class="flex items-center justify-between gap-2 mt-2">
-      {% if pode_editar %}
-      <a href="{{ url_for('tarefas.editar_tarefa', tarefa_id=tarefa.id) }}"
-         class="text-xs font-medium" style="color:var(--primary);">Editar tarefa completa →</a>
-      {% else %}<span></span>{% endif %}
+    {# "Editar tarefa completa" saiu daqui para o cabeçalho (lápis, canto
+       superior direito) — no rodapé competia com o botão de comentar. #}
+    <div class="flex items-center justify-end gap-2 mt-2">
       <button type="submit" class="ds-btn ds-btn-primary" style="min-height:44px;">Comentar</button>
     </div>
   </form>

@@ -78,19 +78,29 @@
       background: var(--c-surface-2); border: 1px solid var(--c-border);
     }
 
-    /* ── Seletor proeminente de equipe (2.10e) — abas roláveis, acima dos filtros ── */
+    /* ── Seletor de equipe (2.10e) — abas com sublinhado ativo, não pílulas.
+       Pílulas preenchidas competiam com os chips de área dentro dos cards;
+       a aba sublinhada pesa menos e lê como "contexto atual", não como filtro.
+       Rola na horizontal em vez de quebrar linha quando a empresa cresce. ── */
     .kb-equipes-nav {
-      display: flex; gap: .5rem; overflow-x: auto; -webkit-overflow-scrolling: touch;
-      margin-bottom: 1rem; padding-bottom: .2rem;
+      display: flex; gap: .15rem; overflow-x: auto; -webkit-overflow-scrolling: touch;
+      margin-bottom: 1.25rem; border-bottom: 1px solid var(--c-border);
+      scrollbar-width: none;
     }
+    .kb-equipes-nav::-webkit-scrollbar { display: none; }
     .kb-equipes-nav__item {
       flex: 0 0 auto; display: inline-flex; align-items: center; min-height: 44px;
-      padding: 0 1rem; border-radius: 10px; font-size: .82rem; font-weight: 600;
-      color: var(--c-text); background: var(--c-surface); border: 1px solid var(--c-border);
+      padding: 0 .9rem; font-size: .82rem; font-weight: 600;
+      color: var(--c-text-muted); background: none; border: none;
+      border-bottom: 2px solid transparent; margin-bottom: -1px;
       text-decoration: none; white-space: nowrap;
+      transition: color .15s, border-color .15s;
+    }
+    .kb-equipes-nav__item:hover {
+      color: var(--c-text); border-bottom-color: var(--c-border);
     }
     .kb-equipes-nav__item.is-active {
-      background: var(--primary); border-color: var(--primary); color: #fff;
+      color: var(--primary); border-bottom-color: var(--primary);
     }
 
     /* ── Raias abertas: cabeçalho + fundo sutil, sem caixa fechada ── */
@@ -112,10 +122,15 @@
       background: color-mix(in srgb, var(--c-primary-light) 55%, transparent);
       outline: 2px dashed var(--c-primary); outline-offset: -2px;
     }
+    /* Coluna vazia: a borda tracejada sozinha lia como "quebrado".
+       O texto diz o que fazer (colunas ativas) ou dá o retorno (concluída). */
     .kb-dropzone {
+      display: flex; align-items: center; justify-content: center; text-align: center;
       border: 1.5px dashed var(--c-border); border-radius: var(--radius-md);
-      height: 88px; margin: .2rem;
+      min-height: 88px; margin: .2rem; padding: .75rem;
+      font-size: .75rem; line-height: 1.35; color: var(--c-text-muted);
     }
+    .kb-lane--over .kb-dropzone { border-color: var(--c-primary); color: var(--c-primary); }
 
     /* ── Card limpo ── */
     .kb-card {
@@ -125,6 +140,8 @@
       box-shadow: var(--shadow-sm); cursor: grab;
     }
     .kb-card:active { cursor: grabbing; }
+    /* Cards sem o menu ⋮ não precisam do recuo reservado para ele */
+    .kb-card--sem-menu { padding-right: .8rem; cursor: default; }
     .kb-card--arrastando { opacity: .45; }
     .kb-card--urgente { border-left: 3px solid var(--c-danger-fg); }
     .kb-card--alta    { border-left: 3px solid var(--c-warning-fg); }
@@ -144,15 +161,57 @@
     }
     .kb-equipe { font-size: .7rem; color: var(--c-text-muted); }
 
-    /* Avatares (iniciais) dos responsáveis */
+    /* Avatares (iniciais) dos responsáveis.
+       O anel usa --c-surface (cor do card) para abrir espaço negativo entre
+       avatares sobrepostos; o hairline externo derivado de --c-text define a
+       borda contra o próprio card. Os dois trocam sozinhos no tema escuro —
+       um `border-slate-900` fixo viraria um anel preto no tema claro. */
     .kb-avatares { display: flex; align-items: center; }
     .kb-avatar {
-      width: 26px; height: 26px; border-radius: 999px;
+      width: 28px; height: 28px; border-radius: 999px;
       display: inline-flex; align-items: center; justify-content: center;
-      font-size: .58rem; font-weight: 700; letter-spacing: .02em;
-      border: 2px solid var(--c-surface); margin-left: -7px;
+      font-size: .68rem; font-weight: 700; letter-spacing: .02em;
+      border: 2px solid var(--c-surface);
+      box-shadow: 0 0 0 1px color-mix(in srgb, var(--c-text) 14%, transparent);
+      margin-left: -9px;
     }
     .kb-avatar:first-child { margin-left: 0; }
+
+    /* Status da tarefa no quadro da equipe, visto de "Minhas Tarefas" (ponto + rótulo) */
+    .kb-status-badge {
+      display: inline-flex; align-items: center; gap: .35rem; flex: 0 0 auto;
+      padding: .2rem .6rem; border-radius: 999px; border: 1px solid;
+      font-size: .68rem; font-weight: 700; white-space: nowrap;
+    }
+    .kb-status-badge::before {
+      content: ''; width: 6px; height: 6px; border-radius: 999px;
+      background: currentColor; flex: 0 0 auto;
+    }
+    .kb-status-badge--ABERTA {
+      color: var(--c-text-muted); background: var(--c-surface-2); border-color: var(--c-border);
+    }
+    .kb-status-badge--EM_ANDAMENTO {
+      color: var(--c-warning-fg); background: var(--c-warning-bg); border-color: var(--c-warning-bd);
+    }
+    .kb-status-badge--CONCLUIDA {
+      color: var(--c-success-fg); background: var(--c-success-bg); border-color: var(--c-success-bd);
+    }
+    .kb-status-badge--CANCELADA {
+      color: var(--c-danger-fg); background: var(--c-danger-bg); border-color: var(--c-danger-bd);
+    }
+
+    /* Selo de privacidade da tarefa pessoal (2.13b/2.13c) */
+    .kb-privado {
+      display: inline-flex; align-items: center; gap: .3rem;
+      padding: .15rem .45rem; border-radius: 6px;
+      background: var(--c-surface-2); border: 1px solid var(--c-border);
+      color: var(--c-text-muted); font-size: .68rem; font-weight: 600;
+      cursor: help;
+    }
+
+    /* Cabeçalho do card: título à esquerda, selo de status à direita */
+    .kb-card__topo { display: flex; align-items: flex-start; gap: .5rem; justify-content: space-between; }
+    .kb-card__topo .kb-titulo { flex: 1 1 auto; min-width: 0; }
 
     /* Menu ⋮ do card */
     .kb-menu { position: absolute; top: .15rem; right: .15rem; }
@@ -319,6 +378,18 @@
   {% set pode_editar   = has_permission(session.get('funcionario_id'), 'tarefas', 'edit') %}
   {% set pode_excluir  = has_permission(session.get('funcionario_id'), 'tarefas', 'delete') %}
 
+  {# Texto de estado vazio por coluna — "arraste para cá" só faz sentido onde
+     arrastar resolve; na coluna de concluídas o vazio é informação, não tarefa. #}
+  {% set _vazio_col = {
+    'ABERTA': 'Nada por aqui. Arraste tarefas para cá ou crie uma nova.',
+    'EM_ANDAMENTO': 'Nada em andamento. Arraste uma tarefa para começar.',
+    'CONCLUIDA': 'Nada concluído ainda neste recorte.',
+  } %}
+  {% set _status_rotulo = {
+    'ABERTA': 'Não iniciada', 'EM_ANDAMENTO': 'Em andamento',
+    'CONCLUIDA': 'Concluída', 'CANCELADA': 'Cancelada',
+  } %}
+
   <!-- Kanban -->
   <div class="kb-grid">
     {% for chave, titulo_col in [('ABERTA', 'Não iniciada'), ('EM_ANDAMENTO', 'Em andamento'), ('CONCLUIDA', 'Concluída')] %}
@@ -339,6 +410,14 @@
           <p class="kb-titulo">{% if prio == 'URGENTE' %}🔥 {% endif %}{{ t.titulo }}</p>
 
           <div class="kb-meta">
+            {% if t.pessoal %}
+            {# Reforça a regra de isolamento do 2.13c direto no card: o dono
+               precisa ver que isto não é visível para a equipe. #}
+            <span class="kb-privado"
+                  title="Tarefa pessoal — visível apenas para você e para quem está acima de você na árvore de supervisão.">
+              🔒 Pessoal
+            </span>
+            {% endif %}
             {% if t.area %}<span class="area-chip area-c{{ t.area.cor_indice }}">{{ t.area.name }}</span>{% endif %}
             {% if t.prazo %}
             {% set _atrasada = t.prazo < hoje and chave != 'CONCLUIDA' %}
@@ -435,7 +514,7 @@
           {% endif %}
         </div>
         {% else %}
-        <div class="kb-dropzone" aria-hidden="true"></div>
+        <div class="kb-dropzone">{{ _vazio_col[chave] }}</div>
         {% endfor %}
       </div>
     </div>
@@ -455,11 +534,17 @@
     <div class="kb-lane" style="min-height:0;">
       {% for t in atribuidas %}
       {% set prio = t.prioridade.value %}
-      <div class="kb-card {{ 'kb-card--urgente' if prio == 'URGENTE' else 'kb-card--alta' if prio == 'ALTA' else '' }}"
+      <div class="kb-card kb-card--sem-menu {{ 'kb-card--urgente' if prio == 'URGENTE' else 'kb-card--alta' if prio == 'ALTA' else '' }}"
            data-tarefa-id="{{ t.id }}" data-status="{{ t.status.value }}">
-        <p class="kb-titulo">{% if prio == 'URGENTE' %}🔥 {% endif %}{{ t.titulo }}</p>
+        {# Selo de status à direita: estas tarefas vivem no quadro da equipe, então
+           o estado delas lá é justamente o que não dá para saber olhando daqui. #}
+        <div class="kb-card__topo">
+          <p class="kb-titulo">{% if prio == 'URGENTE' %}🔥 {% endif %}{{ t.titulo }}</p>
+          <span class="kb-status-badge kb-status-badge--{{ t.status.value }}">
+            {{ _status_rotulo.get(t.status.value, t.status.value.replace('_', ' ') | capitalize) }}
+          </span>
+        </div>
         <div class="kb-meta">
-          <span class="kb-data">{{ t.status.value.replace('_', ' ') | capitalize }}</span>
           {% if t.area %}<span class="area-chip area-c{{ t.area.cor_indice }}">{{ t.area.name }}</span>{% endif %}
           {% if t.equipe %}<span class="kb-data">{{ t.equipe.nome }}</span>{% endif %}
           {% if t.prazo %}

@@ -475,6 +475,11 @@ def detalhe_tarefa(tarefa_id: int):
         arvore=TarefaService.arvore_comentarios(tarefa_id, visor_id=_visor_id()),
         pode_editar=has_permission(fid, "tarefas", "edit"),
         pode_moderar=has_permission(fid, "tarefas", "edit"),
+        # `pode_editar` é só o RBAC. O atalho de edição no cabeçalho do modal
+        # também exige `pode_gerenciar` (D25): numa tarefa pessoal de terceiro,
+        # quem está acima na árvore vê e comenta, mas não edita — sem isso o
+        # botão apareceria e a rota de edição recusaria logo em seguida.
+        pode_gerenciar=TarefaService.pode_gerenciar(tarefa_id, fid),
         hoje=date.today(),
     )
 

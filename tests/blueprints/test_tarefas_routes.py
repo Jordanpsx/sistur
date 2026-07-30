@@ -656,6 +656,79 @@ class TestSuperficiesSeparadas:
         assert resp.headers["Location"].endswith("/tarefas/")
 
 
+class TestAfordanciasDeUI:
+    """Guards das affordances visuais do quadro/modal (2.10e + refino de UX).
+
+    São asserts de UI, mas cada um protege uma regra de negócio que ficaria
+    invisível se o markup regredisse.
+    """
+
+    def test_coluna_vazia_mostra_estado_vazio_em_vez_de_caixa_muda(self, app, db, client):
+        with app.app_context():
+            membro_a_id, _, _ = _cenario_duas_equipes()
+        _login(client, membro_a_id)
+        corpo = client.get("/tarefas/").get_data(as_text=True)
+        # "Concluída" está vazia no cenário — texto informa, não manda arrastar
+        assert "Nada concluído ainda" in corpo
+
+    def test_tarefa_pessoal_exibe_selo_de_privacidade(self, app, db, client):
+        with app.app_context():
+            f = _com_permissoes_completas()
+            TarefaService.criar("Meu plano", pessoal=True, ator_id=f.id)
+            fid = f.id
+        _login(client, fid)
+        corpo = client.get("/tarefas/minhas").get_data(as_text=True)
+        assert "kb-privado" in corpo
+        assert "árvore de supervisão" in corpo
+
+    def test_atribuidas_a_mim_mostram_status_no_quadro_da_equipe(self, app, db, client):
+        with app.app_context():
+            membro_a_id, t_a_id, _ = _cenario_duas_equipes()
+            TarefaService.atribuir_responsavel(t_a_id, membro_a_id, ator_id=None)
+            TarefaService.mudar_status(t_a_id, "EM_ANDAMENTO", ator_id=None)
+        _login(client, membro_a_id)
+        corpo = client.get("/tarefas/minhas").get_data(as_text=True)
+        assert "kb-status-badge--EM_ANDAMENTO" in corpo
+
+    def test_modal_oferece_editar_para_o_dono_da_pessoal(self, app, db, client):
+        with app.app_context():
+            f = _com_permissoes_completas()
+            t = TarefaService.criar("Minha pessoal", pessoal=True, ator_id=f.id)
+            fid, t_id = f.id, t.id
+        _login(client, fid)
+        corpo = client.get(f"/tarefas/{t_id}/detalhe").get_data(as_text=True)
+        assert "Editar tarefa completa" in corpo
+
+    def test_modal_esconde_editar_do_supervisor_na_pessoal_do_subordinado(self, app, db, client):
+        """D25: quem está acima na árvore vê e comenta, mas não gerencia.
+
+        `tarefas.edit` sozinho deixaria o lápis aparecer e a rota de edição
+        recusaria logo depois — o botão precisa refletir o guard real.
+        """
+        with app.app_context():
+            from app.core.models import Area
+            area = Area(name="Cozinha", slug="cozinha-ui-d25")
+            _db.session.add(area)
+            _db.session.flush()
+            role = _role("op_ui_d25", ("view", "edit"))
+            chefe = Funcionario(nome="Chefe", cpf="52998224725", ativo=True,
+                                role_id=role.id, area_id=area.id)
+            base = Funcionario(nome="Base", cpf="11144477735", ativo=True,
+                               role_id=role.id, area_id=area.id)
+            _db.session.add_all([chefe, base])
+            _db.session.flush()
+            TarefaService.definir_nivel(chefe.id, "SUPERVISOR", ator_id=None)
+            TarefaService.definir_supervisor(base.id, chefe.id, ator_id=None)
+            t = TarefaService.criar("Assunto sensível", pessoal=True, ator_id=base.id)
+            _db.session.commit()
+            chefe_id, t_id = chefe.id, t.id
+
+        _login(client, chefe_id)
+        resp = client.get(f"/tarefas/{t_id}/detalhe")
+        assert resp.status_code == 200, "o supervisor continua podendo VER a tarefa"
+        assert "Editar tarefa completa" not in resp.get_data(as_text=True)
+
+
 class TestGuardsDeGerenciarPessoal:
 
     def _dono_e_estranho_na_mesma_area(self):
