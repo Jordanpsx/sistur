@@ -353,6 +353,28 @@ def create_app(config_name: str = "default") -> Flask:
                             report["erros"],
                         )
 
+            @scheduler.task("cron", id="tarefas_recorrentes", hour=0, minute=20, misfire_grace_time=3600)
+            def job_tarefas_recorrentes():
+                """Job diário às 00h20: expira o período fechado e gera o corrente (2.14b).
+
+                Roda logo depois da virada para que a ocorrência do dia/semana/mês
+                já esteja no quadro quando a equipe chegar. `misfire_grace_time`
+                largo (1h) porque a operação é idempotente: reexecutar não
+                duplica (UniqueConstraint molde+período), e o ciclo é
+                auto-curativo — se pular uma noite, a seguinte recoloca em dia.
+                """
+                from app.services.tarefa_molde_service import TarefaMoldeService
+                with scheduler.app.app_context():
+                    report = TarefaMoldeService.processar_recorrencias()
+                    if report["geradas"] or report["expiradas"] or report["erros"]:
+                        scheduler.app.logger.info(
+                            "tarefas_recorrentes: geradas=%s expiradas=%s moldes=%s erros=%s",
+                            report["geradas"],
+                            report["expiradas"],
+                            report["moldes"],
+                            report["erros"],
+                        )
+
             @scheduler.task("interval", id="bot_verificar_pagamentos_pendentes", hours=1, misfire_grace_time=300)
             def job_bot_verificar_pagamentos_pendentes():
                 """Job periódico: reconcilia pagamentos pendentes do bot quando webhook falha."""

@@ -457,7 +457,8 @@ class TarefaService(BaseService):
         Args:
             status: Filtra por um status específico (opcional).
             modulo/area_id/equipe_id/responsavel_id: Filtros opcionais.
-            incluir_encerradas: Se False (padrão), oculta CONCLUIDA/CANCELADA —
+            incluir_encerradas: Se False (padrão), mostra só ABERTA/EM_ANDAMENTO,
+                ocultando CONCLUIDA/CANCELADA/EXPIRADA (2.14b) —
                 exceto quando `status` pede explicitamente uma delas.
             visor_id: Funcionário cujo escopo de visibilidade limita o resultado.
             janela_inicio/janela_fim: Recorte temporal (2.13a). A tarefa entra
