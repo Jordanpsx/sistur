@@ -30,7 +30,14 @@ PERMISSOES_DO_SISTEMA: dict[str, list[str]] = {
     "avisos": ["view", "receber_alertas"],
     # view = quadro escopado (equipes do usuário + responsável + criadas por ele);
     # view_all = enxerga todos os quadros (padrão audit.view/view_all)
-    "tarefas": ["view", "view_all", "create", "edit", "atribuir", "concluir", "delete"],
+    # gerenciar_rotinas = criar/editar rotina recorrente de EQUIPE (2.14b). Ato
+    # maior que criar uma tarefa: gera trabalho para os outros toda semana, sem
+    # fim. Rotina **pessoal** não passa por aqui — é autogerenciamento (2.13b) e
+    # exige só `create`, senão o D35 nasceria travado para o funcionário-base.
+    "tarefas": [
+        "view", "view_all", "create", "edit", "atribuir", "concluir", "delete",
+        "gerenciar_rotinas",
+    ],
     # view = gera relatórios de si/da própria área/equipe; view_all = qualquer equipe/área;
     # imprimir = baixar PDF (distinto de só pré-visualizar em tela)
     "relatorios": ["view", "view_all", "imprimir"],
@@ -70,6 +77,7 @@ _LABELS_ACAO: dict[str, str] = {
     "imprimir": "Imprimir / Exportar PDF",
     "registrar_entrada": "Registrar Entrada",
     "gerenciar_receitas": "Gerenciar Receitas",
+    "gerenciar_rotinas": "Gerenciar Rotinas Recorrentes",
     "aprovar": "Aprovar",
     "regenerar": "Regenerar QR Code",
     "receber_alertas": "Receber Alertas",

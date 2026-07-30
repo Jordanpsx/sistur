@@ -19,8 +19,18 @@ from app.core.models import Area
 from app.core.permissions import has_permission, require_permission
 from app.extensions import db
 from app.models.funcionario import Funcionario
-from app.models.tarefa import ORDEM_NIVEL_TAREFA, NivelTarefa, StatusTarefa, Tarefa, TarefaChecklistItem, TarefaComentario
+from app.models.tarefa import (
+    ORDEM_NIVEL_TAREFA,
+    NivelTarefa,
+    PrioridadeTarefa,
+    StatusTarefa,
+    Tarefa,
+    TarefaChecklistItem,
+    TarefaComentario,
+    TarefaMolde,
+)
 from app.services.organizacao_service import OrganizacaoService
+from app.services.tarefa_molde_service import TarefaMoldeService
 from app.services.tarefa_service import TarefaService
 
 bp = Blueprint("tarefas", __name__)
@@ -423,7 +433,6 @@ def editar_tarefa(tarefa_id: int):
     # ocorrência de rotina, e o formulário é o mesmo nos dois casos.
     propagar = request.form.get("update_molde") in ("1", "true", "on")
     if propagar and tarefa.molde_id:
-        from app.services.tarefa_molde_service import TarefaMoldeService
         try:
             TarefaMoldeService.sincronizar_do_ocorrencia(tarefa_id, ator_id=ator_id)
             flash("Tarefa atualizada — e a rotina, para as próximas ocorrências.", "sucesso")
@@ -775,3 +784,241 @@ def supervisao_remover(funcionario_id: int):
     except ValueError as exc:
         flash(str(exc), "erro")
     return redirect(url_for("tarefas.supervisao"))
+
+
+# ---------------------------------------------------------------------------
+# Rotinas recorrentes (2.14b) — UI do molde
+# ---------------------------------------------------------------------------
+
+def _molde_no_escopo(molde) -> bool:
+    """Se o ator pode ver/gerir esta rotina.
+
+    Rotina **pessoal** é do dono e de mais ninguém — nem quem tem
+    `tarefas.view_all`, mesma regra do 2.13c aplicada à receita: se a
+    ocorrência é privada, a receita que a gera também é. Rotina de **equipe**
+    segue o escopo do 2.10a (minhas equipes, ou tudo com `view_all`).
+    """
+    ator_id = _get_ator_id()
+    if molde.pessoal:
+        return molde.criado_por_id == ator_id
+    if _visor_id() is None:            # tarefas.view_all
+        return True
+    if molde.equipe_id is None:        # rotina geral, sem equipe
+        return molde.criado_por_id == ator_id
+    from app.models.organizacao import EquipeMembro
+    return (
+        db.session.query(EquipeMembro.id)
+        .filter_by(equipe_id=molde.equipe_id, funcionario_id=ator_id)
+        .first()
+        is not None
+    )
+
+
+def _pode_rotina_de_equipe() -> bool:
+    """`tarefas.gerenciar_rotinas` — criar trabalho recorrente para os outros."""
+    return has_permission(_get_ator_id(), "tarefas", "gerenciar_rotinas")
+
+
+def _form_molde(request_form):
+    """Extrai e normaliza os campos do formulário de rotina."""
+    pessoal = request_form.get("pessoal") == "1"
+    equipe_id = (
+        int(request_form["equipe_id"])
+        if request_form.get("equipe_id", "").isdigit() and not pessoal
+        else None
+    )
+    return {
+        "titulo": request_form.get("titulo", ""),
+        "descricao": request_form.get("descricao") or None,
+        "prioridade": request_form.get("prioridade") or PrioridadeTarefa.NORMAL,
+        "periodo_tipo": request_form.get("periodo_tipo") or "",
+        "area_id": int(request_form["area_id"]) if request_form.get("area_id", "").isdigit() else None,
+        "equipe_id": equipe_id,
+        "pessoal": pessoal,
+        "data_inicio": _parse_date(request_form.get("data_inicio")),
+        "data_fim": _parse_date(request_form.get("data_fim")),
+        "checklist": [
+            linha.strip()
+            for linha in (request_form.get("checklist") or "").splitlines()
+            if linha.strip()
+        ],
+    }
+
+
+@bp.route("/rotinas")
+@login_required
+@require_permission("tarefas", "view")
+def rotinas():
+    """Lista as rotinas recorrentes visíveis ao ator (2.14b).
+
+    Mostra as de equipe dentro do escopo do 2.10a e as pessoais do próprio
+    ator — nunca as pessoais de terceiros, nem para `view_all`.
+    """
+    todas = TarefaMoldeService.listar()
+    visiveis = [m for m in todas if _molde_no_escopo(m)]
+    return render_template(
+        "tarefas/rotinas.html",
+        moldes=visiveis,
+        pode_criar_equipe=_pode_rotina_de_equipe(),
+        hoje=date.today(),
+    )
+
+
+@bp.route("/rotinas/nova", methods=["GET", "POST"])
+@login_required
+@require_permission("tarefas", "create")
+def nova_rotina():
+    """Cria uma rotina recorrente.
+
+    Form fields:
+        titulo (str): Obrigatório.
+        periodo_tipo (str): DIA | SEMANA | MES. Obrigatório.
+        descricao, prioridade, area_id, equipe_id, data_inicio, data_fim: opcionais.
+        pessoal (str): "1" = rotina de autogerenciamento (D35).
+        checklist (str): Uma descrição por linha — vira o checklist-modelo.
+
+    Rotina de equipe exige `tarefas.gerenciar_rotinas`; a pessoal não, porque
+    é autogerenciamento e não gera trabalho para ninguém mais (D35 + 2.13b).
+    """
+    if request.method == "GET":
+        return render_template(
+            "tarefas/rotina_form.html", molde=None,
+            pode_criar_equipe=_pode_rotina_de_equipe(),
+            hoje=date.today(), **_contexto_form(),
+        )
+
+    dados = _form_molde(request.form)
+    if not dados["pessoal"] and not _pode_rotina_de_equipe():
+        flash("Você não tem permissão para criar rotinas de equipe.", "erro")
+        return redirect(url_for("tarefas.rotinas"))
+
+    try:
+        molde = TarefaMoldeService.criar(
+            dados["titulo"], dados["periodo_tipo"],
+            descricao=dados["descricao"], prioridade=dados["prioridade"],
+            area_id=dados["area_id"], equipe_id=dados["equipe_id"],
+            pessoal=dados["pessoal"], data_inicio=dados["data_inicio"],
+            data_fim=dados["data_fim"], checklist=dados["checklist"],
+            ator_id=_get_ator_id(),
+        )
+    except ValueError as exc:
+        flash(str(exc), "erro")
+        return render_template(
+            "tarefas/rotina_form.html", molde=None,
+            pode_criar_equipe=_pode_rotina_de_equipe(),
+            hoje=date.today(), **_contexto_form(),
+        ), 400
+
+    flash(
+        f"Rotina criada. A primeira ocorrência nasce na virada do período "
+        f"(ou use “Gerar agora”).",
+        "sucesso",
+    )
+    return redirect(url_for("tarefas.editar_rotina", molde_id=molde.id))
+
+
+@bp.route("/rotinas/<int:molde_id>/editar", methods=["GET", "POST"])
+@login_required
+@require_permission("tarefas", "edit")
+def editar_rotina(molde_id: int):
+    """Edita a receita e o checklist-modelo. Não toca em ocorrência gerada (D32).
+
+    Form fields: os mesmos de `nova_rotina`, exceto `pessoal`/`periodo_tipo`
+    (imutáveis após a criação — mudar a periodicidade reinterpretaria todo o
+    histórico já gerado).
+    """
+    molde = db.session.get(TarefaMolde, molde_id)
+    if not molde or not _molde_no_escopo(molde):
+        flash("Rotina não encontrada.", "erro")
+        return redirect(url_for("tarefas.rotinas"))
+    if not molde.pessoal and not _pode_rotina_de_equipe():
+        flash("Você não tem permissão para editar rotinas de equipe.", "erro")
+        return redirect(url_for("tarefas.rotinas"))
+
+    if request.method == "GET":
+        return render_template(
+            "tarefas/rotina_form.html", molde=molde,
+            historico=TarefaMoldeService.historico(molde_id),
+            pode_criar_equipe=_pode_rotina_de_equipe(),
+            hoje=date.today(), **_contexto_form(),
+        )
+
+    dados = _form_molde(request.form)
+    try:
+        TarefaMoldeService.atualizar(
+            molde_id,
+            {
+                "titulo": dados["titulo"], "descricao": dados["descricao"],
+                "prioridade": dados["prioridade"], "area_id": dados["area_id"],
+                "equipe_id": dados["equipe_id"], "data_fim": dados["data_fim"],
+            },
+            ator_id=_get_ator_id(),
+        )
+        TarefaMoldeService.definir_checklist(
+            molde_id, dados["checklist"], ator_id=_get_ator_id()
+        )
+    except ValueError as exc:
+        flash(str(exc), "erro")
+        return redirect(url_for("tarefas.editar_rotina", molde_id=molde_id))
+
+    flash("Rotina atualizada — vale para as próximas ocorrências.", "sucesso")
+    return redirect(url_for("tarefas.editar_rotina", molde_id=molde_id))
+
+
+@bp.route("/rotinas/<int:molde_id>/alternar", methods=["POST"])
+@login_required
+@require_permission("tarefas", "edit")
+def alternar_rotina(molde_id: int):
+    """Pausa ou retoma a recorrência (D33) sem apagar o histórico."""
+    molde = db.session.get(TarefaMolde, molde_id)
+    if not molde or not _molde_no_escopo(molde):
+        flash("Rotina não encontrada.", "erro")
+        return redirect(url_for("tarefas.rotinas"))
+    if not molde.pessoal and not _pode_rotina_de_equipe():
+        flash("Você não tem permissão para alterar rotinas de equipe.", "erro")
+        return redirect(url_for("tarefas.rotinas"))
+
+    try:
+        TarefaMoldeService.atualizar(
+            molde_id, {"ativo": not molde.ativo}, ator_id=_get_ator_id()
+        )
+        flash(
+            "Rotina retomada." if not molde.ativo
+            else "Rotina encerrada — as ocorrências já criadas continuam no quadro.",
+            "sucesso",
+        )
+    except ValueError as exc:
+        flash(str(exc), "erro")
+    return redirect(url_for("tarefas.rotinas"))
+
+
+@bp.route("/rotinas/<int:molde_id>/gerar", methods=["POST"])
+@login_required
+@require_permission("tarefas", "edit")
+def gerar_rotina_agora(molde_id: int):
+    """Materializa a ocorrência do período corrente sem esperar o job (2.14b).
+
+    Serve para o operador não ficar esperando a virada da meia-noite ao montar
+    a rotina. Idempotente: se a ocorrência do período já existe, avisa e não
+    duplica.
+    """
+    molde = db.session.get(TarefaMolde, molde_id)
+    if not molde or not _molde_no_escopo(molde):
+        flash("Rotina não encontrada.", "erro")
+        return redirect(url_for("tarefas.rotinas"))
+
+    try:
+        tarefa = TarefaMoldeService.gerar_ocorrencia(molde_id, ator_id=_get_ator_id())
+    except ValueError as exc:
+        flash(str(exc), "erro")
+        return redirect(url_for("tarefas.editar_rotina", molde_id=molde_id))
+
+    if tarefa is None:
+        flash(
+            "Nada a gerar: a ocorrência deste período já existe, ou a rotina "
+            "está encerrada/fora da vigência.",
+            "aviso",
+        )
+    else:
+        flash("Ocorrência deste período criada.", "sucesso")
+    return redirect(url_for("tarefas.editar_rotina", molde_id=molde_id))

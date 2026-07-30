@@ -950,3 +950,168 @@ class TestEdicaoComPropagacaoParaMolde:
         assert resp.status_code == 302
         with app.app_context():
             assert _db.session.get(Tarefa, t_id).titulo == "Editada"
+
+
+class TestUIRotinas:
+    """UI de rotina recorrente (2.14b): escopo, permissão e os dois níveis de acesso."""
+
+    def _ator(self, acoes=("view", "create", "edit")):
+        _db.session.add(Role(nome="root_rot", descricao="x", is_super_admin=True, ativo=True))
+        role = _role("op_rot", acoes)
+        f = Funcionario(nome="Operador", cpf="52998224725", ativo=True, role_id=role.id)
+        _db.session.add(f)
+        _db.session.commit()
+        return f
+
+    def test_lista_exige_sessao(self, app, db, client):
+        assert client.get("/tarefas/rotinas").status_code == 302
+
+    def test_lista_abre_vazia(self, app, db, client):
+        with app.app_context():
+            fid = self._ator().id
+        _login(client, fid)
+        resp = client.get("/tarefas/rotinas")
+        assert resp.status_code == 200
+        assert "Nenhuma rotina ainda" in resp.get_data(as_text=True)
+
+    def test_cria_rotina_pessoal_sem_gerenciar_rotinas(self, app, db, client):
+        """D35 + 2.13b: autogerenciamento não pode depender de permissão de coordenação."""
+        from app.models.tarefa import TarefaMolde
+        with app.app_context():
+            fid = self._ator(("view", "create", "edit")).id
+        _login(client, fid)
+        resp = client.post("/tarefas/rotinas/nova", data={
+            "titulo": "Revisar meu plano", "periodo_tipo": "SEMANA",
+            "pessoal": "1", "checklist": "Ler metas\nAjustar prazos",
+        })
+        assert resp.status_code == 302
+        with app.app_context():
+            m = _db.session.query(TarefaMolde).filter_by(titulo="Revisar meu plano").one()
+            assert m.pessoal is True
+            assert m.equipe_id is None
+            assert len(m.checklist_modelo) == 2
+
+    def test_rotina_de_equipe_bloqueada_sem_permissao(self, app, db, client):
+        from app.models.tarefa import TarefaMolde
+        with app.app_context():
+            eq = OrganizacaoService.criar_equipe("Cozinha", ator_id=None)
+            fid, eq_id = self._ator(("view", "create", "edit")).id, eq.id
+        _login(client, fid)
+        resp = client.post("/tarefas/rotinas/nova", data={
+            "titulo": "Limpeza semanal", "periodo_tipo": "SEMANA", "equipe_id": str(eq_id),
+        })
+        assert resp.status_code == 302
+        with app.app_context():
+            assert _db.session.query(TarefaMolde).count() == 0
+
+    def test_rotina_de_equipe_permitida_com_gerenciar_rotinas(self, app, db, client):
+        from app.models.tarefa import TarefaMolde
+        with app.app_context():
+            eq = OrganizacaoService.criar_equipe("Cozinha", ator_id=None)
+            fid = self._ator(("view", "create", "edit", "gerenciar_rotinas")).id
+            eq_id = eq.id
+        _login(client, fid)
+        resp = client.post("/tarefas/rotinas/nova", data={
+            "titulo": "Limpeza semanal", "periodo_tipo": "SEMANA", "equipe_id": str(eq_id),
+        })
+        assert resp.status_code == 302
+        with app.app_context():
+            m = _db.session.query(TarefaMolde).one()
+            assert m.equipe_id == eq_id
+            assert m.pessoal is False
+
+    def test_rotina_pessoal_de_outro_nao_aparece_nem_abre(self, app, db, client):
+        """A receita herda a privacidade da ocorrência: se a tarefa é privada, o molde também."""
+        from app.services.tarefa_molde_service import TarefaMoldeService
+        with app.app_context():
+            _db.session.add(Role(nome="root_rot2", descricao="x", is_super_admin=True, ativo=True))
+            role = _role("op_rot2", ("view", "create", "edit", "view_all"))
+            dono = Funcionario(nome="Dono", cpf="52998224725", ativo=True, role_id=role.id)
+            bisbilhoteiro = Funcionario(nome="Outro", cpf="11144477735", ativo=True, role_id=role.id)
+            _db.session.add_all([dono, bisbilhoteiro])
+            _db.session.commit()
+            m = TarefaMoldeService.criar("Assunto meu", "SEMANA", pessoal=True, ator_id=dono.id)
+            outro_id, m_id = bisbilhoteiro.id, m.id
+
+        _login(client, outro_id)
+        corpo = client.get("/tarefas/rotinas").get_data(as_text=True)
+        assert "Assunto meu" not in corpo, "view_all não pode furar a privacidade da receita"
+        assert client.get(f"/tarefas/rotinas/{m_id}/editar").status_code == 302
+
+    def test_gerar_agora_cria_ocorrencia_e_e_idempotente(self, app, db, client):
+        from app.services.tarefa_molde_service import TarefaMoldeService
+        with app.app_context():
+            fid = self._ator().id
+            m = TarefaMoldeService.criar("Minha rotina", "SEMANA", pessoal=True, ator_id=fid)
+            m_id = m.id
+        _login(client, fid)
+        client.post(f"/tarefas/rotinas/{m_id}/gerar")
+        client.post(f"/tarefas/rotinas/{m_id}/gerar")
+        with app.app_context():
+            assert _db.session.query(Tarefa).filter_by(molde_id=m_id).count() == 1
+
+    def test_encerrar_e_retomar_recorrencia(self, app, db, client):
+        from app.models.tarefa import TarefaMolde
+        from app.services.tarefa_molde_service import TarefaMoldeService
+        with app.app_context():
+            fid = self._ator().id
+            m_id = TarefaMoldeService.criar("Minha rotina", "SEMANA", pessoal=True, ator_id=fid).id
+        _login(client, fid)
+        client.post(f"/tarefas/rotinas/{m_id}/alternar")
+        with app.app_context():
+            assert _db.session.get(TarefaMolde, m_id).ativo is False
+        client.post(f"/tarefas/rotinas/{m_id}/alternar")
+        with app.app_context():
+            assert _db.session.get(TarefaMolde, m_id).ativo is True
+
+    def test_form_de_tarefa_de_rotina_oferece_os_dois_alcances(self, app, db, client):
+        """D32 na tela: sem a escolha, toda correção vaza (ou nunca vaza)."""
+        from app.services.tarefa_molde_service import TarefaMoldeService
+        with app.app_context():
+            fid = self._ator().id
+            m = TarefaMoldeService.criar("Minha rotina", "SEMANA", pessoal=True, ator_id=fid)
+            t = TarefaMoldeService.gerar_ocorrencia(m.id)
+            t_id = t.id
+        _login(client, fid)
+        corpo = client.get(f"/tarefas/{t_id}/editar").get_data(as_text=True)
+        assert 'name="update_molde"' in corpo
+        assert "Só esta ocorrência" in corpo
+        assert "Esta e as próximas" in corpo
+
+    def test_form_de_tarefa_avulsa_nao_mostra_o_dialogo(self, app, db, client):
+        with app.app_context():
+            fid = self._ator().id
+            t_id = TarefaService.criar("Avulsa", ator_id=fid).id
+        _login(client, fid)
+        corpo = client.get(f"/tarefas/{t_id}/editar").get_data(as_text=True)
+        assert 'name="update_molde"' not in corpo
+
+    def test_checklist_modelo_faz_round_trip_pela_tela(self, app, db, client):
+        """O textarea junta os itens com quebra de linha real, não '\\n' literal.
+
+        Se o Jinja emitisse a barra-n literal, reabrir e salvar a rotina
+        colapsaria o checklist inteiro num item só — falha silenciosa que só
+        apareceria na segunda edição.
+        """
+        import re as _re
+        from app.models.tarefa import TarefaMolde
+        from app.services.tarefa_molde_service import TarefaMoldeService
+        with app.app_context():
+            fid = self._ator().id
+            m_id = TarefaMoldeService.criar(
+                "R", "SEMANA", pessoal=True,
+                checklist=["Item A", "Item B", "Item C"], ator_id=fid,
+            ).id
+        _login(client, fid)
+
+        corpo = client.get(f"/tarefas/rotinas/{m_id}/editar").get_data(as_text=True)
+        textarea = _re.search(
+            r'<textarea[^>]*name="checklist"[^>]*>(.*?)</textarea>', corpo, _re.S
+        ).group(1)
+        assert "\\n" not in textarea
+
+        client.post(f"/tarefas/rotinas/{m_id}/editar",
+                    data={"titulo": "R", "pessoal": "1", "checklist": textarea})
+        with app.app_context():
+            itens = [i.descricao for i in _db.session.get(TarefaMolde, m_id).checklist_modelo]
+            assert itens == ["Item A", "Item B", "Item C"]

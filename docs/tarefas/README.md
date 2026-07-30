@@ -207,10 +207,41 @@ protegem regra de negócio, não implementação: `test_nao_expira_tarefa_avulsa
 `test_ocorrencia_nasce_sem_responsaveis_com_equipe`,
 `test_supervisor_ve_ocorrencia_pessoal_do_subordinado`.
 
-### O que ainda não existe
+### UI da rotina
 
-Não há **UI de molde** ainda: criar/editar/pausar rotina e o diálogo de dois caminhos do D32
-são chamadas de service e um campo de formulário, sem tela própria. Próxima etapa.
+| Rota | Permissão | Papel |
+|---|---|---|
+| `GET /tarefas/rotinas` | `tarefas.view` | Lista as rotinas visíveis, com selo Ativa/Encerrada |
+| `GET+POST /tarefas/rotinas/nova` | `tarefas.create` (+ `gerenciar_rotinas` se for de equipe) | Cria a receita e o checklist-modelo |
+| `GET+POST /tarefas/rotinas/<id>/editar` | `tarefas.edit` (idem) | Edita a receita + mostra o histórico de ocorrências |
+| `POST /tarefas/rotinas/<id>/alternar` | `tarefas.edit` (idem) | Encerra/retoma a recorrência (D33) |
+| `POST /tarefas/rotinas/<id>/gerar` | `tarefas.edit` | Materializa a ocorrência do período corrente sem esperar o job |
+
+**Permissão nova — `tarefas.gerenciar_rotinas`:** exigida só para rotina de **equipe**. Criar uma
+rotina de equipe gera trabalho para outras pessoas toda semana, indefinidamente — ato maior que
+criar uma tarefa. Rotina **pessoal** não passa por esse guard e exige apenas `tarefas.create`:
+gatear autogerenciamento atrás de uma permissão de coordenação faria o D35 nascer travado para o
+funcionário-base. Guardado por `test_cria_rotina_pessoal_sem_gerenciar_rotinas` e
+`test_rotina_de_equipe_bloqueada_sem_permissao`.
+
+**Escopo da lista** (`_molde_no_escopo`): rotina pessoal é do dono e de mais ninguém — **nem para
+quem tem `tarefas.view_all`**. Mesma lógica do 2.13c estendida à receita: se a ocorrência é
+privada, a receita que a gera também é. Rotina de equipe segue o escopo do 2.10a.
+
+**Campos imutáveis após a criação:** `periodo_tipo` (mudar reinterpretaria a janela de todo o
+histórico já gerado — uma referência de segunda-feira deixaria de significar "aquela semana") e
+`pessoal` (mudaria a regra de privacidade de ocorrências já criadas). A tela os mostra
+desabilitados, com a razão escrita.
+
+**Diálogo do D32** aparece no formulário de edição de tarefa **só** quando ela tem `molde_id`:
+dois rádios, "Só esta ocorrência" (padrão) e "Esta e as próximas". Sem essa escolha, ou toda
+correção vaza para as próximas semanas, ou nenhuma vaza — e os dois padrões estão errados
+metade das vezes.
+
+**Armadilha do checklist-modelo:** o textarea junta os itens com `join('\n')`. Se o Jinja
+emitisse a barra-n literal, reabrir e salvar a rotina colapsaria o checklist num item só — falha
+que só apareceria na *segunda* edição. Guardado por
+`test_checklist_modelo_faz_round_trip_pela_tela`.
 
 ---
 

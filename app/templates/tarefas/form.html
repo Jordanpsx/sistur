@@ -213,6 +213,45 @@
     </div>
     {% endif %}
 
+    {# D32 — tarefa vinda de rotina: a edição precisa perguntar o alcance.
+       Sem esta escolha, ou toda correção vaza para as próximas semanas, ou
+       nenhuma vaza — e os dois padrões estão errados metade das vezes. #}
+    {% if tarefa and tarefa.molde_id %}
+    <div class="p-5 rounded-2xl shadow-sm"
+         style="background:color-mix(in srgb, var(--c-info-bg) 55%, var(--c-surface));
+                border:1px solid var(--c-info-bd);">
+      <h2 class="text-sm font-semibold mb-1" style="display:flex;align-items:center;gap:.4rem;color:var(--c-text);">
+        <span aria-hidden="true">🗓</span> Esta tarefa vem de uma rotina
+      </h2>
+      <p class="text-xs mb-3" style="color:var(--c-info-fg);">
+        Ocorrência de <strong>{{ tarefa.molde.titulo }}</strong>. Escolha o alcance da sua edição:
+      </p>
+
+      <label style="display:flex;align-items:flex-start;gap:.55rem;min-height:44px;cursor:pointer;">
+        <input type="radio" name="update_molde" value="0" checked style="margin-top:.85rem;width:17px;height:17px;" />
+        <span class="text-sm text-content" style="padding-top:.7rem;">
+          Só esta ocorrência
+          <span class="block text-xs text-content-muted">As próximas continuam como estão na rotina.</span>
+        </span>
+      </label>
+
+      <label style="display:flex;align-items:flex-start;gap:.55rem;min-height:44px;cursor:pointer;">
+        <input type="radio" name="update_molde" value="1" style="margin-top:.85rem;width:17px;height:17px;" />
+        <span class="text-sm text-content" style="padding-top:.7rem;">
+          Esta e as próximas
+          <span class="block text-xs text-content-muted">
+            Atualiza a rotina também. Ocorrências passadas não mudam — são registro.
+          </span>
+        </span>
+      </label>
+
+      <p class="text-xs text-content-muted mt-2" style="margin-bottom:0;">
+        <a href="{{ url_for('tarefas.editar_rotina', molde_id=tarefa.molde_id) }}"
+           style="color:var(--primary);">Abrir a rotina →</a>
+      </p>
+    </div>
+    {% endif %}
+
     <!-- Ações: primária sólida em destaque, cancelar discreto -->
     <div class="flex items-center gap-3">
       <button type="submit" class="ds-btn ds-btn-primary flex-1">

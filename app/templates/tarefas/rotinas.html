@@ -1,0 +1,129 @@
+{% extends "base.html" %}
+{% block title %}Rotinas recorrentes{% endblock %}
+
+{% block topbar_left %}
+<a href="{{ url_for('tarefas.quadro') }}" class="back-link">
+  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"
+       stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5M12 19l-7-7 7-7"/></svg>
+  Tarefas
+</a>
+{% endblock %}
+{% block topbar_title %}Rotinas{% endblock %}
+
+{% block content %}
+<div class="max-w-4xl mx-auto px-4 py-6">
+
+  <style>
+    .rot-card {
+      background: var(--c-surface); border: 1px solid var(--c-border);
+      border-radius: var(--radius-md); padding: 1rem; margin-bottom: .75rem;
+      box-shadow: var(--shadow-sm);
+    }
+    .rot-card--pausada { opacity: .72; }
+    .rot-topo { display: flex; align-items: flex-start; justify-content: space-between; gap: .75rem; }
+    .rot-titulo { font-size: .95rem; font-weight: 700; color: var(--c-text); margin: 0; }
+    .rot-meta { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; margin-top: .5rem; }
+    .rot-chip {
+      display: inline-flex; align-items: center; gap: .3rem;
+      padding: .15rem .55rem; border-radius: 999px; font-size: .7rem; font-weight: 600;
+      background: var(--c-surface-2); border: 1px solid var(--c-border); color: var(--c-text-muted);
+    }
+    .rot-selo {
+      display: inline-flex; align-items: center; gap: .35rem; flex: 0 0 auto;
+      padding: .2rem .6rem; border-radius: 999px; border: 1px solid;
+      font-size: .68rem; font-weight: 700; white-space: nowrap;
+    }
+    .rot-selo::before { content: ''; width: 6px; height: 6px; border-radius: 999px; background: currentColor; }
+    .rot-selo--ativa {
+      color: var(--c-success-fg); background: var(--c-success-bg); border-color: var(--c-success-bd);
+    }
+    .rot-selo--pausada {
+      color: var(--c-text-muted); background: var(--c-surface-2); border-color: var(--c-border);
+    }
+    .rot-acoes { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: .75rem; }
+    .rot-acao {
+      display: inline-flex; align-items: center; min-height: 44px; padding: 0 .9rem;
+      border-radius: 10px; font-size: .78rem; font-weight: 600; text-decoration: none;
+      border: 1px solid var(--c-border); background: var(--c-surface); color: var(--c-text);
+      cursor: pointer;
+    }
+    .rot-acao:hover { background: var(--c-surface-2); }
+    .rot-vazio {
+      border: 1.5px dashed var(--c-border); border-radius: var(--radius-md);
+      padding: 2rem 1rem; text-align: center; color: var(--c-text-muted); font-size: .82rem;
+    }
+  </style>
+
+  {% set _periodo_rotulo = {'DIA': 'Todo dia', 'SEMANA': 'Toda semana', 'MES': 'Todo mês'} %}
+
+  <div class="flex items-center justify-between gap-3 mb-2">
+    <h1 class="text-xl font-bold text-content">Rotinas recorrentes</h1>
+    {% if has_permission(session.get('funcionario_id'), 'tarefas', 'create') %}
+    <a href="{{ url_for('tarefas.nova_rotina') }}"
+       class="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-sm font-medium text-white"
+       style="background:var(--primary);min-height:44px">+ Nova rotina</a>
+    {% endif %}
+  </div>
+
+  <p class="text-sm text-content-muted mb-4">
+    A rotina é a <strong>receita</strong>: toda virada de período ela gera uma tarefa nova no quadro.
+    A ocorrência da semana passada continua guardada com o checklist que foi marcado e os
+    comentários que foram feitos.
+  </p>
+
+  {% with msgs = get_flashed_messages(with_categories=true) %}
+  {% for cat, msg in msgs %}
+  <div class="mb-4 px-4 py-3 rounded-xl text-sm font-medium"
+       style="background:{{ 'var(--c-success-bg)' if cat == 'sucesso' else 'var(--c-danger-bg)' if cat == 'erro' else 'var(--c-warning-bg)' }};
+              color:{{ 'var(--c-success-fg)' if cat == 'sucesso' else 'var(--c-danger-fg)' if cat == 'erro' else 'var(--c-warning-fg)' }};
+              border:1px solid {{ 'var(--c-success-bd)' if cat == 'sucesso' else 'var(--c-danger-bd)' if cat == 'erro' else 'var(--c-warning-bd)' }};">{{ msg }}</div>
+  {% endfor %}
+  {% endwith %}
+
+  {% if moldes %}
+  {% for m in moldes %}
+  <div class="rot-card {{ 'rot-card--pausada' if not m.ativo }}">
+    <div class="rot-topo">
+      <div class="min-w-0">
+        <p class="rot-titulo">{{ m.titulo }}</p>
+        <div class="rot-meta">
+          <span class="rot-chip">🗓 {{ _periodo_rotulo.get(m.periodo_tipo.value, m.periodo_tipo.value) }}</span>
+          {% if m.pessoal %}
+          <span class="rot-chip" title="Rotina pessoal — as ocorrências só aparecem para você e para quem está acima na árvore de supervisão.">🔒 Pessoal</span>
+          {% elif m.equipe %}
+          <span class="rot-chip">👥 {{ m.equipe.nome }}</span>
+          {% endif %}
+          {% if m.area %}<span class="area-chip area-c{{ m.area.cor_indice }}">{{ m.area.name }}</span>{% endif %}
+          {% if m.data_fim %}
+          <span class="rot-chip">até {{ m.data_fim.strftime('%d/%m/%Y') }}</span>
+          {% endif %}
+          <span class="rot-chip">{{ m.checklist_modelo | length }} item{{ 'ns' if m.checklist_modelo | length != 1 }} no checklist</span>
+        </div>
+      </div>
+      <span class="rot-selo {{ 'rot-selo--ativa' if m.ativo else 'rot-selo--pausada' }}">
+        {{ 'Ativa' if m.ativo else 'Encerrada' }}
+      </span>
+    </div>
+
+    <div class="rot-acoes">
+      <a href="{{ url_for('tarefas.editar_rotina', molde_id=m.id) }}" class="rot-acao">Abrir e editar</a>
+      <form method="post" action="{{ url_for('tarefas.alternar_rotina', molde_id=m.id) }}">
+        <button type="submit" class="rot-acao">{{ 'Encerrar recorrência' if m.ativo else 'Retomar' }}</button>
+      </form>
+      {% if m.ativo %}
+      <form method="post" action="{{ url_for('tarefas.gerar_rotina_agora', molde_id=m.id) }}">
+        <button type="submit" class="rot-acao" title="Cria a ocorrência do período atual sem esperar a virada da meia-noite.">Gerar agora</button>
+      </form>
+      {% endif %}
+    </div>
+  </div>
+  {% endfor %}
+  {% else %}
+  <div class="rot-vazio">
+    Nenhuma rotina ainda. Crie uma para que a tarefa nasça sozinha a cada dia, semana ou mês —
+    sem ninguém precisar lembrar de recriá-la.
+  </div>
+  {% endif %}
+
+</div>
+{% endblock %}

@@ -276,6 +276,10 @@
        style="border:1px solid var(--c-border);color:var(--c-text);min-height:44px">
       {{ 'Quadro da Equipe' if pessoal else 'Minhas Tarefas' }}
     </a>
+    <a href="{{ url_for('tarefas.rotinas') }}"
+       class="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-sm font-medium"
+       style="border:1px solid var(--c-border);color:var(--c-text);min-height:44px"
+       title="Rotinas recorrentes — a receita que gera tarefa a cada período">🗓 Rotinas</a>
   </div>
 
   {% if pessoal %}
@@ -417,6 +421,11 @@
                   title="Tarefa pessoal — visível apenas para você e para quem está acima de você na árvore de supervisão.">
               🔒 Pessoal
             </span>
+            {% endif %}
+            {% if t.molde_id %}
+            {# Ocorrência de rotina: sinaliza que editar aqui pode ou não valer
+               para as próximas semanas — a escolha aparece na tela de edição. #}
+            <span class="kb-privado" title="Ocorrência de uma rotina recorrente — nasce sozinha a cada período.">🗓 Rotina</span>
             {% endif %}
             {% if t.area %}<span class="area-chip area-c{{ t.area.cor_indice }}">{{ t.area.name }}</span>{% endif %}
             {% if t.prazo %}
