@@ -898,3 +898,55 @@ class TestMinhasTarefasParidade:
         _login(client, fid)
         corpo = client.get("/tarefas/minhas").get_data(as_text=True)
         assert "/tarefas/nova?pessoal=1" in corpo
+
+
+class TestEdicaoComPropagacaoParaMolde:
+    """D32 — os dois caminhos do diálogo de edição, no endpoint."""
+
+    def _rotina_com_ocorrencia(self):
+        from datetime import date as _date
+        from app.services.tarefa_molde_service import TarefaMoldeService
+        f = _com_permissoes_completas()
+        m = TarefaMoldeService.criar(
+            "Título do molde", "SEMANA", data_inicio=_date(2026, 8, 3), ator_id=f.id
+        )
+        t = TarefaMoldeService.gerar_ocorrencia(m.id, referencia=_date(2026, 8, 5))
+        _db.session.commit()
+        return f.id, m.id, t.id
+
+    def test_sem_flag_altera_so_a_ocorrencia(self, app, db, client):
+        from app.models.tarefa import TarefaMolde
+        with app.app_context():
+            fid, m_id, t_id = self._rotina_com_ocorrencia()
+        _login(client, fid)
+        resp = client.post(f"/tarefas/{t_id}/editar", data={"titulo": "Só esta semana"})
+        assert resp.status_code == 302
+        with app.app_context():
+            assert _db.session.get(Tarefa, t_id).titulo == "Só esta semana"
+            assert _db.session.get(TarefaMolde, m_id).titulo == "Título do molde"
+
+    def test_com_flag_propaga_para_o_molde(self, app, db, client):
+        from app.models.tarefa import TarefaMolde
+        with app.app_context():
+            fid, m_id, t_id = self._rotina_com_ocorrencia()
+        _login(client, fid)
+        resp = client.post(
+            f"/tarefas/{t_id}/editar",
+            data={"titulo": "Vale para as próximas", "update_molde": "1"},
+        )
+        assert resp.status_code == 302
+        with app.app_context():
+            assert _db.session.get(TarefaMolde, m_id).titulo == "Vale para as próximas"
+
+    def test_flag_em_tarefa_avulsa_e_ignorada_sem_erro(self, app, db, client):
+        with app.app_context():
+            f = _com_permissoes_completas()
+            t = TarefaService.criar("Avulsa", ator_id=f.id)
+            fid, t_id = f.id, t.id
+        _login(client, fid)
+        resp = client.post(
+            f"/tarefas/{t_id}/editar", data={"titulo": "Editada", "update_molde": "1"}
+        )
+        assert resp.status_code == 302
+        with app.app_context():
+            assert _db.session.get(Tarefa, t_id).titulo == "Editada"

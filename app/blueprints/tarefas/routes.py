@@ -417,6 +417,20 @@ def editar_tarefa(tarefa_id: int):
     if observacao:
         TarefaService.registrar_observacao(tarefa_id, observacao, ator_id)
 
+    # D32 — segundo caminho do diálogo de edição: "e nas próximas também".
+    # Sem a flag, a edição fica só nesta ocorrência (primeiro caminho).
+    # Ignorado em silêncio para tarefa avulsa: a flag só faz sentido em
+    # ocorrência de rotina, e o formulário é o mesmo nos dois casos.
+    propagar = request.form.get("update_molde") in ("1", "true", "on")
+    if propagar and tarefa.molde_id:
+        from app.services.tarefa_molde_service import TarefaMoldeService
+        try:
+            TarefaMoldeService.sincronizar_do_ocorrencia(tarefa_id, ator_id=ator_id)
+            flash("Tarefa atualizada — e a rotina, para as próximas ocorrências.", "sucesso")
+        except ValueError as exc:
+            flash(f"Tarefa atualizada, mas a rotina não: {exc}", "aviso")
+        return redirect(url_for("tarefas.minhas_tarefas" if tarefa.pessoal else "tarefas.quadro"))
+
     flash("Tarefa atualizada.", "sucesso")
     return redirect(url_for("tarefas.minhas_tarefas" if tarefa.pessoal else "tarefas.quadro"))
 

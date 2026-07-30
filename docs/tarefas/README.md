@@ -155,6 +155,65 @@ pessoa só); o de período fica. Tarefas de equipe onde o ator é responsável a
 
 ---
 
+## 2.14b — Motor de recorrência (`TarefaMolde`)
+
+Service: `app/services/tarefa_molde_service.py` · Tabelas `sistur_tarefa_moldes` e
+`sistur_tarefa_molde_checklist_itens` (migration `6fc3807848eb`, que também acrescenta
+`Tarefa.molde_id`).
+
+**Molde ≠ ocorrência.** O molde é a receita (editável, pausável); cada `Tarefa` gerada é o
+registro daquele período, congelado com seu checklist marcado e seus comentários. É isso que
+atende de uma vez "quero uma tarefa nova toda semana" e "quero saber como foi feita a semana
+passada" — sem nenhum mecanismo de snapshot: a ocorrência antiga simplesmente continua
+existindo.
+
+> **A alternativa descartada** era a tarefa se auto-clonar ao ser concluída. Quebra no caso que
+> mais importa: se ninguém conclui a tarefa da semana, a próxima nunca nasce — a recorrência
+> morre exatamente quando a equipe está sobrecarregada.
+
+| Decisão | O que o código faz |
+|---|---|
+| **D30** | Ocorrência cujo período fechou sem conclusão vira `StatusTarefa.EXPIRADA`. Sai do quadro **de graça**, porque `listar()` filtra status por whitelist (`ABERTA`, `EM_ANDAMENTO`), não por blacklist. Continua consultável para o relatório dizer "falhou na semana X". **Só alcança tarefa com `molde_id`** — expirar tarefa avulsa vencida faria trabalho sumir sem ninguém pedir |
+| **D31** | Job `tarefas_recorrentes`, cron 00h20. Gera o período **corrente**, não agenda o futuro: auto-curativo (pular uma noite se resolve sozinho na seguinte) e nada aparece antes da semana a que pertence |
+| **D32** | `sincronizar_do_ocorrencia(tarefa_id)` sobe os campos de receita da ocorrência para o molde. `prazo`, `status` e checklist marcado **não** sobem — são estado da ocorrência |
+| **D33** | `data_fim` opcional (NULL = sem fim) **+** `ativo` como interruptor manual, independente da data: encerrar hoje não deve exigir inventar uma data |
+| **D34** | O molde **não tem coluna de responsável**. A ocorrência nasce com `equipe_id` e zero responsáveis; a atribuição individual acontece na tarefa viva |
+| **D35** | `pessoal` e `criado_por_id` são herdados, então o firewall do 2.13c vale sem código extra — `pode_ver` resolve tarefa pessoal por `criado_por_id`. Rotina pessoal mantém a invariante `pessoal ⇒ equipe_id NULL` |
+
+**Idempotência é garantia de banco, não de query:** `UniqueConstraint(molde_id,
+periodo_referencia)` sobrevive a misfire do APScheduler e a dois workers do Gunicorn (provado
+contra o Postgres real, não só SQLite). A constraint alcança de propósito também ocorrência
+soft-deletada — regenerar de madrugada uma tarefa que alguém apagou seria desfazer uma decisão
+humana em silêncio.
+
+`StatusTarefa.EXPIRADA` **não precisou de migration**: a coluna é `Enum(native_enum=False)` e o
+Postgres real não tem CHECK constraint em `sistur_tarefas` (verificado em `pg_constraint`) —
+mesmo precedente do `PeriodoTarefa.MES` no 2.13a.
+
+### Mudança de payload em `POST /tarefas/<id>/editar`
+
+Campo novo, opcional: **`update_molde`** (`"1"`/`"true"`/`"on"`). Sem ele, a edição fica só na
+ocorrência (caminho 1 do D32). Com ele, e se a tarefa tiver `molde_id`, os campos de receita
+sobem para o molde e valem para as próximas ocorrências (caminho 2). Em tarefa avulsa a flag é
+ignorada em silêncio — o formulário é o mesmo nos dois casos.
+
+### Guards de regressão
+
+`tests/services/test_tarefa_molde_service.py` (34) e
+`TestEdicaoComPropagacaoParaMolde` em `tests/blueprints/test_tarefas_routes.py` (3). Os que
+protegem regra de negócio, não implementação: `test_nao_expira_tarefa_avulsa_vencida`,
+`test_idempotente_no_mesmo_periodo`, `test_auto_curativo_apos_noite_perdida`,
+`test_ocorrencia_antiga_preserva_checklist_e_comentarios`,
+`test_ocorrencia_nasce_sem_responsaveis_com_equipe`,
+`test_supervisor_ve_ocorrencia_pessoal_do_subordinado`.
+
+### O que ainda não existe
+
+Não há **UI de molde** ainda: criar/editar/pausar rotina e o diálogo de dois caminhos do D32
+são chamadas de service e um campo de formulário, sem tela própria. Próxima etapa.
+
+---
+
 ## 2.10e — Seletor proeminente de quadro por equipe
 
 No quadro de equipe (`modo_pessoal=False`), o filtro de equipe deixou de ser o `<select>`
