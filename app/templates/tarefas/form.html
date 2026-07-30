@@ -148,9 +148,70 @@
         </div>
       </div>
 
+      {# ── Repetir (2.14d): criação unificada ──────────────────────────────
+         O usuário não escolhe entre "criar tarefa" e "criar rotina" — cria uma
+         tarefa e diz que ela se repete. O molde nasce por baixo.
+
+         Só na criação: converter tarefa avulsa em recorrente depois exigiria
+         decidir o que fazer com o histórico dela.
+
+         Visibilidade: quem não tem `tarefas.gerenciar_rotinas` só vê o bloco
+         quando a tarefa está marcada como pessoal — rotina de equipe gera
+         trabalho para os outros indefinidamente, rotina pessoal não. #}
+      {% if not tarefa %}
+      <div id="bloco-repetir-wrap"
+           {% if not pode_gerenciar_rotinas and not pessoal_padrao %}hidden{% endif %}>
+        <div class="p-4 rounded-2xl"
+             style="background:color-mix(in srgb, var(--c-info-bg) 45%, var(--c-surface));
+                    border:1px solid var(--c-info-bd);">
+          <label style="display:flex;align-items:center;gap:.5rem;min-height:44px;cursor:pointer;margin:0;">
+            <input type="checkbox" id="repetir" name="repetir" value="1"
+                   onchange="tfAlternarRepetir()" style="width:18px;height:18px;" />
+            <span class="text-sm text-content"><strong>🔁 Repetir esta tarefa</strong></span>
+          </label>
+
+          <div id="campos-repetir" hidden class="mt-3">
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label for="repetir_periodo" class="block text-sm font-medium text-content mb-1">Com que frequência</label>
+                <select id="repetir_periodo" name="repetir_periodo"
+                        class="w-full px-4 py-2.5 rounded-xl border border-line bg-surface text-sm text-content">
+                  <option value="DIA">Todo dia</option>
+                  <option value="SEMANA" selected>Toda semana</option>
+                  <option value="MES">Todo mês</option>
+                </select>
+              </div>
+              <div>
+                <label for="repetir_inicio" class="block text-sm font-medium text-content mb-1">A partir de</label>
+                <input type="date" id="repetir_inicio" name="repetir_inicio"
+                       value="{{ hoje.isoformat() if hoje else '' }}"
+                       class="w-full px-4 py-2.5 rounded-xl border border-line bg-surface text-sm text-content" />
+              </div>
+            </div>
+
+            <label for="repetir_fim" class="block text-sm font-medium text-content mb-1 mt-3">Até (opcional)</label>
+            <input type="date" id="repetir_fim" name="repetir_fim"
+                   class="w-full px-4 py-2.5 rounded-xl border border-line bg-surface text-sm text-content" />
+
+            <p class="mt-2 text-xs text-content-muted">
+              Em branco = sem fim previsto. A primeira tarefa nasce agora, no período atual; as
+              próximas nascem sozinhas na virada de cada período.
+              <span id="aviso-resp-repetir" hidden>
+                <br />Os responsáveis que você escolher valem <strong>só para esta primeira</strong> —
+                as próximas nascem para a equipe, porque a rotina não congela pessoas.
+              </span>
+            </p>
+          </div>
+        </div>
+      </div>
+      {% endif %}
+
       <!-- Periodicidade: o "balde" de tempo da tarefa (2.13a). Não gera nada
-           automaticamente — é o rótulo que a visão temporal do quadro usa. -->
-      <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+           automaticamente — é o rótulo que a visão temporal do quadro usa.
+           Fica escondido quando "repetir" está ligado: aí a periodicidade é
+           derivada da recorrência, e dois controles quase idênticos na mesma
+           tela confundiriam mais do que ajudariam. -->
+      <div id="bloco-periodicidade" class="grid grid-cols-1 sm:grid-cols-2 gap-4">
         <div>
           <label for="periodo_tipo" class="block text-sm font-medium text-content mb-1">Periodicidade</label>
           <select id="periodo_tipo" name="periodo_tipo" onchange="alternarReferencia()"
@@ -355,11 +416,52 @@
   function tfAlternarPessoal() {
     var chk = document.getElementById('pessoal');
     var wrap = document.getElementById('campo-equipe-wrap');
-    if (!chk || !wrap) return;
-    wrap.hidden = chk.checked;
-    if (chk.checked) document.getElementById('equipe_id').value = '';
+    if (chk && wrap) {
+      wrap.hidden = chk.checked;
+      if (chk.checked) document.getElementById('equipe_id').value = '';
+    }
+    tfAtualizarVisibilidadeRepetir();
   }
+
+  // ── Repetir (2.14d) ──
+  // Sem `tarefas.gerenciar_rotinas`, o bloco só aparece quando a tarefa é
+  // pessoal: rotina de equipe gera trabalho para os outros indefinidamente,
+  // rotina pessoal é autogerenciamento. O servidor revalida de qualquer forma
+  // (`_criar_via_rotina`) — esconder aqui é conveniência, não segurança.
+  var TF_PODE_ROTINA_EQUIPE = {{ 'true' if pode_gerenciar_rotinas else 'false' }};
+
+  function tfAtualizarVisibilidadeRepetir() {
+    var wrap = document.getElementById('bloco-repetir-wrap');
+    if (!wrap) return;
+    var pessoalChk = document.getElementById('pessoal');
+    var ehPessoal = pessoalChk ? pessoalChk.checked : false;
+    var permitido = TF_PODE_ROTINA_EQUIPE || ehPessoal;
+    wrap.hidden = !permitido;
+    if (!permitido) {
+      var rep = document.getElementById('repetir');
+      if (rep && rep.checked) { rep.checked = false; tfAlternarRepetir(); }
+    }
+  }
+
+  function tfAlternarRepetir() {
+    var chk = document.getElementById('repetir');
+    var campos = document.getElementById('campos-repetir');
+    var periodicidade = document.getElementById('bloco-periodicidade');
+    if (!chk || !campos) return;
+    campos.hidden = !chk.checked;
+    // A periodicidade manual (2.13a) passa a ser derivada da recorrência —
+    // deixar os dois na tela seria oferecer o mesmo controle duas vezes.
+    if (periodicidade) periodicidade.hidden = chk.checked;
+    if (chk.checked) {
+      var sel = document.getElementById('periodo_tipo');
+      if (sel) { sel.value = ''; alternarReferencia(); }
+    }
+    var aviso = document.getElementById('aviso-resp-repetir');
+    if (aviso) aviso.hidden = !chk.checked;
+  }
+
   tfAlternarPessoal();
+  tfAlternarRepetir();
 
   // ── Responsáveis: multi-select com pílulas e autocompletar ──
   (function () {

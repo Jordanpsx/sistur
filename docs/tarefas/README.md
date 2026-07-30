@@ -209,11 +209,32 @@ protegem regra de negócio, não implementação: `test_nao_expira_tarefa_avulsa
 
 ### UI da rotina
 
+**Criação é unificada com a de tarefa (2.14d):** não existe tela de "criar rotina". O usuário
+abre `+ Nova Tarefa` e marca **“🔁 Repetir esta tarefa”**; o `POST /tarefas/nova` desvia para
+`_criar_via_rotina`, que cria o `TarefaMolde` e já materializa a primeira ocorrência. O molde é
+detalhe de implementação e não aparece na tela de criação. Ter duas portas obrigava o usuário a
+decidir "tarefa ou rotina?" antes de saber o que queria.
+
+Consequências no formulário:
+
+- **A "Periodicidade" manual (2.13a) some quando "repetir" está ligado.** Para tarefa recorrente
+  ela é derivada da recorrência; deixar os dois controles na tela seria oferecer o mesmo campo
+  duas vezes com nomes diferentes.
+- **O toggle só aparece** para quem tem `tarefas.gerenciar_rotinas` **ou** quando a tarefa está
+  marcada como pessoal. `_criar_via_rotina` revalida no servidor — esconder é conveniência, não
+  segurança.
+- **Responsáveis vão para a primeira ocorrência**, não para o molde (D34: a receita nunca congela
+  pessoas). Descartar em silêncio o que o usuário digitou seria pior; o texto de ajuda diz que
+  valem só para a primeira.
+- **Aviso de prazo curto:** rotina semanal criada num sábado faz a primeira ocorrência vencer no
+  dia seguinte. Se o período fecha em ≤2 dias, um flash avisa — sem bloquear.
+- **Data de início no futuro:** a rotina é criada mas **nenhuma tarefa nasce**. O flash diz isso
+  explicitamente em vez de dizer "tarefa criada", que seria mentira — ela não está em quadro nenhum.
+
 | Rota | Permissão | Papel |
 |---|---|---|
-| `GET /tarefas/rotinas` | `tarefas.view` | Lista as rotinas visíveis, com selo Ativa/Encerrada |
-| `GET+POST /tarefas/rotinas/nova` | `tarefas.create` (+ `gerenciar_rotinas` se for de equipe) | Cria a receita e o checklist-modelo |
-| `GET+POST /tarefas/rotinas/<id>/editar` | `tarefas.edit` (idem) | Edita a receita + mostra o histórico de ocorrências |
+| `GET /tarefas/rotinas` | `tarefas.view` | **Painel de gestão** do que já existe — não cria |
+| `GET+POST /tarefas/rotinas/<id>/editar` | `tarefas.edit` (+ `gerenciar_rotinas` se de equipe) | Edita a receita + mostra o histórico de ocorrências |
 | `POST /tarefas/rotinas/<id>/alternar` | `tarefas.edit` (idem) | Encerra/retoma a recorrência (D33) |
 | `POST /tarefas/rotinas/<id>/gerar` | `tarefas.edit` | Materializa a ocorrência do período corrente sem esperar o job |
 

@@ -56,7 +56,7 @@
   {% endwith %}
 
   <form method="post"
-        action="{{ url_for('tarefas.editar_rotina', molde_id=molde.id) if molde else url_for('tarefas.nova_rotina') }}">
+        action="{{ url_for('tarefas.editar_rotina', molde_id=molde.id) }}">
 
     <div class="rf-bloco">
       <h2 class="text-sm font-semibold text-content mb-3">A tarefa que vai nascer</h2>

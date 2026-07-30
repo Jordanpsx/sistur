@@ -980,16 +980,15 @@ class TestUIRotinas:
         with app.app_context():
             fid = self._ator(("view", "create", "edit")).id
         _login(client, fid)
-        resp = client.post("/tarefas/rotinas/nova", data={
-            "titulo": "Revisar meu plano", "periodo_tipo": "SEMANA",
-            "pessoal": "1", "checklist": "Ler metas\nAjustar prazos",
+        resp = client.post("/tarefas/nova", data={
+            "titulo": "Revisar meu plano", "repetir": "1",
+            "repetir_periodo": "SEMANA", "pessoal": "1",
         })
         assert resp.status_code == 302
         with app.app_context():
             m = _db.session.query(TarefaMolde).filter_by(titulo="Revisar meu plano").one()
             assert m.pessoal is True
             assert m.equipe_id is None
-            assert len(m.checklist_modelo) == 2
 
     def test_rotina_de_equipe_bloqueada_sem_permissao(self, app, db, client):
         from app.models.tarefa import TarefaMolde
@@ -997,8 +996,9 @@ class TestUIRotinas:
             eq = OrganizacaoService.criar_equipe("Cozinha", ator_id=None)
             fid, eq_id = self._ator(("view", "create", "edit")).id, eq.id
         _login(client, fid)
-        resp = client.post("/tarefas/rotinas/nova", data={
-            "titulo": "Limpeza semanal", "periodo_tipo": "SEMANA", "equipe_id": str(eq_id),
+        resp = client.post("/tarefas/nova", data={
+            "titulo": "Limpeza semanal", "repetir": "1",
+            "repetir_periodo": "SEMANA", "equipe_id": str(eq_id),
         })
         assert resp.status_code == 302
         with app.app_context():
@@ -1011,8 +1011,9 @@ class TestUIRotinas:
             fid = self._ator(("view", "create", "edit", "gerenciar_rotinas")).id
             eq_id = eq.id
         _login(client, fid)
-        resp = client.post("/tarefas/rotinas/nova", data={
-            "titulo": "Limpeza semanal", "periodo_tipo": "SEMANA", "equipe_id": str(eq_id),
+        resp = client.post("/tarefas/nova", data={
+            "titulo": "Limpeza semanal", "repetir": "1",
+            "repetir_periodo": "SEMANA", "equipe_id": str(eq_id),
         })
         assert resp.status_code == 302
         with app.app_context():
@@ -1115,3 +1116,100 @@ class TestUIRotinas:
         with app.app_context():
             itens = [i.descricao for i in _db.session.get(TarefaMolde, m_id).checklist_modelo]
             assert itens == ["Item A", "Item B", "Item C"]
+
+    def test_criacao_unificada_gera_molde_e_primeira_ocorrencia(self, app, db, client):
+        """2.14d: para o usuário é "criar uma tarefa"; o molde é implementação."""
+        from app.models.tarefa import TarefaMolde
+        with app.app_context():
+            fid = self._ator().id
+        _login(client, fid)
+        client.post("/tarefas/nova", data={
+            "titulo": "Conferir estoque", "repetir": "1",
+            "repetir_periodo": "SEMANA", "pessoal": "1",
+        })
+        with app.app_context():
+            m = _db.session.query(TarefaMolde).one()
+            ocorrencias = _db.session.query(Tarefa).filter_by(molde_id=m.id).all()
+            assert len(ocorrencias) == 1, "a primeira ocorrência nasce junto com a rotina"
+            assert ocorrencias[0].titulo == "Conferir estoque"
+            assert ocorrencias[0].periodo_tipo.value == "SEMANA"
+
+    def test_sem_repetir_cria_tarefa_avulsa_sem_molde(self, app, db, client):
+        from app.models.tarefa import TarefaMolde
+        with app.app_context():
+            fid = self._ator().id
+        _login(client, fid)
+        client.post("/tarefas/nova", data={"titulo": "Só uma vez", "pessoal": "1"})
+        with app.app_context():
+            assert _db.session.query(TarefaMolde).count() == 0
+            t = _db.session.query(Tarefa).filter_by(titulo="Só uma vez").one()
+            assert t.molde_id is None
+
+    def test_responsaveis_vao_para_a_primeira_ocorrencia(self, app, db, client):
+        """D34 — o molde não congela pessoas, mas o que foi digitado não se perde."""
+        from app.models.tarefa import TarefaMolde
+        with app.app_context():
+            eq = OrganizacaoService.criar_equipe("Cozinha", ator_id=None)
+            ator = self._ator(("view", "create", "edit", "atribuir", "gerenciar_rotinas"))
+            colega = Funcionario(nome="Colega", cpf="11144477735", ativo=True)
+            _db.session.add(colega)
+            _db.session.commit()
+            fid, eq_id, colega_id = ator.id, eq.id, colega.id
+        _login(client, fid)
+        client.post("/tarefas/nova", data={
+            "titulo": "Limpeza", "repetir": "1", "repetir_periodo": "SEMANA",
+            "equipe_id": str(eq_id), "responsaveis": [str(colega_id)],
+        })
+        with app.app_context():
+            m = _db.session.query(TarefaMolde).one()
+            t = _db.session.query(Tarefa).filter_by(molde_id=m.id).one()
+            assert [r.funcionario_id for r in t.responsaveis] == [colega_id]
+            # a receita continua sem pessoa: a próxima semana nasce para a equipe
+            assert not hasattr(m, "responsaveis") or m.equipe_id == eq_id
+
+    def test_data_inicio_futura_cria_rotina_sem_tarefa_e_avisa(self, app, db, client):
+        """Dizer "tarefa criada" seria mentira — ela não está em quadro nenhum."""
+        from datetime import timedelta as _td
+        from app.models.tarefa import TarefaMolde
+        with app.app_context():
+            fid = self._ator().id
+        _login(client, fid)
+        futuro = (date.today() + _td(days=60)).isoformat()
+        resp = client.post("/tarefas/nova", data={
+            "titulo": "Rotina futura", "repetir": "1", "repetir_periodo": "SEMANA",
+            "pessoal": "1", "repetir_inicio": futuro,
+        }, follow_redirects=True)
+        assert resp.status_code == 200
+        with app.app_context():
+            m = _db.session.query(TarefaMolde).one()
+            assert _db.session.query(Tarefa).filter_by(molde_id=m.id).count() == 0
+        assert "A primeira tarefa nasce quando o período" in resp.get_data(as_text=True)
+
+    def test_toggle_repetir_escondido_sem_permissao_de_equipe(self, app, db, client):
+        with app.app_context():
+            fid = self._ator(("view", "create", "edit")).id
+        _login(client, fid)
+        corpo = client.get("/tarefas/nova").get_data(as_text=True)
+        assert 'id="bloco-repetir-wrap"' in corpo
+        assert "TF_PODE_ROTINA_EQUIPE = false" in corpo
+
+    def test_toggle_repetir_liberado_com_gerenciar_rotinas(self, app, db, client):
+        with app.app_context():
+            fid = self._ator(("view", "create", "edit", "gerenciar_rotinas")).id
+        _login(client, fid)
+        corpo = client.get("/tarefas/nova").get_data(as_text=True)
+        assert "TF_PODE_ROTINA_EQUIPE = true" in corpo
+        assert "Repetir esta tarefa" in corpo
+
+    def test_avisa_quando_a_primeira_ocorrencia_ja_vence(self, app, db, client):
+        """Rotina diária criada hoje vence hoje — o usuário precisa saber, sem ser bloqueado."""
+        with app.app_context():
+            fid = self._ator().id
+        _login(client, fid)
+        resp = client.post("/tarefas/nova", data={
+            "titulo": "Abertura", "repetir": "1",
+            "repetir_periodo": "DIA", "pessoal": "1",
+        }, follow_redirects=True)
+        corpo = resp.get_data(as_text=True)
+        assert "criada e configurada para repetir" in corpo
+        assert "o período atual já está terminando" in corpo

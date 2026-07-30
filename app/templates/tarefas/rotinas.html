@@ -59,16 +59,17 @@
   <div class="flex items-center justify-between gap-3 mb-2">
     <h1 class="text-xl font-bold text-content">Rotinas recorrentes</h1>
     {% if has_permission(session.get('funcionario_id'), 'tarefas', 'create') %}
-    <a href="{{ url_for('tarefas.nova_rotina') }}"
+    {# Criação mora no formulário de tarefa (2.14d): o usuário cria uma tarefa e
+       marca "repetir". Esta tela é só gestão do que já existe. #}
+    <a href="{{ url_for('tarefas.nova_tarefa') }}"
        class="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-sm font-medium text-white"
-       style="background:var(--primary);min-height:44px">+ Nova rotina</a>
+       style="background:var(--primary);min-height:44px">+ Nova tarefa recorrente</a>
     {% endif %}
   </div>
 
   <p class="text-sm text-content-muted mb-4">
-    A rotina é a <strong>receita</strong>: toda virada de período ela gera uma tarefa nova no quadro.
-    A ocorrência da semana passada continua guardada com o checklist que foi marcado e os
-    comentários que foram feitos.
+    Painel de <strong>gestão</strong> das rotinas que já existem: pausar, editar a receita e ver o
+    histórico. Para criar uma, use <strong>+ Nova tarefa</strong> e marque “repetir esta tarefa”.
   </p>
 
   {% with msgs = get_flashed_messages(with_categories=true) %}
@@ -120,8 +121,8 @@
   {% endfor %}
   {% else %}
   <div class="rot-vazio">
-    Nenhuma rotina ainda. Crie uma para que a tarefa nasça sozinha a cada dia, semana ou mês —
-    sem ninguém precisar lembrar de recriá-la.
+    Nenhuma rotina ainda. Crie uma tarefa e marque <strong>“repetir esta tarefa”</strong> para que
+    ela nasça sozinha a cada dia, semana ou mês — sem ninguém precisar lembrar de recriá-la.
   </div>
   {% endif %}
 

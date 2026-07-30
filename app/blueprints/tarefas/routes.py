@@ -312,6 +312,88 @@ def minhas_tarefas():
     )
 
 
+def _criar_via_rotina(pessoal: bool):
+    """Cria molde + primeira ocorrência a partir do formulário de tarefa (2.14d).
+
+    O usuário marcou "repetir esta tarefa". Para ele, isto é criar uma tarefa —
+    o `TarefaMolde` é detalhe de implementação e não aparece em lugar nenhum
+    da tela de criação.
+
+    Args:
+        pessoal: Se a tarefa foi marcada como pessoal (2.13b/D35).
+
+    Returns:
+        Redirect para o quadro apropriado, com flash descrevendo o que nasceu.
+    """
+    ator_id = _get_ator_id()
+
+    # Rotina de equipe gera trabalho para os outros indefinidamente; a pessoal
+    # é autogerenciamento. O formulário já esconde o toggle, mas um POST forjado
+    # não passa por aqui.
+    if not pessoal and not _pode_rotina_de_equipe():
+        flash("Você não tem permissão para criar tarefas recorrentes de equipe.", "erro")
+        return redirect(url_for("tarefas.nova_tarefa"))
+
+    try:
+        molde = TarefaMoldeService.criar(
+            request.form.get("titulo", ""),
+            request.form.get("repetir_periodo") or "",
+            descricao=request.form.get("descricao") or None,
+            prioridade=request.form.get("prioridade") or PrioridadeTarefa.NORMAL,
+            area_id=int(request.form["area_id"]) if request.form.get("area_id", "").isdigit() else None,
+            equipe_id=(
+                int(request.form["equipe_id"])
+                if request.form.get("equipe_id", "").isdigit() and not pessoal
+                else None
+            ),
+            pessoal=pessoal,
+            data_inicio=_parse_date(request.form.get("repetir_inicio")) or date.today(),
+            data_fim=_parse_date(request.form.get("repetir_fim")),
+            ator_id=ator_id,
+        )
+    except ValueError as exc:
+        flash(str(exc), "erro")
+        return redirect(url_for("tarefas.nova_tarefa", pessoal=1 if pessoal else None))
+
+    tarefa = TarefaMoldeService.gerar_ocorrencia(molde.id, ator_id=ator_id)
+
+    if tarefa is None:
+        # Só acontece com data de início no futuro: a rotina existe, mas ainda
+        # não há período vigente. Dizer "tarefa criada" seria mentira — ela não
+        # está em quadro nenhum.
+        flash(
+            f"Rotina “{molde.titulo}” criada. A primeira tarefa nasce quando o "
+            f"período de {molde.data_inicio.strftime('%d/%m/%Y')} começar.",
+            "aviso",
+        )
+        return redirect(url_for("tarefas.rotinas"))
+
+    # D34 — o molde nunca congela pessoas, mas descartar em silêncio o que o
+    # usuário digitou seria pior: os responsáveis escolhidos valem para esta
+    # primeira ocorrência, que é uma tarefa viva como qualquer outra.
+    for fid in [int(x) for x in request.form.getlist("responsaveis") if x.isdigit()]:
+        try:
+            TarefaService.atribuir_responsavel(tarefa.id, fid, ator_id)
+        except ValueError:
+            pass
+
+    flash(f"Tarefa “{tarefa.titulo}” criada e configurada para repetir.", "sucesso")
+
+    # Aviso de prazo curto: criar uma rotina semanal num sábado faz a primeira
+    # ocorrência vencer no dia seguinte. Não bloqueia — só evita a surpresa.
+    dias = (tarefa.prazo - date.today()).days if tarefa.prazo else None
+    if dias is not None and dias <= 2:
+        flash(
+            f"Atenção: esta primeira ocorrência vence em "
+            f"{'menos de 1 dia' if dias <= 0 else f'{dias} dia(s)'} "
+            f"({tarefa.prazo.strftime('%d/%m')}) — o período atual já está terminando. "
+            f"A próxima nasce completa no início do período seguinte.",
+            "aviso",
+        )
+
+    return redirect(url_for("tarefas.minhas_tarefas" if tarefa.pessoal else "tarefas.quadro"))
+
+
 @bp.route("/nova", methods=["GET", "POST"])
 @login_required
 @require_permission("tarefas", "create")
@@ -325,15 +407,32 @@ def nova_tarefa():
         responsaveis (list[int]): IDs dos responsáveis (multi).
         pessoal (str): "1" = tarefa de autogerenciamento (2.13b) — separada
             do quadro de equipe; incompatível com `equipe_id`.
+        repetir (str): "1" = criar como rotina recorrente (2.14d). Quando
+            presente, o fluxo desvia para `_criar_via_rotina`: nasce um
+            `TarefaMolde` e a primeira ocorrência dele. `periodo_tipo` e
+            `periodo_referencia` são ignorados nesse caminho — passam a ser
+            derivados da recorrência.
+        repetir_periodo (str): DIA | SEMANA | MES. Obrigatório se `repetir`.
+        repetir_inicio (str): Data ISO. Padrão: hoje.
+        repetir_fim (str): Data ISO opcional (D33).
     """
     if request.method == "GET":
         return render_template(
             "tarefas/form.html", tarefa=None,
             pessoal_padrao=request.args.get("pessoal") == "1",
+            pode_gerenciar_rotinas=_pode_rotina_de_equipe(),
+            hoje=date.today(),
             **_contexto_form(),
         )
 
     pessoal = request.form.get("pessoal") == "1"
+
+    # Criação unificada (2.14d): "repetir" transforma o mesmo formulário em
+    # criação de rotina. O usuário não escolhe entre duas telas — ele cria uma
+    # tarefa e diz que ela se repete; o molde é detalhe de implementação.
+    if request.form.get("repetir") == "1":
+        return _criar_via_rotina(pessoal)
+
     try:
         t = TarefaService.criar(
             titulo=request.form.get("titulo", ""),
@@ -862,59 +961,6 @@ def rotinas():
         pode_criar_equipe=_pode_rotina_de_equipe(),
         hoje=date.today(),
     )
-
-
-@bp.route("/rotinas/nova", methods=["GET", "POST"])
-@login_required
-@require_permission("tarefas", "create")
-def nova_rotina():
-    """Cria uma rotina recorrente.
-
-    Form fields:
-        titulo (str): Obrigatório.
-        periodo_tipo (str): DIA | SEMANA | MES. Obrigatório.
-        descricao, prioridade, area_id, equipe_id, data_inicio, data_fim: opcionais.
-        pessoal (str): "1" = rotina de autogerenciamento (D35).
-        checklist (str): Uma descrição por linha — vira o checklist-modelo.
-
-    Rotina de equipe exige `tarefas.gerenciar_rotinas`; a pessoal não, porque
-    é autogerenciamento e não gera trabalho para ninguém mais (D35 + 2.13b).
-    """
-    if request.method == "GET":
-        return render_template(
-            "tarefas/rotina_form.html", molde=None,
-            pode_criar_equipe=_pode_rotina_de_equipe(),
-            hoje=date.today(), **_contexto_form(),
-        )
-
-    dados = _form_molde(request.form)
-    if not dados["pessoal"] and not _pode_rotina_de_equipe():
-        flash("Você não tem permissão para criar rotinas de equipe.", "erro")
-        return redirect(url_for("tarefas.rotinas"))
-
-    try:
-        molde = TarefaMoldeService.criar(
-            dados["titulo"], dados["periodo_tipo"],
-            descricao=dados["descricao"], prioridade=dados["prioridade"],
-            area_id=dados["area_id"], equipe_id=dados["equipe_id"],
-            pessoal=dados["pessoal"], data_inicio=dados["data_inicio"],
-            data_fim=dados["data_fim"], checklist=dados["checklist"],
-            ator_id=_get_ator_id(),
-        )
-    except ValueError as exc:
-        flash(str(exc), "erro")
-        return render_template(
-            "tarefas/rotina_form.html", molde=None,
-            pode_criar_equipe=_pode_rotina_de_equipe(),
-            hoje=date.today(), **_contexto_form(),
-        ), 400
-
-    flash(
-        f"Rotina criada. A primeira ocorrência nasce na virada do período "
-        f"(ou use “Gerar agora”).",
-        "sucesso",
-    )
-    return redirect(url_for("tarefas.editar_rotina", molde_id=molde.id))
 
 
 @bp.route("/rotinas/<int:molde_id>/editar", methods=["GET", "POST"])
