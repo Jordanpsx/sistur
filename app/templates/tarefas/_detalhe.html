@@ -64,8 +64,12 @@
     </span>
     {% endif %}
     {% if tarefa.periodo_tipo %}
+    {# `periodo_tipo` é rótulo de balde temporal (2.13a), não recorrência: nada é
+       gerado a partir dele. O ↻ que ficava aqui prometia repetição e criava a
+       expectativa errada; a linguagem agora é a mesma do formulário ("Do mês").
+       O `else` antigo também rotulava MES como "Semanal" desde que o mês entrou. #}
     <span class="text-xs text-content-muted">
-      ↻ {{ 'Diária' if tarefa.periodo_tipo.value == 'DIA' else 'Semanal' }}{% if tarefa.periodo_referencia %} · {{ tarefa.periodo_referencia.strftime('%d/%m') }}{% endif %}
+      🗓 {{ {'DIA': 'Do dia', 'SEMANA': 'Da semana', 'MES': 'Do mês'}.get(tarefa.periodo_tipo.value, tarefa.periodo_tipo.value) }}{% if tarefa.periodo_referencia %} · {{ tarefa.periodo_referencia.strftime('%d/%m') }}{% endif %}
     </span>
     {% endif %}
   </div>
