@@ -165,14 +165,18 @@ class PdvService(BaseService):
           + tendered integral das vendas CASH cujo troco saiu via PIX
             (a gaveta recebe tudo e não devolve nada).
 
-        Digital (conta PIX do caixa):
+        Digital (fundo PIX de troco):
           fundo PIX
-          + total das vendas EXTERNAL_PIX — pix recebido direto pelo
-            operador é dinheiro de verdade que precisa bater na conferência,
-            exatamente como CASH bate na gaveta. Antes de EXTERNAL_PIX
-            existir, esta conta só tinha movimento de saída (troco); agora
-            também recebe.
           − troco devolvido via PIX nas vendas CASH com change_source=PIX.
+
+        **Fundo estritamente decrescente, de propósito** — não é "a conta onde
+        o pix do estabelecimento entra", é a reserva fixa usada só para dar
+        troco em pix. Nunca cresce durante o turno; só existe pra diminuir.
+        Vendas EXTERNAL_PIX (pix recebido direto do cliente) **não entram
+        aqui** — o dinheiro vai para a conta bancária/pix do estabelecimento,
+        fora do que este método concilia. Elas ficam visíveis no relatório do
+        turno (`relatorio_turno`, agrupado por `payment_method`), não numa
+        conferência de "contagem física" que não existe pra pix recebido.
 
         Vendas MP_PIX/MP_CARD liquidam na conta Mercado Pago — não passam
         por nenhuma das duas fontes de troco.
@@ -192,15 +196,6 @@ class PdvService(BaseService):
                 esperado_pix -= troco
             else:
                 esperado_cash += Decimal(venda.amount_total or 0)
-
-        total_pix_direto = db.session.query(
-            db.func.coalesce(db.func.sum(PdvSale.amount_total), 0)
-        ).filter(
-            PdvSale.shift_id == shift.id,
-            PdvSale.payment_method == PdvPaymentMethod.EXTERNAL_PIX,
-            PdvSale.deleted_at.is_(None),
-        ).scalar()
-        esperado_pix += Decimal(total_pix_direto or 0)
 
         return esperado_cash, esperado_pix
 

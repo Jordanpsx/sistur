@@ -84,13 +84,19 @@ Erros 400: venue inexistente · fundo negativo · turno já aberto para este ope
 
 ### `POST /api/v1/pdv/shifts/<id>/close` — permissão `pdv.manage_shift`
 
-Fecha o turno conferindo duas contas — a "conta PIX" não é mais só de troco desde
-`EXTERNAL_PIX` (jul/2026):
+Fecha o turno conferindo duas fontes de troco:
 
 - `closing_expected_amount`: fundo físico + vendas CASH, considerando se o troco saiu da gaveta ou via PIX.
-- `closing_expected_pix`: fundo PIX **+ vendas `EXTERNAL_PIX`** (pix recebido direto é dinheiro
-  de verdade, bate como CASH bate na gaveta) **−** trocos CASH devolvidos via PIX.
-  `MP_PIX`/`MP_CARD` não entram em nenhuma das duas — liquidam direto na conta Mercado Pago.
+- `closing_expected_pix`: fundo PIX de troco − trocos CASH devolvidos via PIX.
+
+**O fundo PIX é estritamente decrescente, de propósito (jul/2026).** É a reserva fixa usada só
+para dar troco em pix — nunca cresce durante o turno. Vendas `EXTERNAL_PIX` (pix recebido direto
+do cliente) **não entram aqui**: esse dinheiro vai para a conta bancária/pix do estabelecimento,
+fora do que esta rota concilia. Elas continuam visíveis em `GET /api/v1/pdv/shifts/<id>/report`
+(agrupado por `payment_method`), sem exigir uma "contagem física" que não existe para pix
+recebido — decisão explícita para não confundir "reserva de troco" com "conta corrente do
+estabelecimento". `MP_PIX`/`MP_CARD` também não entram em nenhuma das duas — liquidam direto na
+conta Mercado Pago.
 
 Request: `{"closing_counted_amount": 480.0, "closing_counted_pix": 25.0, "discrepancy_reason": null}`
 Response 200: `{"shift_id", "status", "closing_expected_amount", "closing_counted_amount", "difference", "closing_expected_pix", "closing_counted_pix", "difference_pix"}`

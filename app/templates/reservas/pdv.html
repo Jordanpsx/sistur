@@ -261,7 +261,7 @@
       <label class="block text-xs font-semibold pdv-muted uppercase tracking-wide mb-1.5">Fundo de troco na gaveta (R$)</label>
       <input id="shift-float" type="number" min="0" step="0.01" value="0" class="pdv-input mb-4" style="min-height:44px" />
 
-      <label class="block text-xs font-semibold pdv-muted uppercase tracking-wide mb-1.5">Fundo da conta PIX (troco + pix recebido, R$)</label>
+      <label class="block text-xs font-semibold pdv-muted uppercase tracking-wide mb-1.5">Fundo PIX para troco (R$)</label>
       <input id="shift-float-pix" type="number" min="0" step="0.01" value="0" class="pdv-input mb-5" style="min-height:44px" />
 
       <div id="shift-error" class="hidden pdv-err mb-4"></div>
@@ -1333,7 +1333,7 @@ function openCloseShiftModal() {
       ${S.queue.length ? `<div class="pdv-warn"><b>${S.queue.length} venda(s) na fila offline.</b> Sincronize antes de fechar — a conferência de gaveta ficará incorreta.${queueMeta}<button id="cs-sync-now" class="pdv-sync-btn mt-3" type="button">Sincronizar agora</button></div>` : ""}
       <label class="block text-xs font-semibold pdv-muted uppercase tracking-wide">Dinheiro contado na gaveta (R$)</label>
       <input id="cs-counted" type="number" min="0" step="0.01" class="pdv-input" style="min-height:48px;text-align:right;font-size:18px;font-weight:700" />
-      <label class="block text-xs font-semibold pdv-muted uppercase tracking-wide">Saldo na conta PIX (R$)</label>
+      <label class="block text-xs font-semibold pdv-muted uppercase tracking-wide">Saldo PIX para troco (R$)</label>
       <input id="cs-counted-pix" type="number" min="0" step="0.01" class="pdv-input" style="min-height:44px;text-align:right;font-size:16px;font-weight:700" value="0" />
       <div id="cs-discrepancy" class="hidden pdv-warn"></div>
       <div id="cs-reason-wrap" class="hidden space-y-2">

@@ -82,11 +82,14 @@ class PdvPaymentMethod(str, enum.Enum):
     - COMANDA: sem pagamento no ato — itens vão para a conta da reserva do
         hóspede e são cobrados no check-out.
 
-    EXTERNAL_PIX entra no fechamento de caixa da mesma forma que CASH entra
-    na gaveta física: soma ao esperado da conta PIX do turno
-    (`PdvService._esperados_fechamento`) — é dinheiro que o operador recebeu
-    e precisa bater na conferência, não é "troco digital" (que é o único
-    papel que a conta PIX tinha antes desta distinção existir).
+    EXTERNAL_PIX **não** entra na conferência de fechamento de caixa
+    (`PdvService._esperados_fechamento`). O fundo PIX do turno é
+    exclusivamente a reserva de troco — fixo, só decresce quando dá troco em
+    pix — e não é "a conta onde o pix do estabelecimento cai". Pix recebido
+    direto vai para fora do sistema (banco/conta pix do estabelecimento);
+    fica visível no relatório do turno por método de pagamento
+    (`PdvService.relatorio_turno`), sem exigir uma "contagem física" que não
+    existe para dinheiro que nunca passou pela mão do operador.
     """
 
     CASH = "CASH"
