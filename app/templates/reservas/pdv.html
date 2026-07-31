@@ -261,7 +261,7 @@
       <label class="block text-xs font-semibold pdv-muted uppercase tracking-wide mb-1.5">Fundo de troco na gaveta (R$)</label>
       <input id="shift-float" type="number" min="0" step="0.01" value="0" class="pdv-input mb-4" style="min-height:44px" />
 
-      <label class="block text-xs font-semibold pdv-muted uppercase tracking-wide mb-1.5">Fundo PIX para troco (R$)</label>
+      <label class="block text-xs font-semibold pdv-muted uppercase tracking-wide mb-1.5">Fundo da conta PIX (troco + pix recebido, R$)</label>
       <input id="shift-float-pix" type="number" min="0" step="0.01" value="0" class="pdv-input mb-5" style="min-height:44px" />
 
       <div id="shift-error" class="hidden pdv-err mb-4"></div>
@@ -354,7 +354,7 @@
                 <svg class="pdv-pay-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 10h18M7 15h4"/></svg>
                 Cartão
               </button>
-              <button data-fastpay="MP_PIX" class="pdv-fastpay">
+              <button data-fastpay="EXTERNAL_PIX" class="pdv-fastpay">
                 <svg class="pdv-pay-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 3 21 12 12 21 3 12 12 3Z"/><path d="M8 12h8M12 8v8"/></svg>
                 Pix
               </button>
@@ -881,7 +881,11 @@ function renderCart() {
   $("ft-total").textContent = fmt(total);
   $("btn-pay").disabled = S.cart.lines.length === 0;
   document.querySelectorAll("[data-fastpay]").forEach((b) => {
-    const needsNet = b.dataset.fastpay === "MP_PIX";
+    // Nenhum atalho rápido aponta hoje para um método que o sistema processa
+    // (MP_PIX/MP_CARD) — esses só ficam disponíveis no painel completo, que
+    // já desabilita a opção sozinho via METHODS[].needsNet. A lista aqui
+    // existe só como trava caso um atalho volte a apontar para um deles.
+    const needsNet = ["MP_PIX", "MP_CARD"].includes(b.dataset.fastpay);
     b.disabled = S.cart.lines.length === 0 || (needsNet && !online());
   });
   $("cart-customer").textContent = S.cart.customer
@@ -1035,18 +1039,25 @@ function payIcon(key) {
   if (key === "EXTERNAL_CARD_TERMINAL" || key === "MP_CARD") {
     return `<svg ${attrs}><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 10h18M7 15h4"/></svg>`;
   }
-  if (key === "MP_PIX") {
+  if (key === "MP_PIX" || key === "EXTERNAL_PIX") {
     return `<svg ${attrs}><path d="M12 3 21 12 12 21 3 12 12 3Z"/><path d="M8 12h8M12 8v8"/></svg>`;
   }
   return `<svg ${attrs}><path d="M5 7h14v10H5z"/><path d="M8 10h8M8 14h5"/></svg>`;
 }
 
+// Ordem deliberada: primeiro os três métodos "já recebido pelo operador"
+// (não esperam nada, funcionam offline), depois os dois que o SISTEMA
+// processa (geram cobrança e esperam confirmação — exigem rede), por
+// último comanda. Pix e Cartão aparecem duas vezes de propósito — recebido
+// direto no balcão e gerado pelo sistema são fluxos diferentes, não o
+// mesmo método com um rótulo mais bonito.
 const METHODS = [
   { key: "CASH", label: "Dinheiro", num: 1, needsNet: false },
-  { key: "EXTERNAL_CARD_TERMINAL", label: "Cartão (maquininha)", num: 2, needsNet: false },
-  { key: "MP_PIX", label: "PIX (Mercado Pago)", num: 3, needsNet: true },
-  { key: "MP_CARD", label: "Cartão (link MP)", num: 4, needsNet: true },
-  { key: "COMANDA", label: "Comanda do hóspede", num: 5, needsNet: true, needsCustomer: true },
+  { key: "EXTERNAL_CARD_TERMINAL", label: "Cartão (maquininha própria)", num: 2, needsNet: false },
+  { key: "EXTERNAL_PIX", label: "Pix (recebido direto)", num: 3, needsNet: false },
+  { key: "MP_PIX", label: "Pix — gerar cobrança (Mercado Pago)", num: 4, needsNet: true },
+  { key: "MP_CARD", label: "Cartão — gerar link (Mercado Pago)", num: 5, needsNet: true },
+  { key: "COMANDA", label: "Comanda do hóspede", num: 6, needsNet: true, needsCustomer: true },
 ];
 
 function enterPayment(preselect = null) {
@@ -1196,8 +1207,11 @@ async function confirmSale() {
       toast("Venda não registrada.", true);
     }
   } catch {
-    // Falha de rede — enfileira (idempotente por client_sale_uuid)
-    if (method === "CASH" || method === "EXTERNAL_CARD_TERMINAL") {
+    // Falha de rede — enfileira (idempotente por client_sale_uuid).
+    // EXTERNAL_PIX entra aqui junto de CASH/EXTERNAL_CARD_TERMINAL: o
+    // dinheiro já está com o operador, só o REGISTRO depende de rede — não
+    // há motivo pra bloquear o mesmo jeito que MP_PIX/MP_CARD bloqueiam.
+    if (["CASH", "EXTERNAL_CARD_TERMINAL", "EXTERNAL_PIX"].includes(method)) {
       const blocked = cartSnap.lines.some((l) => !l.offline_ok);
       if (blocked && !cartSnap.offlineOverride) {
         restoreSnapshot();
@@ -1319,7 +1333,7 @@ function openCloseShiftModal() {
       ${S.queue.length ? `<div class="pdv-warn"><b>${S.queue.length} venda(s) na fila offline.</b> Sincronize antes de fechar — a conferência de gaveta ficará incorreta.${queueMeta}<button id="cs-sync-now" class="pdv-sync-btn mt-3" type="button">Sincronizar agora</button></div>` : ""}
       <label class="block text-xs font-semibold pdv-muted uppercase tracking-wide">Dinheiro contado na gaveta (R$)</label>
       <input id="cs-counted" type="number" min="0" step="0.01" class="pdv-input" style="min-height:48px;text-align:right;font-size:18px;font-weight:700" />
-      <label class="block text-xs font-semibold pdv-muted uppercase tracking-wide">Saldo PIX para troco (R$)</label>
+      <label class="block text-xs font-semibold pdv-muted uppercase tracking-wide">Saldo na conta PIX (R$)</label>
       <input id="cs-counted-pix" type="number" min="0" step="0.01" class="pdv-input" style="min-height:44px;text-align:right;font-size:16px;font-weight:700" value="0" />
       <div id="cs-discrepancy" class="hidden pdv-warn"></div>
       <div id="cs-reason-wrap" class="hidden space-y-2">

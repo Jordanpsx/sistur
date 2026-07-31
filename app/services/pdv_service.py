@@ -8,8 +8,10 @@ Regras de arquitetura (ver PDV_PROJECT_PLAN.md):
   estoque passa por ReservaService.criar()/atualizar(), herdando o lock
   pessimista (SELECT ... FOR UPDATE) de _verificar_estoque().
 - Idempotência via client_sale_uuid: reenvio da fila offline é no-op.
-- CASH/EXTERNAL_CARD_TERMINAL → Reserva nasce PAID (dinheiro já coletado);
-  MP_PIX/MP_CARD → PENDING (fluxo webhook Mercado Pago existente);
+- CASH/EXTERNAL_CARD_TERMINAL/EXTERNAL_PIX → Reserva nasce PAID (dinheiro/pix/
+  cartão já recebido pelo operador fora do sistema — não há o que aguardar);
+  MP_PIX/MP_CARD → PENDING (o sistema gera a cobrança e aguarda o webhook
+  Mercado Pago existente);
   COMANDA → itens anexados à reserva do hóspede, pagos no check-out.
 - Zero imports de Flask (Cython-ready).
 """
@@ -163,8 +165,13 @@ class PdvService(BaseService):
           + tendered integral das vendas CASH cujo troco saiu via PIX
             (a gaveta recebe tudo e não devolve nada).
 
-        Digital (PIX de troco):
+        Digital (conta PIX do caixa):
           fundo PIX
+          + total das vendas EXTERNAL_PIX — pix recebido direto pelo
+            operador é dinheiro de verdade que precisa bater na conferência,
+            exatamente como CASH bate na gaveta. Antes de EXTERNAL_PIX
+            existir, esta conta só tinha movimento de saída (troco); agora
+            também recebe.
           − troco devolvido via PIX nas vendas CASH com change_source=PIX.
 
         Vendas MP_PIX/MP_CARD liquidam na conta Mercado Pago — não passam
@@ -185,6 +192,16 @@ class PdvService(BaseService):
                 esperado_pix -= troco
             else:
                 esperado_cash += Decimal(venda.amount_total or 0)
+
+        total_pix_direto = db.session.query(
+            db.func.coalesce(db.func.sum(PdvSale.amount_total), 0)
+        ).filter(
+            PdvSale.shift_id == shift.id,
+            PdvSale.payment_method == PdvPaymentMethod.EXTERNAL_PIX,
+            PdvSale.deleted_at.is_(None),
+        ).scalar()
+        esperado_pix += Decimal(total_pix_direto or 0)
+
         return esperado_cash, esperado_pix
 
     @classmethod
@@ -609,9 +626,10 @@ class PdvService(BaseService):
            o total do cliente é apenas preview, nunca é confiado.
         3. ReservaService.criar(origin=BALCAO) — herda o lock pessimista
            de estoque; nenhum bypass.
-        4. CASH/EXTERNAL_CARD_TERMINAL → status PAID imediato (dinheiro já
-           coletado no balcão). MP_PIX/MP_CARD → permanece PENDING para o
-           fluxo webhook Mercado Pago existente.
+        4. CASH/EXTERNAL_CARD_TERMINAL/EXTERNAL_PIX → status PAID imediato
+           (dinheiro/pix/cartão já recebido pelo operador fora do sistema).
+           MP_PIX/MP_CARD → permanece PENDING: aí sim o sistema gera a
+           cobrança e aguarda o fluxo webhook Mercado Pago existente.
         5. PdvSale gravada com troco calculado; tentativa registrada em
            PdvOfflineSyncLog quando device_id é fornecido.
 
@@ -621,7 +639,8 @@ class PdvService(BaseService):
             source_name: Nome do venue (ReservaSource).
             category_name: Categoria primária da venda (categoria do 1º item).
             items: Lista de dicts {"item_id", "quantity", "resource_id"?}.
-            payment_method: CASH | EXTERNAL_CARD_TERMINAL | MP_PIX | MP_CARD.
+            payment_method: CASH | EXTERNAL_CARD_TERMINAL | EXTERNAL_PIX |
+                MP_PIX | MP_CARD.
             customer_name: Nome do cliente (opcional — walk-in gera "Balcão N").
             customer_document: CPF/CNPJ (opcional).
             amount_tendered: Valor entregue em dinheiro (para cálculo de troco).
@@ -772,9 +791,15 @@ class PdvService(BaseService):
             raise
 
         # 4. Status inicial derivado do método de pagamento
-        if method in (PdvPaymentMethod.CASH, PdvPaymentMethod.EXTERNAL_CARD_TERMINAL):
+        if method in (
+            PdvPaymentMethod.CASH,
+            PdvPaymentMethod.EXTERNAL_CARD_TERMINAL,
+            PdvPaymentMethod.EXTERNAL_PIX,
+        ):
             reserva.status = cls._status_pdv_imediato(pdv_default_status)
-        # MP_PIX/MP_CARD: permanece PENDING — webhook MP confirma depois.
+        # MP_PIX/MP_CARD: permanece PENDING — o sistema gerou a cobrança e
+        # aguarda o webhook MP confirmar. EXTERNAL_PIX não espera nada — o
+        # pix já caiu na conta do operador antes de ele nem abrir o sistema.
 
         # 5. Troco + registro da venda
         total = Decimal(str(pricing["total"]))

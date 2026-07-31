@@ -16,16 +16,28 @@ Plano completo do projeto (3 fases): `PDV_PROJECT_PLAN.md` na raiz do repositór
 2. **Idempotência por `client_sale_uuid`.** UUID v4 gerado no cliente no
    fechamento do carrinho. Reenvio (fila offline, retry de rede) retorna a
    venda original com HTTP 200 e `duplicate: true` — nunca duplica.
-3. **Status inicial derivado do método de pagamento** (divergência deliberada
-   do fluxo online PENDING→webhook):
-   - `CASH` / `EXTERNAL_CARD_TERMINAL` → Reserva nasce **PAID** (dinheiro já
-     coletado no balcão; não há razão para o maquinário de compensação do
-     Active Defense construído para pagamento assíncrono).
-   - `MP_PIX` / `MP_CARD` → Reserva nasce **PENDING**; a cobrança usa os
-     endpoints existentes de `/api/v1/payments` (PIX manual / link de cartão)
-     e o webhook Mercado Pago confirma — herda Active Defense normalmente.
+3. **Status inicial derivado de QUEM processou o pagamento, não do meio**
+   (divergência deliberada do fluxo online PENDING→webhook). A distinção que
+   importa não é "pix vs. cartão" — é se o dinheiro já está com o operador
+   (o sistema só registra) ou se o **sistema** está processando o pagamento
+   (aí sim existe uma espera real):
+   - `CASH` / `EXTERNAL_CARD_TERMINAL` / `EXTERNAL_PIX` → Reserva nasce
+     **PAID** imediatamente. Dinheiro, pix ou cartão já recebidos pelo
+     operador **fora do sistema** (na mão, pix direto na conta, maquininha
+     própria do estabelecimento) — não há razão para o maquinário de
+     compensação do Active Defense construído para pagamento assíncrono.
+   - `MP_PIX` / `MP_CARD` → Reserva nasce **PENDING**; o **sistema** gera a
+     cobrança (QR/link) via `/api/v1/payments` e o webhook Mercado Pago
+     confirma depois — herda Active Defense normalmente.
    - `COMANDA` (só em `anexar_comanda`) → sem pagamento no ato; itens entram
      na conta da reserva do hóspede, cobrados no check-out.
+
+   **Bug corrigido (jul/2026):** até então não existia `EXTERNAL_PIX` — o
+   único atalho de "Pix" na UI apontava para `MP_PIX`, fazendo o sistema
+   gerar uma cobrança e aguardar confirmação para um pagamento que **já
+   tinha sido recebido diretamente no balcão**. `EXTERNAL_PIX` fecha essa
+   lacuna, espelhando o par que já existia para cartão
+   (`EXTERNAL_CARD_TERMINAL` vs. `MP_CARD`).
 
 **Atenção futura:** engenheiros mexendo em `ReservaStatusConfig` ou no Active
 Defense (`payment_service.py`) não devem assumir que toda `Reserva` passa por
@@ -72,10 +84,13 @@ Erros 400: venue inexistente · fundo negativo · turno já aberto para este ope
 
 ### `POST /api/v1/pdv/shifts/<id>/close` — permissão `pdv.manage_shift`
 
-Fecha o turno conferindo duas fontes de troco:
+Fecha o turno conferindo duas contas — a "conta PIX" não é mais só de troco desde
+`EXTERNAL_PIX` (jul/2026):
 
 - `closing_expected_amount`: fundo físico + vendas CASH, considerando se o troco saiu da gaveta ou via PIX.
-- `closing_expected_pix`: fundo PIX de troco - trocos CASH devolvidos via PIX.
+- `closing_expected_pix`: fundo PIX **+ vendas `EXTERNAL_PIX`** (pix recebido direto é dinheiro
+  de verdade, bate como CASH bate na gaveta) **−** trocos CASH devolvidos via PIX.
+  `MP_PIX`/`MP_CARD` não entram em nenhuma das duas — liquidam direto na conta Mercado Pago.
 
 Request: `{"closing_counted_amount": 480.0, "closing_counted_pix": 25.0, "discrepancy_reason": null}`
 Response 200: `{"shift_id", "status", "closing_expected_amount", "closing_counted_amount", "difference", "closing_expected_pix", "closing_counted_pix", "difference_pix"}`
@@ -184,6 +199,10 @@ Request:
 }
 ```
 
+- `payment_method`: `CASH` | `EXTERNAL_CARD_TERMINAL` | `EXTERNAL_PIX` | `MP_PIX` | `MP_CARD` |
+  `COMANDA` (só via `anexar_comanda`, não aqui). `native_enum=False` — nenhuma migration
+  necessária para acrescentar valor novo. Ver a seção "Status inicial" acima para a distinção
+  que importa entre os três primeiros e os dois do meio.
 - `customer_name` omitido → walk-in "Balcão N" (mesmo padrão do form balcão).
 - `amount_tendered` (CASH): servidor valida ≥ total e grava o troco.
 - `change_source` (CASH): `CASH` quando o troco saiu da gaveta física;
@@ -268,8 +287,17 @@ Valores monetários em **centavos (int)** em todo o client-side.
 - **Boot:** `GET /shifts/current` → sem turno = tela de abertura (`GET /sources`); com turno = POS direto. O app shell `/reservas/pdv` **e suas dependências de runtime** (`cdn.tailwindcss.com`, fontes do Google) são cacheados pelo service worker para F5 offline — cachear só o HTML não bastava, pois o Tailwind Play CDN gera as classes utilitárias via JS no navegador; sem ele, F5 offline carregava HTML sem estilo nenhum. Catálogo é lido do IndexedDB e revalidado por ETag quando há rede.
 - **Busca 0ms:** índice em memória (nome+slug+id normalizados, sem acentos); filtro por keystroke sem rede.
 - **Contrato de foco:** a busca recupera foco após toda ação; digitar fora de um campo redireciona o foco para ela.
-- **Atalhos:** `Enter` adiciona · `↑↓` navega · `+`/`−` qtd da última linha · `Del` remove · `F4` segurar · `F6` retomar · `F7` comanda · `F8` pagamento · `1-5` método · `Esc` volta.
+- **Atalhos:** `Enter` adiciona · `↑↓` navega · `+`/`−` qtd da última linha · `Del` remove · `F4` segurar · `F6` retomar · `F7` comanda · `F8` pagamento · `1-6` método · `Esc` volta.
 - **Pagamento:** total local instantâneo + cotação autoritativa via `/quote` (AbortController + sequence guard contra resposta fora de ordem). Dinheiro: botões de cédulas ≥ total + troco calculado a cada tecla.
+- **Métodos rápidos (rodapé do carrinho):** Dinheiro, Cartão (maquininha própria), Pix — as três
+  opções "já recebido pelo operador", que liquidam na hora e funcionam offline. `MP_PIX`/`MP_CARD`
+  não têm atalho rápido de propósito — só aparecem no painel completo de pagamento, porque exigem
+  rede e uma decisão consciente de "vou gerar uma cobrança agora", não um clique automático.
+- **Painel completo de pagamento (6 opções):** os três atalhos acima, mais **Pix — gerar cobrança
+  (Mercado Pago)** e **Cartão — gerar link (Mercado Pago)** (ambos aguardam confirmação via
+  webhook) e **Comanda do hóspede**. Pix e Cartão aparecem duas vezes cada, de propósito — recebido
+  direto no balcão e gerado pelo sistema são fluxos diferentes, não o mesmo método com rótulo
+  diferente.
 - **Confirmação otimista:** carrinho limpa e foco volta à busca imediatamente; `POST /sale` roda em background. Erro HTTP (400/409) restaura o carrinho e mostra banner inline (409 com nome do recurso em conflito). Falha de **rede** com itens 🟢 + CASH/maquininha → fila offline IndexedDB (`synced_offline: true` + `device_id`), drenada em FIFO pelo service worker/Background Sync quando disponível e pelo fallback da aba (`online` + 30s).
 - **Fila offline operacional:** barra inferior exibe vendas pendentes, última tentativa/erro e botão "Sincronizar agora"; o modal de fechamento do turno repete o alerta e oferece retry antes da conferência de gaveta.
 - **Regras semáforo na UI:** offline → itens 🔴 (`pdv_offline_allowed: false`) abrem um modal de autorização gerencial (CPF + motivo ≥10 chars) em vez de bloquear silenciosamente; a autorização libera o item **apenas neste carrinho** e viaja como `offline_override_note` na venda enfileirada — não seta `force_overbooking`, o lock de estoque real ainda decide no sync (pode rejeitar com `REJECTED_STOCK`). Métodos MP e Comanda continuam desabilitados offline (exigem rede estruturalmente); barra de status fica âmbar.
