@@ -259,6 +259,24 @@ dois rádios, "Só esta ocorrência" (padrão) e "Esta e as próximas". Sem essa
 correção vaza para as próximas semanas, ou nenhuma vaza — e os dois padrões estão errados
 metade das vezes.
 
+### 2.14e — Streak no painel de rotinas
+
+`TarefaMoldeService.desempenho(molde_ids, limite=8)` devolve as últimas ocorrências de cada
+rotina; o painel renderiza `✔ ✔ ✘ ✔`. Transforma o histórico de arquivo em sinal: a pergunta do
+gestor não é "o que aconteceu na semana X", é "isto está degradando?".
+
+- **Ordem cronológica crescente** — esquerda é o passado, direita é agora. Lê como linha do tempo.
+- **A taxa só conta ocorrências decididas** (concluída ou expirada). Uma ocorrência ainda aberta
+  não é falha: o período dela não fechou, e contá-la como erro puniria a rotina por existir.
+  `taxa=None` enquanto nada foi decidido — o template omite o percentual em vez de mostrar 0%.
+- **Molde sem ocorrência devolve entrada vazia, não ausente.** O template faz
+  `desempenho.get(m.id)`; faltar a chave apagaria o bloco inteiro em vez de mostrar "nenhuma
+  ocorrência ainda".
+- **Uma query para todas as rotinas da tela**, com `selectinload(checklist_itens)` — sem o eager
+  load, montar o `n/m` de cada quadradinho dispararia uma query por ocorrência, que é o N+1 de
+  volta um nível abaixo. Guardado por `test_sem_n_mais_1_com_varias_rotinas` (≤3 queries para 6
+  rotinas).
+
 **Armadilha do checklist-modelo:** o textarea junta os itens com `join('\n')`. Se o Jinja
 emitisse a barra-n literal, reabrir e salvar a rotina colapsaria o checklist num item só — falha
 que só apareceria na *segunda* edição. Guardado por

@@ -311,6 +311,83 @@ class TarefaMoldeService(BaseService):
             .all()
         )
 
+    @staticmethod
+    def desempenho(molde_ids: list[int], limite: int = 8) -> dict[int, dict]:
+        """Últimas ocorrências de cada rotina, para o streak do painel (2.14e).
+
+        Transforma o histórico de arquivo em sinal: ver `✔ ✔ ✘ ✔` responde
+        "esta rotina está pegando?" sem abrir nada. A pergunta que o gestor tem
+        não é "o que aconteceu na semana X", é "isto está degradando?".
+
+        **Uma query para todos os moldes** — o painel lista N rotinas e uma
+        consulta por rotina seria N+1 na tela mais visitada do módulo.
+
+        A taxa considera só ocorrências **decididas** (concluída ou expirada).
+        Uma ocorrência ainda aberta não é falha: o período dela não fechou, e
+        contá-la como erro puniria a rotina por existir.
+
+        Args:
+            molde_ids: PKs das rotinas.
+            limite: Quantas ocorrências recentes trazer por rotina.
+
+        Returns:
+            `{molde_id: {"ocorrencias": [...], "concluidas": int, "falhas": int,
+            "abertas": int, "taxa": float | None}}`. `ocorrencias` vem da **mais
+            antiga para a mais recente** (lida como linha do tempo, esquerda →
+            direita); `taxa` é None enquanto nada foi decidido.
+        """
+        if not molde_ids:
+            return {}
+
+        from sqlalchemy.orm import selectinload
+
+        linhas = (
+            db.session.query(Tarefa)
+            # `checklist_itens` é lazy="select": sem o eager load, montar o
+            # `n/m` de cada quadradinho dispararia uma query por ocorrência —
+            # o N+1 de volta, um nível abaixo do que esta função evita.
+            .options(selectinload(Tarefa.checklist_itens))
+            .filter(
+                Tarefa.molde_id.in_(molde_ids),
+                Tarefa.deleted_at.is_(None),
+                Tarefa.periodo_referencia.isnot(None),
+            )
+            .order_by(Tarefa.molde_id, Tarefa.periodo_referencia.desc())
+            .all()
+        )
+
+        por_molde: dict[int, list[Tarefa]] = {}
+        for t in linhas:
+            por_molde.setdefault(t.molde_id, []).append(t)
+
+        resultado: dict[int, dict] = {}
+        for molde_id in molde_ids:
+            recentes = list(reversed(por_molde.get(molde_id, [])[:limite]))
+            ocorrencias = [
+                {
+                    "tarefa_id": t.id,
+                    "periodo_referencia": t.periodo_referencia,
+                    "status": t.status.value,
+                    "feitos": sum(1 for i in t.checklist_itens if i.concluido),
+                    "total": len(t.checklist_itens),
+                }
+                for t in recentes
+            ]
+            concluidas = sum(1 for o in ocorrencias if o["status"] == "CONCLUIDA")
+            falhas = sum(1 for o in ocorrencias if o["status"] == "EXPIRADA")
+            abertas = sum(
+                1 for o in ocorrencias if o["status"] in ("ABERTA", "EM_ANDAMENTO")
+            )
+            decididas = concluidas + falhas
+            resultado[molde_id] = {
+                "ocorrencias": ocorrencias,
+                "concluidas": concluidas,
+                "falhas": falhas,
+                "abertas": abertas,
+                "taxa": (concluidas / decididas) if decididas else None,
+            }
+        return resultado
+
     # ------------------------------------------------------------------
     # Motor de recorrência
     # ------------------------------------------------------------------

@@ -958,6 +958,8 @@ def rotinas():
     return render_template(
         "tarefas/rotinas.html",
         moldes=visiveis,
+        # Streak em lote (2.14e): uma query para todas as rotinas da tela.
+        desempenho=TarefaMoldeService.desempenho([m.id for m in visiveis]),
         pode_criar_equipe=_pode_rotina_de_equipe(),
         hoje=date.today(),
     )

@@ -493,3 +493,114 @@ class TestProcessarRecorrencias:
                 for t in _db.session.query(Tarefa).filter_by(molde_id=m.id).all()
             )
             assert refs == [date(2026, 8, 5), date(2026, 8, 6)]
+
+
+# ---------------------------------------------------------------------------
+# 2.14e — Streak (histórico como sinal)
+# ---------------------------------------------------------------------------
+
+class TestDesempenho:
+
+    def _rotina_com_historico(self):
+        """3 semanas: concluída, expirada, e a corrente ainda aberta."""
+        m = TarefaMoldeService.criar("Limpeza", "SEMANA", checklist=["A", "B"],
+                                     data_inicio=date(2026, 8, 3), ator_id=None)
+        s1 = TarefaMoldeService.gerar_ocorrencia(m.id, referencia=date(2026, 8, 3))
+        TarefaService.mudar_status(s1.id, "CONCLUIDA", ator_id=None)
+        TarefaMoldeService.gerar_ocorrencia(m.id, referencia=date(2026, 8, 10))
+        TarefaMoldeService.expirar_vencidas(hoje=date(2026, 8, 17))
+        TarefaMoldeService.gerar_ocorrencia(m.id, referencia=date(2026, 8, 17))
+        return m
+
+    def test_ordena_da_mais_antiga_para_a_mais_recente(self, app, db):
+        """Lê como linha do tempo: esquerda = passado, direita = agora."""
+        with app.app_context():
+            m = self._rotina_com_historico()
+            d = TarefaMoldeService.desempenho([m.id])[m.id]
+            assert [o["periodo_referencia"] for o in d["ocorrencias"]] == [
+                date(2026, 8, 3), date(2026, 8, 10), date(2026, 8, 17),
+            ]
+            assert [o["status"] for o in d["ocorrencias"]] == [
+                "CONCLUIDA", "EXPIRADA", "ABERTA",
+            ]
+
+    def test_taxa_ignora_ocorrencia_ainda_aberta(self, app, db):
+        """Punir a rotina por ter uma semana em andamento seria contar erro cedo demais."""
+        with app.app_context():
+            m = self._rotina_com_historico()
+            d = TarefaMoldeService.desempenho([m.id])[m.id]
+            assert d["concluidas"] == 1
+            assert d["falhas"] == 1
+            assert d["abertas"] == 1
+            assert d["taxa"] == 0.5, "1 de 2 decididas — a aberta não entra na conta"
+
+    def test_taxa_none_quando_nada_foi_decidido(self, app, db):
+        with app.app_context():
+            m = TarefaMoldeService.criar("Nova", "SEMANA",
+                                         data_inicio=date(2026, 8, 3), ator_id=None)
+            TarefaMoldeService.gerar_ocorrencia(m.id, referencia=date(2026, 8, 3))
+            d = TarefaMoldeService.desempenho([m.id])[m.id]
+            assert d["taxa"] is None
+
+    def test_traz_progresso_do_checklist_por_ocorrencia(self, app, db):
+        with app.app_context():
+            m = TarefaMoldeService.criar("Limpeza", "SEMANA", checklist=["A", "B"],
+                                         data_inicio=date(2026, 8, 3), ator_id=None)
+            t = TarefaMoldeService.gerar_ocorrencia(m.id, referencia=date(2026, 8, 3))
+            t.checklist_itens[0].concluido = True
+            _db.session.commit()
+            o = TarefaMoldeService.desempenho([m.id])[m.id]["ocorrencias"][0]
+            assert (o["feitos"], o["total"]) == (1, 2)
+
+    def test_respeita_o_limite(self, app, db):
+        with app.app_context():
+            m = TarefaMoldeService.criar("Diaria", "DIA",
+                                         data_inicio=date(2026, 8, 1), ator_id=None)
+            for dia in range(1, 11):
+                TarefaMoldeService.gerar_ocorrencia(m.id, referencia=date(2026, 8, dia))
+            d = TarefaMoldeService.desempenho([m.id], limite=4)[m.id]
+            assert len(d["ocorrencias"]) == 4
+            # mantém as MAIS RECENTES, em ordem crescente
+            assert [o["periodo_referencia"] for o in d["ocorrencias"]] == [
+                date(2026, 8, 7), date(2026, 8, 8), date(2026, 8, 9), date(2026, 8, 10),
+            ]
+
+    def test_molde_sem_ocorrencia_vem_vazio_nao_ausente(self, app, db):
+        """O template faz `desempenho.get(m.id)` — faltar a chave apagaria o bloco."""
+        with app.app_context():
+            m = TarefaMoldeService.criar("Sem uso", "SEMANA", ator_id=None)
+            d = TarefaMoldeService.desempenho([m.id])
+            assert m.id in d
+            assert d[m.id]["ocorrencias"] == []
+            assert d[m.id]["taxa"] is None
+
+    def test_lista_vazia_nao_consulta(self, app, db):
+        with app.app_context():
+            assert TarefaMoldeService.desempenho([]) == {}
+
+    def test_sem_n_mais_1_com_varias_rotinas(self, app, db):
+        """O painel lista N rotinas: uma query por rotina seria N+1 na tela mais visitada."""
+        from sqlalchemy import event
+
+        with app.app_context():
+            ids = []
+            for i in range(6):
+                m = TarefaMoldeService.criar(f"R{i}", "SEMANA", checklist=["A", "B"],
+                                             data_inicio=date(2026, 8, 3), ator_id=None)
+                TarefaMoldeService.gerar_ocorrencia(m.id, referencia=date(2026, 8, 3))
+                TarefaMoldeService.gerar_ocorrencia(m.id, referencia=date(2026, 8, 10))
+                ids.append(m.id)
+
+            contador = []
+
+            def before(conn, cursor, stmt, params, ctx, many):
+                contador.append(stmt)
+
+            event.listen(_db.engine, "before_cursor_execute", before)
+            try:
+                TarefaMoldeService.desempenho(ids)
+            finally:
+                event.remove(_db.engine, "before_cursor_execute", before)
+
+            # 1 para as tarefas + 1 do selectinload do checklist
+            assert len(contador) <= 3, f"N+1 de volta: {len(contador)} queries para {len(ids)} rotinas"
