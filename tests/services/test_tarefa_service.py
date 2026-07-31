@@ -982,16 +982,64 @@ class TestFiltroPorJanela:
                 janela_inicio=date(2026, 7, 27), janela_fim=date(2026, 8, 2))
             assert [x.id for x in achadas] == [t.id]
 
-    def test_ignora_o_que_esta_fora_da_janela(self, app, db):
+    def test_ignora_o_que_esta_fora_da_janela_mas_tem_data(self, app, db):
+        """Só quem TEM data e ela cai fora da janela é excluído — não quem não tem data nenhuma."""
         with app.app_context():
             autor = _func("Autor Um", "52998224725")
             TarefaService.criar("Semana passada", ator_id=autor.id,
                                 periodo_tipo="SEMANA",
                                 periodo_referencia=date(2026, 7, 20))
-            TarefaService.criar("Sem data nenhuma", ator_id=autor.id)
             achadas = TarefaService.listar(
                 janela_inicio=date(2026, 7, 27), janela_fim=date(2026, 8, 2))
             assert achadas == []
+
+    def test_terceiro_ramo_tarefa_sem_periodo_e_sem_prazo_sempre_aparece(self, app, db):
+        """2.14g: sem este ramo, a tarefa não cai em nenhuma janela e some do
+        quadro ao aplicar qualquer recorte de período — sem ter pra onde ir."""
+        with app.app_context():
+            autor = _func("Autor Um", "52998224725")
+            t = TarefaService.criar("Sem data nenhuma", ator_id=autor.id)
+            achadas = TarefaService.listar(
+                janela_inicio=date(2026, 7, 27), janela_fim=date(2026, 8, 2))
+            assert [x.id for x in achadas] == [t.id]
+
+    def test_terceiro_ramo_aparece_em_qualquer_janela_navegada(self, app, db):
+        """Sem data não pertence a UMA semana — aparece ao navegar por qualquer uma,
+        até ser concluída/cancelada. É o comportamento decidido (não é bug novo)."""
+        with app.app_context():
+            autor = _func("Autor Um", "52998224725")
+            t = TarefaService.criar("Sem data nenhuma", ator_id=autor.id)
+            for ini, fim in [
+                (date(2026, 7, 27), date(2026, 8, 2)),
+                (date(2026, 8, 3), date(2026, 8, 9)),
+                (date(2025, 1, 1), date(2025, 1, 31)),
+            ]:
+                achadas = TarefaService.listar(janela_inicio=ini, janela_fim=fim)
+                assert [x.id for x in achadas] == [t.id]
+
+    def test_terceiro_ramo_nao_reaparece_apos_concluida(self, app, db):
+        with app.app_context():
+            autor = _func("Autor Um", "52998224725")
+            t = TarefaService.criar("Sem data nenhuma", ator_id=autor.id)
+            TarefaService.mudar_status(t.id, "CONCLUIDA", ator_id=autor.id)
+            achadas = TarefaService.listar(
+                janela_inicio=date(2026, 7, 27), janela_fim=date(2026, 8, 2))
+            assert achadas == [], "incluir_encerradas continua False por padrão — regra inalterada"
+
+    def test_janela_mistura_os_tres_ramos(self, app, db):
+        with app.app_context():
+            autor = _func("Autor Um", "52998224725")
+            por_periodo = TarefaService.criar("Da semana", ator_id=autor.id,
+                                              periodo_tipo="SEMANA",
+                                              periodo_referencia=date(2026, 7, 27))
+            por_prazo = TarefaService.criar("Vence na semana", ator_id=autor.id,
+                                            prazo=date(2026, 7, 30))
+            sem_data = TarefaService.criar("Solta", ator_id=autor.id)
+            TarefaService.criar("Semana passada, fora", ator_id=autor.id,
+                                periodo_tipo="SEMANA", periodo_referencia=date(2026, 7, 20))
+            achadas = TarefaService.listar(
+                janela_inicio=date(2026, 7, 27), janela_fim=date(2026, 8, 2))
+            assert {x.id for x in achadas} == {por_periodo.id, por_prazo.id, sem_data.id}
 
     def test_sem_janela_traz_tudo(self, app, db):
         with app.app_context():

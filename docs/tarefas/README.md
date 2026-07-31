@@ -123,9 +123,18 @@ form os chamava de "Recorrência". **Não existe motor de recorrência** — nad
 automaticamente. É um **rótulo de balde** ("esta tarefa é da semana de X"), e a UI passou a
 chamá-lo de **Periodicidade**.
 
-**Filtro por união:** a tarefa entra na janela se `periodo_referencia` **ou** `prazo` cair nela.
-Só um dos critérios esconderia metade das tarefas — a rotulada como "da semana" mas sem prazo, ou
-a que vence na semana mas sem rótulo.
+**Filtro por união, três ramos (2.14g):** a tarefa entra na janela se `periodo_referencia`
+**ou** `prazo` cair nela, **ou** se ela **não tiver nenhum dos dois campos**. Só os dois
+primeiros ramos esconderiam metade das tarefas — a rotulada como "da semana" mas sem prazo, ou a
+que vence na semana mas sem rótulo. O terceiro ramo existe porque uma tarefa sem período **e**
+sem prazo não cai em janela nenhuma por definição — sem ele, aplicar qualquer recorte de período
+a faz desaparecer do quadro sem ter para onde ir. Medido contra dados reais do staging antes de
+corrigir: **3 das 7 tarefas ativas não tinham nenhum dos dois campos** — o bug não era hipotético.
+
+O recorte de período **continua opcional** — só se aplica quando `periodo` é passado na
+querystring (via o navegador ‹Semana/Mês› ou por escolha explícita do usuário). Por decisão
+explícita, o quadro **não** passou a filtrar por período por padrão ao abrir — isso mudaria o que
+todo operador vê ao logar, e ficou fora do escopo desta correção.
 
 Helpers: `TarefaService.janela_periodo(tipo, ref)` → `(inicio, fim, rotulo)` e
 `periodo_adjacente(tipo, ref, passo)`. A navegação de mês anda pelas **bordas** do mês, então

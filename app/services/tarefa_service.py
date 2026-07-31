@@ -462,11 +462,15 @@ class TarefaService(BaseService):
                 exceto quando `status` pede explicitamente uma delas.
             visor_id: Funcionário cujo escopo de visibilidade limita o resultado.
             janela_inicio/janela_fim: Recorte temporal (2.13a). A tarefa entra
-                se a **periodicidade** (`periodo_referencia`) cair na janela
-                **ou** se o **prazo** cair nela. A união é deliberada: só um
-                dos critérios esconderia metade das tarefas — a rotulada como
-                "da semana" mas sem prazo, ou a que vence na semana mas sem
-                rótulo. Ambos None = sem recorte.
+                se a **periodicidade** (`periodo_referencia`) cair na janela,
+                **ou** se o **prazo** cair nela, **ou** se ela não tiver
+                **nenhum dos dois** (2.14g — terceiro ramo). Sem o terceiro
+                ramo, aplicar um recorte de período faz tarefa sem período e
+                sem prazo desaparecer do quadro sem nenhum lugar pra
+                reaparecer — medido contra dados reais do staging: 3 das 7
+                tarefas ativas não tinham nenhum dos dois campos. Ambos None
+                (nenhuma janela escolhida) = sem recorte, comportamento
+                inalterado.
             pessoal: True = só pessoais; False = só de equipe/gerais; None
                 (padrão) = sem filtro. O quadro de equipe usa `False`; "Minhas
                 Tarefas" usa `True` — as duas superfícies não se misturam.
@@ -538,6 +542,15 @@ class TarefaService(BaseService):
                     Tarefa.prazo.isnot(None),
                     Tarefa.prazo >= janela_inicio,
                     Tarefa.prazo <= janela_fim,
+                ),
+                # 2.14g — terceiro ramo: tarefa sem periodicidade e sem prazo
+                # não tem como "cair" em janela nenhuma. Sem este ramo, ela
+                # simplesmente some ao aplicar qualquer recorte de período —
+                # não fica em nenhuma semana, não fica em nenhum mês, só
+                # desaparece. Fica sempre visível até ser concluída/cancelada.
+                db.and_(
+                    Tarefa.periodo_referencia.is_(None),
+                    Tarefa.prazo.is_(None),
                 ),
             ))
 

@@ -1320,3 +1320,28 @@ class TestAcertoDeContas:
         client.post(f"/tarefas/{t_id}/estender", data={"novo_prazo": "2027-06-01"})
         with app.app_context():
             assert _db.session.get(Tarefa, t_id).prazo == date(2020, 1, 1)
+
+
+class TestTerceiroRamoDoFiltroDePeriodo:
+    """2.14g — tarefa sem periodo_referencia e sem prazo não pode sumir do
+    quadro só porque alguém navegou por uma semana. Guard no nível de rota,
+    complementar ao de service em test_tarefa_service.py."""
+
+    def test_tarefa_sem_data_continua_no_kanban_com_periodo_ativo(self, app, db, client):
+        with app.app_context():
+            f = _com_permissoes_completas()
+            TarefaService.criar("Solta, sem data", ator_id=f.id)
+            fid = f.id
+        _login(client, fid)
+        corpo = client.get("/tarefas/?periodo=SEMANA&ref=2026-07-29").get_data(as_text=True)
+        assert '<p class="kb-titulo">Solta, sem data</p>' in corpo
+
+    def test_tarefa_de_outra_semana_com_data_continua_fora(self, app, db, client):
+        """O terceiro ramo não vira 'mostra tudo' — só protege quem não tem data."""
+        with app.app_context():
+            f = _com_permissoes_completas()
+            TarefaService.criar("Semana passada", ator_id=f.id, prazo=date(2026, 1, 1))
+            fid = f.id
+        _login(client, fid)
+        corpo = client.get("/tarefas/?periodo=SEMANA&ref=2026-07-29").get_data(as_text=True)
+        assert '<p class="kb-titulo">Semana passada</p>' not in corpo
