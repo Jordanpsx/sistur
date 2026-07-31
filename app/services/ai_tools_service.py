@@ -303,6 +303,52 @@ class AIToolsService:
                     },
                 },
             },
+            {
+                "type": "function",
+                "function": {
+                    "name": "funcionarios_de_folga",
+                    "description": (
+                        "Lista quem está de folga (ausência aprovada, escala ou jornada) "
+                        "em uma data. Use para perguntas como 'quem folga sábado?'."
+                    ),
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "data": {
+                                "type": "string",
+                                "description": "Data YYYY-MM-DD. Padrão: hoje.",
+                            },
+                            "area_id": {
+                                "type": "integer",
+                                "description": "Filtra por ID da área, se informado.",
+                            },
+                        },
+                    },
+                },
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "escala_do_dia",
+                    "description": (
+                        "Mostra quem está escalado em uma data e o status de presença "
+                        "(presente, atrasado, ausente, a revisar), cruzando escala e ponto."
+                    ),
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "data": {
+                                "type": "string",
+                                "description": "Data YYYY-MM-DD. Padrão: hoje.",
+                            },
+                            "area_id": {
+                                "type": "integer",
+                                "description": "Filtra por ID da área, se informado.",
+                            },
+                        },
+                    },
+                },
+            },
         ]
 
     @classmethod
@@ -335,6 +381,8 @@ class AIToolsService:
             "listar_funcionarios_ativos": lambda **kwargs: cls.listar_funcionarios_ativos(actor, **kwargs),
             "saldo_banco_horas": lambda **kwargs: cls.saldo_banco_horas(actor, **kwargs),
             "folha_ponto_resumo": lambda **kwargs: cls.folha_ponto_resumo(actor, **kwargs),
+            "funcionarios_de_folga": lambda **kwargs: cls.funcionarios_de_folga(actor, **kwargs),
+            "escala_do_dia": lambda **kwargs: cls.escala_do_dia(actor, **kwargs),
         }
 
     @classmethod
@@ -375,6 +423,7 @@ class AIToolsService:
             )
 
         limit = min(max(int(limit or 10), 1), cls._RH_MAX_LIMIT)
+        escopo = cls._escopo_area_ator(actor)
         filtros = {
             "q": (q or "").strip() or None,
             "area_id": area_id,
@@ -386,6 +435,7 @@ class AIToolsService:
             area_id=area_id,
             status="ativo",
             per_page=limit,
+            escopo_area_id=escopo,
         )
         visible = pag.items
         return cls._ok(
@@ -402,6 +452,7 @@ class AIToolsService:
                 "total_count": pag.total,
                 "redactions": cls._rh_redactions(),
                 "permission_blocks": [],
+                "escopo_area_id": escopo,
             },
         )
 
@@ -433,7 +484,9 @@ class AIToolsService:
                 },
             )
 
-        funcionario, erro = cls._resolver_funcionario(funcionario_id=funcionario_id, q=q)
+        funcionario, erro = cls._resolver_funcionario(
+            funcionario_id=funcionario_id, q=q, actor=actor
+        )
         filtros = {"funcionario_id": funcionario_id, "q": (q or "").strip() or None}
         if erro:
             return cls._erro(erro, {"tool": "saldo_banco_horas", "filters": filtros})
@@ -492,7 +545,9 @@ class AIToolsService:
         if mes < 1 or mes > 12:
             return cls._erro("mes deve estar entre 1 e 12.", {"tool": "folha_ponto_resumo"})
 
-        funcionario, erro = cls._resolver_funcionario(funcionario_id=funcionario_id, q=q)
+        funcionario, erro = cls._resolver_funcionario(
+            funcionario_id=funcionario_id, q=q, actor=actor
+        )
         filtros = {
             "funcionario_id": funcionario_id,
             "q": (q or "").strip() or None,
@@ -536,6 +591,141 @@ class AIToolsService:
                 "returned_count": len(linhas),
                 "redactions": cls._rh_redactions(),
                 "permission_blocks": [],
+            },
+        )
+
+    @classmethod
+    def funcionarios_de_folga(
+        cls,
+        actor: ActorContext,
+        *,
+        data: str | None = None,
+        area_id: int | None = None,
+    ) -> dict[str, Any]:
+        """Lista quem está de folga (ausência, escala ou jornada) numa data.
+
+        Args:
+            actor: Contexto de autorização.
+            data: Data no formato YYYY-MM-DD. Padrão: hoje.
+            area_id: Filtra por área específica, dentro do escopo do ator.
+
+        Returns:
+            Dict serializável com a lista de folgas e trace.
+        """
+        if not actor.has("funcionarios", "view"):
+            return cls._erro(
+                "Operador sem permissão para listar funcionários.",
+                {
+                    "tool": "funcionarios_de_folga",
+                    "permission_blocks": ["funcionarios.view"],
+                    "redactions": cls._rh_redactions(),
+                },
+            )
+
+        try:
+            dia = cls._parse_date(data, "data") if data else date.today()
+        except ValueError as exc:
+            return cls._erro(str(exc), {"tool": "funcionarios_de_folga"})
+
+        escopo = cls._escopo_area_ator(actor)
+        filtros = {"data": dia.isoformat(), "area_id": area_id}
+
+        itens = RHService.funcionarios_de_folga(dia)
+        if escopo is not None:
+            itens = [i for i in itens if i["funcionario"].area_id == escopo]
+        if area_id is not None:
+            itens = [i for i in itens if i["funcionario"].area_id == area_id]
+
+        return cls._ok(
+            {
+                "data": dia.isoformat(),
+                "total": len(itens),
+                "folgas": [
+                    {
+                        "funcionario": cls._serializar_funcionario_basico(i["funcionario"]),
+                        "motivo": i["motivo"],
+                        "fonte": i["fonte"],
+                    }
+                    for i in itens
+                ],
+            },
+            {
+                "tool": "funcionarios_de_folga",
+                "filters": filtros,
+                "returned_count": len(itens),
+                "redactions": cls._rh_redactions(),
+                "permission_blocks": [],
+                "escopo_area_id": escopo,
+            },
+        )
+
+    @classmethod
+    def escala_do_dia(
+        cls,
+        actor: ActorContext,
+        *,
+        data: str | None = None,
+        area_id: int | None = None,
+    ) -> dict[str, Any]:
+        """Mostra a presença esperada do dia: presente, atrasado, ausente, a revisar.
+
+        Cruza a escala publicada (NORMAL) com o ponto batido. Depende de haver
+        escala gerada para o período (2.3).
+
+        Args:
+            actor: Contexto de autorização.
+            data: Data no formato YYYY-MM-DD. Padrão: hoje.
+            area_id: Filtra por área específica, dentro do escopo do ator.
+
+        Returns:
+            Dict serializável com o status de presença por escalado e trace.
+        """
+        if not actor.has("funcionarios", "view"):
+            return cls._erro(
+                "Operador sem permissão para ver a escala.",
+                {
+                    "tool": "escala_do_dia",
+                    "permission_blocks": ["funcionarios.view"],
+                    "redactions": cls._rh_redactions(),
+                },
+            )
+
+        try:
+            dia = cls._parse_date(data, "data") if data else date.today()
+        except ValueError as exc:
+            return cls._erro(str(exc), {"tool": "escala_do_dia"})
+
+        escopo = cls._escopo_area_ator(actor)
+        area_efetiva = area_id if (area_id is not None and escopo is None) else escopo
+        filtros = {"data": dia.isoformat(), "area_id": area_id}
+
+        from app.services.escala_service import EscalaService
+
+        itens = EscalaService.presenca_dia(dia, area_id=area_efetiva)
+
+        return cls._ok(
+            {
+                "data": dia.isoformat(),
+                "total": len(itens),
+                "escalados": [
+                    {
+                        "funcionario": cls._serializar_funcionario_basico(i["funcionario"]),
+                        "status": i["status"],
+                        "primeira_batida": (
+                            i["primeira_batida"].isoformat() if i["primeira_batida"] else None
+                        ),
+                        "labels": i["labels"],
+                    }
+                    for i in itens
+                ],
+            },
+            {
+                "tool": "escala_do_dia",
+                "filters": filtros,
+                "returned_count": len(itens),
+                "redactions": cls._rh_redactions(),
+                "permission_blocks": [],
+                "escopo_area_id": escopo,
             },
         )
 
@@ -1073,12 +1263,46 @@ class AIToolsService:
         return ["cpf", "email", "telefone", "senha", "token_qr", "documentos_trabalhistas"]
 
     @staticmethod
+    def _escopo_area_ator(actor: ActorContext) -> int | None:
+        """Restrição de área do ator para as tools de RH (1.3 / D17).
+
+        Mesmo padrão do audit viewer e da listagem de RH: super admin e quem
+        tem `funcionarios.view_all` enxergam todas as áreas (None); qualquer
+        outro operador fica restrito à própria área. A IA nunca vê mais do
+        que o operador logado veria no painel.
+
+        Args:
+            actor: Contexto de autorização do operador.
+
+        Returns:
+            area_id para restringir a consulta, ou None se sem restrição.
+        """
+        if actor.is_super_admin or actor.has("funcionarios", "view_all"):
+            return None
+        return actor.area_id
+
+    @staticmethod
     def _resolver_funcionario(
         *,
         funcionario_id: int | None = None,
         q: str | None = None,
+        actor: ActorContext | None = None,
     ) -> tuple[Funcionario | None, str | None]:
-        """Resolve um funcionário por ID ou busca textual curta."""
+        """Resolve um funcionário por ID ou busca textual curta, dentro do escopo do ator.
+
+        Args:
+            funcionario_id: PK do funcionário, quando conhecido.
+            q: Busca textual por nome, usada quando o ID não é informado.
+            actor: Contexto de autorização — restringe a área visível (D17).
+                None mantém o comportamento sem escopo (uso interno confiável).
+
+        Returns:
+            Tupla (funcionário, mensagem de erro). Fora do escopo do ator
+            responde "não encontrado" — mesma mensagem de inexistente, para
+            não vazar a existência do registro (padrão IDOR-safe do projeto).
+        """
+        escopo = AIToolsService._escopo_area_ator(actor) if actor is not None else None
+
         if funcionario_id is not None:
             try:
                 funcionario = db.session.get(Funcionario, int(funcionario_id))
@@ -1086,13 +1310,17 @@ class AIToolsService:
                 return None, "funcionario_id deve ser um inteiro."
             if not funcionario or not funcionario.ativo:
                 return None, "Funcionário não encontrado."
+            if escopo is not None and funcionario.area_id != escopo:
+                return None, "Funcionário não encontrado."
             return funcionario, None
 
         termo = (q or "").strip()
         if not termo:
             return None, "Informe funcionario_id ou q."
 
-        pag = RHService.listar_com_filtros(q=termo, status="ativo", per_page=50)
+        pag = RHService.listar_com_filtros(
+            q=termo, status="ativo", per_page=50, escopo_area_id=escopo
+        )
         if not pag.items:
             return None, "Funcionário não encontrado."
         if pag.total > 1:

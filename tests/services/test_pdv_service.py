@@ -230,6 +230,67 @@ class TestFecharTurno:
         assert float(fechado.closing_expected_amount) == 200.0
         assert float(fechado.closing_expected_pix) == 10.0
 
+    def test_external_pix_nao_altera_o_fundo_de_troco(self, db, catalogo_pdv, turno):
+        """O fundo PIX é a reserva de troco — fixo, só decresce. Pix recebido
+        direto do cliente não é 'troco digital': vai para fora do sistema
+        (conta bancária/pix do estabelecimento), não altera essa reserva."""
+        turno.opening_float_pix = 50.0
+        db.session.commit()
+        PdvService.registrar_venda(
+            **_venda_kwargs(
+                catalogo_pdv, turno, payment_method="EXTERNAL_PIX", amount_tendered=None
+            )
+        )
+
+        fechado = PdvService.fechar_turno(
+            turno.id,
+            closing_counted_amount=100.0,  # gaveta física intocada — fundo original
+            closing_counted_pix=50.0,      # fundo intocado — a venda pix não passou por aqui
+            ator_id=1,
+        )
+
+        assert fechado.status == PdvShiftStatus.CLOSED
+        assert float(fechado.closing_expected_amount) == 100.0
+        assert float(fechado.closing_expected_pix) == 50.0
+
+    def test_varias_vendas_external_pix_nao_alteram_o_fundo(self, db, catalogo_pdv, turno):
+        turno.opening_float_pix = 50.0
+        db.session.commit()
+        PdvService.registrar_venda(**_venda_kwargs(
+            catalogo_pdv, turno, payment_method="EXTERNAL_PIX", amount_tendered=None,
+        ))
+        PdvService.registrar_venda(**_venda_kwargs(
+            catalogo_pdv, turno, payment_method="EXTERNAL_PIX", amount_tendered=None,
+        ))
+
+        fechado = PdvService.fechar_turno(
+            turno.id, closing_counted_amount=100.0, closing_counted_pix=50.0, ator_id=1,
+        )
+        assert float(fechado.closing_expected_pix) == 50.0, \
+            "duas vendas EXTERNAL_PIX somando 120 não devem mover o fundo nem um centavo"
+
+    def test_external_pix_visivel_no_relatorio_por_metodo(self, db, catalogo_pdv, turno):
+        """Não entra na conferência do fundo, mas continua rastreável — via
+        relatório, não via 'contagem física' que não existe pra pix recebido."""
+        PdvService.registrar_venda(**_venda_kwargs(
+            catalogo_pdv, turno, payment_method="EXTERNAL_PIX", amount_tendered=None,
+        ))
+        relatorio = PdvService.relatorio_turno(turno.id)
+        totals = {t["method"]: t for t in relatorio["totals_by_method"]}
+        assert totals["EXTERNAL_PIX"]["count"] == 1
+        assert totals["EXTERNAL_PIX"]["total"] == 60.0
+
+    def test_mp_pix_nao_entra_em_nenhuma_conferencia(self, db, catalogo_pdv, turno):
+        """MP_PIX liquida na conta Mercado Pago — não é gaveta nem conta pix do caixa."""
+        PdvService.registrar_venda(**_venda_kwargs(
+            catalogo_pdv, turno, payment_method="MP_PIX", amount_tendered=None,
+        ))
+        fechado = PdvService.fechar_turno(
+            turno.id, closing_counted_amount=100.0, closing_counted_pix=0.0, ator_id=1,
+        )
+        assert float(fechado.closing_expected_amount) == 100.0
+        assert float(fechado.closing_expected_pix) == 0.0
+
     def test_quebra_exige_motivo(self, db, turno):
         with pytest.raises(QuebraDeCaixaError) as exc:
             PdvService.fechar_turno(turno.id, closing_counted_amount=90.0, ator_id=1)
@@ -356,6 +417,33 @@ class TestRegistrarVenda:
         )
         reserva = db.session.get(Reserva, resultado["reserva_id"])
         assert reserva.status == ReservaStatus.PENDING
+
+    def test_external_pix_paid_imediato(self, db, catalogo_pdv, turno):
+        """Pix recebido direto no balcão não é diferente de dinheiro/maquininha
+        própria — o sistema só registra algo que já aconteceu (correção do
+        bug relatado pelo usuário: 'Pix' no PDV gerava cobrança MP e esperava
+        confirmação, como se o pagamento ainda não tivesse sido feito)."""
+        resultado = PdvService.registrar_venda(
+            **_venda_kwargs(
+                catalogo_pdv, turno, payment_method="EXTERNAL_PIX", amount_tendered=None
+            )
+        )
+        sale = db.session.query(PdvSale).one()
+        assert sale.payment_method == PdvPaymentMethod.EXTERNAL_PIX
+
+        reserva = db.session.get(Reserva, resultado["reserva_id"])
+        assert reserva.status == ReservaStatus.PAID
+
+    def test_external_card_terminal_paid_imediato(self, db, catalogo_pdv, turno):
+        """Mesma regra para cartão na maquininha própria — sem espera, sem MP."""
+        resultado = PdvService.registrar_venda(
+            **_venda_kwargs(
+                catalogo_pdv, turno,
+                payment_method="EXTERNAL_CARD_TERMINAL", amount_tendered=None,
+            )
+        )
+        reserva = db.session.get(Reserva, resultado["reserva_id"])
+        assert reserva.status == ReservaStatus.PAID
 
     def test_walkin_sem_nome_gera_balcao_n(self, db, catalogo_pdv, turno):
         resultado = PdvService.registrar_venda(

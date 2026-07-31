@@ -590,6 +590,84 @@ class AvisoService(BaseService):
 
         return {"confirmadas": confirmadas, "erros": erros}
 
+    @staticmethod
+    def verificar_integridade_banco_horas() -> dict[str, Any]:
+        """Detecta drift no `banco_horas_acumulado` e avisa quem pode corrigir (2.9c).
+
+        Fecha o ciclo detectar → corrigir: `RHService.divergencias_banco_horas`
+        aponta o problema e `PontoService.recalcular_banco_global` conserta, mas
+        sem este job ninguém descobre que precisa rodar o corretor — o cache é
+        mantido por delta e diverge em silêncio.
+
+        Executado pelo APScheduler diariamente. Notifica os supervisores da área
+        do funcionário afetado (mesma regra de `avisos.receber_alertas` usada nos
+        alertas de atraso) e os super admins, que podem agir em qualquer área.
+
+        **Anti-spam:** se o destinatário já tem um aviso **não lido** sobre o
+        mesmo funcionário, não cria outro — um alerta pendente já sinaliza a
+        ação. Some sozinho quando a divergência é corrigida.
+
+        Returns:
+            Dicionário com 'divergencias' (int), 'avisos_criados' (int) e
+            'erros' (list[str]).
+        """
+        from app.models.avisos import Aviso, TipoAviso
+        from app.services.rh_service import RHService
+
+        divergencias = RHService.divergencias_banco_horas()
+        if not divergencias:
+            return {"divergencias": 0, "avisos_criados": 0, "erros": []}
+
+        super_admins = _buscar_super_admins()
+        avisos_criados = 0
+        erros: list[str] = []
+
+        for div in divergencias:
+            func = div["funcionario"]
+            try:
+                destinatarios = set(super_admins)
+                if func.area_id:
+                    destinatarios.update(_buscar_supervisores(func.area_id, func.id))
+                destinatarios.discard(func.id)  # o próprio afetado não é quem corrige
+                if not destinatarios:
+                    continue
+
+                titulo = f"Banco de horas divergente: {func.nome}"
+                horas = div["diferenca"] / 60
+                mensagem = (
+                    f"O saldo em cache de {func.nome} está em {div['acumulado']} min, "
+                    f"mas a soma real dos dias menos os abatimentos dá {div['esperado']} min "
+                    f"(diferença de {div['diferenca']:+d} min / {horas:+.1f} h). "
+                    f"Rode o recálculo do banco de horas deste colaborador para corrigir."
+                )
+
+                for dest_id in sorted(destinatarios):
+                    ja_avisado = (
+                        db.session.query(Aviso)
+                        .filter_by(
+                            destinatario_id=dest_id,
+                            titulo=titulo,
+                            is_lido=False,
+                        )
+                        .first()
+                    ) is not None
+                    if ja_avisado:
+                        continue
+                    _criar_aviso_sem_commit(dest_id, titulo, mensagem, TipoAviso.SISTEMA)
+                    avisos_criados += 1
+
+                db.session.commit()
+
+            except Exception as exc:
+                db.session.rollback()
+                erros.append(f"func_id={func.id}: {exc}")
+
+        return {
+            "divergencias": len(divergencias),
+            "avisos_criados": avisos_criados,
+            "erros": erros,
+        }
+
 
 # ---------------------------------------------------------------------------
 # Helpers de módulo (privados)
@@ -676,3 +754,29 @@ def _buscar_supervisores(area_id: int, excluir_id: int) -> list[int]:
             supervisores.append(candidato.id)
 
     return supervisores
+
+
+def _buscar_super_admins() -> list[int]:
+    """Retorna IDs de funcionários ativos com role super admin (qualquer área).
+
+    Usado por alertas que não são de uma área específica — integridade de dados
+    financeiros, por exemplo — onde `_buscar_supervisores` (escopado por área)
+    deixaria de fora quem de fato pode agir.
+
+    Returns:
+        Lista de IDs de funcionários super admin ativos.
+    """
+    from app.models.funcionario import Funcionario
+    from app.models.role import Role
+
+    return [
+        f.id
+        for f in db.session.query(Funcionario)
+        .join(Role, Funcionario.role_id == Role.id)
+        .filter(
+            Funcionario.ativo == True,  # noqa: E712
+            Role.ativo == True,  # noqa: E712
+            Role.is_super_admin == True,  # noqa: E712
+        )
+        .all()
+    ]

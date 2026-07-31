@@ -113,6 +113,27 @@
 - Paginated list (most recent first)
 - Used by `/avisos/` page
 
+**`encerrar_por_referencia(referencia_tipo, referencia_id, ator_id=None, desfecho_titulo=None, desfecho_mensagem=None, excluir_destinatarios=None) → int`** (2.11)
+- Closes the sibling `Aviso` rows of a multi-approver request once one approver resolves it —
+  e.g. an `AjustePontoRequest` notified to 3 supervisors; the first to act should silence it
+  for the other two instead of leaving stale pending notifications.
+- Marks all matching `is_lido=False` avisos as read; optionally sends each remaining
+  recipient a `SISTEMA` "resolved by X" follow-up (skipped for `excluir_destinatarios`, e.g.
+  the requester who already gets a personal outcome notice elsewhere).
+- Returns count of avisos closed.
+
+**`verificar_integridade_banco_horas() → dict`** (2.9c)
+- **Trigger:** APScheduler daily.
+- Calls `RHService.divergencias_banco_horas()` and, for each drifted employee, notifies the
+  area's `avisos.receber_alertas` supervisors **plus all super admins** — a cross-cutting drift
+  problem, so an area-only lookup would leave nobody able to act in some cases. The affected
+  employee is never notified (they aren't the one who fixes it).
+- **Anti-spam:** skips recipients who already have an unread aviso with the same title for that
+  employee — the alert clears itself once the divergence is corrected, no separate resolution step.
+- Returns `{"divergencias": int, "avisos_criados": int, "erros": list[str]}`.
+- See "Integridade do Banco de Horas" in `docs/rh/README.md` for the full detector→corrector
+  chain this job closes.
+
 #### Background Jobs
 
 **`verificar_atrasos() → dict`**
@@ -196,16 +217,42 @@
 
 ### `GET /avisos/`
 
-List notifications for current user.
+List notifications for current user — **grew into a 3-tab approval center**, not just a
+notification feed.
 
 **Auth:** `@login_required`
-**Query Params:** `page` (default: 1)
+**Query Params:** `page` (default: 1, applies to the `notificacoes` tab), `tab` (`notificacoes`
+default | `aprovacoes` | `minhas`)
 **Response:** `200 text/html` — `avisos/index.html`
 
-**Context variables:**
-- `pagination` — Flask-SQLAlchemy Pagination object
-- `avisos` — list of Aviso items for this page
-- `avisos_nao_lidos` — unread count
+**Tabs:**
+- `notificacoes` — the original personal `Aviso` feed, paginated.
+- `aprovacoes` — pending items this user can act on: `AjustePontoRequest` (if
+  `ajuste_ponto.aprovar`) and pending PDV shift closings with cash discrepancy (if
+  `pdv.manage_shift`). Both permissions are optional and independent — a user may see one,
+  both, or neither section.
+- `minhas` — the current user's own `AjustePontoRequest` history (`AjustePontoService.listar_por_funcionario`), regardless of approval permission.
+
+**Context variables:** `avisos` (Pagination), `destinos` (dict resolving each aviso's link
+target), `page`, `tab`, `tem_permissao_aprovar`/`tem_permissao_ajuste`/`tem_permissao_pdv`,
+`ajustes_pendentes`, `pdv_turnos_pendentes`, `minhas_solicitacoes`.
+
+### `POST /avisos/ajuste/<ajuste_id>/aprovar`
+
+Approves a `AjustePontoRequest` — requires `ajuste_ponto.aprovar`. Delegates to
+`AjustePontoService.aprovar(ajuste_id, supervisor_id=fid)`, which creates/edits the
+`TimeEntry` and reprocesses the `TimeDay`. See `docs/ponto/README.md`.
+
+### `POST /avisos/ajuste/<ajuste_id>/rejeitar`
+
+Rejects with a required `motivo_rejeicao` form field (blocked in the route before hitting the
+service if empty). Requires `ajuste_ponto.aprovar`.
+
+### `POST /avisos/pdv/turno/<shift_id>/aprovar`
+
+Approves a PDV shift closing that had a cash discrepancy — requires `pdv.manage_shift`.
+Delegates to `PdvService.aprovar_fechamento(shift_id, aprovador_id, ator_id)`. See
+`docs/pdv/README.md`.
 
 ### `POST /avisos/<id>/marcar-lido`
 

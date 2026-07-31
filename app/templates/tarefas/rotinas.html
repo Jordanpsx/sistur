@@ -1,0 +1,196 @@
+{% extends "base.html" %}
+{% block title %}Rotinas recorrentes{% endblock %}
+
+{% block topbar_left %}
+<a href="{{ url_for('tarefas.quadro') }}" class="back-link">
+  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"
+       stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5M12 19l-7-7 7-7"/></svg>
+  Tarefas
+</a>
+{% endblock %}
+{% block topbar_title %}Rotinas{% endblock %}
+
+{% block content %}
+<div class="max-w-4xl mx-auto px-4 py-6">
+
+  <style>
+    .rot-card {
+      background: var(--c-surface); border: 1px solid var(--c-border);
+      border-radius: var(--radius-md); padding: 1rem; margin-bottom: .75rem;
+      box-shadow: var(--shadow-sm);
+    }
+    .rot-card--pausada { opacity: .72; }
+    .rot-topo { display: flex; align-items: flex-start; justify-content: space-between; gap: .75rem; }
+    .rot-titulo { font-size: .95rem; font-weight: 700; color: var(--c-text); margin: 0; }
+    .rot-meta { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; margin-top: .5rem; }
+    .rot-chip {
+      display: inline-flex; align-items: center; gap: .3rem;
+      padding: .15rem .55rem; border-radius: 999px; font-size: .7rem; font-weight: 600;
+      background: var(--c-surface-2); border: 1px solid var(--c-border); color: var(--c-text-muted);
+    }
+    .rot-selo {
+      display: inline-flex; align-items: center; gap: .35rem; flex: 0 0 auto;
+      padding: .2rem .6rem; border-radius: 999px; border: 1px solid;
+      font-size: .68rem; font-weight: 700; white-space: nowrap;
+    }
+    .rot-selo::before { content: ''; width: 6px; height: 6px; border-radius: 999px; background: currentColor; }
+    .rot-selo--ativa {
+      color: var(--c-success-fg); background: var(--c-success-bg); border-color: var(--c-success-bd);
+    }
+    .rot-selo--pausada {
+      color: var(--c-text-muted); background: var(--c-surface-2); border-color: var(--c-border);
+    }
+    .rot-acoes { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: .75rem; }
+    .rot-acao {
+      display: inline-flex; align-items: center; min-height: 44px; padding: 0 .9rem;
+      border-radius: 10px; font-size: .78rem; font-weight: 600; text-decoration: none;
+      border: 1px solid var(--c-border); background: var(--c-surface); color: var(--c-text);
+      cursor: pointer;
+    }
+    .rot-acao:hover { background: var(--c-surface-2); }
+    .rot-vazio {
+      border: 1.5px dashed var(--c-border); border-radius: var(--radius-md);
+      padding: 2rem 1rem; text-align: center; color: var(--c-text-muted); font-size: .82rem;
+    }
+
+    /* ── Streak (2.14e): o histórico como sinal, não como arquivo ── */
+    .rot-streak { margin-top: .85rem; padding-top: .75rem; border-top: 1px dashed var(--c-border); }
+    .rot-streak__topo {
+      display: flex; align-items: baseline; justify-content: space-between; gap: .75rem;
+      margin-bottom: .4rem;
+    }
+    .rot-streak__rotulo {
+      font-size: .68rem; font-weight: 700; color: var(--c-text-muted);
+      text-transform: uppercase; letter-spacing: .04em;
+    }
+    .rot-streak__taxa { font-size: .72rem; font-weight: 700; color: var(--c-text-muted); }
+    .rot-streak__linha { display: flex; flex-wrap: wrap; gap: .3rem; align-items: center; }
+    .rot-quadro {
+      width: 26px; height: 26px; border-radius: 7px; flex: 0 0 auto;
+      display: inline-flex; align-items: center; justify-content: center;
+      font-size: .72rem; font-weight: 700; border: 1px solid; cursor: help;
+      text-decoration: none;
+    }
+    .rot-quadro--CONCLUIDA {
+      background: var(--c-success-bg); border-color: var(--c-success-bd); color: var(--c-success-fg);
+    }
+    .rot-quadro--EXPIRADA {
+      background: var(--c-danger-bg); border-color: var(--c-danger-bd); color: var(--c-danger-fg);
+    }
+    .rot-quadro--ABERTA, .rot-quadro--EM_ANDAMENTO {
+      background: var(--c-warning-bg); border-color: var(--c-warning-bd); color: var(--c-warning-fg);
+    }
+    .rot-quadro--CANCELADA {
+      background: var(--c-surface-2); border-color: var(--c-border); color: var(--c-text-muted);
+    }
+    .rot-streak__nada { font-size: .74rem; color: var(--c-text-muted); }
+  </style>
+
+  {% set _periodo_rotulo = {'DIA': 'Todo dia', 'SEMANA': 'Toda semana', 'MES': 'Todo mês'} %}
+
+  <div class="flex items-center justify-between gap-3 mb-2">
+    <h1 class="text-xl font-bold text-content">Rotinas recorrentes</h1>
+    {% if has_permission(session.get('funcionario_id'), 'tarefas', 'create') %}
+    {# Criação mora no formulário de tarefa (2.14d): o usuário cria uma tarefa e
+       marca "repetir". Esta tela é só gestão do que já existe. #}
+    <a href="{{ url_for('tarefas.nova_tarefa') }}"
+       class="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-sm font-medium text-white"
+       style="background:var(--primary);min-height:44px">+ Nova tarefa recorrente</a>
+    {% endif %}
+  </div>
+
+  <p class="text-sm text-content-muted mb-4">
+    Painel de <strong>gestão</strong> das rotinas que já existem: pausar, editar a receita e ver o
+    histórico. Para criar uma, use <strong>+ Nova tarefa</strong> e marque “repetir esta tarefa”.
+  </p>
+
+  {% with msgs = get_flashed_messages(with_categories=true) %}
+  {% for cat, msg in msgs %}
+  <div class="mb-4 px-4 py-3 rounded-xl text-sm font-medium"
+       style="background:{{ 'var(--c-success-bg)' if cat == 'sucesso' else 'var(--c-danger-bg)' if cat == 'erro' else 'var(--c-warning-bg)' }};
+              color:{{ 'var(--c-success-fg)' if cat == 'sucesso' else 'var(--c-danger-fg)' if cat == 'erro' else 'var(--c-warning-fg)' }};
+              border:1px solid {{ 'var(--c-success-bd)' if cat == 'sucesso' else 'var(--c-danger-bd)' if cat == 'erro' else 'var(--c-warning-bd)' }};">{{ msg }}</div>
+  {% endfor %}
+  {% endwith %}
+
+  {% if moldes %}
+  {% for m in moldes %}
+  <div class="rot-card {{ 'rot-card--pausada' if not m.ativo }}">
+    <div class="rot-topo">
+      <div class="min-w-0">
+        <p class="rot-titulo">{{ m.titulo }}</p>
+        <div class="rot-meta">
+          <span class="rot-chip">🗓 {{ _periodo_rotulo.get(m.periodo_tipo.value, m.periodo_tipo.value) }}</span>
+          {% if m.pessoal %}
+          <span class="rot-chip" title="Rotina pessoal — as ocorrências só aparecem para você e para quem está acima na árvore de supervisão.">🔒 Pessoal</span>
+          {% elif m.equipe %}
+          <span class="rot-chip">👥 {{ m.equipe.nome }}</span>
+          {% endif %}
+          {% if m.area %}<span class="area-chip area-c{{ m.area.cor_indice }}">{{ m.area.name }}</span>{% endif %}
+          {% if m.data_fim %}
+          <span class="rot-chip">até {{ m.data_fim.strftime('%d/%m/%Y') }}</span>
+          {% endif %}
+          <span class="rot-chip">{{ m.checklist_modelo | length }} item{{ 'ns' if m.checklist_modelo | length != 1 }} no checklist</span>
+        </div>
+      </div>
+      <span class="rot-selo {{ 'rot-selo--ativa' if m.ativo else 'rot-selo--pausada' }}">
+        {{ 'Ativa' if m.ativo else 'Encerrada' }}
+      </span>
+    </div>
+
+    {# Streak: lida da esquerda (mais antiga) para a direita (mais recente).
+       A taxa considera só ocorrências decididas — uma ainda aberta não é
+       falha, o período dela não fechou. #}
+    {% set d = desempenho.get(m.id) %}
+    {% if d %}
+    <div class="rot-streak">
+      <div class="rot-streak__topo">
+        <span class="rot-streak__rotulo">Últimas ocorrências</span>
+        {% if d.taxa is not none %}
+        <span class="rot-streak__taxa"
+              title="{{ d.concluidas }} concluída{{ 's' if d.concluidas != 1 }} de {{ d.concluidas + d.falhas }} já encerrada{{ 's' if (d.concluidas + d.falhas) != 1 }}{% if d.abertas %} · {{ d.abertas }} ainda em aberto{% endif %}">
+          {{ (d.taxa * 100) | round | int }}% concluídas
+        </span>
+        {% endif %}
+      </div>
+
+      {% if d.ocorrencias %}
+      <div class="rot-streak__linha">
+        {% for o in d.ocorrencias %}
+        <a class="rot-quadro rot-quadro--{{ o.status }}"
+           href="{{ url_for('tarefas.editar_tarefa', tarefa_id=o.tarefa_id) }}"
+           title="{{ o.periodo_referencia.strftime('%d/%m/%Y') }} — {{ {'CONCLUIDA': 'Concluída', 'EXPIRADA': 'Não feita', 'ABERTA': 'Não iniciada', 'EM_ANDAMENTO': 'Em andamento', 'CANCELADA': 'Cancelada'}.get(o.status, o.status) }}{% if o.total %} · {{ o.feitos }}/{{ o.total }} no checklist{% endif %}">
+          {{ {'CONCLUIDA': '✔', 'EXPIRADA': '✘', 'CANCELADA': '–'}.get(o.status, '•') }}
+        </a>
+        {% endfor %}
+      </div>
+      {% else %}
+      <p class="rot-streak__nada">
+        Nenhuma ocorrência ainda — o histórico aparece aqui depois da primeira virada de período.
+      </p>
+      {% endif %}
+    </div>
+    {% endif %}
+
+    <div class="rot-acoes">
+      <a href="{{ url_for('tarefas.editar_rotina', molde_id=m.id) }}" class="rot-acao">Abrir e editar</a>
+      <form method="post" action="{{ url_for('tarefas.alternar_rotina', molde_id=m.id) }}">
+        <button type="submit" class="rot-acao">{{ 'Encerrar recorrência' if m.ativo else 'Retomar' }}</button>
+      </form>
+      {% if m.ativo %}
+      <form method="post" action="{{ url_for('tarefas.gerar_rotina_agora', molde_id=m.id) }}">
+        <button type="submit" class="rot-acao" title="Cria a ocorrência do período atual sem esperar a virada da meia-noite.">Gerar agora</button>
+      </form>
+      {% endif %}
+    </div>
+  </div>
+  {% endfor %}
+  {% else %}
+  <div class="rot-vazio">
+    Nenhuma rotina ainda. Crie uma tarefa e marque <strong>“repetir esta tarefa”</strong> para que
+    ela nasça sozinha a cada dia, semana ou mês — sem ninguém precisar lembrar de recriá-la.
+  </div>
+  {% endif %}
+
+</div>
+{% endblock %}

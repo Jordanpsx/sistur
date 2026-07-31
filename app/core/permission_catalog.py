@@ -11,7 +11,9 @@ from __future__ import annotations
 
 PERMISSOES_DO_SISTEMA: dict[str, list[str]] = {
     "dashboard": ["view"],
-    "funcionarios": ["view", "create", "edit", "desativar"],
+    # view_all = enxerga funcionários de todas as áreas (padrão audit.view/view_all);
+    # sem view_all, supervisor não-super-admin fica restrito à própria área (D17)
+    "funcionarios": ["view", "view_all", "create", "edit", "desativar"],
     "ponto": ["view", "create", "edit_admin"],
     "estoque": ["view", "create", "edit", "delete", "registrar_entrada"],
     "restaurante": ["view", "create", "edit", "delete"],
@@ -28,7 +30,17 @@ PERMISSOES_DO_SISTEMA: dict[str, list[str]] = {
     "avisos": ["view", "receber_alertas"],
     # view = quadro escopado (equipes do usuário + responsável + criadas por ele);
     # view_all = enxerga todos os quadros (padrão audit.view/view_all)
-    "tarefas": ["view", "view_all", "create", "edit", "atribuir", "concluir", "delete"],
+    # gerenciar_rotinas = criar/editar rotina recorrente de EQUIPE (2.14b). Ato
+    # maior que criar uma tarefa: gera trabalho para os outros toda semana, sem
+    # fim. Rotina **pessoal** não passa por aqui — é autogerenciamento (2.13b) e
+    # exige só `create`, senão o D35 nasceria travado para o funcionário-base.
+    "tarefas": [
+        "view", "view_all", "create", "edit", "atribuir", "concluir", "delete",
+        "gerenciar_rotinas",
+    ],
+    # view = gera relatórios de si/da própria área/equipe; view_all = qualquer equipe/área;
+    # imprimir = baixar PDF (distinto de só pré-visualizar em tela)
+    "relatorios": ["view", "view_all", "imprimir"],
     "roles": [
         "manage_reservas",
         "manage_rh",
@@ -65,6 +77,7 @@ _LABELS_ACAO: dict[str, str] = {
     "imprimir": "Imprimir / Exportar PDF",
     "registrar_entrada": "Registrar Entrada",
     "gerenciar_receitas": "Gerenciar Receitas",
+    "gerenciar_rotinas": "Gerenciar Rotinas Recorrentes",
     "aprovar": "Aprovar",
     "regenerar": "Regenerar QR Code",
     "receber_alertas": "Receber Alertas",
@@ -100,6 +113,7 @@ _LABELS_MODULO: dict[str, str] = {
     "ajuste_ponto": "Ajuste de Ponto",
     "avisos": "Avisos",
     "tarefas": "Tarefas",
+    "relatorios": "Relatórios",
     "roles": "Administração de Permissões",
     "reservas": "Reservas",
     "bot_intelligence": "Bot Intelligence",

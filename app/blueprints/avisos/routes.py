@@ -42,6 +42,65 @@ def _get_fid() -> int:
     return session["funcionario_id"]
 
 
+def _destinos_dos_avisos(avisos) -> dict[int, str]:
+    """Mapeia aviso.id → URL de destino, para o aviso virar link clicável.
+
+    Um aviso de menção sem link obriga a pessoa a procurar manualmente em que
+    tarefa (e em que ponto da conversa) ela foi citada. Aqui a referência
+    guardada no aviso vira o endereço exato:
+
+    - `tarefa_comentario` → quadro com a tarefa aberta **e ancorada no
+      comentário** que originou o aviso;
+    - `tarefa` → quadro com a tarefa aberta.
+
+    Referência órfã (comentário/tarefa apagados) simplesmente não vira link.
+
+    Args:
+        avisos: Itens da página atual.
+
+    Returns:
+        Dict aviso_id → URL. Avisos sem destino resolvível ficam de fora.
+    """
+    from app.models.tarefa import Tarefa, TarefaComentario
+
+    destinos: dict[int, str] = {}
+    base = url_for("tarefas.quadro")
+
+    ids_coment = {
+        a.referencia_id for a in avisos
+        if a.referencia_tipo == "tarefa_comentario" and a.referencia_id
+    }
+    comentarios = {}
+    if ids_coment:
+        comentarios = {
+            c.id: c
+            for c in db.session.query(TarefaComentario)
+            .filter(TarefaComentario.id.in_(ids_coment)).all()
+        }
+
+    ids_tarefa = {
+        a.referencia_id for a in avisos
+        if a.referencia_tipo == "tarefa" and a.referencia_id
+    }
+    ids_tarefa |= {c.tarefa_id for c in comentarios.values()}
+    vivas = set()
+    if ids_tarefa:
+        vivas = {
+            t.id for t in db.session.query(Tarefa.id)
+            .filter(Tarefa.id.in_(ids_tarefa), Tarefa.deleted_at.is_(None)).all()
+        }
+
+    for a in avisos:
+        if a.referencia_tipo == "tarefa_comentario":
+            c = comentarios.get(a.referencia_id)
+            if c and c.tarefa_id in vivas:
+                destinos[a.id] = f"{base}?tarefa={c.tarefa_id}&comentario={c.id}"
+        elif a.referencia_tipo == "tarefa" and a.referencia_id in vivas:
+            destinos[a.id] = f"{base}?tarefa={a.referencia_id}"
+
+    return destinos
+
+
 # ---------------------------------------------------------------------------
 # Histórico / listagem (com tabs)
 # ---------------------------------------------------------------------------
@@ -87,6 +146,7 @@ def index():
     return render_template(
         "avisos/index.html",
         avisos=avisos_pag,
+        destinos=_destinos_dos_avisos(avisos_pag.items),
         page=page,
         tab=tab,
         tem_permissao_aprovar=tem_permissao_aprovar,

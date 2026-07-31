@@ -67,15 +67,34 @@ class PdvSaleType(str, enum.Enum):
 class PdvPaymentMethod(str, enum.Enum):
     """Método de pagamento coletado no balcão.
 
-    CASH / EXTERNAL_CARD_TERMINAL: dinheiro já coletado — Reserva nasce PAID.
-    MP_PIX / MP_CARD: pagamento assíncrono via Mercado Pago — Reserva nasce
-        PENDING e segue o fluxo webhook + Active Defense existente.
-    COMANDA: sem pagamento no ato — itens vão para a conta da reserva do
+    A distinção que importa não é "qual meio" (pix/cartão), é **quem
+    processou o pagamento**:
+
+    - CASH / EXTERNAL_CARD_TERMINAL / EXTERNAL_PIX: dinheiro/pix/cartão já
+        recebido pelo operador **fora do sistema** (na mão, na maquininha
+        própria do estabelecimento, ou pix direto na conta) — o sistema só
+        está registrando algo que já aconteceu. Reserva nasce PAID
+        imediatamente; não há nada para o sistema aguardar.
+    - MP_PIX / MP_CARD: o **sistema** gera a cobrança (QR code ou link) e
+        processa o pagamento via Mercado Pago — aí sim existe uma espera
+        real. Reserva nasce PENDING e segue o fluxo webhook + Active
+        Defense existente.
+    - COMANDA: sem pagamento no ato — itens vão para a conta da reserva do
         hóspede e são cobrados no check-out.
+
+    EXTERNAL_PIX **não** entra na conferência de fechamento de caixa
+    (`PdvService._esperados_fechamento`). O fundo PIX do turno é
+    exclusivamente a reserva de troco — fixo, só decresce quando dá troco em
+    pix — e não é "a conta onde o pix do estabelecimento cai". Pix recebido
+    direto vai para fora do sistema (banco/conta pix do estabelecimento);
+    fica visível no relatório do turno por método de pagamento
+    (`PdvService.relatorio_turno`), sem exigir uma "contagem física" que não
+    existe para dinheiro que nunca passou pela mão do operador.
     """
 
     CASH = "CASH"
     EXTERNAL_CARD_TERMINAL = "EXTERNAL_CARD_TERMINAL"
+    EXTERNAL_PIX = "EXTERNAL_PIX"
     MP_PIX = "MP_PIX"
     MP_CARD = "MP_CARD"
     COMANDA = "COMANDA"

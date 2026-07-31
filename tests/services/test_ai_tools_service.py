@@ -4,7 +4,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from decimal import Decimal
 
 from app.core.access_policy import ActorContext
@@ -438,3 +438,132 @@ def test_cotar_reserva_calcula_pricing_com_permissao_financeira(db):
     assert data["pricing"]["items_breakdown"][0]["item_id"] == item.id
     assert result["trace"]["filters"]["items_count"] == 1
     assert result["trace"]["returned_count"] == 1
+
+
+# ---------------------------------------------------------------------------
+# 1.3 — Escopo por área (D17) e novas tools de RH (folgas / escala do dia)
+# ---------------------------------------------------------------------------
+
+def _funcionario_em_area(area, nome="Colega", cpf="79798179000", role=None):
+    f = Funcionario(nome=nome, cpf=cpf, ativo=True, area_id=area.id, role_id=role.id if role else None)
+    db.session.add(f)
+    db.session.flush()
+    return f
+
+
+def test_escopo_area_restringe_listagem_de_funcionarios(db):
+    area_a = _area("Cozinha")
+    area_b = _area("Bar")
+    role_supervisor = _role("supervisor_area", [("funcionarios", "view")])
+    supervisor = _funcionario(role_supervisor, "35837838045")
+    supervisor.area_id = area_a.id
+    db.session.flush()
+
+    de_a = _funcionario_em_area(area_a, "Fulano A", "60415494050")
+    _funcionario_em_area(area_b, "Fulano B", "20015678090")
+    actor = _actor(supervisor)
+
+    result = AIToolsService.listar_funcionarios_ativos(actor)
+
+    nomes = {f["nome"] for f in result["data"]["funcionarios"]}
+    assert "Fulano A" in nomes
+    assert "Fulano B" not in nomes
+    assert result["trace"]["escopo_area_id"] == area_a.id
+
+
+def test_view_all_ignora_escopo_de_area(db):
+    area_a = _area("Cozinha")
+    area_b = _area("Bar")
+    role_gestor = _role("gestor_rh", [("funcionarios", "view"), ("funcionarios", "view_all")])
+    gestor = _funcionario(role_gestor, "16899023003")
+    gestor.area_id = area_a.id
+    db.session.flush()
+
+    _funcionario_em_area(area_a, "Fulano A", "60415494050")
+    _funcionario_em_area(area_b, "Fulano B", "20015678090")
+    actor = _actor(gestor)
+
+    result = AIToolsService.listar_funcionarios_ativos(actor)
+
+    nomes = {f["nome"] for f in result["data"]["funcionarios"]}
+    assert {"Fulano A", "Fulano B"}.issubset(nomes)
+    assert result["trace"]["escopo_area_id"] is None
+
+
+def test_saldo_banco_horas_fora_do_escopo_responde_nao_encontrado(db):
+    area_a = _area("Cozinha")
+    area_b = _area("Bar")
+    role_supervisor = _role("supervisor_saldo", [("funcionarios", "view")])
+    supervisor = _funcionario(role_supervisor, "35837838045")
+    supervisor.area_id = area_a.id
+    db.session.flush()
+
+    de_fora = _funcionario_em_area(area_b, "Fulano Fora", "20015678090")
+    actor = _actor(supervisor)
+
+    result = AIToolsService.saldo_banco_horas(actor, funcionario_id=de_fora.id)
+
+    assert result["status"] == "error"
+    assert "não encontrado" in result["message"].lower()
+
+
+def test_funcionarios_de_folga_respeita_permissao_e_escopo(db):
+    from app.models.avisos import AusenciaJustificada, TipoAusencia
+
+    role_sem = _role("sem_rh_folga")
+    operador_sem = _funcionario(role_sem, "49172240769")
+    bloqueado = AIToolsService.funcionarios_de_folga(_actor(operador_sem))
+    assert bloqueado["status"] == "error"
+    assert bloqueado["trace"]["permission_blocks"] == ["funcionarios.view"]
+
+    area_a = _area("Cozinha")
+    area_b = _area("Bar")
+    role = _role("rh_folga_view", [("funcionarios", "view")])
+    supervisor = _funcionario(role, "35837838045")
+    supervisor.area_id = area_a.id
+    db.session.flush()
+
+    de_a = _funcionario_em_area(area_a, "Fulano A", "60415494050")
+    _funcionario_em_area(area_b, "Fulano B", "20015678090")
+    dia = date(2026, 7, 6)
+    db.session.add(AusenciaJustificada(
+        funcionario_id=de_a.id, data=dia, tipo=TipoAusencia.FOLGA, aprovado=True,
+    ))
+    db.session.flush()
+
+    actor = _actor(supervisor)
+    result = AIToolsService.funcionarios_de_folga(actor, data="2026-07-06")
+
+    assert result["status"] == "success"
+    assert result["data"]["total"] == 1
+    assert result["data"]["folgas"][0]["funcionario"]["nome"] == "Fulano A"
+
+
+def test_escala_do_dia_respeita_permissao_e_filtra_area(db):
+    from app.models.escala import EscalaEntrada
+
+    role_sem = _role("sem_rh_escala")
+    operador_sem = _funcionario(role_sem, "49172240769")
+    bloqueado = AIToolsService.escala_do_dia(_actor(operador_sem))
+    assert bloqueado["status"] == "error"
+
+    area_a = _area("Cozinha")
+    area_b = _area("Bar")
+    role = _role("rh_escala_view", [("funcionarios", "view")])
+    gestor = _funcionario(role, "35837838045")
+    db.session.flush()
+
+    de_a = _funcionario_em_area(area_a, "Fulano A", "60415494050")
+    de_b = _funcionario_em_area(area_b, "Fulano B", "20015678090")
+    dia = date(2030, 1, 15)
+    db.session.add(EscalaEntrada(funcionario_id=de_a.id, data=dia, tipo="NORMAL", labels=[]))
+    db.session.add(EscalaEntrada(funcionario_id=de_b.id, data=dia, tipo="NORMAL", labels=[]))
+    db.session.flush()
+
+    actor = _actor(gestor)
+    result = AIToolsService.escala_do_dia(actor, data="2030-01-15", area_id=area_a.id)
+
+    assert result["status"] == "success"
+    assert result["data"]["total"] == 1
+    assert result["data"]["escalados"][0]["funcionario"]["nome"] == "Fulano A"
+    assert result["data"]["escalados"][0]["status"] == "pendente"

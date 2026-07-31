@@ -285,6 +285,9 @@ def create_app(config_name: str = "default") -> Flask:
     from app.blueprints.tarefas.routes import bp as tarefas_bp
     app.register_blueprint(tarefas_bp, url_prefix="/tarefas")
 
+    from app.blueprints.relatorios.routes import bp as relatorios_bp
+    app.register_blueprint(relatorios_bp, url_prefix="/rh/relatorios")
+
     from app.blueprints.api_public import bp as api_public_bp
     app.register_blueprint(api_public_bp, url_prefix="/api/public")
 
@@ -335,6 +338,42 @@ def create_app(config_name: str = "default") -> Flask:
                 from app.services.aviso_service import AvisoService
                 with scheduler.app.app_context():
                     AvisoService.finalizar_ausencias()
+
+            @scheduler.task("cron", id="integridade_banco_horas", hour=3, minute=30, misfire_grace_time=1800)
+            def job_integridade_banco_horas():
+                """Job diário às 3h30: detecta drift no banco de horas e avisa quem corrige (2.9c)."""
+                from app.services.aviso_service import AvisoService
+                with scheduler.app.app_context():
+                    report = AvisoService.verificar_integridade_banco_horas()
+                    if report["divergencias"] or report["erros"]:
+                        scheduler.app.logger.warning(
+                            "integridade_banco_horas: divergencias=%s avisos=%s erros=%s",
+                            report["divergencias"],
+                            report["avisos_criados"],
+                            report["erros"],
+                        )
+
+            @scheduler.task("cron", id="tarefas_recorrentes", hour=0, minute=20, misfire_grace_time=3600)
+            def job_tarefas_recorrentes():
+                """Job diário às 00h20: expira o período fechado e gera o corrente (2.14b).
+
+                Roda logo depois da virada para que a ocorrência do dia/semana/mês
+                já esteja no quadro quando a equipe chegar. `misfire_grace_time`
+                largo (1h) porque a operação é idempotente: reexecutar não
+                duplica (UniqueConstraint molde+período), e o ciclo é
+                auto-curativo — se pular uma noite, a seguinte recoloca em dia.
+                """
+                from app.services.tarefa_molde_service import TarefaMoldeService
+                with scheduler.app.app_context():
+                    report = TarefaMoldeService.processar_recorrencias()
+                    if report["geradas"] or report["expiradas"] or report["erros"]:
+                        scheduler.app.logger.info(
+                            "tarefas_recorrentes: geradas=%s expiradas=%s moldes=%s erros=%s",
+                            report["geradas"],
+                            report["expiradas"],
+                            report["moldes"],
+                            report["erros"],
+                        )
 
             @scheduler.task("interval", id="bot_verificar_pagamentos_pendentes", hours=1, misfire_grace_time=300)
             def job_bot_verificar_pagamentos_pendentes():

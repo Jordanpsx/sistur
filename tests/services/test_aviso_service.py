@@ -417,3 +417,97 @@ class TestAprovarAusenciaRevertaDebito:
             assert time_day.auto_debit_aplicado is False
             assert time_day.saldo_final_minutos == 0
             assert func.banco_horas_acumulado == 0
+
+
+class TestVerificarIntegridadeBancoHoras:
+    """2.9c — job diário que detecta drift do banco de horas e avisa quem corrige."""
+
+    def _super_admin(self, db, cpf="15350946056"):
+        from app.models.role import Role
+
+        role = Role(nome="admin_teste", is_super_admin=True, ativo=True)
+        db.session.add(role)
+        db.session.flush()
+        f = Funcionario(nome="Super Admin", cpf=cpf, ativo=True, role_id=role.id)
+        db.session.add(f)
+        db.session.commit()
+        return f
+
+    def _com_drift(self, db, cpf=_CPF, acumulado=500):
+        f = Funcionario(nome="Colaborador Drift", cpf=cpf, ativo=True,
+                        banco_horas_acumulado=acumulado)
+        db.session.add(f)
+        db.session.commit()
+        return f
+
+    def test_sem_divergencia_nao_cria_aviso(self, app, db):
+        with app.app_context():
+            self._super_admin(db)
+            _criar_funcionario(db)  # banco zerado, sem TimeDay → esperado 0
+            res = AvisoService.verificar_integridade_banco_horas()
+
+            assert res == {"divergencias": 0, "avisos_criados": 0, "erros": []}
+            assert db.session.query(Aviso).count() == 0
+
+    def test_cria_aviso_para_super_admin(self, app, db):
+        with app.app_context():
+            admin = self._super_admin(db)
+            self._com_drift(db)
+            res = AvisoService.verificar_integridade_banco_horas()
+
+            assert res["divergencias"] == 1
+            assert res["avisos_criados"] == 1
+            aviso = db.session.query(Aviso).one()
+            assert aviso.destinatario_id == admin.id
+            assert aviso.tipo == TipoAviso.SISTEMA
+            assert "Colaborador Drift" in aviso.titulo
+            assert "+500" in aviso.mensagem
+
+    def test_nao_duplica_se_ja_existe_aviso_nao_lido(self, app, db):
+        with app.app_context():
+            self._super_admin(db)
+            self._com_drift(db)
+            AvisoService.verificar_integridade_banco_horas()
+            # segunda rodada do job, mesma divergência ainda pendente
+            res = AvisoService.verificar_integridade_banco_horas()
+
+            assert res["divergencias"] == 1
+            assert res["avisos_criados"] == 0
+            assert db.session.query(Aviso).count() == 1
+
+    def test_avisa_de_novo_apos_o_anterior_ser_lido(self, app, db):
+        with app.app_context():
+            self._super_admin(db)
+            self._com_drift(db)
+            AvisoService.verificar_integridade_banco_horas()
+            db.session.query(Aviso).update({"is_lido": True})
+            db.session.commit()
+
+            res = AvisoService.verificar_integridade_banco_horas()
+            assert res["avisos_criados"] == 1
+            assert db.session.query(Aviso).count() == 2
+
+    def test_o_proprio_afetado_nao_recebe_o_aviso(self, app, db):
+        with app.app_context():
+            # o super admin é quem tem o drift — não deve avisar a si mesmo
+            admin = self._super_admin(db)
+            admin.banco_horas_acumulado = 300
+            db.session.commit()
+
+            res = AvisoService.verificar_integridade_banco_horas()
+            assert res["divergencias"] == 1
+            assert res["avisos_criados"] == 0
+
+    def test_apos_recalcular_o_job_para_de_avisar(self, app, db):
+        from app.services.ponto_service import PontoService
+
+        with app.app_context():
+            self._super_admin(db)
+            f = self._com_drift(db)
+            assert AvisoService.verificar_integridade_banco_horas()["divergencias"] == 1
+
+            PontoService.recalcular_banco_global(f.id, ator_id=None)
+
+            res = AvisoService.verificar_integridade_banco_horas()
+            assert res["divergencias"] == 0
+            assert res["avisos_criados"] == 0

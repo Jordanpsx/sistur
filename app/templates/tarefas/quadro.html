@@ -15,6 +15,53 @@
 <div class="max-w-6xl mx-auto px-4 py-6">
 
   <style>
+    /* ── Navegador de período (2.13a) ── */
+    .kb-periodo {
+      display: flex;
+      align-items: center;
+      gap: .5rem;
+      margin: 0 0 .9rem;
+      flex-wrap: wrap;
+    }
+
+    .kb-periodo__seta {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-width: 44px;
+      min-height: 44px;
+      border: 1px solid var(--c-border);
+      border-radius: 10px;
+      background: var(--c-surface);
+      color: var(--c-text);
+      font-size: 1.15rem;
+      line-height: 1;
+      text-decoration: none;
+    }
+
+    .kb-periodo__seta:hover { background: var(--c-surface-2); }
+
+    .kb-periodo__rotulo {
+      font-size: .875rem;
+      font-weight: 700;
+      color: var(--c-text);
+      min-width: 11rem;
+      text-align: center;
+    }
+
+    .kb-periodo__hoje {
+      min-height: 44px;
+      display: inline-flex;
+      align-items: center;
+      padding: 0 .8rem;
+      border-radius: 10px;
+      background: color-mix(in srgb, var(--primary) 12%, transparent);
+      color: var(--primary);
+      font-size: .8rem;
+      font-weight: 700;
+      text-decoration: none;
+    }
+
     /* ── Toolbar de filtros: pílulas compactas, desvinculadas das colunas ── */
     .kb-toolbar {
       display: flex; flex-wrap: wrap; align-items: center; gap: .5rem;
@@ -29,6 +76,31 @@
       width: auto; min-height: 44px; padding: .45rem 2rem .45rem .9rem;
       border-radius: 999px; font-size: .78rem; color: var(--c-text);
       background: var(--c-surface-2); border: 1px solid var(--c-border);
+    }
+
+    /* ── Seletor de equipe (2.10e) — abas com sublinhado ativo, não pílulas.
+       Pílulas preenchidas competiam com os chips de área dentro dos cards;
+       a aba sublinhada pesa menos e lê como "contexto atual", não como filtro.
+       Rola na horizontal em vez de quebrar linha quando a empresa cresce. ── */
+    .kb-equipes-nav {
+      display: flex; gap: .15rem; overflow-x: auto; -webkit-overflow-scrolling: touch;
+      margin-bottom: 1.25rem; border-bottom: 1px solid var(--c-border);
+      scrollbar-width: none;
+    }
+    .kb-equipes-nav::-webkit-scrollbar { display: none; }
+    .kb-equipes-nav__item {
+      flex: 0 0 auto; display: inline-flex; align-items: center; min-height: 44px;
+      padding: 0 .9rem; font-size: .82rem; font-weight: 600;
+      color: var(--c-text-muted); background: none; border: none;
+      border-bottom: 2px solid transparent; margin-bottom: -1px;
+      text-decoration: none; white-space: nowrap;
+      transition: color .15s, border-color .15s;
+    }
+    .kb-equipes-nav__item:hover {
+      color: var(--c-text); border-bottom-color: var(--c-border);
+    }
+    .kb-equipes-nav__item.is-active {
+      color: var(--primary); border-bottom-color: var(--primary);
     }
 
     /* ── Raias abertas: cabeçalho + fundo sutil, sem caixa fechada ── */
@@ -50,10 +122,15 @@
       background: color-mix(in srgb, var(--c-primary-light) 55%, transparent);
       outline: 2px dashed var(--c-primary); outline-offset: -2px;
     }
+    /* Coluna vazia: a borda tracejada sozinha lia como "quebrado".
+       O texto diz o que fazer (colunas ativas) ou dá o retorno (concluída). */
     .kb-dropzone {
+      display: flex; align-items: center; justify-content: center; text-align: center;
       border: 1.5px dashed var(--c-border); border-radius: var(--radius-md);
-      height: 88px; margin: .2rem;
+      min-height: 88px; margin: .2rem; padding: .75rem;
+      font-size: .75rem; line-height: 1.35; color: var(--c-text-muted);
     }
+    .kb-lane--over .kb-dropzone { border-color: var(--c-primary); color: var(--c-primary); }
 
     /* ── Card limpo ── */
     .kb-card {
@@ -63,6 +140,8 @@
       box-shadow: var(--shadow-sm); cursor: grab;
     }
     .kb-card:active { cursor: grabbing; }
+    /* Cards sem o menu ⋮ não precisam do recuo reservado para ele */
+    .kb-card--sem-menu { padding-right: .8rem; cursor: default; }
     .kb-card--arrastando { opacity: .45; }
     .kb-card--urgente { border-left: 3px solid var(--c-danger-fg); }
     .kb-card--alta    { border-left: 3px solid var(--c-warning-fg); }
@@ -82,15 +161,99 @@
     }
     .kb-equipe { font-size: .7rem; color: var(--c-text-muted); }
 
-    /* Avatares (iniciais) dos responsáveis */
+    /* Avatares (iniciais) dos responsáveis.
+       O anel usa --c-surface (cor do card) para abrir espaço negativo entre
+       avatares sobrepostos; o hairline externo derivado de --c-text define a
+       borda contra o próprio card. Os dois trocam sozinhos no tema escuro —
+       um `border-slate-900` fixo viraria um anel preto no tema claro. */
     .kb-avatares { display: flex; align-items: center; }
     .kb-avatar {
-      width: 26px; height: 26px; border-radius: 999px;
+      width: 28px; height: 28px; border-radius: 999px;
       display: inline-flex; align-items: center; justify-content: center;
-      font-size: .58rem; font-weight: 700; letter-spacing: .02em;
-      border: 2px solid var(--c-surface); margin-left: -7px;
+      font-size: .68rem; font-weight: 700; letter-spacing: .02em;
+      border: 2px solid var(--c-surface);
+      box-shadow: 0 0 0 1px color-mix(in srgb, var(--c-text) 14%, transparent);
+      margin-left: -9px;
     }
     .kb-avatar:first-child { margin-left: 0; }
+
+    /* Status da tarefa no quadro da equipe, visto de "Minhas Tarefas" (ponto + rótulo) */
+    .kb-status-badge {
+      display: inline-flex; align-items: center; gap: .35rem; flex: 0 0 auto;
+      padding: .2rem .6rem; border-radius: 999px; border: 1px solid;
+      font-size: .68rem; font-weight: 700; white-space: nowrap;
+    }
+    .kb-status-badge::before {
+      content: ''; width: 6px; height: 6px; border-radius: 999px;
+      background: currentColor; flex: 0 0 auto;
+    }
+    .kb-status-badge--ABERTA {
+      color: var(--c-text-muted); background: var(--c-surface-2); border-color: var(--c-border);
+    }
+    .kb-status-badge--EM_ANDAMENTO {
+      color: var(--c-warning-fg); background: var(--c-warning-bg); border-color: var(--c-warning-bd);
+    }
+    .kb-status-badge--CONCLUIDA {
+      color: var(--c-success-fg); background: var(--c-success-bg); border-color: var(--c-success-bd);
+    }
+    .kb-status-badge--CANCELADA {
+      color: var(--c-danger-fg); background: var(--c-danger-bg); border-color: var(--c-danger-bd);
+    }
+
+    /* ── Acerto de contas (2.14f) — faixa expansível, nunca bloqueante ── */
+    .ac-faixa {
+      border: 1px solid var(--c-warning-bd); border-radius: var(--radius-md);
+      background: var(--c-warning-bg); margin-bottom: 1.25rem; overflow: hidden;
+    }
+    .ac-faixa summary {
+      list-style: none; cursor: pointer; min-height: 48px;
+      display: flex; align-items: center; gap: .5rem; padding: 0 1rem;
+      font-size: .85rem; font-weight: 700; color: var(--c-warning-fg);
+    }
+    .ac-faixa summary::-webkit-details-marker { display: none; }
+    .ac-faixa summary::after {
+      content: '▾'; margin-left: auto; font-weight: 400; transition: transform .15s;
+    }
+    .ac-faixa[open] summary::after { transform: rotate(180deg); }
+    .ac-corpo { padding: 0 1rem 1rem; border-top: 1px solid var(--c-warning-bd); }
+    .ac-secao__titulo {
+      font-size: .7rem; font-weight: 700; color: var(--c-text-muted);
+      text-transform: uppercase; letter-spacing: .04em; margin: 1rem 0 .5rem;
+    }
+    .ac-item {
+      background: var(--c-surface); border: 1px solid var(--c-border);
+      border-radius: 10px; padding: .7rem .85rem; margin-bottom: .55rem;
+    }
+    .ac-item__titulo { font-size: .85rem; font-weight: 600; color: var(--c-text); margin: 0; }
+    .ac-item__meta { font-size: .72rem; color: var(--c-text-muted); margin: .2rem 0 0; }
+    .ac-item__acoes {
+      display: flex; flex-wrap: wrap; gap: .5rem; margin-top: .6rem; align-items: center;
+    }
+    .ac-item__acoes form { display: flex; gap: .4rem; align-items: center; }
+    .ac-campo-inline {
+      min-height: 44px; padding: .3rem .6rem; border-radius: 8px; font-size: .78rem;
+      border: 1px solid var(--c-border); background: var(--c-surface); color: var(--c-text);
+    }
+    .ac-btn {
+      display: inline-flex; align-items: center; min-height: 44px; padding: 0 .8rem;
+      border-radius: 8px; font-size: .78rem; font-weight: 600; border: 1px solid var(--c-border);
+      background: var(--c-surface-2); color: var(--c-text); cursor: pointer;
+    }
+    .ac-btn--descartar { border-color: var(--c-danger-bd); color: var(--c-danger-fg); }
+    .ac-item--info { background: var(--c-surface); border-style: dashed; }
+
+    /* Selo de privacidade da tarefa pessoal (2.13b/2.13c) */
+    .kb-privado {
+      display: inline-flex; align-items: center; gap: .3rem;
+      padding: .15rem .45rem; border-radius: 6px;
+      background: var(--c-surface-2); border: 1px solid var(--c-border);
+      color: var(--c-text-muted); font-size: .68rem; font-weight: 600;
+      cursor: help;
+    }
+
+    /* Cabeçalho do card: título à esquerda, selo de status à direita */
+    .kb-card__topo { display: flex; align-items: flex-start; gap: .5rem; justify-content: space-between; }
+    .kb-card__topo .kb-titulo { flex: 1 1 auto; min-width: 0; }
 
     /* Menu ⋮ do card */
     .kb-menu { position: absolute; top: .15rem; right: .15rem; }
@@ -132,17 +295,124 @@
     }
   </style>
 
+  {# Mesma tela serve o quadro de equipe e "Minhas Tarefas" (2.13b) — só muda
+     a fonte dos dados e quais filtros fazem sentido. Duplicar o kanban levaria
+     as duas a divergirem na primeira mudança de UI. #}
+  {% set pessoal = modo_pessoal | default(false) %}
+  {% set rota_atual = 'tarefas.minhas_tarefas' if pessoal else 'tarefas.quadro' %}
+
   <!-- Cabeçalho: só título + ação (navegação fica no topbar) -->
   <div class="flex items-center justify-between gap-3 mb-4">
-    <h1 class="text-xl font-bold text-content">{{ nomes_modulos.get('tarefas', 'Tarefas') }}</h1>
+    <h1 class="text-xl font-bold text-content">
+      {{ 'Minhas Tarefas' if pessoal else nomes_modulos.get('tarefas', 'Tarefas') }}
+    </h1>
     {% if has_permission(session.get('funcionario_id'), 'tarefas', 'create') %}
-    <a href="{{ url_for('tarefas.nova_tarefa') }}"
+    <a href="{{ url_for('tarefas.nova_tarefa', pessoal=1) if pessoal else url_for('tarefas.nova_tarefa') }}"
        class="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-sm font-medium text-white"
        style="background:var(--primary);min-height:44px">
-      + Nova Tarefa
+      {{ '+ Nova Pessoal' if pessoal else '+ Nova Tarefa' }}
     </a>
     {% endif %}
+    <a href="{{ url_for('tarefas.quadro') if pessoal else url_for('tarefas.minhas_tarefas') }}"
+       class="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-sm font-medium"
+       style="border:1px solid var(--c-border);color:var(--c-text);min-height:44px">
+      {{ 'Quadro da Equipe' if pessoal else 'Minhas Tarefas' }}
+    </a>
+    <a href="{{ url_for('tarefas.rotinas') }}"
+       class="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-sm font-medium"
+       style="border:1px solid var(--c-border);color:var(--c-text);min-height:44px"
+       title="Rotinas recorrentes — a receita que gera tarefa a cada período">🗓 Rotinas</a>
   </div>
+
+  {% if pessoal %}
+  <p class="text-sm text-content-muted mb-3">
+    Suas tarefas pessoais — não aparecem no quadro da equipe. Visíveis só para você e para
+    quem está acima de você na árvore de supervisão.
+  </p>
+  {% endif %}
+
+  {# Acerto de contas (2.14f) — faixa não-bloqueante, nunca um modal: a equipe
+     abre o dia mesmo com pendência acumulada. Duas categorias tratadas
+     diferente por decisão do usuário — avulsa vencida exige triagem humana
+     (o job não tem receita nenhuma pra seguir); ocorrência de rotina que
+     falhou já foi resolvida pelo job (D30/D31), aqui é só aviso. #}
+  {% if pendencias and pendencias.total %}
+  <details class="ac-faixa">
+    <summary>
+      ⚠️ Acerto de contas — {{ pendencias.total }} pendência{{ 's' if pendencias.total != 1 }}
+    </summary>
+    <div class="ac-corpo">
+      {% if pendencias.avulsas_vencidas %}
+      <p class="ac-secao__titulo">Precisam de decisão ({{ pendencias.avulsas_vencidas | length }})</p>
+      {% for t in pendencias.avulsas_vencidas %}
+      <div class="ac-item">
+        <p class="ac-item__titulo">{{ t.titulo }}</p>
+        <p class="ac-item__meta">
+          Venceu em {{ t.prazo.strftime('%d/%m/%Y') }}
+          {% if t.equipe %} · {{ t.equipe.nome }}{% endif %}
+          {% if t.responsaveis %} · {{ t.responsaveis | map(attribute='funcionario.nome') | join(', ') }}{% endif %}
+        </p>
+        <div class="ac-item__acoes">
+          <form method="post" action="{{ url_for('tarefas.estender_prazo', tarefa_id=t.id) }}">
+            <input type="date" name="novo_prazo" class="ac-campo-inline" required
+                   min="{{ hoje.isoformat() }}" value="{{ hoje.isoformat() }}"
+                   aria-label="Novo prazo para {{ t.titulo }}" />
+            <button type="submit" class="ac-btn">Estender</button>
+          </form>
+          <form method="post" action="{{ url_for('tarefas.descartar_tarefa', tarefa_id=t.id) }}">
+            <input type="text" name="motivo" class="ac-campo-inline" required maxlength="255"
+                   placeholder="Motivo do descarte…" style="min-width:180px;"
+                   aria-label="Motivo do descarte de {{ t.titulo }}" />
+            <button type="button" class="ac-btn ac-btn--descartar" onclick="abrirConfirm(this)"
+                    data-confirm-titulo="Descartar tarefa?"
+                    data-confirm-msg="&quot;{{ t.titulo }}&quot; será marcada como cancelada, com o motivo preservado no histórico.">
+              Descartar
+            </button>
+          </form>
+        </div>
+      </div>
+      {% endfor %}
+      {% endif %}
+
+      {% if pendencias.rotinas_falhas %}
+      <p class="ac-secao__titulo">Rotinas que falharam ({{ pendencias.rotinas_falhas | length }}) — só informativo</p>
+      {% for item in pendencias.rotinas_falhas %}
+      {% set t = item.tarefa %}
+      <div class="ac-item ac-item--info">
+        <p class="ac-item__titulo">🗓 {{ item.molde_titulo }}</p>
+        <p class="ac-item__meta">
+          Não foi concluída na semana de {{ t.periodo_referencia.strftime('%d/%m') if t.periodo_referencia else '—' }}.
+          A nova ocorrência já está no quadro —
+          <a href="{{ url_for('tarefas.editar_rotina', molde_id=t.molde_id) }}" style="color:var(--primary);">ver a rotina</a>.
+        </p>
+      </div>
+      {% endfor %}
+      {% endif %}
+    </div>
+  </details>
+  {% endif %}
+
+  {% if not pessoal and equipes %}
+  {# Seletor proeminente de quadro por equipe (2.10e) — substitui o antigo <select> discreto.
+     Persiste na URL via equipe_id, preservando os demais filtros ativos. #}
+  {% set _base_equipes = {'area_id': area_id_filtro or '', 'responsavel_id': responsavel_id_filtro or '',
+                           'periodo': periodo} %}
+  {% if periodo %}{% set _ = _base_equipes.update({'ref': ref.isoformat()}) %}{% endif %}
+  <nav class="kb-equipes-nav" role="tablist" aria-label="Selecionar quadro de equipe">
+    <a href="{{ url_for('tarefas.quadro', **_base_equipes) }}"
+       class="kb-equipes-nav__item {{ 'is-active' if not equipe_id_filtro }}"
+       role="tab" aria-selected="{{ 'true' if not equipe_id_filtro else 'false' }}">
+      Todas as equipes
+    </a>
+    {% for eq in equipes %}
+    <a href="{{ url_for('tarefas.quadro', equipe_id=eq.id, **_base_equipes) }}"
+       class="kb-equipes-nav__item {{ 'is-active' if equipe_id_filtro == eq.id }}"
+       role="tab" aria-selected="{{ 'true' if equipe_id_filtro == eq.id else 'false' }}">
+      {{ eq.nome }}
+    </a>
+    {% endfor %}
+  </nav>
+  {% endif %}
 
   <!-- Filtros: barra compacta única (aplica à tela inteira) -->
   <form method="get" class="kb-toolbar">
@@ -153,25 +423,53 @@
       </svg>
       Filtros
     </span>
+    {# Área/responsável não fazem sentido em "Minhas Tarefas" — a tela é, por
+       definição, de uma pessoa só. O período continua valendo. A equipe saiu
+       daqui e virou o seletor proeminente acima (2.10e). #}
+    {% if not pessoal %}
     <select name="area_id" onchange="this.form.submit()" class="kb-filtro">
       <option value="">Área: todas</option>
       {% for area in areas %}
       <option value="{{ area.id }}" {% if area_id_filtro == area.id %}selected{% endif %}>{{ area.name }}</option>
       {% endfor %}
     </select>
-    <select name="equipe_id" onchange="this.form.submit()" class="kb-filtro">
-      <option value="">Equipe: todas</option>
-      {% for eq in equipes %}
-      <option value="{{ eq.id }}" {% if equipe_id_filtro == eq.id %}selected{% endif %}>{{ eq.nome }}</option>
-      {% endfor %}
-    </select>
+    {% if equipe_id_filtro %}<input type="hidden" name="equipe_id" value="{{ equipe_id_filtro }}" />{% endif %}
     <select name="responsavel_id" onchange="this.form.submit()" class="kb-filtro">
       <option value="">Responsável: todos</option>
       {% for f in funcionarios %}
       <option value="{{ f.id }}" {% if responsavel_id_filtro == f.id %}selected{% endif %}>{{ f.nome }}</option>
       {% endfor %}
     </select>
+    {% endif %}
+
+    {# Recorte temporal (2.13a). `ref` acompanha o form para a troca de
+       período não jogar o usuário de volta para hoje. #}
+    <select name="periodo" onchange="this.form.submit()" class="kb-filtro">
+      <option value="">Período: tudo</option>
+      <option value="DIA" {% if periodo == 'DIA' %}selected{% endif %}>Dia</option>
+      <option value="SEMANA" {% if periodo == 'SEMANA' %}selected{% endif %}>Semana</option>
+      <option value="MES" {% if periodo == 'MES' %}selected{% endif %}>Mês</option>
+    </select>
+    {% if periodo %}<input type="hidden" name="ref" value="{{ ref.isoformat() }}" />{% endif %}
   </form>
+
+  {% if periodo %}
+  {# Navegador do período escolhido — preserva os demais filtros nos links #}
+  {% set _base = {'periodo': periodo} if pessoal else
+                 {'area_id': area_id_filtro or '', 'equipe_id': equipe_id_filtro or '',
+                  'responsavel_id': responsavel_id_filtro or '', 'periodo': periodo} %}
+  <nav class="kb-periodo" aria-label="Navegação de período">
+    <a class="kb-periodo__seta" aria-label="Período anterior"
+       href="{{ url_for(rota_atual, ref=ref_anterior.isoformat(), **_base) }}">‹</a>
+    <span class="kb-periodo__rotulo">{{ rotulo_periodo }}</span>
+    <a class="kb-periodo__seta" aria-label="Próximo período"
+       href="{{ url_for(rota_atual, ref=ref_proximo.isoformat(), **_base) }}">›</a>
+    {% if ref != hoje %}
+    <a class="kb-periodo__hoje"
+       href="{{ url_for(rota_atual, ref=hoje.isoformat(), **_base) }}">Hoje</a>
+    {% endif %}
+  </nav>
+  {% endif %}
 
   <!-- Flash -->
   {% with msgs = get_flashed_messages(with_categories=true) %}
@@ -186,6 +484,18 @@
   {% set pode_concluir = has_permission(session.get('funcionario_id'), 'tarefas', 'concluir') %}
   {% set pode_editar   = has_permission(session.get('funcionario_id'), 'tarefas', 'edit') %}
   {% set pode_excluir  = has_permission(session.get('funcionario_id'), 'tarefas', 'delete') %}
+
+  {# Texto de estado vazio por coluna — "arraste para cá" só faz sentido onde
+     arrastar resolve; na coluna de concluídas o vazio é informação, não tarefa. #}
+  {% set _vazio_col = {
+    'ABERTA': 'Nada por aqui. Arraste tarefas para cá ou crie uma nova.',
+    'EM_ANDAMENTO': 'Nada em andamento. Arraste uma tarefa para começar.',
+    'CONCLUIDA': 'Nada concluído ainda neste recorte.',
+  } %}
+  {% set _status_rotulo = {
+    'ABERTA': 'Não iniciada', 'EM_ANDAMENTO': 'Em andamento',
+    'CONCLUIDA': 'Concluída', 'CANCELADA': 'Cancelada',
+  } %}
 
   <!-- Kanban -->
   <div class="kb-grid">
@@ -207,6 +517,19 @@
           <p class="kb-titulo">{% if prio == 'URGENTE' %}🔥 {% endif %}{{ t.titulo }}</p>
 
           <div class="kb-meta">
+            {% if t.pessoal %}
+            {# Reforça a regra de isolamento do 2.13c direto no card: o dono
+               precisa ver que isto não é visível para a equipe. #}
+            <span class="kb-privado"
+                  title="Tarefa pessoal — visível apenas para você e para quem está acima de você na árvore de supervisão.">
+              🔒 Pessoal
+            </span>
+            {% endif %}
+            {% if t.molde_id %}
+            {# Ocorrência de rotina: sinaliza que editar aqui pode ou não valer
+               para as próximas semanas — a escolha aparece na tela de edição. #}
+            <span class="kb-privado" title="Ocorrência de uma rotina recorrente — nasce sozinha a cada período.">🗓 Rotina</span>
+            {% endif %}
             {% if t.area %}<span class="area-chip area-c{{ t.area.cor_indice }}">{{ t.area.name }}</span>{% endif %}
             {% if t.prazo %}
             {% set _atrasada = t.prazo < hoje and chave != 'CONCLUIDA' %}
@@ -303,12 +626,53 @@
           {% endif %}
         </div>
         {% else %}
-        <div class="kb-dropzone" aria-hidden="true"></div>
+        <div class="kb-dropzone">{{ _vazio_col[chave] }}</div>
         {% endfor %}
       </div>
     </div>
     {% endfor %}
   </div>
+
+  {% if pessoal %}
+  {# Tarefas de EQUIPE em que sou responsável — fora do kanban de propósito:
+     não são minhas para arrastar, o quadro delas é o da equipe. Aqui só
+     centralizam "o que é meu" num lugar só. #}
+  <div style="margin-top:2rem;">
+    <div class="kb-col__titulo" style="margin-bottom:.6rem;">
+      <span>Atribuídas a mim — no quadro da equipe</span>
+      <span>{{ atribuidas | length }}</span>
+    </div>
+    {% if atribuidas %}
+    <div class="kb-lane" style="min-height:0;">
+      {% for t in atribuidas %}
+      {% set prio = t.prioridade.value %}
+      <div class="kb-card kb-card--sem-menu {{ 'kb-card--urgente' if prio == 'URGENTE' else 'kb-card--alta' if prio == 'ALTA' else '' }}"
+           data-tarefa-id="{{ t.id }}" data-status="{{ t.status.value }}">
+        {# Selo de status à direita: estas tarefas vivem no quadro da equipe, então
+           o estado delas lá é justamente o que não dá para saber olhando daqui. #}
+        <div class="kb-card__topo">
+          <p class="kb-titulo">{% if prio == 'URGENTE' %}🔥 {% endif %}{{ t.titulo }}</p>
+          <span class="kb-status-badge kb-status-badge--{{ t.status.value }}">
+            {{ _status_rotulo.get(t.status.value, t.status.value.replace('_', ' ') | capitalize) }}
+          </span>
+        </div>
+        <div class="kb-meta">
+          {% if t.area %}<span class="area-chip area-c{{ t.area.cor_indice }}">{{ t.area.name }}</span>{% endif %}
+          {% if t.equipe %}<span class="kb-data">{{ t.equipe.nome }}</span>{% endif %}
+          {% if t.prazo %}
+          <span class="kb-data {{ 'kb-data--atrasada' if t.prazo < hoje and t.status.value != 'CONCLUIDA' }}">
+            {{ t.prazo.strftime('%d/%m') }}
+          </span>
+          {% endif %}
+        </div>
+      </div>
+      {% endfor %}
+    </div>
+    {% else %}
+    <p class="text-sm text-content-muted">Nenhuma tarefa de equipe atribuída a você{{ ' neste período' if periodo else '' }}.</p>
+    {% endif %}
+  </div>
+  {% endif %}
 
 </div>
 
@@ -342,7 +706,7 @@
     var fundo = document.getElementById('modal-tarefa-fundo');
     var tarefaAberta = null;
 
-    window.abrirDetalhe = function (id) {
+    window.abrirDetalhe = function (id, alvo) {
       tarefaAberta = id;
       fetch('/tarefas/' + id + '/detalhe')
         .then(function (r) { return r.ok ? r.text() : Promise.reject(); })
@@ -350,9 +714,25 @@
           corpo.innerHTML = html;
           modal.hidden = false;
           document.body.style.overflow = 'hidden';
+          if (alvo) destacarAlvo(alvo);
         })
         .catch(function () { alert('Não foi possível abrir a tarefa.'); });
     };
+
+    // Rola até o comentário/item citado e o faz piscar — sem isso o link do
+    // aviso só abriria a tarefa e a pessoa teria de caçar o trecho na thread.
+    function destacarAlvo(alvo) {
+      var sel = alvo.comentario ? '#comentario-' + alvo.comentario
+              : alvo.item ? '#checklist-item-' + alvo.item
+              : null;
+      if (!sel) return;
+      requestAnimationFrame(function () {
+        var el = corpo.querySelector(sel);
+        if (!el) return;
+        el.classList.add(alvo.comentario ? 'comentario--alvo' : 'checklist-item--alvo');
+        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      });
+    }
 
     function fecharDetalhe() {
       modal.hidden = true;
@@ -461,5 +841,32 @@
       });
     }
   })();
+
+  // Clique numa menção #tarefa / #i<item> troca o modal para o alvo citado.
+  // Delegado no document porque o fragmento do modal é recarregado a cada submit.
+  document.addEventListener('click', function (e) {
+    var ref = e.target.closest && e.target.closest('.mencao-tarefa, .mencao-item');
+    if (!ref) return;
+    e.preventDefault();
+    var id = ref.dataset.tarefaId;
+    if (id) window.abrirDetalhe(id, { item: ref.dataset.itemId || null });
+  });
+
+  // Chegada pelo link do aviso: ?tarefa=<id>&comentario=<id>
+  // Abre o modal já ancorado no trecho da conversa que gerou a notificação.
+  (function () {
+    var p = new URLSearchParams(window.location.search);
+    var tid = p.get('tarefa');
+    if (!tid) return;
+    window.abrirDetalhe(tid, { comentario: p.get('comentario') });
+    // Limpa a querystring para o F5 não reabrir sempre
+    var limpa = window.location.pathname;
+    var resto = new URLSearchParams(window.location.search);
+    resto.delete('tarefa'); resto.delete('comentario');
+    var qs = resto.toString();
+    history.replaceState(null, '', limpa + (qs ? '?' + qs : ''));
+  })();
 </script>
+
+{% include "tarefas/_mencao_picker.html" %}
 {% endblock %}

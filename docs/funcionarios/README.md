@@ -82,10 +82,13 @@ Dias com `"ativo": false` são considerados folga — o Banco de Horas não gera
 ### Helpers de modelo
 
 ```python
-funcionario.saldo_banco_horas()           # int — saldo atual em minutos (stub)
+funcionario.saldo_banco_horas()           # int — lê banco_horas_acumulado diretamente (cache materializado, não recalcula)
 funcionario.saldo_banco_horas_formatado() # str — ex. "2h 30min"
 funcionario.cpf_formatado()               # str — ex. "529.982.247-25"
 ```
+
+Para recontar o saldo do zero (não confiar no cache), use
+`PontoService.recalcular_banco_global` — ver `docs/ponto/README.md` e `docs/banco_horas/README.md`.
 
 ---
 
@@ -152,6 +155,23 @@ Registra `AuditLog` com `action="update"` e snapshots antes/depois.
 Soft-delete: seta `ativo=False`. O colaborador deixa de aparecer na listagem e perde o acesso ao portal.  
 Levanta `ValueError` se o funcionário já estiver inativo.
 
+#### `reativar(funcionario_id, ator_id) → Funcionario`
+
+Reverte o soft-delete (`ativo=True`). `ValueError` se não encontrado ou já ativo.
+
+#### `regenerar_token_qr(funcionario_id, ator_id) → Funcionario`
+
+Invalida o QR físico atual e gera um novo `token_qr` (UUID via `QRService.gerar_token()`) — usar
+quando o crachá é perdido ou comprometido. O token antigo para de funcionar imediatamente após
+o commit. Audita `previous_state`/`new_state` com os dois tokens (não o UUID sozinho — o valor
+em si não é secreto, mas a troca é rastreada).
+
+#### `definir_tema(funcionario_id, tema)`
+
+Preferência de tema (`"light"`/`"dark"`/`None`) — pessoal, cosmética. **Não gera `AuditLog` de
+propósito**: a regra de auditoria obrigatória mira mutações de negócio/compliance, e uma troca
+de tema de alta frequência só poluiria o histórico.
+
 ---
 
 ## Rotas — Blueprint `rh`
@@ -166,6 +186,16 @@ Todas as rotas exigem `@login_required` e a permissão correspondente via `@requ
 | `GET` | `/rh/funcionarios/<id>/editar` | `funcionarios.edit` | Formulário pré-preenchido |
 | `POST` | `/rh/funcionarios/<id>/editar` | `funcionarios.edit` | Aplica alterações |
 | `POST` | `/rh/funcionarios/<id>/desativar` | `funcionarios.desativar` | Soft-delete |
+| `POST` | `/rh/funcionarios/<id>/reativar` | `funcionarios.desativar` | Reverte o soft-delete |
+| `POST` | `/rh/funcionarios/<id>/reprocessar_ponto` | `funcionarios.edit` | Reprocessa em lote os `TimeDay` do funcionário (chama `PontoService.processar_dia` por dia afetado) — repara dias que ficaram `needs_review` por edição administrativa retroativa |
+| `POST` | `/rh/funcionarios/<id>/recalcular-banco` | `ponto.edit_admin` | Reconta `banco_horas_acumulado` do zero — ver "Integridade do Banco de Horas" em `docs/rh/README.md`. Permissão mais restritiva de propósito, por reescrever um número financeiro |
+| `GET` | `/rh/funcionarios/<id>/banco-horas` | `funcionarios.view` | Extrato do banco de horas do colaborador: saldo atual + histórico de `TimeBankDeduction` |
+| `GET` | `/rh/funcionarios/<id>/qrcode.png` | `funcionarios.view` | Gera a imagem PNG do QR code de ponto a partir de `token_qr` |
+| `POST` | `/rh/funcionarios/<id>/regenerar-qrcode` | `funcionarios.edit` | Invalida o token atual e gera um novo — ver `regenerar_token_qr` acima |
+
+As rotas de **Folha de Ponto individual** (`/rh/folha-ponto/<id>/...`) — visualização, batidas
+administrativas, deduções, PDF — são documentadas em `docs/rh/README.md`, não aqui, pois
+pertencem à aba "Folha de Ponto" do dashboard de RH, não ao CRUD cadastral.
 
 ### Fluxo de criação (POST `/rh/funcionarios/novo`)
 

@@ -11,13 +11,19 @@ Fixtures: `app` + `db` via conftest.py (SQLite in-memory, esquema recriado por t
 
 from __future__ import annotations
 
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 
 import pytest
 
 from app.extensions import db as _db
 from app.models.funcionario import Funcionario
-from app.models.ponto import PunchType, TimeDay, TimeEntry
+from app.models.ponto import (
+    DeductionType,
+    PunchType,
+    TimeBankDeduction,
+    TimeDay,
+    TimeEntry,
+)
 from app.services.rh_service import RHService
 
 
@@ -483,3 +489,151 @@ class TestFuncionariosDeFolga:
             EscalaService.registrar(f.id, _SEG, "FOLGA", ator_id=None)
             res = RHService.funcionarios_de_folga(_SEG)
         assert _por_nome(res, "Joana") is None
+
+
+class TestFolgasNoPeriodo:
+    """Versão em lote — deve devolver exatamente o mesmo que o dia-a-dia."""
+
+    def test_equivale_ao_dia_a_dia(self, app, db):
+        # Cobre as três fontes (ausência, escala, jornada) no mesmo período.
+        with app.app_context():
+            ana = _func_clt("Ana", "52998224725")
+            bruno = _func_clt("Bruno", "15350946056")
+            EscalaService.registrar(ana.id, _SEG, "FOLGA", ator_id=None)
+            EscalaService.registrar(bruno.id, _SEG, "NORMAL", ator_id=None)
+            _ausencia(bruno.id, date(2026, 6, 2), TipoAusencia.FERIAS, aprovado=True)
+
+            inicio, fim = _SEG, _SAB  # 1 a 6 de junho (inclui sábado → jornada)
+            lote = RHService.folgas_no_periodo(inicio, fim)
+
+            for i in range((fim - inicio).days + 1):
+                dia = inicio + timedelta(days=i)
+                esperado = [
+                    (x["funcionario"].id, x["motivo"], x["fonte"])
+                    for x in RHService.funcionarios_de_folga(dia)
+                ]
+                obtido = [
+                    (x["funcionario"].id, x["motivo"], x["fonte"]) for x in lote[dia]
+                ]
+                assert obtido == esperado, f"divergência em {dia}"
+
+    def test_cobre_todos_os_dias_do_periodo(self, app, db):
+        with app.app_context():
+            _func_clt("Ana", "52998224725")
+            lote = RHService.folgas_no_periodo(_SEG, _SAB)
+        assert len(lote) == 6
+        assert set(lote.keys()) == {_SEG + timedelta(days=i) for i in range(6)}
+
+    def test_dia_sem_folga_vem_como_lista_vazia(self, app, db):
+        with app.app_context():
+            _func_clt("Ana", "52998224725")  # seg-sex ativos
+            lote = RHService.folgas_no_periodo(_SEG, _SEG)
+        assert lote[_SEG] == []
+
+    def test_periodo_de_um_dia_unico(self, app, db):
+        with app.app_context():
+            f = _func_clt("Ana", "52998224725")
+            EscalaService.registrar(f.id, _SEG, "FOLGA", ator_id=None)
+            lote = RHService.folgas_no_periodo(_SEG, _SEG)
+        assert len(lote) == 1
+        assert lote[_SEG][0]["motivo"] == "Folga (escala)"
+
+    def test_nao_vaza_dias_fora_do_periodo(self, app, db):
+        # Folga registrada FORA do intervalo não pode contaminar o resultado.
+        with app.app_context():
+            f = _func_clt("Ana", "52998224725")
+            EscalaService.registrar(f.id, _SAB, "FOLGA", ator_id=None)
+            lote = RHService.folgas_no_periodo(_SEG, _SEG)
+        assert lote == {_SEG: []}
+
+
+class TestDivergenciasBancoHoras:
+    """2.9c — detector de drift do somatório materializado `banco_horas_acumulado`."""
+
+    def _func_com_banco(self, nome, cpf, acumulado):
+        f = Funcionario(nome=nome, cpf=cpf, ativo=True, banco_horas_acumulado=acumulado)
+        _db.session.add(f)
+        _db.session.flush()
+        return f
+
+    def test_sem_divergencia_retorna_vazio(self, app, db):
+        with app.app_context():
+            f = self._func_com_banco("Ana", "52998224725", 120)
+            td = _time_day(f.id, _SEG, saldo=120)
+            td.saldo_final_minutos = 120
+            _db.session.flush()
+            assert RHService.divergencias_banco_horas() == []
+
+    def test_detecta_cache_maior_que_o_real(self, app, db):
+        with app.app_context():
+            # cache diz 500, mas os dias somam só 120 → drift de +380
+            f = self._func_com_banco("Bruno", "52998224725", 500)
+            td = _time_day(f.id, _SEG, saldo=120)
+            td.saldo_final_minutos = 120
+            _db.session.flush()
+            div = RHService.divergencias_banco_horas()
+
+        assert len(div) == 1
+        assert div[0]["funcionario"].id == f.id
+        assert div[0]["acumulado"] == 500
+        assert div[0]["esperado"] == 120
+        assert div[0]["diferenca"] == 380
+
+    def test_desconta_abatimentos_do_esperado(self, app, db):
+        with app.app_context():
+            # 480 de saldo − 60 abatidos = 420 esperado; cache correto → sem divergência
+            f = self._func_com_banco("Carla", "52998224725", 420)
+            td = _time_day(f.id, _SEG, saldo=480)
+            td.saldo_final_minutos = 480
+            _db.session.add(TimeBankDeduction(
+                funcionario_id=f.id,
+                deduction_type=DeductionType.folga,
+                minutos_abatidos=60,
+                data_registro=_SEG,
+            ))
+            _db.session.flush()
+            assert RHService.divergencias_banco_horas() == []
+
+    def test_funcionario_sem_timeday_com_cache_nao_zero_diverge(self, app, db):
+        with app.app_context():
+            # nenhum TimeDay → esperado 0; cache 90 é drift puro
+            f = self._func_com_banco("Dora", "52998224725", 90)
+            div = RHService.divergencias_banco_horas()
+        assert len(div) == 1
+        assert div[0]["esperado"] == 0
+        assert div[0]["diferenca"] == 90
+
+    def test_ordena_pela_maior_diferenca_absoluta(self, app, db):
+        with app.app_context():
+            self._func_com_banco("Ana", "52998224725", 10)     # +10
+            self._func_com_banco("Bruno", "15350946056", -300)  # -300 (maior em módulo)
+            self._func_com_banco("Carla", "64792940557", 50)    # +50
+            div = RHService.divergencias_banco_horas()
+
+        assert [d["diferenca"] for d in div] == [-300, 50, 10]
+
+    def test_inativo_ignorado_por_padrao_mas_incluido_sob_demanda(self, app, db):
+        with app.app_context():
+            f = self._func_com_banco("Joana", "52998224725", 75)
+            f.ativo = False
+            _db.session.flush()
+            assert RHService.divergencias_banco_horas() == []
+            todos = RHService.divergencias_banco_horas(apenas_ativos=False)
+        assert len(todos) == 1
+        assert todos[0]["funcionario"].id == f.id
+
+    def test_recalcular_banco_global_zera_a_divergencia(self, app, db):
+        # Integração com o corretor já existente (PontoService).
+        from app.services.ponto_service import PontoService
+
+        with app.app_context():
+            f = self._func_com_banco("Bruno", "52998224725", 500)
+            td = _time_day(f.id, _SEG, saldo=120)
+            td.saldo_final_minutos = 120
+            _db.session.flush()
+            assert len(RHService.divergencias_banco_horas()) == 1
+
+            PontoService.recalcular_banco_global(f.id, ator_id=None)
+
+            assert RHService.divergencias_banco_horas() == []
+            assert db.session.get(Funcionario, f.id).banco_horas_acumulado == 120

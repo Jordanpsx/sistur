@@ -179,6 +179,15 @@ bloqueios por permissão.
 | `403` | `{ "ok": false, "erro": "Sem permissão..." }` | Não-super-admin |
 | `503` | `{ "ok": false, "erro": "..." }` | IA desabilitada ou indisponível |
 
+**Tools de RH disponíveis ao assistente (1.3, in-process — `AIToolsService`):**
+`listar_funcionarios_ativos`, `saldo_banco_horas`, `folha_ponto_resumo`,
+`funcionarios_de_folga(data, area_id?)` e `escala_do_dia(data, area_id?)` — as
+duas últimas dependiam dos módulos 2.1–2.4 (concluídos). Todas exigem
+`funcionarios.view`/`folha_ponto.view` e aplicam **escopo por área** (D17):
+sem `funcionarios.view_all`/super admin, o operador só vê funcionários da
+própria área — mesmo padrão do audit viewer, também aplicado a
+`RHService.listar_com_filtros` (páginas `/rh/funcionarios` e dashboard).
+
 ---
 
 ### `GET /admin/ia/segredos`
@@ -592,6 +601,38 @@ Remove uma notificação.
      - Log audit events
 
 **Returns:** `{"confirmadas": int, "erros": list[str]}`
+
+---
+
+### Job: `integridade_banco_horas` (Hour-Bank Drift Detection — 2.9c)
+
+**Trigger:** Cron — daily at 03:30
+**Handler:** `AvisoService.verificar_integridade_banco_horas()`
+
+`Funcionario.banco_horas_acumulado` is a **materialized sum**: every writer
+(`processar_dia`, provisional absence debit, its reversal, deductions) adjusts it
+by *delta*. A failure mid-transaction — or a direct DB edit — makes the cache
+drift from the truth with no signal. This job is the alarm; the repair
+(`PontoService.recalcular_banco_global`) already existed but nobody knew when to run it.
+
+**Logic:**
+1. `RHService.divergencias_banco_horas()` checks, in **3 queries total**, the invariant
+   `banco_horas_acumulado == Σ TimeDay.saldo_final_minutos − Σ TimeBankDeduction.minutos_abatidos`
+2. For each divergent employee, notify the area's supervisors (same
+   `avisos.receber_alertas` rule as tardiness alerts) **plus all super admins** — drift is a
+   cross-cutting financial issue, so area-scoped recipients alone would miss whoever can act
+3. The affected employee is never notified (they are not who fixes it)
+4. **Anti-spam:** skips a recipient who already has an **unread** notice about the same
+   employee; the alert stops on its own once the divergence is corrected
+
+**Returns:** `{"divergencias": int, "avisos_criados": int, "erros": list[str]}`
+
+**Surfaces:**
+- Dashboard panel at `/rh/#integridade-banco` — requires `folha_ponto.view`; rendered
+  **only when there is drift** (exception condition, not a routine metric)
+- `POST /rh/funcionarios/<id>/recalcular-banco` — requires `ponto.edit_admin`; rebuilds the
+  value from the ponto records and redirects back to the panel. Audited by `PontoService`
+  as `AuditAction.update` on module `ponto`
 
 ---
 
@@ -2159,6 +2200,88 @@ Cria ou atualiza (upsert) o contexto do bot para uma categoria.
 
 ---
 
+### Assistente de autoria de contexto (1.4)
+
+> Aba "Assistente de contexto" no painel do Bot (`#assistente`). O operador
+> escreve a regra em português corrido; a IA devolve um rascunho estruturado no
+> schema de `BotContextTopic` para **revisão humana**. A IA nunca publica
+> sozinha — a publicação é sempre uma ação explícita do operador.
+> Service: `app/services/bot_context_author_service.py`.
+
+#### `POST /admin/configuracoes/bot/assistente/gerar`
+
+Gera o rascunho a partir do texto livre. **Nada é persistido.**
+
+**Auth required:** Sessão ativa + `Role.is_super_admin = True`
+
+**Body (JSON):**
+
+```json
+{ "source_id": 1, "texto": "As visitas ao vinhedo são de seg a sex, 10h-17h..." }
+```
+
+**Resposta `200`:**
+
+```json
+{
+  "ok": true,
+  "rascunho": {
+    "slug": "visitas-guiadas", "title": "Visitas Guiadas ao Vinhedo",
+    "selector_summary": "...", "content": "VISITAS GUIADAS...\n- ...",
+    "priority": "informational",
+    "topics": ["visitas guiadas", "degustação"], "negative_topics": ["preços"],
+    "sample_questions": ["Quais são os horários?"],
+    "applies_to": [], "dependencies": [], "conflicts": []
+  },
+  "avisos": [
+    {"tipo": "redundancia", "severidade": "aviso", "mensagem": "Possível redundância com 'cancelamento' ..."}
+  ]
+}
+```
+
+O prompt recebe o catálogo ativo do venue (slugs, títulos, tópicos e
+modalidades conhecidas), para que `dependencies`/`conflicts`/`applies_to`
+referenciem apenas valores que existem. O slug é transliterado para ASCII
+(`"Preços do Day Use"` → `precos-do-day-use`) e vírgulas dentro de itens de
+lista viram ponto e vírgula — o catálogo serializa listas como string
+separada por vírgula, então uma vírgula interna viraria dois itens.
+
+**Avisos (`analisar_rascunho`)** — informativos, nunca bloqueiam:
+
+| `tipo` | Quando |
+|---|---|
+| `versao` | O slug já existe → publicar cria uma **nova versão**, não um contexto novo |
+| `redundancia` | ≥ 2 tópicos em comum com outro contexto ativo |
+| `referencia` | `dependencies`/`conflicts` apontando para slug inexistente |
+
+#### `POST /admin/configuracoes/bot/assistente/publicar`
+
+Publica o rascunho **já revisado e corrigido** pelo operador.
+
+**Auth required:** Sessão ativa + `Role.is_super_admin = True`
+
+**Form fields:** `source_id`, `slug`, `title`, `selector_summary`, `content`,
+`priority` + as seis listas (`topics`, `negative_topics`, `sample_questions`,
+`applies_to`, `dependencies`, `conflicts`) separadas por vírgula.
+
+Slug novo → `BotContextCatalogService.criar` (v1). Slug existente →
+`nova_versao` (desativa as anteriores). Diferente do CRUD manual do catálogo,
+este caminho **registra AuditLog** (`create`/`update`, módulo
+`bot_intelligence`) com `origem: "ia_assistida"` no `new_state`.
+
+**Resposta:** Redirect para `/admin/configuracoes/bot#catalogo` com flash.
+
+**Erros:**
+
+| Status | Situação |
+|---|---|
+| 400 | `source_id` ausente/inválido, ou texto vazio (rota `gerar`) |
+| 400 | A IA não devolveu JSON válido |
+| 403 | Usuário não é super_admin |
+| 503 | Kill switch `ia.habilitado=false` ou IA sem chave configurada |
+
+---
+
 ## Module: Organização — Timeline de Equipes (`/rh/organizacao`)
 
 > Equipes dinâmicas (2.1b): agendamento de equipes por período + timeline visual.
@@ -2233,6 +2356,45 @@ mutações (`/editar`, `/status`, `/deletar`): tarefa fora do escopo responde co
 "não encontrada".
 
 **Query params:** `area_id` (int), `equipe_id` (int), `responsavel_id` (int) — todos opcionais.
+Nunca mostra tarefas pessoais (2.13b) — elas têm tela própria, ver abaixo.
+
+### Tarefas pessoais (2.13b)
+
+> Autogerenciamento, separado do quadro de equipe. `Tarefa.pessoal` (bool, **imutável** após
+> criação) — `pessoal=True` exige `equipe_id=None` (`ValueError` caso contrário, na criação e
+> em qualquer tentativa de reintroduzir equipe na edição).
+
+**`GET /tarefas/minhas`** — tela "Minhas Tarefas". **Auth:** `tarefas.view`.
+
+Renderiza o **mesmo `quadro.html`** do quadro de equipe, com `modo_pessoal=True` — kanban com as
+três colunas, arrastar-e-soltar e navegador de período (2.13a) idênticos. Os filtros de
+área/equipe/responsável não aparecem (a tela é de uma pessoa só); o de período sim.
+
+**Query params:** `periodo` ("DIA" | "SEMANA" | "MES"), `ref` (ISO) — mesmo recorte do quadro.
+
+Conteúdo, sempre restrito ao próprio ator:
+- **Kanban** — tudo que o ator criou com `pessoal=True`.
+- **Atribuídas a mim** (faixa abaixo do kanban) — tarefas de equipe onde o ator é responsável,
+  fora do kanban de propósito: não são dele para arrastar, o quadro delas é o da equipe. Governadas
+  pelo RBAC normal do 2.10a; aqui só centralizam "o que é meu".
+
+`tarefas.view_all` **nunca** é aplicado à lista de pessoais — mesmo quem tem essa permissão só
+vê as próprias (D28/D29: view_all é bypass de escopo de equipe, não de privacidade pessoal).
+
+**Visibilidade e edição de uma tarefa pessoal** (`TarefaService.pode_ver` / `pode_gerenciar`,
+consumindo a árvore de supervisão do 2.13c):
+
+| Quem | Vê (`/detalhe`, comenta) | Gerencia (edita/muda status/exclui) |
+|---|---|---|
+| Dono | ✅ | ✅ |
+| Quem está acima na árvore de supervisão (2.13c) | ✅ | ❌ |
+| `SOCIO` (bypass por nível) | ✅ | ❌ |
+| Qualquer outro, mesmo com `tarefas.view_all` | ❌ | ❌ |
+
+`GET/POST /tarefas/<id>/editar` nega **ambos** os verbos para quem só pode ver (não é dono) —
+não existe hoje uma tela de edição parcial "só visualização"; quem tenta abrir o formulário de
+uma pessoal alheia é redirecionado com flash explicando o motivo. `/detalhe` (fragmento do
+modal) continua liberado para quem pode ver, incluindo comentar.
 
 ### `GET+POST /tarefas/nova`
 
@@ -2240,19 +2402,21 @@ Cria tarefa. **Auth:** `tarefas.create`
 
 **Form fields:** `titulo` (obrigatório), `descricao`, `prioridade` (BAIXA/NORMAL/ALTA/URGENTE),
 `prazo` (ISO), `area_id`, `equipe_id`, `periodo_tipo` (DIA/SEMANA), `periodo_referencia` (ISO),
-`responsaveis` (multi int — cada um é notificado via Aviso).
+`responsaveis` (multi int — cada um é notificado via Aviso), `pessoal` ("1" = tarefa pessoal,
+2.13b — incompatível com `equipe_id`). Redireciona para `/tarefas/minhas` quando `pessoal`,
+senão para o quadro.
 
 ### `GET+POST /tarefas/<id>/editar`
 
 Edita campos, sincroniza responsáveis e acrescenta observação do coordenador.
-**Auth:** `tarefas.edit`
+**Auth:** `tarefas.edit` **+** dono, se a tarefa for pessoal (2.13b — ver tabela acima).
 
-**Form fields:** os mesmos de `nova`, mais `observacao` (str — acrescentada ao
-histórico datado em `observacoes_coordenacao`).
+**Form fields:** os mesmos de `nova` (exceto `pessoal`, imutável), mais `observacao` (str —
+acrescentada ao histórico datado em `observacoes_coordenacao`).
 
 ### `POST /tarefas/<id>/status`
 
-Move a tarefa no quadro. **Auth:** `tarefas.concluir`
+Move a tarefa no quadro. **Auth:** `tarefas.concluir` **+** dono, se pessoal.
 
 **Form fields:** `status` (ABERTA | EM_ANDAMENTO | CONCLUIDA | CANCELADA).
 Concluir notifica o criador (se não for quem concluiu). Mudar para o mesmo
@@ -2260,16 +2424,59 @@ status retorna erro amigável via flash.
 
 ### `POST /tarefas/<id>/deletar`
 
-Exclui (soft-delete). **Auth:** `tarefas.delete`
+Exclui (soft-delete). **Auth:** `tarefas.delete` **+** dono, se pessoal.
 
 ### `POST /tarefas/<id>/comentar`
 
 Adiciona comentário à tarefa (2.10b). **Auth:** `tarefas.view` + escopo (2.10a).
 
-**Form fields:** `texto` (obrigatório). `@nome` (primeiro ou último nome,
-sem distinção de acentos/caixa) menciona um colaborador ativo, que recebe
-Aviso com `referencia_tipo='tarefa'`; o autor nunca é notificado; token sem
-correspondência é ignorado.
+**Form fields:** `texto` (obrigatório). `@nome` menciona um colaborador ativo,
+que recebe Aviso com `referencia_tipo='tarefa'`; o autor nunca é notificado;
+token sem correspondência é ignorado.
+
+**Menções (2.10f).** `TarefaService.resolver_mencoes` é a fonte única — a
+notificação e a renderização consomem o mesmo resultado, então o que aparece
+destacado é exatamente o que gerou aviso.
+
+| Sintaxe | Casa | Efeito |
+|---|---|---|
+| `@nome` | Nome **mais longo** que bater (até 5 palavras), senão primeiro **ou** último nome. Sem acento/caixa. | Aviso ao mencionado; destaque `.mencao-pessoa` |
+| `#<id>` | Tarefa existente e não deletada | Aviso a responsáveis + criador **da tarefa citada** (`referencia_id` = a citada); vira link `.mencao-tarefa` |
+| `#i<id>` | Item de checklist existente | Vira link `.mencao-item` que abre a tarefa dona ancorada no item |
+
+**A citação exibe o nome, não o token.** `#12` não informa nada dentro da
+conversa, então o link mostra o título da tarefa (ou a descrição do item), com
+um ícone que distingue os dois. O token cru continua em `texto`, e vira o
+rótulo de fallback. `arvore_comentarios(tarefa_id, visor_id=...)` **apaga o
+nome** quando o leitor não pode ver a tarefa citada (escopo 2.10a) — sem isso
+uma citação vazaria títulos de quadros de outras equipes para dentro da
+conversa. A visibilidade é consultada uma vez por tarefa distinta da thread.
+
+O composer tem autocomplete nos dois gatilhos: `@` lista colaboradores, `#`
+lista tarefas **e** itens de checklist — restrito ao escopo do quadro (2.10a),
+para o autocomplete não virar um índice de tarefas de outras equipes.
+
+**Destaque de quem lê.** Menção ao próprio usuário logado recebe
+`.mencao-pessoa--eu` e o comentário inteiro ganha `.comentario--me-citou`,
+para a pessoa achar de relance onde foi citada sem ler a thread toda.
+
+**Link do aviso.** Avisos de menção e de resposta gravam
+`referencia_tipo='tarefa_comentario'` com `referencia_id` = **id do
+comentário** (não da tarefa). O módulo de Avisos resolve isso em
+`/tarefas/?tarefa=<id>&comentario=<id>`, e o quadro abre o modal já rolando
+até o comentário, que pisca. Referência órfã (comentário ou tarefa apagados)
+simplesmente não vira link. Citação `#<id>` continua referenciando a tarefa
+citada, pois é o contexto dela que mudou.
+
+Casar o nome mais longo importa porque nome brasileiro tem partícula:
+`@Alice Rodrigues de Araujo` casa inteiro, enquanto `@Alice falou que sim`
+casa só `@Alice` e o resto segue texto comum. Autorreferência (`#` da própria
+tarefa), id inexistente ou deletado e token desconhecido não geram nada — o
+texto é preservado como estava.
+
+O service devolve **segmentos**, nunca HTML; quem escapa é o Jinja, por
+segmento. `arvore_comentarios` já traz `segmentos` em cada nó, montando o
+índice de nomes uma vez por thread (não por comentário).
 
 ### `POST /tarefas/comentarios/<id>/deletar`
 
@@ -2284,6 +2491,87 @@ Fragmento HTML do modal do card (2.10d) — detalhes, responsáveis, observaçõ
 e comentários com composer. Consumido via fetch pelo quadro; não é página
 completa. **Auth:** `tarefas.view` + escopo (2.10a). 404 se inexistente,
 deletada ou fora do escopo.
+
+### Árvore de supervisão (2.13c)
+
+> Grafo pessoa-a-pessoa **exclusivo de Tarefas** — governa só a visibilidade
+> de tarefas pessoais (2.13b); não é RBAC, não toca `Role`/`RolePermission`,
+> não substitui o escopo por equipe do 2.10a. Todas as rotas exigem
+> `Role.is_super_admin = True` (D26/D28) — permissão fixa, não uma ação de
+> `tarefas.*`, de propósito, para não virar mais um item a gerir em Roles.
+> Configurar a estrutura (quem reporta a quem) é distinto de **ver o
+> conteúdo** que ela protege — ver a seção de firewall abaixo.
+
+**Quatro níveis** (`NivelTarefa`, tabela `sistur_tarefa_nivel` — ausência de
+linha = `FUNCIONARIO`, o padrão):
+
+| Nível | Papel |
+|---|---|
+| `FUNCIONARIO` | Base — reporta a um Supervisor da própria área |
+| `SUPERVISOR` | Chefia de uma área |
+| `GERENTE` | Acompanha várias áreas ao mesmo tempo |
+| `SOCIO` | Visibilidade absoluta do módulo — bypass por nível, não por aresta |
+
+**`GET /tarefas/supervisao`** — tela de administração: formulário de nível +
+formulário de supervisor (o `<select>` é filtrado por JS conforme a regra
+abaixo — o servidor revalida tudo) + a floresta de supervisão, agrupada por
+área (líderes sem área caem em "Liderança (sem área)").
+
+**`POST /tarefas/supervisao/nivel`** — atribui o nível de um funcionário.
+
+Form fields: `funcionario_id` (int), `nivel` (str).
+
+Promover alguém a `SOCIO` **remove automaticamente** qualquer supervisor que
+já tivesse — Sócio nunca é subordinado nesta árvore.
+
+**`POST /tarefas/supervisao/definir`** — atribui ou substitui o supervisor
+direto de um funcionário.
+
+Form fields: `funcionario_id` (int), `supervisor_id` (int).
+
+Validado em `TarefaService.definir_supervisor`:
+- `supervisor_id != funcionario_id`; ambos ativos;
+- `funcionario` não pode ter nível `SOCIO` (Sócio não reporta a ninguém);
+- `nivel(supervisor)` precisa ser **estritamente maior** que `nivel(funcionario)`;
+- **mesma área só quando o funcionário é `FUNCIONARIO`** — Supervisor↔Gerente
+  e Gerente↔Sócio não exigem área igual, porque Gerência acompanha várias
+  áreas por natureza do cargo. Isso, e não a ordem de nível, é o que isola a
+  árvore por área **na base**: uma aresta Funcionário→Supervisor entre áreas
+  diferentes é rejeitada; a chefia pode legitimamente cruzar áreas;
+- sem ciclo (sobe a cadeia a partir do novo supervisor).
+
+Cada funcionário tem no máximo um supervisor direto — reatribuir substitui
+(audita como `update`), não duplica.
+
+**`POST /tarefas/supervisao/<funcionario_id>/remover`** — remove o
+supervisor direto; o funcionário vira raiz da própria árvore (o nível dele
+persiste).
+
+### Regra de visibilidade — o firewall ético (D28/D29)
+
+`TarefaService.pode_ver_tarefas_pessoais(observador_id, alvo_id)` é a
+**fonte única**, pronta para o 2.13b consumir:
+
+```
+vejo as tarefas pessoais de F  ⟺
+      F == eu
+   ou meu nível == SOCIO                       (bypass por nível, não por aresta)
+   ou F está no meu SUBGRUPO na árvore           (supervisiona, transitivo)
+```
+
+**`is_super_admin` propositalmente NÃO entra nesta regra.** O pedido foi
+literal: acesso de sistema não confere acesso a conteúdo pessoal ou
+estratégico. Um super_admin sem nível `SOCIO` atribuído vê exatamente o que
+um funcionário comum veria — nada, a menos que esteja na árvore de alguém.
+Validado ao vivo contra o staging: o super_admin real do sistema, promovendo
+outra pessoa a `SOCIO` só na transação de teste, **não** enxergava as
+tarefas pessoais dela.
+
+`TarefaService.mapa_supervisao()` e `mapa_niveis()` carregam a árvore/os
+níveis inteiros em 1 query cada; `pode_ver_tarefas_pessoais` aceita os dois
+mapas pré-carregados para quem verifica em lote. Não é reflexivo por si só
+(`F == eu` é tratado dentro da própria função) e supervisores da mesma área
+**não se veem entre si** — só quem está no subgrupo de cada um.
 
 ---
 
@@ -2329,7 +2617,7 @@ Valida CPF/senha de funcionário com `pdv.manage_shift` e motivo obrigatório pa
 **Auth:** `pdv.operate`. 200 · 403.
 
 ### `POST /api/v1/pdv/sale`
-Venda avulsa de balcão — **idempotente por `client_sale_uuid`**. CASH/EXTERNAL_CARD_TERMINAL → Reserva nasce PAID; MP_PIX/MP_CARD → PENDING (webhook MP). CASH aceita `change_source` (`CASH` ou `PIX`) para indicar de onde saiu o troco. Suporta `synced_offline`+`device_id` (trilha em `sistur_pdv_offline_sync_log`), `force_overbooking` apenas com `manager_override` auditado (ignora o lock de estoque), e `offline_override_note` ({cpf, reason} — declaração não verificada por senha para item 🔴 adicionado offline; **não** ignora o lock, pode ser rejeitada com 409 no sync).
+Venda avulsa de balcão — **idempotente por `client_sale_uuid`**. `payment_method`: CASH | EXTERNAL_CARD_TERMINAL | EXTERNAL_PIX | MP_PIX | MP_CARD. Os três primeiros = dinheiro/pix/cartão já recebido pelo operador fora do sistema → Reserva nasce PAID direto; os dois últimos = o sistema gera a cobrança (QR/link) → PENDING (webhook MP). CASH aceita `change_source` (`CASH` ou `PIX`) para indicar de onde saiu o troco. Suporta `synced_offline`+`device_id` (trilha em `sistur_pdv_offline_sync_log`), `force_overbooking` apenas com `manager_override` auditado (ignora o lock de estoque), e `offline_override_note` ({cpf, reason} — declaração não verificada por senha para item 🔴 adicionado offline; **não** ignora o lock, pode ser rejeitada com 409 no sync).
 **Auth:** `pdv.operate`. 201 · 200 (duplicata) · 400 · 409 (OverbookingError com detalhe de conflito).
 
 ### `POST /api/v1/pdv/sale/comanda-append`
@@ -2388,3 +2676,102 @@ respostas ativas vira placeholder na árvore; removido sem respostas some.
 **`POST /tarefas/checklist/<item_id>/remover`** — remove (conteúdo preservado
 na auditoria). Todas atrás de `tarefas.view` + escopo 2.10a (resolvido via a
 tarefa do item).
+
+## Module: Relatórios — Central de Relatórios do RH (`/rh/relatorios`)
+
+> Caminho A do 2.6: relatórios estruturados somente leitura, montados por
+> `RelatorioService` a partir de dados já existentes (RH, Escala,
+> Organização, Tarefas) — sem nova migration. Preview e PDF renderizam o
+> mesmo template Jinja2 (WeasyPrint), então o que aparece na tela é
+> exatamente o que sai no PDF. Todas as rotas exigem sessão ativa +
+> `relatorios.view` (preview) ou `relatorios.imprimir` (PDF).
+
+### `GET /rh/relatorios/`
+
+Tela única de seleção: tipo de relatório + filtros (data/período/área/equipe)
+→ botões "Pré-visualizar" e "Baixar PDF". Campos exibidos/ocultados via JS
+conforme o tipo escolhido. Sem `relatorios.view_all`, a lista de equipes é
+restrita às equipes das quais o ator é membro.
+
+### `GET /rh/relatorios/preview`
+
+Renderiza o relatório em HTML na tela (não gera PDF, não audita — é apenas
+visualização). Requer `relatorios.view`.
+
+**Query params:**
+- `tipo` (obrigatório): `funcionarios_ativos` | `folgas` | `escala` | `equipe`
+- `data` — usado por `funcionarios_ativos` (padrão: hoje)
+- `data_inicio`, `data_fim` — usados por `folgas`, `escala`, `equipe`
+- `area_id` — filtro opcional (`funcionarios_ativos`, `folgas`, `escala`)
+- `equipe_id` — filtro (`escala`) ou obrigatório (`equipe`)
+
+**Escopo:** sem `relatorios.view_all`, `area_id` fica restrito à própria área
+do ator e `equipe_id` às equipes das quais ele é membro (`EquipeMembro`) —
+tentativa fora do escopo retorna `404`. `tipo` inválido retorna `400`.
+Período inválido (fim antes do início, ou acima de 62 dias) faz *flash* +
+redirect para a central.
+
+### `GET /rh/relatorios/pdf`
+
+Mesmos query params e regras de escopo de `preview`, mas requer
+`relatorios.imprimir` e gera o PDF via WeasyPrint a partir do mesmo template.
+Cada download é auditado como `AuditAction.export` no módulo `relatorios`
+(sem `entity_id` — é uma consulta agregada, não uma entidade única),
+guardando `tipo` e os filtros aplicados em `new_state`.
+
+**Resposta:** `application/pdf`, `Content-Disposition: inline`.
+
+### Tipos de relatório
+
+| Tipo | Dados | Fonte |
+|---|---|---|
+| `funcionarios_ativos` | Roster do dia: quem está ativo, de folga ou escalado | `RHService.funcionarios_de_folga` + `EscalaService.presenca_dia` |
+| `folgas` | Folgas dia a dia num período | `RHService.funcionarios_de_folga` |
+| `escala` | Escala publicada num período, por dia | `EscalaEntrada` |
+| `equipe` | Relatório "flagship": agenda, composição, custo de diaristas, tarefas concluídas e observações da coordenação | `OrganizacaoService.composicao_no_periodo`/`listar_agendamentos` + `TarefaService.listar` |
+| `colaborador` | Histórico de uma pessoa no período (2.13d): concluídas, em aberto e comentários | `RelatorioService.historico_colaborador` + `TarefaService` |
+
+#### Histórico por Colaborador (`tipo=colaborador`, 2.13d)
+
+Fecha a metade que faltava do D23 — o supervisor já **via** as tarefas pessoais do subordinado
+(2.13c), mas não tinha onde ver *o que ele fez*.
+
+**Query params extras:** `funcionario_id` (int, obrigatório), `data_inicio`, `data_fim`
+(padrão: últimos 30 dias).
+
+**Duas camadas de permissão, deliberadamente distintas:**
+
+1. **Sobre quem posso relatar** (`_colaborador_no_escopo`): eu mesmo, `relatorios.view_all`, a
+   minha própria área, ou alguém do meu **subgrupo** na árvore de supervisão (2.13c) — que pode
+   ser de outra área, quando sou Gerente. Fora disso, `404`.
+2. **Se as tarefas pessoais dele entram**: só se `TarefaService.pode_ver_tarefas_pessoais`
+   permitir. Passar no guard acima **não** implica ver conteúdo pessoal.
+
+Quando as pessoais são omitidas, o relatório sai com `pode_ver_pessoais=False` e **um aviso
+visível no documento** — omitir em silêncio faria o leitor concluir que a pessoa não tem tarefas
+pessoais nenhuma. Tarefas de **equipe** entram sempre: são operacionais e já visíveis no quadro
+para quem tem acesso ao relatório.
+
+### RBAC
+
+`relatorios: ["view", "view_all", "imprimir"]` — `view_all` remove a
+restrição de escopo por área/equipe (mesmo padrão de `audit.view_all` e
+`tarefas.view_all`); `imprimir` é exigido apenas para o download em PDF,
+não para o preview em tela.
+
+### Análise por IA (Caminho B)
+
+Query param opcional `ia=1` em `preview` e `pdf` adiciona a seção "Análise
+(Gerada por IA)" ao final do documento — mesmo template, sem rota separada.
+Implementado por `RelatorioIAService.gerar_analise(tipo, dados, ator_id=...)`
+(`app/services/relatorio_ia_service.py`): resume o mesmo dict que
+`RelatorioService` já calculou (nomes em vez de objetos SQLAlchemy) e chama
+`LLMService.completar(...)` (módulo `relatorios_ia` no log de uso) — a IA só
+interpreta números prontos, nunca recalcula nem inventa valores.
+
+Não há permissão nova: a seção de IA só narra dados que já passaram pelo
+guard de escopo de `relatorios.view`/`view_all`. Herda o kill switch
+`ia.habilitado` e o limite de tokens do `LLMService` (A6) — se a IA estiver
+desligada ou sem chave configurada, o relatório é servido normalmente
+(`200`), só sem a seção, com uma mensagem curta explicando o motivo no lugar
+dela. `pdf` grava `com_analise_ia` (bool) no `new_state` do `AuditAction.export`.

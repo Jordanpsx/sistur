@@ -217,6 +217,166 @@ class RHService(BaseService):
 
         return resultado
 
+    @staticmethod
+    def folgas_no_periodo(data_inicio: date, data_fim: date) -> dict:
+        """Versão em lote de `funcionarios_de_folga` para um intervalo de dias.
+
+        Mesma regra de negócio, com número de queries **constante** (3) em vez
+        de 3 por dia: quem consome um mês inteiro (relatórios do 2.6, composição
+        de equipe do 2.1b) fazia ~90 queries onde bastam 3.
+
+        Args:
+            data_inicio: Primeiro dia do intervalo.
+            data_fim: Último dia (inclusive).
+
+        Returns:
+            Dict {data: lista de dicts} no mesmo formato de
+            `funcionarios_de_folga` — dias sem ninguém de folga vêm com [].
+        """
+        from app.models.avisos import AusenciaJustificada, TipoAusencia
+        from app.models.escala import EscalaEntrada
+
+        funcionarios = (
+            db.session.query(Funcionario)
+            .filter_by(ativo=True)
+            .order_by(Funcionario.nome)
+            .all()
+        )
+
+        # (funcionario_id, data) → tipo — uma query para todo o intervalo
+        escala_map = {
+            (e.funcionario_id, e.data): e.tipo
+            for e in db.session.query(EscalaEntrada).filter(
+                EscalaEntrada.data >= data_inicio,
+                EscalaEntrada.data <= data_fim,
+            ).all()
+        }
+        ausencia_map = {
+            (a.funcionario_id, a.data): a.tipo
+            for a in db.session.query(AusenciaJustificada).filter(
+                AusenciaJustificada.data >= data_inicio,
+                AusenciaJustificada.data <= data_fim,
+                AusenciaJustificada.aprovado == True,  # noqa: E712
+            ).all()
+        }
+
+        _AUSENCIA_LABEL = {
+            TipoAusencia.ATESTADO: "Atestado",
+            TipoAusencia.FERIAS: "Férias",
+            TipoAusencia.FOLGA: "Folga justificada",
+        }
+
+        total_dias = (data_fim - data_inicio).days + 1
+        por_dia: dict[date, list[dict]] = {}
+        for i in range(total_dias):
+            dia = data_inicio + timedelta(days=i)
+            dia_key = RHService._DIAS_SEMANA[dia.weekday()]
+            do_dia: list[dict] = []
+            for f in funcionarios:
+                escala_tipo = escala_map.get((f.id, dia))
+                if escala_tipo == "NORMAL":
+                    continue  # trabalhando — a escala sobrepõe a jornada
+
+                if (f.id, dia) in ausencia_map:
+                    tipo_aus = ausencia_map[(f.id, dia)]
+                    do_dia.append({
+                        "funcionario": f,
+                        "motivo": _AUSENCIA_LABEL.get(tipo_aus, "Ausência justificada"),
+                        "fonte": "ausencia",
+                    })
+                elif escala_tipo == "FOLGA":
+                    do_dia.append({"funcionario": f, "motivo": "Folga (escala)", "fonte": "escala"})
+                elif f.tipo_contrato == "CLT" and f.jornada_semanal:
+                    dia_cfg = f.jornada_semanal.get(dia_key) or {}
+                    if not dia_cfg.get("ativo", False):
+                        do_dia.append({
+                            "funcionario": f,
+                            "motivo": "Folga (jornada)",
+                            "fonte": "jornada",
+                        })
+            por_dia[dia] = do_dia
+
+        return por_dia
+
+    # ------------------------------------------------------------------
+    # Integridade do Banco de Horas (2.9c)
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def divergencias_banco_horas(apenas_ativos: bool = True) -> list[dict]:
+        """Aponta funcionários cujo `banco_horas_acumulado` divergiu da soma real.
+
+        `Funcionario.banco_horas_acumulado` é um somatório **materializado**:
+        toda escrita (processar_dia, débito provisório de ausência, reversão,
+        abatimento) o ajusta por *delta*. Uma falha no meio de uma transação —
+        ou uma edição direta no banco — faz o cache divergir da verdade sem
+        nenhum sinal. Este método é o detector; a correção já existe em
+        `PontoService.recalcular_banco_global`.
+
+        Invariante verificado:
+            banco_horas_acumulado == Σ TimeDay.saldo_final_minutos
+                                     − Σ TimeBankDeduction.minutos_abatidos
+
+        Custo: 3 queries no total, independentemente do nº de funcionários.
+
+        Args:
+            apenas_ativos: Restringe a funcionários ativos. Padrão: True.
+
+        Returns:
+            Lista (só com quem divergiu) ordenada pela maior diferença
+            absoluta, cada item com: funcionario (Funcionario), acumulado
+            (int, valor em cache), esperado (int, soma real), diferenca
+            (int, acumulado − esperado), soma_dias (int) e soma_abatimentos (int).
+        """
+        from app.models.ponto import TimeBankDeduction
+
+        query = db.session.query(Funcionario)
+        if apenas_ativos:
+            query = query.filter(Funcionario.ativo == True)  # noqa: E712
+        funcionarios = query.order_by(Funcionario.nome).all()
+        if not funcionarios:
+            return []
+
+        ids = [f.id for f in funcionarios]
+
+        soma_dias = dict(
+            db.session.query(
+                TimeDay.funcionario_id,
+                func.coalesce(func.sum(TimeDay.saldo_final_minutos), 0),
+            )
+            .filter(TimeDay.funcionario_id.in_(ids))
+            .group_by(TimeDay.funcionario_id)
+            .all()
+        )
+        soma_abatimentos = dict(
+            db.session.query(
+                TimeBankDeduction.funcionario_id,
+                func.coalesce(func.sum(TimeBankDeduction.minutos_abatidos), 0),
+            )
+            .filter(TimeBankDeduction.funcionario_id.in_(ids))
+            .group_by(TimeBankDeduction.funcionario_id)
+            .all()
+        )
+
+        divergencias = []
+        for f in funcionarios:
+            dias = int(soma_dias.get(f.id, 0) or 0)
+            abatimentos = int(soma_abatimentos.get(f.id, 0) or 0)
+            esperado = dias - abatimentos
+            acumulado = int(f.banco_horas_acumulado or 0)
+            if acumulado != esperado:
+                divergencias.append({
+                    "funcionario": f,
+                    "acumulado": acumulado,
+                    "esperado": esperado,
+                    "diferenca": acumulado - esperado,
+                    "soma_dias": dias,
+                    "soma_abatimentos": abatimentos,
+                })
+
+        divergencias.sort(key=lambda d: abs(d["diferenca"]), reverse=True)
+        return divergencias
+
     # ------------------------------------------------------------------
     # Listagem com Filtros
     # ------------------------------------------------------------------
@@ -228,6 +388,7 @@ class RHService(BaseService):
         status: str = "ativo",
         page: int = 1,
         per_page: int = 25,
+        escopo_area_id: int | None = None,
     ):
         """Lista funcionários com filtros combinados de busca, área e status.
 
@@ -236,10 +397,15 @@ class RHService(BaseService):
 
         Args:
             q: Termo livre para filtrar por nome ou CPF (case-insensitive).
-            area_id: ID da área para filtrar. None = todas as áreas.
+            area_id: ID da área para filtrar (escolha do usuário). None = todas
+                as áreas visíveis ao ator.
             status: "ativo" | "inativo" | "todos". Padrão: "ativo".
             page: Página atual (1-indexed). Padrão: 1.
             per_page: Itens por página. Padrão: 25.
+            escopo_area_id: Restrição de visibilidade do ator (D17) — quando
+                informado, a listagem nunca extrapola essa área, mesmo que
+                `area_id` peça outra. None = sem restrição (super admin ou
+                `funcionarios.view_all`), mesmo padrão do audit viewer.
 
         Returns:
             Objeto Pagination com `.items`, `.total`, `.pages`, `.has_prev`, `.has_next`.
@@ -255,7 +421,9 @@ class RHService(BaseService):
             query = query.filter(Funcionario.ativo == False)
         # "todos" → sem filtro de status
 
-        if area_id:
+        if escopo_area_id is not None:
+            query = query.filter(Funcionario.area_id == escopo_area_id)
+        elif area_id:
             query = query.filter(Funcionario.area_id == area_id)
 
         if q:

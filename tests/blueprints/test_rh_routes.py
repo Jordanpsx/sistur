@@ -765,3 +765,66 @@ class TestRegenerarQrcode:
         resp = client_sem_sessao.post("/rh/funcionarios/1/regenerar-qrcode")
         assert resp.status_code == 302
         assert "/portal/login" in resp.headers["Location"]
+
+
+# ---------------------------------------------------------------------------
+# Integridade do Banco de Horas (2.9c) — painel + rota de correção
+# ---------------------------------------------------------------------------
+
+class TestRecalcularBancoHoras:
+
+    def _com_drift(self, acumulado: int = 500) -> Funcionario:
+        f = Funcionario(nome="Drift", cpf="15350946056", ativo=True,
+                        banco_horas_acumulado=acumulado)
+        _db.session.add(f)
+        _db.session.commit()
+        return f
+
+    def test_sem_sessao_redireciona(self, app, client, db):
+        with app.app_context():
+            fid = self._com_drift().id
+        resp = client.post(f"/rh/funcionarios/{fid}/recalcular-banco")
+        assert resp.status_code == 302
+        assert "/portal/login" in resp.headers["Location"]
+
+    def test_sem_permissao_403(self, app, client_sem_permissao, db):
+        with app.app_context():
+            fid = self._com_drift().id
+        resp = client_sem_permissao.post(f"/rh/funcionarios/{fid}/recalcular-banco")
+        assert resp.status_code == 403
+
+    def test_corrige_a_divergencia_e_audita(self, app, client_rh, db):
+        from app.services.rh_service import RHService
+
+        with app.app_context():
+            fid = self._com_drift(acumulado=500).id
+            assert len(RHService.divergencias_banco_horas()) == 1
+
+        resp = client_rh.post(f"/rh/funcionarios/{fid}/recalcular-banco")
+        assert resp.status_code == 302
+        assert resp.headers["Location"].endswith("#integridade-banco")
+
+        with app.app_context():
+            assert _db.session.get(Funcionario, fid).banco_horas_acumulado == 0
+            assert RHService.divergencias_banco_horas() == []
+            # PontoService audita o recálculo
+            assert _db.session.query(AuditLog).filter_by(
+                action=AuditAction.update, module="ponto", entity_id=fid,
+            ).count() == 1
+
+    def test_funcionario_inexistente_flasheia_erro(self, app, client_rh, db):
+        resp = client_rh.post("/rh/funcionarios/99999/recalcular-banco")
+        assert resp.status_code == 302
+
+    def test_painel_do_dashboard_lista_a_divergencia(self, app, client_rh, db):
+        with app.app_context():
+            self._com_drift(acumulado=500)
+        resp = client_rh.get("/rh/")
+        corpo = resp.get_data(as_text=True)
+        assert resp.status_code == 200
+        assert "Integridade do Banco de Horas" in corpo
+        assert "Drift" in corpo
+
+    def test_painel_some_quando_nao_ha_divergencia(self, app, client_rh, db):
+        resp = client_rh.get("/rh/")
+        assert "Integridade do Banco de Horas" not in resp.get_data(as_text=True)

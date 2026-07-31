@@ -75,6 +75,27 @@
                       focus:outline-none focus:ring-2 focus:ring-primary/30 focus:border-primary" />
       </div>
 
+      {% if not tarefa %}
+      {# Só na criação — pessoal é imutável depois (2.13b) #}
+      <div class="flex items-center gap-2 p-3 rounded-xl border border-line bg-surface-2">
+        <input type="checkbox" id="pessoal" name="pessoal" value="1" onchange="tfAlternarPessoal()"
+               {% if pessoal_padrao %}checked{% endif %}
+               style="width:20px;height:20px;flex-shrink:0;" />
+        <label for="pessoal" class="text-sm text-content" style="margin:0;">
+          <strong>Tarefa pessoal</strong>
+          <span class="text-content-muted font-normal">— autogerenciamento, não aparece no quadro da equipe</span>
+        </label>
+      </div>
+      {% elif tarefa.pessoal %}
+      <div class="text-xs font-semibold text-content-muted flex items-center gap-1">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"
+             stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>
+        </svg>
+        Tarefa pessoal — visível só para você e quem está acima na sua árvore de supervisão.
+      </div>
+      {% endif %}
+
       <div>
         <label for="descricao" class="block text-sm font-medium text-content mb-1">Descrição (opcional)</label>
         <textarea id="descricao" name="descricao" rows="2"
@@ -115,7 +136,7 @@
             {% endfor %}
           </select>
         </div>
-        <div>
+        <div id="campo-equipe-wrap">
           <label for="equipe_id" class="block text-sm font-medium text-content mb-1">Equipe (opcional)</label>
           <select id="equipe_id" name="equipe_id"
                   class="w-full px-4 py-2.5 rounded-xl border border-line bg-surface text-sm text-content">
@@ -127,15 +148,78 @@
         </div>
       </div>
 
-      <!-- Recorrência: o campo de referência só aparece quando se repete -->
-      <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+      {# ── Repetir (2.14d): criação unificada ──────────────────────────────
+         O usuário não escolhe entre "criar tarefa" e "criar rotina" — cria uma
+         tarefa e diz que ela se repete. O molde nasce por baixo.
+
+         Só na criação: converter tarefa avulsa em recorrente depois exigiria
+         decidir o que fazer com o histórico dela.
+
+         Visibilidade: quem não tem `tarefas.gerenciar_rotinas` só vê o bloco
+         quando a tarefa está marcada como pessoal — rotina de equipe gera
+         trabalho para os outros indefinidamente, rotina pessoal não. #}
+      {% if not tarefa %}
+      <div id="bloco-repetir-wrap"
+           {% if not pode_gerenciar_rotinas and not pessoal_padrao %}hidden{% endif %}>
+        <div class="p-4 rounded-2xl"
+             style="background:color-mix(in srgb, var(--c-info-bg) 45%, var(--c-surface));
+                    border:1px solid var(--c-info-bd);">
+          <label style="display:flex;align-items:center;gap:.5rem;min-height:44px;cursor:pointer;margin:0;">
+            <input type="checkbox" id="repetir" name="repetir" value="1"
+                   onchange="tfAlternarRepetir()" style="width:18px;height:18px;" />
+            <span class="text-sm text-content"><strong>🔁 Repetir esta tarefa</strong></span>
+          </label>
+
+          <div id="campos-repetir" hidden class="mt-3">
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label for="repetir_periodo" class="block text-sm font-medium text-content mb-1">Com que frequência</label>
+                <select id="repetir_periodo" name="repetir_periodo"
+                        class="w-full px-4 py-2.5 rounded-xl border border-line bg-surface text-sm text-content">
+                  <option value="DIA">Todo dia</option>
+                  <option value="SEMANA" selected>Toda semana</option>
+                  <option value="MES">Todo mês</option>
+                </select>
+              </div>
+              <div>
+                <label for="repetir_inicio" class="block text-sm font-medium text-content mb-1">A partir de</label>
+                <input type="date" id="repetir_inicio" name="repetir_inicio"
+                       value="{{ hoje.isoformat() if hoje else '' }}"
+                       class="w-full px-4 py-2.5 rounded-xl border border-line bg-surface text-sm text-content" />
+              </div>
+            </div>
+
+            <label for="repetir_fim" class="block text-sm font-medium text-content mb-1 mt-3">Até (opcional)</label>
+            <input type="date" id="repetir_fim" name="repetir_fim"
+                   class="w-full px-4 py-2.5 rounded-xl border border-line bg-surface text-sm text-content" />
+
+            <p class="mt-2 text-xs text-content-muted">
+              Em branco = sem fim previsto. A primeira tarefa nasce agora, no período atual; as
+              próximas nascem sozinhas na virada de cada período.
+              <span id="aviso-resp-repetir" hidden>
+                <br />Os responsáveis que você escolher valem <strong>só para esta primeira</strong> —
+                as próximas nascem para a equipe, porque a rotina não congela pessoas.
+              </span>
+            </p>
+          </div>
+        </div>
+      </div>
+      {% endif %}
+
+      <!-- Periodicidade: o "balde" de tempo da tarefa (2.13a). Não gera nada
+           automaticamente — é o rótulo que a visão temporal do quadro usa.
+           Fica escondido quando "repetir" está ligado: aí a periodicidade é
+           derivada da recorrência, e dois controles quase idênticos na mesma
+           tela confundiriam mais do que ajudariam. -->
+      <div id="bloco-periodicidade" class="grid grid-cols-1 sm:grid-cols-2 gap-4">
         <div>
-          <label for="periodo_tipo" class="block text-sm font-medium text-content mb-1">Recorrência</label>
+          <label for="periodo_tipo" class="block text-sm font-medium text-content mb-1">Periodicidade</label>
           <select id="periodo_tipo" name="periodo_tipo" onchange="alternarReferencia()"
                   class="w-full px-4 py-2.5 rounded-xl border border-line bg-surface text-sm text-content">
-            <option value="">Não se repete</option>
-            <option value="DIA" {% if tarefa and tarefa.periodo_tipo and tarefa.periodo_tipo.value == 'DIA' %}selected{% endif %}>Diária</option>
-            <option value="SEMANA" {% if tarefa and tarefa.periodo_tipo and tarefa.periodo_tipo.value == 'SEMANA' %}selected{% endif %}>Semanal</option>
+            <option value="">Sem periodicidade</option>
+            <option value="DIA" {% if tarefa and tarefa.periodo_tipo and tarefa.periodo_tipo.value == 'DIA' %}selected{% endif %}>Do dia</option>
+            <option value="SEMANA" {% if tarefa and tarefa.periodo_tipo and tarefa.periodo_tipo.value == 'SEMANA' %}selected{% endif %}>Da semana</option>
+            <option value="MES" {% if tarefa and tarefa.periodo_tipo and tarefa.periodo_tipo.value == 'MES' %}selected{% endif %}>Do mês</option>
           </select>
         </div>
         <div id="campo-referencia" hidden>
@@ -159,21 +243,73 @@
       </div>
     </div>
 
-    <!-- Observações do coordenador (só na edição) -->
+    <!-- Observações do coordenador (só na edição) — campo restrito -->
     {% if tarefa %}
-    <div class="bg-surface p-5 rounded-2xl border border-line shadow-sm">
-      <h2 class="text-sm font-semibold text-content mb-1">Observações do coordenador</h2>
+    {# Campo restrito: não é visto pelo funcionário-base. O bloco ganha fundo
+       âmbar e escudo justamente para não parecer mais um input comum — quem
+       escreve aqui precisa saber que está num campo de gestão. Tom âmbar
+       (atenção), não vermelho: é restrito, não perigoso. #}
+    <div class="p-5 rounded-2xl shadow-sm"
+         style="background:color-mix(in srgb, var(--c-warning-bg) 55%, var(--c-surface));
+                border:1px solid var(--c-warning-bd);">
+      <h2 class="text-sm font-semibold mb-1" style="display:flex;align-items:center;gap:.4rem;color:var(--c-text);">
+        <span aria-hidden="true">🛡️</span> Observações do coordenador
+      </h2>
+      <p class="text-xs mb-3" style="color:var(--c-warning-fg);font-weight:600;">
+        Campo restrito à coordenação — não aparece para o funcionário-base.
+      </p>
       <p class="text-xs text-content-muted mb-3">
         Registros acumulados com data — alimentam os relatórios da equipe.
       </p>
       {% if tarefa.observacoes_coordenacao %}
-      <pre class="text-xs text-content bg-surface-2 border border-line rounded-xl p-3 mb-3"
-           style="white-space:pre-wrap;font-family:inherit;max-height:130px;overflow-y:auto;">{{ tarefa.observacoes_coordenacao }}</pre>
+      <pre class="text-xs text-content rounded-xl p-3 mb-3"
+           style="white-space:pre-wrap;font-family:inherit;max-height:130px;overflow-y:auto;
+                  background:var(--c-surface);border:1px solid var(--c-warning-bd);">{{ tarefa.observacoes_coordenacao }}</pre>
       {% endif %}
       <textarea name="observacao" rows="2" placeholder="Nova observação (opcional)"
                 oninput="this.style.height='auto';this.style.height=(this.scrollHeight)+'px';"
-                class="w-full px-4 py-2.5 rounded-xl border border-line text-sm text-content resize-none
-                       focus:outline-none focus:ring-2 focus:ring-primary/30 focus:border-primary"></textarea>
+                class="w-full px-4 py-2.5 rounded-xl text-sm text-content resize-none
+                       focus:outline-none focus:ring-2 focus:ring-primary/30 focus:border-primary"
+                style="background:var(--c-surface);border:1px solid var(--c-warning-bd);"></textarea>
+    </div>
+    {% endif %}
+
+    {# D32 — tarefa vinda de rotina: a edição precisa perguntar o alcance.
+       Sem esta escolha, ou toda correção vaza para as próximas semanas, ou
+       nenhuma vaza — e os dois padrões estão errados metade das vezes. #}
+    {% if tarefa and tarefa.molde_id %}
+    <div class="p-5 rounded-2xl shadow-sm"
+         style="background:color-mix(in srgb, var(--c-info-bg) 55%, var(--c-surface));
+                border:1px solid var(--c-info-bd);">
+      <h2 class="text-sm font-semibold mb-1" style="display:flex;align-items:center;gap:.4rem;color:var(--c-text);">
+        <span aria-hidden="true">🗓</span> Esta tarefa vem de uma rotina
+      </h2>
+      <p class="text-xs mb-3" style="color:var(--c-info-fg);">
+        Ocorrência de <strong>{{ tarefa.molde.titulo }}</strong>. Escolha o alcance da sua edição:
+      </p>
+
+      <label style="display:flex;align-items:flex-start;gap:.55rem;min-height:44px;cursor:pointer;">
+        <input type="radio" name="update_molde" value="0" checked style="margin-top:.85rem;width:17px;height:17px;" />
+        <span class="text-sm text-content" style="padding-top:.7rem;">
+          Só esta ocorrência
+          <span class="block text-xs text-content-muted">As próximas continuam como estão na rotina.</span>
+        </span>
+      </label>
+
+      <label style="display:flex;align-items:flex-start;gap:.55rem;min-height:44px;cursor:pointer;">
+        <input type="radio" name="update_molde" value="1" style="margin-top:.85rem;width:17px;height:17px;" />
+        <span class="text-sm text-content" style="padding-top:.7rem;">
+          Esta e as próximas
+          <span class="block text-xs text-content-muted">
+            Atualiza a rotina também. Ocorrências passadas não mudam — são registro.
+          </span>
+        </span>
+      </label>
+
+      <p class="text-xs text-content-muted mt-2" style="margin-bottom:0;">
+        <a href="{{ url_for('tarefas.editar_rotina', molde_id=tarefa.molde_id) }}"
+           style="color:var(--primary);">Abrir a rotina →</a>
+      </p>
     </div>
     {% endif %}
 
@@ -190,6 +326,11 @@
   <!-- Comentários (2.10b) — fora do form principal (forms não aninham) -->
   {% if tarefa %}
   {% set comentarios_ativos = tarefa.comentarios | rejectattr('deleted_at') | list %}
+  {# Segmentos de menção vêm da árvore (um índice para todos os comentários) #}
+  {% set segmentos_por_comentario = {} %}
+  {% macro _coletar(nos) %}{% for no in nos %}
+    {% set _ = segmentos_por_comentario.update({no.c.id: no.segmentos}) %}{{ _coletar(no.respostas) }}
+  {% endfor %}{% endmacro %}{{ _coletar(arvore or []) }}
   <div id="comentarios" class="mt-4 bg-surface p-5 rounded-2xl border border-line shadow-sm">
     <h2 class="text-sm font-semibold text-content mb-3">
       Comentários
@@ -217,7 +358,22 @@
             </form>
           </span>
         </div>
-        <p class="text-sm text-content" style="margin:0;white-space:pre-wrap;">{{ c.texto }}</p>
+        {# Menções destacadas (2.10f) — cada segmento é escapado pelo Jinja #}
+        <p class="text-sm text-content" style="margin:0;white-space:pre-wrap;">
+          {%- for seg in (segmentos_por_comentario.get(c.id) or [{'tipo': 'texto', 'texto': c.texto}]) -%}
+            {%- if seg.tipo == 'funcionario' -%}
+              <span class="mencao-pessoa">{{ seg.texto }}</span>
+            {%- elif seg.tipo == 'tarefa' -%}
+              <a href="{{ url_for('tarefas.editar_tarefa', tarefa_id=seg.alvo_id) }}"
+                 class="mencao-tarefa">{{ seg.nome or seg.texto }}</a>
+            {%- elif seg.tipo == 'item' -%}
+              <a href="{{ url_for('tarefas.editar_tarefa', tarefa_id=seg.tarefa_id) }}"
+                 class="mencao-item">{{ seg.nome or seg.texto }}</a>
+            {%- else -%}
+              {{ seg.texto }}
+            {%- endif -%}
+          {%- endfor -%}
+        </p>
       </div>
       {% endfor %}
     </div>
@@ -242,16 +398,70 @@
 {% include '_confirm_modal.html' %}
 
 <script>
-  // ── Recorrência: revelação progressiva do campo de referência ──
+  // ── Periodicidade: revelação progressiva do campo de referência ──
   function alternarReferencia() {
     var tipo = document.getElementById('periodo_tipo').value;
     var campo = document.getElementById('campo-referencia');
     var rotulo = document.getElementById('rotulo-referencia');
     campo.hidden = !tipo;
     if (!tipo) document.getElementById('periodo_referencia').value = '';
-    rotulo.textContent = tipo === 'SEMANA' ? 'Início da semana (segunda-feira)' : 'Dia de referência';
+    rotulo.textContent = tipo === 'SEMANA' ? 'Início da semana (segunda-feira)'
+                       : tipo === 'MES'    ? 'Qualquer dia do mês'
+                       : 'Dia de referência';
   }
   alternarReferencia();
+
+  // ── Tarefa pessoal: some com o campo de equipe (2.13b) ──
+  // Só existe no formulário de criação — pessoal é imutável depois.
+  function tfAlternarPessoal() {
+    var chk = document.getElementById('pessoal');
+    var wrap = document.getElementById('campo-equipe-wrap');
+    if (chk && wrap) {
+      wrap.hidden = chk.checked;
+      if (chk.checked) document.getElementById('equipe_id').value = '';
+    }
+    tfAtualizarVisibilidadeRepetir();
+  }
+
+  // ── Repetir (2.14d) ──
+  // Sem `tarefas.gerenciar_rotinas`, o bloco só aparece quando a tarefa é
+  // pessoal: rotina de equipe gera trabalho para os outros indefinidamente,
+  // rotina pessoal é autogerenciamento. O servidor revalida de qualquer forma
+  // (`_criar_via_rotina`) — esconder aqui é conveniência, não segurança.
+  var TF_PODE_ROTINA_EQUIPE = {{ 'true' if pode_gerenciar_rotinas else 'false' }};
+
+  function tfAtualizarVisibilidadeRepetir() {
+    var wrap = document.getElementById('bloco-repetir-wrap');
+    if (!wrap) return;
+    var pessoalChk = document.getElementById('pessoal');
+    var ehPessoal = pessoalChk ? pessoalChk.checked : false;
+    var permitido = TF_PODE_ROTINA_EQUIPE || ehPessoal;
+    wrap.hidden = !permitido;
+    if (!permitido) {
+      var rep = document.getElementById('repetir');
+      if (rep && rep.checked) { rep.checked = false; tfAlternarRepetir(); }
+    }
+  }
+
+  function tfAlternarRepetir() {
+    var chk = document.getElementById('repetir');
+    var campos = document.getElementById('campos-repetir');
+    var periodicidade = document.getElementById('bloco-periodicidade');
+    if (!chk || !campos) return;
+    campos.hidden = !chk.checked;
+    // A periodicidade manual (2.13a) passa a ser derivada da recorrência —
+    // deixar os dois na tela seria oferecer o mesmo controle duas vezes.
+    if (periodicidade) periodicidade.hidden = chk.checked;
+    if (chk.checked) {
+      var sel = document.getElementById('periodo_tipo');
+      if (sel) { sel.value = ''; alternarReferencia(); }
+    }
+    var aviso = document.getElementById('aviso-resp-repetir');
+    if (aviso) aviso.hidden = !chk.checked;
+  }
+
+  tfAlternarPessoal();
+  tfAlternarRepetir();
 
   // ── Responsáveis: multi-select com pílulas e autocompletar ──
   (function () {
@@ -338,4 +548,6 @@
     atualizar();
   })();
 </script>
+
+{% include "tarefas/_mencao_picker.html" %}
 {% endblock %}

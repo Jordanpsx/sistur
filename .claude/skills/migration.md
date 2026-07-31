@@ -41,6 +41,14 @@ cd /root/apps/sistur-teste && docker compose up -d --build
 # 3. Generate the migration INSIDE the container.
 docker exec sistur-teste-sistur-flask-1 flask db migrate -m "short description of change"
 
+# ⚠️ `flask db migrate` prints a `RuntimeError: Working outside of
+# application/request context` traceback during app startup, on every run —
+# this is noise from something touched at init time, not a failure. It is
+# swallowed and does not abort the command. Judge success by the LAST lines
+# of output ("Generating .../<rev>_....py ..." vs "No changes in schema
+# detected."), not by the presence of a traceback partway through. Don't
+# assume the command is broken from that alone.
+
 # 4. Copy the generated file OUT to the host (REQUIRED — no mount).
 #    Find the new file name first:
 docker exec sistur-teste-sistur-flask-1 ls -t migrations/versions/ | head -1

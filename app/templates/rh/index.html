@@ -1496,6 +1496,63 @@
           {% endif %}
         </div>
 
+        {# ── Integridade do Banco de Horas (2.9c) ──
+           Só aparece quando HÁ divergência: é condição de exceção, não métrica
+           de rotina. Um card permanente dizendo "tudo certo" viraria ruído. #}
+        {% if divergencias_banco %}
+        <div class="section-card" id="integridade-banco">
+          <div class="section-card__header">
+            <span class="section-card__title">
+              <svg width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-.125em" aria-hidden="true"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+              Integridade do Banco de Horas
+            </span>
+            <span class="result-count">
+              {{ divergencias_banco | length }} divergência{{ 's' if divergencias_banco | length != 1 else '' }}
+            </span>
+          </div>
+
+          <p style="font-size:.78rem; color:var(--slate-500); margin:0 0 .75rem;">
+            O saldo em cache destes colaboradores não bate com a soma real dos dias menos os
+            abatimentos. Recalcular reconstrói o valor a partir dos registros de ponto.
+          </p>
+
+          <div class="alerts-grid">
+            {% for div in divergencias_banco %}
+            <div class="alert-card">
+              <div class="alert-card__top">
+                <div class="alert-card__icon"><svg width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-.125em" aria-hidden="true"><path d="M12 2v20M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg></div>
+                <div>
+                  <div class="alert-card__name">{{ div.funcionario.nome | e }}</div>
+                  <div class="alert-card__date">
+                    Diferença de
+                    <strong style="font-family:var(--font-mono);">
+                      {{ '%+d' | format(div.diferenca) }} min
+                    </strong>
+                    ({{ '%+.1f' | format(div.diferenca / 60) }} h)
+                  </div>
+                </div>
+              </div>
+              <div style="font-size:.78rem; color: var(--slate-500);">
+                Em cache: <strong style="color:var(--slate-700); font-family:var(--font-mono);">{{ div.acumulado }}</strong>
+                · Real: <strong style="color:var(--slate-700); font-family:var(--font-mono);">{{ div.esperado }}</strong>
+              </div>
+              {% if has_permission(session.get('funcionario_id'), 'ponto', 'edit_admin') %}
+              <form method="POST"
+                    action="{{ url_for('rh.recalcular_banco_horas', funcionario_id=div.funcionario.id) }}"
+                    style="margin-top:.5rem;">
+                <button type="submit" class="alert-card__link"
+                        style="border:none; background:none; cursor:pointer; padding:0; font:inherit;">
+                  <svg width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-.125em" aria-hidden="true"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+                  Recalcular
+                </button>
+              </form>
+              {% endif %}
+            </div>
+            {% endfor %}
+          </div>
+        </div>
+        {% endif %}
+
         <!-- ── Ferramentas de RH ── -->
         <div class="section-card">
           <div class="section-card__header">

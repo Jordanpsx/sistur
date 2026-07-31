@@ -314,6 +314,23 @@
       color: color-mix(in srgb, #d97706 90%, var(--c-text));
     }
 
+    .aviso-ir {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      margin-top: .5rem;
+      min-height: 40px;
+      padding: 0 .75rem;
+      border-radius: 9px;
+      background: color-mix(in srgb, var(--primary) 12%, transparent);
+      color: var(--primary);
+      font-size: .8rem;
+      font-weight: 700;
+      text-decoration: none;
+    }
+
+    .aviso-ir:hover { background: color-mix(in srgb, var(--primary) 20%, transparent); }
+
     .aviso-mensagem {
       font-size: 0.82rem;
       color: var(--c-text-muted);
@@ -660,6 +677,18 @@
 
         {% if aviso.mensagem %}
         <p class="aviso-mensagem">{{ aviso.mensagem | e }}</p>
+        {% endif %}
+
+        {# Link direto para a origem do aviso — leva à tarefa e ao ponto exato
+           da conversa em que a pessoa foi mencionada. #}
+        {% if destinos and destinos.get(aviso.id) %}
+        <a class="aviso-ir" href="{{ destinos[aviso.id] }}">
+          Ir para a conversa
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+               stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M5 12h14M13 6l6 6-6 6" />
+          </svg>
+        </a>
         {% endif %}
 
         <div class="aviso-footer">

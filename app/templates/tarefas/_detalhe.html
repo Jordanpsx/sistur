@@ -20,9 +20,27 @@
         {% if prio == 'URGENTE' %}🔥 {% endif %}{{ tarefa.titulo }}
       </h2>
     </div>
-    <button type="button" data-fechar-modal aria-label="Fechar"
-            class="text-content-muted hover:text-content"
-            style="min-width:44px;min-height:44px;font-size:1.1rem;border:none;background:none;cursor:pointer;">✕</button>
+    {# Editar e fechar juntos no canto superior direito — é onde a mão procura
+       a ação de edição rápida. O lápis só aparece para quem realmente pode
+       gerenciar a tarefa: `pode_editar` sozinho é RBAC e deixaria o botão
+       visível numa tarefa pessoal de terceiro, que a rota recusa (D25). #}
+    <div class="flex items-center gap-1" style="flex:0 0 auto;">
+      {% if pode_editar and pode_gerenciar %}
+      <a href="{{ url_for('tarefas.editar_tarefa', tarefa_id=tarefa.id) }}"
+         aria-label="Editar tarefa completa" title="Editar tarefa completa"
+         class="text-content-muted hover:text-content"
+         style="min-width:44px;min-height:44px;display:inline-flex;align-items:center;
+                justify-content:center;border-radius:10px;text-decoration:none;">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+             stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M17 3a2.828 2.828 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z"/>
+        </svg>
+      </a>
+      {% endif %}
+      <button type="button" data-fechar-modal aria-label="Fechar"
+              class="text-content-muted hover:text-content"
+              style="min-width:44px;min-height:44px;font-size:1.1rem;border:none;background:none;cursor:pointer;">✕</button>
+    </div>
   </div>
 
   <div class="flex flex-wrap items-center gap-2 mt-3">
@@ -46,8 +64,12 @@
     </span>
     {% endif %}
     {% if tarefa.periodo_tipo %}
+    {# `periodo_tipo` é rótulo de balde temporal (2.13a), não recorrência: nada é
+       gerado a partir dele. O ↻ que ficava aqui prometia repetição e criava a
+       expectativa errada; a linguagem agora é a mesma do formulário ("Do mês").
+       O `else` antigo também rotulava MES como "Semanal" desde que o mês entrou. #}
     <span class="text-xs text-content-muted">
-      ↻ {{ 'Diária' if tarefa.periodo_tipo.value == 'DIA' else 'Semanal' }}{% if tarefa.periodo_referencia %} · {{ tarefa.periodo_referencia.strftime('%d/%m') }}{% endif %}
+      🗓 {{ {'DIA': 'Do dia', 'SEMANA': 'Da semana', 'MES': 'Do mês'}.get(tarefa.periodo_tipo.value, tarefa.periodo_tipo.value) }}{% if tarefa.periodo_referencia %} · {{ tarefa.periodo_referencia.strftime('%d/%m') }}{% endif %}
     </span>
     {% endif %}
   </div>
@@ -97,7 +119,8 @@
   </div>
   <div class="space-y-1 mb-3">
     {% for item in cl_itens %}
-    <div class="flex items-center gap-2" style="min-height:36px;">
+    {# id serve de âncora para menções #i<id> vindas de comentários/avisos #}
+    <div id="checklist-item-{{ item.id }}" class="flex items-center gap-2" style="min-height:36px;">
       <form method="post" action="{{ url_for('tarefas.alternar_checklist', item_id=item.id) }}" style="display:flex;">
         <button type="submit" aria-label="{{ 'Desmarcar' if item.concluido else 'Marcar' }} item"
                 style="min-width:36px;min-height:36px;border:none;background:none;cursor:pointer;
@@ -131,8 +154,14 @@
 
 <!-- Comentários em threads (estilo Reddit) -->
 {% macro no_comentario(no, prof) %}
+{# "me citaram aqui": o card inteiro ganha realce para a pessoa achar de
+   relance onde foi mencionada, sem ler a thread toda. #}
+{% set me_citou = no.segmentos | selectattr('tipo', 'equalto', 'funcionario')
+                               | selectattr('alvo_id', 'equalto', session.get('funcionario_id'))
+                               | list | length > 0 %}
 <div>
-  <div class="px-3 py-2 rounded-xl {{ 'bg-surface border border-dashed border-line' if no.removido else 'bg-surface-2 border border-line' }}">
+  <div id="comentario-{{ no.c.id }}"
+       class="px-3 py-2 rounded-xl {{ 'bg-surface border border-dashed border-line' if no.removido else 'bg-surface-2 border border-line' }}{{ ' comentario--me-citou' if me_citou else '' }}">
     {% if no.removido %}
     <p class="text-xs text-content-muted" style="margin:0;font-style:italic;">— comentário removido —</p>
     {% else %}
@@ -151,7 +180,30 @@
         {% endif %}
       </span>
     </div>
-    <p class="text-sm text-content" style="margin:0;white-space:pre-wrap;">{{ no.c.texto }}</p>
+    {# Menções (2.10f): cada segmento é escapado normalmente pelo Jinja —
+       nenhum HTML vem do service, então não há superfície de XSS. #}
+    <p class="text-sm text-content" style="margin:0;white-space:pre-wrap;">
+      {%- for seg in no.segmentos -%}
+        {%- if seg.tipo == 'funcionario' -%}
+          <span class="mencao-pessoa{{ ' mencao-pessoa--eu' if seg.alvo_id == session.get('funcionario_id') else '' }}">{{ seg.texto }}</span>
+        {#- Mostra o NOME do alvo; `#12` sozinho não informa nada na conversa.
+            Sem nome = fora do escopo de quem lê: cai no token, sem vazar título. -#}
+        {%- elif seg.tipo == 'tarefa' -%}
+          <a href="#" class="mencao-tarefa" data-tarefa-id="{{ seg.alvo_id }}"
+             title="Abrir tarefa {{ seg.texto }}"><svg class="mencao-ico" viewBox="0 0 24 24" fill="none"
+             stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"
+             aria-hidden="true"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg>{{ seg.nome or seg.texto }}</a>
+        {%- elif seg.tipo == 'item' -%}
+          <a href="#" class="mencao-item" data-tarefa-id="{{ seg.tarefa_id }}"
+             data-item-id="{{ seg.alvo_id }}"
+             title="Abrir item de checklist {{ seg.texto }}"><svg class="mencao-ico" viewBox="0 0 24 24" fill="none"
+             stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"
+             aria-hidden="true"><polyline points="9 11 12 14 20 6"/><path d="M20 12v7a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h9"/></svg>{{ seg.nome or seg.texto }}</a>
+        {%- else -%}
+          {{ seg.texto }}
+        {%- endif -%}
+      {%- endfor -%}
+    </p>
 
     <details style="margin-top:.3rem;">
       <summary class="text-xs font-medium" style="cursor:pointer;color:var(--primary);list-style:none;
@@ -202,11 +254,9 @@
               class="w-full px-4 py-2.5 rounded-xl border border-line text-sm text-content resize-none
                      focus:outline-none focus:ring-2 focus:ring-primary/30 focus:border-primary"
               style="background:var(--c-surface);"></textarea>
-    <div class="flex items-center justify-between gap-2 mt-2">
-      {% if pode_editar %}
-      <a href="{{ url_for('tarefas.editar_tarefa', tarefa_id=tarefa.id) }}"
-         class="text-xs font-medium" style="color:var(--primary);">Editar tarefa completa →</a>
-      {% else %}<span></span>{% endif %}
+    {# "Editar tarefa completa" saiu daqui para o cabeçalho (lápis, canto
+       superior direito) — no rodapé competia com o botão de comentar. #}
+    <div class="flex items-center justify-end gap-2 mt-2">
       <button type="submit" class="ds-btn ds-btn-primary" style="min-height:44px;">Comentar</button>
     </div>
   </form>
