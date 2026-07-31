@@ -200,6 +200,48 @@
       color: var(--c-danger-fg); background: var(--c-danger-bg); border-color: var(--c-danger-bd);
     }
 
+    /* ── Acerto de contas (2.14f) — faixa expansível, nunca bloqueante ── */
+    .ac-faixa {
+      border: 1px solid var(--c-warning-bd); border-radius: var(--radius-md);
+      background: var(--c-warning-bg); margin-bottom: 1.25rem; overflow: hidden;
+    }
+    .ac-faixa summary {
+      list-style: none; cursor: pointer; min-height: 48px;
+      display: flex; align-items: center; gap: .5rem; padding: 0 1rem;
+      font-size: .85rem; font-weight: 700; color: var(--c-warning-fg);
+    }
+    .ac-faixa summary::-webkit-details-marker { display: none; }
+    .ac-faixa summary::after {
+      content: '▾'; margin-left: auto; font-weight: 400; transition: transform .15s;
+    }
+    .ac-faixa[open] summary::after { transform: rotate(180deg); }
+    .ac-corpo { padding: 0 1rem 1rem; border-top: 1px solid var(--c-warning-bd); }
+    .ac-secao__titulo {
+      font-size: .7rem; font-weight: 700; color: var(--c-text-muted);
+      text-transform: uppercase; letter-spacing: .04em; margin: 1rem 0 .5rem;
+    }
+    .ac-item {
+      background: var(--c-surface); border: 1px solid var(--c-border);
+      border-radius: 10px; padding: .7rem .85rem; margin-bottom: .55rem;
+    }
+    .ac-item__titulo { font-size: .85rem; font-weight: 600; color: var(--c-text); margin: 0; }
+    .ac-item__meta { font-size: .72rem; color: var(--c-text-muted); margin: .2rem 0 0; }
+    .ac-item__acoes {
+      display: flex; flex-wrap: wrap; gap: .5rem; margin-top: .6rem; align-items: center;
+    }
+    .ac-item__acoes form { display: flex; gap: .4rem; align-items: center; }
+    .ac-campo-inline {
+      min-height: 44px; padding: .3rem .6rem; border-radius: 8px; font-size: .78rem;
+      border: 1px solid var(--c-border); background: var(--c-surface); color: var(--c-text);
+    }
+    .ac-btn {
+      display: inline-flex; align-items: center; min-height: 44px; padding: 0 .8rem;
+      border-radius: 8px; font-size: .78rem; font-weight: 600; border: 1px solid var(--c-border);
+      background: var(--c-surface-2); color: var(--c-text); cursor: pointer;
+    }
+    .ac-btn--descartar { border-color: var(--c-danger-bd); color: var(--c-danger-fg); }
+    .ac-item--info { background: var(--c-surface); border-style: dashed; }
+
     /* Selo de privacidade da tarefa pessoal (2.13b/2.13c) */
     .kb-privado {
       display: inline-flex; align-items: center; gap: .3rem;
@@ -287,6 +329,67 @@
     Suas tarefas pessoais — não aparecem no quadro da equipe. Visíveis só para você e para
     quem está acima de você na árvore de supervisão.
   </p>
+  {% endif %}
+
+  {# Acerto de contas (2.14f) — faixa não-bloqueante, nunca um modal: a equipe
+     abre o dia mesmo com pendência acumulada. Duas categorias tratadas
+     diferente por decisão do usuário — avulsa vencida exige triagem humana
+     (o job não tem receita nenhuma pra seguir); ocorrência de rotina que
+     falhou já foi resolvida pelo job (D30/D31), aqui é só aviso. #}
+  {% if pendencias and pendencias.total %}
+  <details class="ac-faixa">
+    <summary>
+      ⚠️ Acerto de contas — {{ pendencias.total }} pendência{{ 's' if pendencias.total != 1 }}
+    </summary>
+    <div class="ac-corpo">
+      {% if pendencias.avulsas_vencidas %}
+      <p class="ac-secao__titulo">Precisam de decisão ({{ pendencias.avulsas_vencidas | length }})</p>
+      {% for t in pendencias.avulsas_vencidas %}
+      <div class="ac-item">
+        <p class="ac-item__titulo">{{ t.titulo }}</p>
+        <p class="ac-item__meta">
+          Venceu em {{ t.prazo.strftime('%d/%m/%Y') }}
+          {% if t.equipe %} · {{ t.equipe.nome }}{% endif %}
+          {% if t.responsaveis %} · {{ t.responsaveis | map(attribute='funcionario.nome') | join(', ') }}{% endif %}
+        </p>
+        <div class="ac-item__acoes">
+          <form method="post" action="{{ url_for('tarefas.estender_prazo', tarefa_id=t.id) }}">
+            <input type="date" name="novo_prazo" class="ac-campo-inline" required
+                   min="{{ hoje.isoformat() }}" value="{{ hoje.isoformat() }}"
+                   aria-label="Novo prazo para {{ t.titulo }}" />
+            <button type="submit" class="ac-btn">Estender</button>
+          </form>
+          <form method="post" action="{{ url_for('tarefas.descartar_tarefa', tarefa_id=t.id) }}">
+            <input type="text" name="motivo" class="ac-campo-inline" required maxlength="255"
+                   placeholder="Motivo do descarte…" style="min-width:180px;"
+                   aria-label="Motivo do descarte de {{ t.titulo }}" />
+            <button type="button" class="ac-btn ac-btn--descartar" onclick="abrirConfirm(this)"
+                    data-confirm-titulo="Descartar tarefa?"
+                    data-confirm-msg="&quot;{{ t.titulo }}&quot; será marcada como cancelada, com o motivo preservado no histórico.">
+              Descartar
+            </button>
+          </form>
+        </div>
+      </div>
+      {% endfor %}
+      {% endif %}
+
+      {% if pendencias.rotinas_falhas %}
+      <p class="ac-secao__titulo">Rotinas que falharam ({{ pendencias.rotinas_falhas | length }}) — só informativo</p>
+      {% for item in pendencias.rotinas_falhas %}
+      {% set t = item.tarefa %}
+      <div class="ac-item ac-item--info">
+        <p class="ac-item__titulo">🗓 {{ item.molde_titulo }}</p>
+        <p class="ac-item__meta">
+          Não foi concluída na semana de {{ t.periodo_referencia.strftime('%d/%m') if t.periodo_referencia else '—' }}.
+          A nova ocorrência já está no quadro —
+          <a href="{{ url_for('tarefas.editar_rotina', molde_id=t.molde_id) }}" style="color:var(--primary);">ver a rotina</a>.
+        </p>
+      </div>
+      {% endfor %}
+      {% endif %}
+    </div>
+  </details>
   {% endif %}
 
   {% if not pessoal and equipes %}

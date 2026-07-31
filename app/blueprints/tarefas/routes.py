@@ -231,6 +231,9 @@ def quadro():
         ref_anterior=TarefaService.periodo_adjacente(periodo, ref, -1) if periodo else None,
         ref_proximo=TarefaService.periodo_adjacente(periodo, ref, +1) if periodo else None,
         hoje=date.today(),
+        # Acerto de contas (2.14f): faixa não-bloqueante, não um modal — a
+        # equipe abre o dia mesmo com pendências acumuladas.
+        pendencias=TarefaService.pendencias_acerto_de_contas(visor, pessoal=False),
         **contexto,
     )
 
@@ -304,6 +307,10 @@ def minhas_tarefas():
         ref_anterior=TarefaService.periodo_adjacente(periodo, ref, -1) if periodo else None,
         ref_proximo=TarefaService.periodo_adjacente(periodo, ref, +1) if periodo else None,
         hoje=date.today(),
+        # D28/D29 — pessoal SEMPRE com o próprio id, nunca `_visor_id()`
+        # (que pode ser None com view_all): acerto de contas pessoal é do
+        # dono, não um bypass de privacidade.
+        pendencias=TarefaService.pendencias_acerto_de_contas(ator_id, pessoal=True),
         referenciaveis=_referenciaveis(_visor_id()),
         # `funcionarios` alimenta o @-picker de menções (2.10f) no modal —
         # precisa da lista real mesmo aqui; os selects de filtro é que somem,
@@ -573,6 +580,55 @@ def deletar_tarefa(tarefa_id: int):
     try:
         TarefaService.deletar(tarefa_id, ator_id=_get_ator_id())
         flash("Tarefa excluída.", "sucesso")
+    except ValueError as exc:
+        flash(str(exc), "erro")
+    return _redirect_quadro()
+
+
+@bp.route("/<int:tarefa_id>/estender", methods=["POST"])
+@login_required
+@require_permission("tarefas", "edit")
+def estender_prazo(tarefa_id: int):
+    """Acerto de contas (2.14f): adia o prazo de uma avulsa vencida.
+
+    Form fields:
+        novo_prazo (str): Data ISO. Obrigatório.
+    """
+    if _fora_do_escopo(tarefa_id) or _sem_permissao_de_gerenciar(tarefa_id):
+        flash("Tarefa não encontrada.", "erro")
+        return _redirect_quadro()
+
+    novo_prazo = _parse_date(request.form.get("novo_prazo"))
+    if novo_prazo is None:
+        flash("Informe uma data válida.", "erro")
+        return _redirect_quadro()
+
+    try:
+        TarefaService.estender_prazo(tarefa_id, novo_prazo, ator_id=_get_ator_id())
+        flash(f"Prazo estendido para {novo_prazo.strftime('%d/%m/%Y')}.", "sucesso")
+    except ValueError as exc:
+        flash(str(exc), "erro")
+    return _redirect_quadro()
+
+
+@bp.route("/<int:tarefa_id>/descartar", methods=["POST"])
+@login_required
+@require_permission("tarefas", "edit")
+def descartar_tarefa(tarefa_id: int):
+    """Acerto de contas (2.14f): arquiva uma avulsa vencida com justificativa.
+
+    Form fields:
+        motivo (str): Justificativa. Obrigatória.
+    """
+    if _fora_do_escopo(tarefa_id) or _sem_permissao_de_gerenciar(tarefa_id):
+        flash("Tarefa não encontrada.", "erro")
+        return _redirect_quadro()
+
+    try:
+        TarefaService.descartar(
+            tarefa_id, request.form.get("motivo", ""), ator_id=_get_ator_id()
+        )
+        flash("Tarefa descartada — a justificativa fica no histórico.", "sucesso")
     except ValueError as exc:
         flash(str(exc), "erro")
     return _redirect_quadro()

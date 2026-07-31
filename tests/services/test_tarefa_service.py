@@ -1587,3 +1587,203 @@ class TestPodeGerenciar:
             outro = _func("Outro", "11144477735")
             t = TarefaService.criar("Time", pessoal=False, ator_id=autor.id)
             assert TarefaService.pode_gerenciar(t.id, outro.id) is True
+
+
+class TestPendenciasAcertoDeContas:
+    """2.14f — triagem não-bloqueante: avulsa vencida exige decisão; ocorrência
+    de rotina que falhou já foi resolvida pelo job (D30), aqui é só aviso."""
+
+    def test_avulsa_vencida_entra_na_lista(self, app, db):
+        with app.app_context():
+            f = _func()
+            TarefaService.criar("Vencida", ator_id=f.id, prazo=date(2020, 1, 1))
+            p = TarefaService.pendencias_acerto_de_contas(f.id, hoje=date(2026, 1, 1))
+            assert len(p["avulsas_vencidas"]) == 1
+            assert p["avulsas_vencidas"][0].titulo == "Vencida"
+            assert p["total"] == 1
+
+    def test_avulsa_com_prazo_futuro_nao_entra(self, app, db):
+        with app.app_context():
+            f = _func()
+            TarefaService.criar("Ainda no prazo", ator_id=f.id, prazo=date(2026, 12, 31))
+            p = TarefaService.pendencias_acerto_de_contas(f.id, hoje=date(2026, 1, 1))
+            assert p["avulsas_vencidas"] == []
+
+    def test_avulsa_sem_prazo_nao_entra(self, app, db):
+        """Sem prazo não há o que vencer — não é pendência, é tarefa solta (2.13a)."""
+        with app.app_context():
+            f = _func()
+            TarefaService.criar("Solta", ator_id=f.id)
+            p = TarefaService.pendencias_acerto_de_contas(f.id, hoje=date(2026, 1, 1))
+            assert p["avulsas_vencidas"] == []
+
+    def test_avulsa_concluida_nao_entra(self, app, db):
+        with app.app_context():
+            f = _func()
+            t = TarefaService.criar("Feita", ator_id=f.id, prazo=date(2020, 1, 1))
+            TarefaService.mudar_status(t.id, "CONCLUIDA", ator_id=f.id)
+            p = TarefaService.pendencias_acerto_de_contas(f.id, hoje=date(2026, 1, 1))
+            assert p["avulsas_vencidas"] == []
+
+    def test_ocorrencia_de_rotina_vencida_nao_entra_em_avulsas(self, app, db):
+        """D30: só tarefa SEM molde é triagem humana — a de rotina o job já resolve."""
+        from app.services.tarefa_molde_service import TarefaMoldeService
+        with app.app_context():
+            f = _func()
+            m = TarefaMoldeService.criar("Rotina", "SEMANA",
+                                         data_inicio=date(2026, 8, 3), ator_id=f.id)
+            TarefaMoldeService.gerar_ocorrencia(m.id, referencia=date(2026, 8, 5))
+            p = TarefaService.pendencias_acerto_de_contas(f.id, hoje=date(2026, 8, 20))
+            assert p["avulsas_vencidas"] == []
+
+    def test_rotina_expirada_recente_aparece_como_informativo(self, app, db):
+        from app.services.tarefa_molde_service import TarefaMoldeService
+        with app.app_context():
+            f = _func()
+            m = TarefaMoldeService.criar("Limpeza", "SEMANA",
+                                         data_inicio=date(2026, 8, 3), ator_id=f.id)
+            TarefaMoldeService.gerar_ocorrencia(m.id, referencia=date(2026, 8, 3))
+            TarefaMoldeService.expirar_vencidas(hoje=date(2026, 8, 12))
+
+            p = TarefaService.pendencias_acerto_de_contas(f.id, hoje=date(2026, 8, 12))
+            assert len(p["rotinas_falhas"]) == 1
+            assert p["rotinas_falhas"][0]["molde_titulo"] == "Limpeza"
+            assert p["total"] == 1
+
+    def test_rotina_expirada_antiga_nao_aparece(self, app, db):
+        """A janela de 'recente' evita que o painel vire um segundo histórico.
+
+        `atualizado_em` é `datetime.now()` de verdade (não o `hoje` fictício de
+        teste) — para simular uma expiração antiga é preciso voltar o relógio
+        do registro manualmente, não só a data de referência do cálculo.
+        """
+        from datetime import datetime, timezone
+        from app.services.tarefa_molde_service import TarefaMoldeService
+        with app.app_context():
+            f = _func()
+            m = TarefaMoldeService.criar("Limpeza", "SEMANA",
+                                         data_inicio=date(2026, 1, 5), ator_id=f.id)
+            t = TarefaMoldeService.gerar_ocorrencia(m.id, referencia=date(2026, 1, 5))
+            TarefaMoldeService.expirar_vencidas(hoje=date(2026, 1, 13))
+
+            expirada = _db.session.get(Tarefa, t.id)
+            expirada.atualizado_em = datetime(2026, 1, 13, tzinfo=timezone.utc)
+            _db.session.commit()
+
+            p = TarefaService.pendencias_acerto_de_contas(
+                f.id, dias_rotina=14, hoje=date(2026, 8, 1),
+            )
+            assert p["rotinas_falhas"] == []
+
+    def test_respeita_escopo_de_equipe(self, app, db):
+        with app.app_context():
+            role = Role(nome="op_ac", descricao="x", is_super_admin=False, ativo=True)
+            _db.session.add(role)
+            _db.session.flush()
+            from app.models.role import RolePermission
+            _db.session.add(RolePermission(role_id=role.id, modulo="tarefas", acao="view"))
+            estranho = Funcionario(nome="Estranho", cpf="11144477735", ativo=True, role_id=role.id)
+            dono = _func("Dono")
+            _db.session.add(estranho)
+            _db.session.flush()
+            TarefaService.criar("Vencida de outro", ator_id=dono.id, prazo=date(2020, 1, 1))
+
+            p = TarefaService.pendencias_acerto_de_contas(
+                estranho.id, hoje=date(2026, 1, 1),
+            )
+            assert p["avulsas_vencidas"] == [], "escopo do 2.10a: não é da equipe nem responsável"
+
+    def test_total_zero_quando_nada_pendente(self, app, db):
+        with app.app_context():
+            f = _func()
+            p = TarefaService.pendencias_acerto_de_contas(f.id, hoje=date(2026, 1, 1))
+            assert p == {"avulsas_vencidas": [], "rotinas_falhas": [], "total": 0}
+
+
+class TestEstenderPrazo:
+
+    def test_happy_path(self, app, db):
+        with app.app_context():
+            f = _func()
+            t = TarefaService.criar("Vencida", ator_id=f.id, prazo=date(2020, 1, 1))
+            atualizada = TarefaService.estender_prazo(t.id, date(2027, 1, 1), ator_id=f.id)
+            assert atualizada.prazo == date(2027, 1, 1)
+
+    def test_dispara_audit_update(self, app, db):
+        with app.app_context():
+            f = _func()
+            t = TarefaService.criar("Vencida", ator_id=f.id, prazo=date(2020, 1, 1))
+            TarefaService.estender_prazo(t.id, date(2027, 1, 1), ator_id=f.id)
+            count = (
+                _db.session.query(AuditLog)
+                .filter_by(action=AuditAction.update, module="tarefas", entity_id=t.id)
+                .count()
+            )
+            assert count == 1
+
+    def test_prazo_no_passado_levanta_valueerror(self, app, db):
+        with app.app_context():
+            f = _func()
+            t = TarefaService.criar("Vencida", ator_id=f.id, prazo=date(2020, 1, 1))
+            with pytest.raises(ValueError, match="não pode ser no passado"):
+                TarefaService.estender_prazo(t.id, date(2020, 1, 2), ator_id=f.id)
+
+    def test_ocorrencia_de_rotina_levanta_valueerror(self, app, db):
+        from app.services.tarefa_molde_service import TarefaMoldeService
+        with app.app_context():
+            f = _func()
+            m = TarefaMoldeService.criar("Rotina", "SEMANA",
+                                         data_inicio=date(2026, 8, 3), ator_id=f.id)
+            t = TarefaMoldeService.gerar_ocorrencia(m.id, referencia=date(2026, 8, 5))
+            with pytest.raises(ValueError, match="pertence a uma rotina"):
+                TarefaService.estender_prazo(t.id, date(2027, 1, 1), ator_id=f.id)
+
+    def test_nao_encontrada(self, app, db):
+        with app.app_context():
+            with pytest.raises(ValueError, match="não encontrada"):
+                TarefaService.estender_prazo(99999, date(2027, 1, 1), ator_id=1)
+
+
+class TestDescartar:
+
+    def test_happy_path_vira_cancelada(self, app, db):
+        with app.app_context():
+            f = _func()
+            t = TarefaService.criar("Vencida", ator_id=f.id, prazo=date(2020, 1, 1))
+            resultado = TarefaService.descartar(t.id, "Não é mais relevante", ator_id=f.id)
+            assert resultado.status == StatusTarefa.CANCELADA
+
+    def test_grava_o_motivo_como_comentario(self, app, db):
+        with app.app_context():
+            f = _func()
+            t = TarefaService.criar("Vencida", ator_id=f.id, prazo=date(2020, 1, 1))
+            TarefaService.descartar(t.id, "Cliente cancelou o evento", ator_id=f.id)
+            comentarios = (
+                _db.session.query(TarefaComentario).filter_by(tarefa_id=t.id).all()
+            )
+            assert len(comentarios) == 1
+            assert "Cliente cancelou o evento" in comentarios[0].texto
+
+    def test_motivo_vazio_levanta_valueerror(self, app, db):
+        with app.app_context():
+            f = _func()
+            t = TarefaService.criar("Vencida", ator_id=f.id, prazo=date(2020, 1, 1))
+            with pytest.raises(ValueError):
+                TarefaService.descartar(t.id, "   ", ator_id=f.id)
+            # nada mudou — nem status nem comentário
+            assert _db.session.get(Tarefa, t.id).status == StatusTarefa.ABERTA
+
+    def test_ocorrencia_de_rotina_levanta_valueerror(self, app, db):
+        from app.services.tarefa_molde_service import TarefaMoldeService
+        with app.app_context():
+            f = _func()
+            m = TarefaMoldeService.criar("Rotina", "SEMANA",
+                                         data_inicio=date(2026, 8, 3), ator_id=f.id)
+            t = TarefaMoldeService.gerar_ocorrencia(m.id, referencia=date(2026, 8, 5))
+            with pytest.raises(ValueError, match="pertence a uma rotina"):
+                TarefaService.descartar(t.id, "motivo qualquer", ator_id=f.id)
+
+    def test_nao_encontrada(self, app, db):
+        with app.app_context():
+            with pytest.raises(ValueError, match="não encontrada"):
+                TarefaService.descartar(99999, "motivo", ator_id=1)

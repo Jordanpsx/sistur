@@ -11,10 +11,11 @@ from __future__ import annotations
 
 from datetime import date
 
+from app.core.models import Area
 from app.extensions import db as _db
 from app.models.funcionario import Funcionario
 from app.models.role import Role, RolePermission
-from app.models.tarefa import NivelTarefa, StatusTarefa, Tarefa
+from app.models.tarefa import NivelTarefa, StatusTarefa, Tarefa, TarefaComentario
 from app.services.organizacao_service import OrganizacaoService
 from app.services.tarefa_service import TarefaService
 
@@ -861,6 +862,9 @@ class TestMinhasTarefasParidade:
         assert "/tarefas/minhas?ref=2026-08-05" in corpo   # seguinte
 
     def test_filtro_de_periodo_recorta_as_pessoais(self, app, db, client):
+        """O recorte de período (2.13a) tira o card do kanban — mas o acerto de
+        contas (2.14f) não usa esse filtro: uma tarefa vencida continua vencida
+        não importa qual semana o navegador de período está mostrando."""
         with app.app_context():
             f = _com_permissoes_completas()
             TarefaService.criar("Fora da janela", pessoal=True, ator_id=f.id,
@@ -868,7 +872,8 @@ class TestMinhasTarefasParidade:
             fid = f.id
         _login(client, fid)
         corpo = client.get("/tarefas/minhas?periodo=SEMANA&ref=2026-07-29").get_data(as_text=True)
-        assert "Fora da janela" not in corpo
+        assert '<p class="kb-titulo">Fora da janela</p>' not in corpo
+        assert "Fora da janela" in corpo, "some do kanban, mas deve seguir no acerto de contas"
 
     def test_nao_mostra_filtros_de_equipe(self, app, db, client):
         with app.app_context():
@@ -1213,3 +1218,105 @@ class TestUIRotinas:
         corpo = resp.get_data(as_text=True)
         assert "criada e configurada para repetir" in corpo
         assert "o período atual já está terminando" in corpo
+
+
+class TestAcertoDeContas:
+    """2.14f — faixa não-bloqueante, e as rotas de estender/descartar."""
+
+    def test_faixa_aparece_no_quadro_com_avulsa_vencida(self, app, db, client):
+        with app.app_context():
+            f = _com_permissoes_completas()
+            TarefaService.criar("Venceu ontem", ator_id=f.id, prazo=date(2020, 1, 1))
+            fid = f.id
+        _login(client, fid)
+        corpo = client.get("/tarefas/").get_data(as_text=True)
+        assert "ac-faixa" in corpo
+        assert "Acerto de contas" in corpo
+        assert "Venceu ontem" in corpo
+        assert 'name="novo_prazo"' in corpo
+        assert 'name="motivo"' in corpo
+
+    def test_sem_pendencia_nao_mostra_faixa(self, app, db, client):
+        with app.app_context():
+            fid = _com_permissoes_completas().id
+        _login(client, fid)
+        corpo = client.get("/tarefas/").get_data(as_text=True)
+        assert '<details class="ac-faixa">' not in corpo
+
+    def test_estender_atualiza_prazo(self, app, db, client):
+        with app.app_context():
+            f = _com_permissoes_completas()
+            t = TarefaService.criar("Venceu", ator_id=f.id, prazo=date(2020, 1, 1))
+            fid, t_id = f.id, t.id
+        _login(client, fid)
+        resp = client.post(f"/tarefas/{t_id}/estender", data={"novo_prazo": "2027-06-01"})
+        assert resp.status_code == 302
+        with app.app_context():
+            assert _db.session.get(Tarefa, t_id).prazo == date(2027, 6, 1)
+
+    def test_estender_data_invalida_nao_quebra(self, app, db, client):
+        with app.app_context():
+            f = _com_permissoes_completas()
+            t = TarefaService.criar("Venceu", ator_id=f.id, prazo=date(2020, 1, 1))
+            fid, t_id = f.id, t.id
+        _login(client, fid)
+        resp = client.post(f"/tarefas/{t_id}/estender", data={"novo_prazo": "lixo"})
+        assert resp.status_code == 302
+        with app.app_context():
+            assert _db.session.get(Tarefa, t_id).prazo == date(2020, 1, 1)
+
+    def test_descartar_cancela_e_grava_motivo(self, app, db, client):
+        with app.app_context():
+            f = _com_permissoes_completas()
+            t = TarefaService.criar("Venceu", ator_id=f.id, prazo=date(2020, 1, 1))
+            fid, t_id = f.id, t.id
+        _login(client, fid)
+        resp = client.post(f"/tarefas/{t_id}/descartar", data={"motivo": "Não é mais necessária"})
+        assert resp.status_code == 302
+        with app.app_context():
+            tarefa = _db.session.get(Tarefa, t_id)
+            assert tarefa.status == StatusTarefa.CANCELADA
+            comentarios = _db.session.query(TarefaComentario).filter_by(tarefa_id=t_id).all()
+            assert any("Não é mais necessária" in c.texto for c in comentarios)
+
+    def test_descartar_sem_motivo_nao_altera_status(self, app, db, client):
+        with app.app_context():
+            f = _com_permissoes_completas()
+            t = TarefaService.criar("Venceu", ator_id=f.id, prazo=date(2020, 1, 1))
+            fid, t_id = f.id, t.id
+        _login(client, fid)
+        client.post(f"/tarefas/{t_id}/descartar", data={"motivo": ""})
+        with app.app_context():
+            assert _db.session.get(Tarefa, t_id).status == StatusTarefa.ABERTA
+
+    def test_estender_fora_do_escopo_nao_altera(self, app, db, client):
+        with app.app_context():
+            membro_a_id, _, t_b_id = _cenario_duas_equipes()
+        _login(client, membro_a_id)
+        client.post(f"/tarefas/{t_b_id}/estender", data={"novo_prazo": "2027-06-01"})
+        with app.app_context():
+            assert _db.session.get(Tarefa, t_b_id).prazo is None
+
+    def test_estender_tarefa_pessoal_alheia_e_negado(self, app, db, client):
+        """D25: quem está acima na árvore vê e comenta a pessoal, mas não gerencia."""
+        with app.app_context():
+            area = Area(name="Cozinha", slug="cozinha-ac-2-14f")
+            _db.session.add(area)
+            _db.session.flush()
+            role = _role("op_ac_d25", ("view", "edit"))
+            chefe = Funcionario(nome="Chefe", cpf="52998224725", ativo=True,
+                                role_id=role.id, area_id=area.id)
+            base = Funcionario(nome="Base", cpf="11144477735", ativo=True,
+                               role_id=role.id, area_id=area.id)
+            _db.session.add_all([chefe, base])
+            _db.session.flush()
+            TarefaService.definir_nivel(chefe.id, "SUPERVISOR", ator_id=None)
+            TarefaService.definir_supervisor(base.id, chefe.id, ator_id=None)
+            t = TarefaService.criar("Pessoal vencida", pessoal=True, ator_id=base.id,
+                                    prazo=date(2020, 1, 1))
+            chefe_id, t_id = chefe.id, t.id
+
+        _login(client, chefe_id)
+        client.post(f"/tarefas/{t_id}/estender", data={"novo_prazo": "2027-06-01"})
+        with app.app_context():
+            assert _db.session.get(Tarefa, t_id).prazo == date(2020, 1, 1)

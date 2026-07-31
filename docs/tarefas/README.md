@@ -284,6 +284,42 @@ que só apareceria na *segunda* edição. Guardado por
 
 ---
 
+## 2.14f — Acerto de contas (triagem não-bloqueante)
+
+`TarefaService.pendencias_acerto_de_contas(visor_id, pessoal, dias_rotina=14)` alimenta uma
+faixa expansível (`<details class="ac-faixa">`) no topo do quadro — **nunca um modal**. A equipe
+abre o dia mesmo com pendência acumulada; a faixa informa, não bloqueia.
+
+Duas categorias, tratadas diferente por decisão explícita do usuário:
+
+| Categoria | Origem | Ação |
+|---|---|---|
+| **Avulsas vencidas** (`molde_id IS NULL`, prazo no passado, ainda aberta) | Nunca teve receita — não há job que resolva sozinho | **Estender** (novo prazo) ou **Descartar** (motivo obrigatório) |
+| **Rotinas que falharam recentemente** (`EXPIRADA`, `molde_id` presente) | O job já resolveu (D30/D31) — a próxima ocorrência já nasceu | Só informa. Oferecer estender/descartar numa ocorrência que a rotina já substituiu confundiria sobre qual tarefa está valendo |
+
+**"Recente" para rotinas** usa `Tarefa.atualizado_em` (não uma coluna de "quando expirou", que
+não existe) comparado a `hoje - dias_rotina`. Sem essa janela o painel viraria um segundo
+histórico — esse já existe no streak do painel de rotinas (2.14e).
+
+**`estender_prazo`** e **`descartar`** recusam tarefa com `molde_id` (`ValueError`): mexer no
+prazo de uma ocorrência que a rotina já substituiu não a devolve ao quadro ativo, porque quem
+está lá é a ocorrência nova. `descartar` marca `CANCELADA` (não deleta — fica no histórico e nos
+relatórios) e grava a justificativa como comentário via `TarefaService.comentar` — "por que isto
+não vai ser feito" é informação, não deve desaparecer.
+
+**Escopo:** cada superfície passa seu próprio contexto — `quadro()` chama com
+`pessoal=False` e o `visor_id` do 2.10a; `minhas_tarefas()` chama **sempre** com o próprio
+`ator_id` e `pessoal=True`, nunca `_visor_id()` (que pode ser `None` com `view_all`) — acerto de
+contas pessoal é do dono, não um bypass de privacidade (D28/D29).
+
+**Guard de regressão que capturou um caso real:** um teste pré-existente do recorte de período
+(2.13a) assumia que uma tarefa fora da janela "não aparece na tela" — mas ela deveria continuar
+aparecendo na faixa de acerto de contas, que **não usa** o filtro de período (vencida é vencida,
+não importa que semana o navegador está mostrando). O teste foi reescrito para checar
+especificamente o card do kanban (`<p class="kb-titulo">`), não a página inteira.
+
+---
+
 ## 2.10e — Seletor proeminente de quadro por equipe
 
 No quadro de equipe (`modo_pessoal=False`), o filtro de equipe deixou de ser o `<select>`

@@ -1667,6 +1667,165 @@ class TarefaService(BaseService):
         return TarefaService.supervisiona(observador_id, alvo_id, mapa=mapa_supervisao)
 
     # ------------------------------------------------------------------
+    # Acerto de contas (2.14f) — triagem não-bloqueante de pendências
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def pendencias_acerto_de_contas(
+        visor_id: int | None,
+        pessoal: bool = False,
+        dias_rotina: int = 14,
+        hoje: date | None = None,
+    ) -> dict:
+        """Pendências que precisam de atenção humana, sem bloquear o quadro (2.14f).
+
+        Duas categorias, tratadas de formas diferentes por decisão do usuário:
+
+        - **Avulsas vencidas** (`molde_id IS NULL`, prazo no passado, ainda
+          aberta): exigem **triagem humana** — não há job que resolva sozinho
+          uma tarefa que nunca teve receita nenhuma. Aparecem para o usuário
+          agir (estender ou descartar).
+        - **Ocorrências de rotina que falharam recentemente** (`EXPIRADA`,
+          `molde_id` presente): o job noturno **já resolveu** — a próxima
+          ocorrência já nasceu (D30/D31). Aqui é só **informação**, sem ação;
+          oferecer "estender"/"descartar" numa ocorrência que a rotina já
+          substituiu confundiria sobre qual tarefa está valendo.
+
+        Args:
+            visor_id: Escopo de visibilidade (2.10a); None = `tarefas.view_all`.
+                Nunca combine `None` com `pessoal=True` (D28/D29) — quem chama
+                para "Minhas Tarefas" deve sempre passar o próprio id.
+            pessoal: Mesma semântica de `listar()` — False = quadro de equipe,
+                True = tarefas pessoais do próprio `visor_id`.
+            dias_rotina: Janela de "recente" para falhas de rotina, em dias.
+                Sem isso o painel acumularia falhas para sempre — o objetivo é
+                avisar, não virar um segundo histórico (esse já existe no
+                streak do painel de rotinas).
+            hoje: Data de referência, para teste.
+
+        Returns:
+            `{"avulsas_vencidas": list[Tarefa], "rotinas_falhas": list[dict],
+            "total": int}`. Cada item de `rotinas_falhas` é
+            `{"tarefa": Tarefa, "molde_titulo": str}`.
+        """
+        ref = hoje or date.today()
+
+        avulsas = [
+            t for t in TarefaService.listar(visor_id=visor_id, pessoal=pessoal)
+            if t.molde_id is None and t.prazo is not None and t.prazo < ref
+        ]
+
+        expiradas = TarefaService.listar(
+            status=StatusTarefa.EXPIRADA, visor_id=visor_id, pessoal=pessoal,
+        )
+        recentes = [
+            t for t in expiradas
+            if t.atualizado_em is not None
+            and t.atualizado_em.date() >= ref - timedelta(days=dias_rotina)
+        ]
+
+        # Título do molde em lote — uma query para a lista inteira, não uma
+        # por ocorrência (mesmo cuidado do streak em `TarefaMoldeService`).
+        molde_ids = {t.molde_id for t in recentes if t.molde_id is not None}
+        titulos = {}
+        if molde_ids:
+            from app.models.tarefa import TarefaMolde
+            titulos = dict(
+                db.session.query(TarefaMolde.id, TarefaMolde.titulo)
+                .filter(TarefaMolde.id.in_(molde_ids))
+                .all()
+            )
+        rotinas_falhas = [
+            {"tarefa": t, "molde_titulo": titulos.get(t.molde_id, "Rotina")}
+            for t in recentes
+        ]
+
+        return {
+            "avulsas_vencidas": avulsas,
+            "rotinas_falhas": rotinas_falhas,
+            "total": len(avulsas) + len(rotinas_falhas),
+        }
+
+    @staticmethod
+    def estender_prazo(tarefa_id: int, novo_prazo: date, ator_id: int | None = None) -> Tarefa:
+        """Adia o prazo de uma tarefa avulsa vencida (2.14f — ação "Estender").
+
+        Só se aplica a tarefa **sem molde**: uma ocorrência de rotina que
+        falhou já foi resolvida pelo job (D30) — mexer no prazo dela não a
+        devolve ao quadro ativo, porque quem está lá é a ocorrência nova.
+
+        Args:
+            tarefa_id: PK da tarefa (não deletada).
+            novo_prazo: Nova data-limite. Deve ser hoje ou no futuro — estender
+                para o passado não resolveria o atraso, só mudaria a data dele.
+            ator_id: ID do ator (auditoria).
+
+        Returns:
+            Tarefa atualizada.
+
+        Raises:
+            ValueError: Tarefa não encontrada, pertence a uma rotina, ou
+                `novo_prazo` no passado.
+        """
+        tarefa = TarefaService._get_ativa(tarefa_id)
+        if tarefa.molde_id is not None:
+            raise ValueError(
+                "Esta tarefa pertence a uma rotina — o prazo dela é definido "
+                "pelo período, não é editável diretamente."
+            )
+        if novo_prazo < date.today():
+            raise ValueError("O novo prazo não pode ser no passado.")
+
+        snap = BaseService._snapshot(tarefa, _AUDIT_TAREFA)
+        tarefa.prazo = novo_prazo
+        db.session.flush()
+
+        AuditService.log_update(
+            "tarefas",
+            entity_id=tarefa.id,
+            previous_state=snap,
+            new_state=BaseService._snapshot(tarefa, _AUDIT_TAREFA),
+            actor_id=ator_id,
+        )
+        db.session.commit()
+        return tarefa
+
+    @staticmethod
+    def descartar(tarefa_id: int, motivo: str, ator_id: int) -> Tarefa:
+        """Arquiva uma tarefa avulsa vencida com justificativa (2.14f — "Descartar").
+
+        Diferente de excluir: a tarefa vira `CANCELADA` (visível no histórico
+        e nos relatórios) e a justificativa fica registrada como comentário —
+        "por que isto não vai ser feito" é informação, não deve desaparecer.
+
+        Args:
+            tarefa_id: PK da tarefa (não deletada).
+            motivo: Justificativa. Obrigatória — descartar sem dizer por quê
+                defeata o propósito do acerto de contas, que é criar um rastro
+                de decisão, não só limpar a tela.
+            ator_id: Quem descartou — autor do comentário e ator da auditoria.
+
+        Returns:
+            Tarefa cancelada.
+
+        Raises:
+            ValueError: Tarefa não encontrada, pertence a uma rotina, ou
+                motivo vazio.
+        """
+        tarefa = TarefaService._get_ativa(tarefa_id)
+        if tarefa.molde_id is not None:
+            raise ValueError(
+                "Esta tarefa pertence a uma rotina — encerre ou pause a "
+                "rotina em vez de descartar a ocorrência."
+            )
+        motivo = (motivo or "").strip()
+        BaseService._require(motivo, "motivo")
+
+        TarefaService.mudar_status(tarefa_id, StatusTarefa.CANCELADA, ator_id=ator_id)
+        TarefaService.comentar(tarefa_id, f"Descartada: {motivo}", autor_id=ator_id)
+        return tarefa
+
+    # ------------------------------------------------------------------
     # Helpers privados
     # ------------------------------------------------------------------
 
