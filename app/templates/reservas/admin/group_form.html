@@ -63,7 +63,8 @@
           <option value="">Nenhum — este é um grupo raiz</option>
           {% for pg in parent_groups %}
           <option value="{{ pg.id }}"
-                  {% if group and group.parent_id == pg.id %}selected{% endif %}>
+                  {% if group and group.parent_id == pg.id %}selected
+                  {% elif not group and selected_parent_id and selected_parent_id == pg.id %}selected{% endif %}>
             {{ pg.display_path }}
           </option>
           {% endfor %}

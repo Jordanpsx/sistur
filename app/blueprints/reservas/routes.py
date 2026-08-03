@@ -4509,16 +4509,30 @@ def admin_listar_recursos():
     """Lista todos os ReservaResource (capacidades/estoque físico) ativos.
 
     Organiza os dados em uma estrutura de árvore baseada em ReservaGroup.
+
+    Query params:
+        source_id (int, opcional): filtra recursos exibidos por local/venue.
+            Quando ausente, mostra recursos de todos os locais (padrão atual).
     """
+    selected_source_id = request.args.get("source_id", type=int)
+
     # 1. Fetch all active groups (ordered)
     all_groups = db.session.query(ReservaGroup).filter(
         ReservaGroup.deleted_at.is_(None)
     ).order_by(ReservaGroup.sort_order, ReservaGroup.name).all()
 
-    # 2. Fetch all active resources
-    all_resources = db.session.query(ReservaResource).filter(
+    # 2. Fetch all active resources (optionally filtered by venue)
+    resources_query = db.session.query(ReservaResource).filter(
         ReservaResource.deleted_at.is_(None)
-    ).order_by(ReservaResource.name).all()
+    )
+    if selected_source_id:
+        resources_query = resources_query.filter(ReservaResource.source_id == selected_source_id)
+    all_resources = resources_query.order_by(ReservaResource.name).all()
+
+    # 2b. Sources for the venue filter dropdown
+    sources = db.session.query(ReservaSource).filter(
+        ReservaSource.deleted_at.is_(None)
+    ).order_by(ReservaSource.name).all()
 
     # 3. Organize recursively
     resources_by_group = {}
@@ -4544,6 +4558,8 @@ def admin_listar_recursos():
         "reservas/admin/resources_list.html",
         root_groups=root_groups,
         ungrouped_resources=ungrouped_resources,
+        sources=sources,
+        selected_source_id=selected_source_id,
     )
 
 
@@ -4553,13 +4569,18 @@ def admin_listar_recursos():
 def admin_criar_recurso():
     """Cria um novo ReservaResource (capacity/inventory pool).
 
-    GET: Renderiza formulário em branco
+    GET: Renderiza formulário em branco, com suporte a pré-seleção via
+        query string (`group_id`, `source_id`) — usado pelo botão
+        "Criar recurso aqui" na árvore de agrupamentos.
     POST: Processa submissão do formulário
 
     Returns:
         GET: Renderização de reservas/admin/resource_form.html
         POST: Redirect para admin_listar_recursos() ou renderiza form com erros
     """
+    selected_group_id = request.args.get("group_id", type=int)
+    selected_source_id = request.args.get("source_id", type=int)
+
     # Fetch all active sources and groups for dropdowns
     sources = db.session.query(ReservaSource).filter(
         ReservaSource.deleted_at.is_(None)
@@ -4682,7 +4703,12 @@ def admin_criar_recurso():
         flash(f"Recurso '{name}' criado com sucesso.", "success")
         return __import__('flask').redirect(__import__('flask').url_for("reservas.admin_listar_recursos"))
 
-    return render_template("reservas/admin/resource_form.html", resource=None, sources=sources, groups=groups)
+    return render_template(
+        "reservas/admin/resource_form.html",
+        resource=None, sources=sources, groups=groups,
+        selected_group_id=selected_group_id,
+        selected_source_id=selected_source_id,
+    )
 
 
 @bp.route("/admin/recursos/<int:resource_id>/editar", methods=["GET", "POST"])
@@ -4971,6 +4997,10 @@ def admin_criar_grupo():
         description (str): Descrição explicativa (opcional).
         sort_order (int): Ordem de exibição (opcional, padrão 0).
 
+    Query params (GET):
+        parent_id (int, opcional): pré-seleciona o grupo pai — usado pelo
+            botão "Criar grupo filho" na árvore de agrupamentos.
+
     Returns:
         GET: Renderização de reservas/admin/group_form.html com formulário vazio.
         POST: Redirect para admin_listar_grupos() ou formulário com erro (400).
@@ -4996,6 +5026,7 @@ def admin_criar_grupo():
             group=None,
             sources=sources,
             parent_groups=parent_groups,
+            selected_parent_id=request.args.get("parent_id", type=int),
         )
 
     name = request.form.get("name", "").strip()

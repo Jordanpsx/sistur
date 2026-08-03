@@ -38,7 +38,8 @@
           {% for source in sources %}
           <option value="{{ source.id }}"
                   {% if resource and resource.source_id == source.id %}selected
-                  {% elif not resource and loop.first %}selected{% endif %}>
+                  {% elif not resource and selected_source_id and selected_source_id == source.id %}selected
+                  {% elif not resource and not selected_source_id and loop.first %}selected{% endif %}>
             {{ source.name }}
           </option>
           {% endfor %}
@@ -55,7 +56,8 @@
           <option value="">Nenhum — exibe sem grupo</option>
           {% for group in groups %}
           <option value="{{ group.id }}"
-                  {% if resource and resource.group_id == group.id %}selected{% endif %}>
+                  {% if resource and resource.group_id == group.id %}selected
+                  {% elif not resource and selected_group_id and selected_group_id == group.id %}selected{% endif %}>
             {{ group.display_path }}
           </option>
           {% endfor %}
