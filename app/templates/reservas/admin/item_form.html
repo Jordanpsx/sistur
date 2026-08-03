@@ -185,7 +185,8 @@
           <option value="">Nenhum — exibe sem prefixo de grupo</option>
           {% for group in groups %}
           <option value="{{ group.id }}"
-                  {% if item and item.group_id == group.id %}selected{% endif %}>
+                  {% if item and item.group_id == group.id %}selected
+                  {% elif not item and selected_group_id and selected_group_id == group.id %}selected{% endif %}>
             {{ group.display_path }}
           </option>
           {% endfor %}

@@ -5000,11 +5000,12 @@ def admin_criar_grupo():
     Query params (GET):
         parent_id (int, opcional): pré-seleciona o grupo pai — usado pelo
             botão "Criar grupo filho" na árvore de agrupamentos.
-        next (str, opcional): quando "recursos", o formulário retorna para
-            admin_listar_recursos() em vez de admin_listar_grupos() após o
-            POST — usado pelos botões "Criar grupo filho" e "Novo Grupo"
-            na tela de recursos físicos, para manter o usuário no contexto
-            da árvore de agrupamentos.
+        next (str, opcional): "recursos" ou "itens" fazem o formulário
+            retornar para admin_listar_recursos() ou admin_listar_itens()
+            (respectivamente) em vez de admin_listar_grupos() após o POST —
+            usado pelos botões "Criar grupo filho" e "Novo Grupo" nas telas
+            de recursos físicos e itens/tarifas, para manter o usuário no
+            contexto da árvore de agrupamentos.
 
     Returns:
         GET: Renderização de reservas/admin/group_form.html com formulário vazio.
@@ -5101,9 +5102,11 @@ def admin_criar_grupo():
 
 
     flash(f"Grupo '{name}' criado com sucesso.", "success")
-    if next_target == "recursos":
-        return redirect(url_for("reservas.admin_listar_recursos"))
-    return redirect(url_for("reservas.admin_listar_grupos"))
+    next_redirects = {
+        "recursos": "reservas.admin_listar_recursos",
+        "itens": "reservas.admin_listar_itens",
+    }
+    return redirect(url_for(next_redirects.get(next_target, "reservas.admin_listar_grupos")))
 
 
 @bp.route("/admin/grupos/<int:group_id>/editar", methods=["GET", "POST"])
@@ -5264,32 +5267,61 @@ def admin_deletar_grupo(group_id: int):
 @login_required
 @require_permission("reservas", "create")
 def admin_listar_itens():
-    """Lista todos os ReservaItem ativos (deleted_at IS NULL) agrupados por ReservaGroup.
+    """Lista todos os ReservaItem ativos (deleted_at IS NULL) em árvore de ReservaGroup.
+
+    Organiza os dados em uma estrutura de árvore baseada em ReservaGroup, no mesmo
+    padrão de admin_listar_recursos() — grupos raiz expansíveis revelando sub-grupos
+    e itens (ao invés do agrupamento de nível único usado anteriormente).
 
     Também fornece ``slugs_data`` para o modal de dicionário de slugs, contendo
     apenas itens com ``internal_slug`` preenchido.
+
+    Query params:
+        source_id (int, opcional): filtra itens exibidos por local/venue, via join
+            em ReservaCategory (ReservaItem não tem source_id direto). Quando
+            ausente, mostra itens de todos os locais (padrão atual).
     """
-    all_items = db.session.query(ReservaItem).filter(
+    selected_source_id = request.args.get("source_id", type=int)
+
+    # 1. Fetch all active groups (ordered)
+    all_groups = db.session.query(ReservaGroup).filter(
+        ReservaGroup.deleted_at.is_(None)
+    ).order_by(ReservaGroup.sort_order, ReservaGroup.name).all()
+
+    # 2. Fetch all active items (optionally filtered by venue via category join)
+    items_query = db.session.query(ReservaItem).filter(
         ReservaItem.deleted_at.is_(None)
-    ).order_by(ReservaItem.name).all()
+    )
+    if selected_source_id:
+        items_query = items_query.join(ReservaItem.category).filter(
+            ReservaCategory.source_id == selected_source_id
+        )
+    all_items = items_query.order_by(ReservaItem.name).all()
 
-    # Grouping by ReservaGroup
-    grouped_items = {} # group_id -> {"group": group_obj, "items_list": [...]}
+    # 2b. Sources for the venue filter dropdown
+    sources = db.session.query(ReservaSource).filter(
+        ReservaSource.deleted_at.is_(None)
+    ).order_by(ReservaSource.name).all()
+
+    # 3. Organize recursively
+    items_by_group = {}
     ungrouped_items = []
-
     for item in all_items:
         if item.group_id:
-            if item.group_id not in grouped_items:
-                grouped_items[item.group_id] = {"group": item.group, "items_list": []}
-            grouped_items[item.group_id]["items_list"].append(item)
+            if item.group_id not in items_by_group:
+                items_by_group[item.group_id] = []
+            items_by_group[item.group_id].append(item)
         else:
             ungrouped_items.append(item)
 
-    # Sort groups by sort_order/name
-    sorted_groups = sorted(
-        grouped_items.values(),
-        key=lambda x: (x["group"].sort_order, x["group"].name)
-    )
+    # Build tree
+    group_map = {g.id: {"group": g, "children": [], "items_list": items_by_group.get(g.id, [])} for g in all_groups}
+    root_groups = []
+    for g in all_groups:
+        if g.parent_id and g.parent_id in group_map:
+            group_map[g.parent_id]["children"].append(group_map[g.id])
+        else:
+            root_groups.append(group_map[g.id])
 
     # Slug dictionary — apenas itens com internal_slug preenchido
     slug_items = (
@@ -5315,9 +5347,11 @@ def admin_listar_itens():
 
     return render_template(
         "reservas/admin/items_list.html",
-        sorted_groups=sorted_groups,
+        root_groups=root_groups,
         ungrouped_items=ungrouped_items,
         slugs_data=slugs_data,
+        sources=sources,
+        selected_source_id=selected_source_id,
     )
 
 
@@ -5326,6 +5360,10 @@ def admin_listar_itens():
 @require_permission("reservas", "create")
 def admin_criar_item():
     """GET: Exibe formulário vazio. POST: Cria novo ReservaItem.
+
+    Query params (GET):
+        group_id (int, opcional): pré-seleciona o grupo — usado pelo botão
+            "Criar item aqui" na árvore de agrupamentos.
 
     Returns:
         GET: Template com formulário vazio.
@@ -5349,6 +5387,7 @@ def admin_criar_item():
             item=None,
             categories=categories,
             groups=groups,
+            selected_group_id=request.args.get("group_id", type=int),
         )
 
     # POST: Create new item
