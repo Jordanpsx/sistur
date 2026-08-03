@@ -5000,10 +5000,16 @@ def admin_criar_grupo():
     Query params (GET):
         parent_id (int, opcional): pré-seleciona o grupo pai — usado pelo
             botão "Criar grupo filho" na árvore de agrupamentos.
+        next (str, opcional): quando "recursos", o formulário retorna para
+            admin_listar_recursos() em vez de admin_listar_grupos() após o
+            POST — usado pelos botões "Criar grupo filho" e "Novo Grupo"
+            na tela de recursos físicos, para manter o usuário no contexto
+            da árvore de agrupamentos.
 
     Returns:
         GET: Renderização de reservas/admin/group_form.html com formulário vazio.
-        POST: Redirect para admin_listar_grupos() ou formulário com erro (400).
+        POST: Redirect para admin_listar_grupos() (ou admin_listar_recursos()
+            se `next=recursos`) ou formulário com erro (400).
     """
     from datetime import datetime, timezone
 
@@ -5027,6 +5033,7 @@ def admin_criar_grupo():
             sources=sources,
             parent_groups=parent_groups,
             selected_parent_id=request.args.get("parent_id", type=int),
+            next=request.args.get("next", ""),
         )
 
     name = request.form.get("name", "").strip()
@@ -5034,6 +5041,7 @@ def admin_criar_grupo():
     parent_id_raw = request.form.get("parent_id", "").strip()
     description = request.form.get("description", "").strip() or None
     sort_order_raw = request.form.get("sort_order", "0").strip()
+    next_target = request.form.get("next", "")
 
     def _render_error(msg: str):
         return render_template(
@@ -5042,6 +5050,7 @@ def admin_criar_grupo():
             sources=sources,
             parent_groups=parent_groups,
             error=msg,
+            next=next_target,
         ), 400
 
     if not name:
@@ -5092,6 +5101,8 @@ def admin_criar_grupo():
 
 
     flash(f"Grupo '{name}' criado com sucesso.", "success")
+    if next_target == "recursos":
+        return redirect(url_for("reservas.admin_listar_recursos"))
     return redirect(url_for("reservas.admin_listar_grupos"))
 
 
