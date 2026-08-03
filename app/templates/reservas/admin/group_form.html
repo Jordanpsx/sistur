@@ -16,6 +16,9 @@
 
 {% block reservas_content %}
 
+{% set inherited_group = group if (group and group.parent_id) else ((parent_groups | selectattr('id', 'equalto', selected_parent_id) | first) if (not group and selected_parent_id) else None) %}
+{% set inherited_names = (inherited_group.effective_sources | map(attribute='name') | list | join(', ')) if inherited_group else '' %}
+
 <div class="max-w-lg">
 
   {% if error %}
@@ -64,9 +67,10 @@
           Grupo Pai <span class="text-content-muted font-normal">(opcional)</span>
         </label>
         <select id="parent_id" name="parent_id" class="r-select">
-          <option value="">Nenhum — este é um grupo raiz</option>
+          <option value="" data-source-names="">Nenhum — este é um grupo raiz</option>
           {% for pg in parent_groups %}
           <option value="{{ pg.id }}"
+                  data-source-names="{{ pg.effective_sources | map(attribute='name') | list | join(', ') }}"
                   {% if group and group.parent_id == pg.id %}selected
                   {% elif not group and selected_parent_id and selected_parent_id == pg.id %}selected{% endif %}>
             {{ pg.display_path }}
@@ -79,23 +83,36 @@
         </p>
       </div>
 
-      <!-- Source scope -->
-      <div class="mb-5">
-        <label class="r-label" for="source_id">
-          Fonte (Escopo) <span class="text-content-muted font-normal">(opcional)</span>
-        </label>
-        <select id="source_id" name="source_id" class="r-select">
-          <option value="">Global — aparece em todas as fontes</option>
+      <!-- Sources (root groups only — sub-groups always inherit the parent's) -->
+      <div class="mb-5" id="sources-fieldset" style="{% if inherited_group %}display:none;{% endif %}">
+        <label class="r-label r-label-req">Locais</label>
+        <div class="flex flex-col gap-2 mt-1">
           {% for source in sources %}
-          <option value="{{ source.id }}"
-                  {% if group and group.source_id == source.id %}selected{% endif %}>
-            {{ source.name }}
-          </option>
+          <label class="r-check-wrap" for="source_id_{{ source.id }}">
+            <input type="checkbox"
+                   id="source_id_{{ source.id }}"
+                   name="source_ids"
+                   value="{{ source.id }}"
+                   {% if group and source in group.sources %}checked{% endif %} />
+            <span>{{ source.name }}</span>
+          </label>
           {% endfor %}
-        </select>
+        </div>
         <p class="r-hint">
-          Deixe em branco para grupo global. Selecione uma fonte para
-          white-label por cliente (ex: grupos específicos do "Parque Vinhedo").
+          Selecione ao menos um local. Um grupo pode pertencer a vários locais
+          (ex: um grupo compartilhado entre "Cachoeira" e "Vinhedo").
+        </p>
+      </div>
+
+      <!-- Inherited sources (sub-groups only) -->
+      <div class="mb-5" id="inherited-sources-note" style="{% if not inherited_group %}display:none;{% endif %}">
+        <label class="r-label">Locais</label>
+        <p class="r-input" style="background: var(--c-surface-2); cursor: default;">
+          Herdado do grupo pai: <strong id="inherited-sources-text">{{ inherited_names or '—' }}</strong>
+        </p>
+        <p class="r-hint">
+          Sub-grupos sempre acompanham o(s) local(is) do grupo pai — não é
+          possível definir um local diferente aqui.
         </p>
       </div>
 
@@ -146,4 +163,29 @@
 
 </div>
 
+{% endblock %}
+
+{% block extra_js %}
+<script>
+(function () {
+  const parentSelect = document.getElementById('parent_id');
+  const sourcesFieldset = document.getElementById('sources-fieldset');
+  const inheritedNote = document.getElementById('inherited-sources-note');
+  const inheritedNoteText = document.getElementById('inherited-sources-text');
+  if (!parentSelect || !sourcesFieldset || !inheritedNote) return;
+
+  function sync() {
+    const opt = parentSelect.options[parentSelect.selectedIndex];
+    const hasParent = !!parentSelect.value;
+    sourcesFieldset.style.display = hasParent ? 'none' : '';
+    inheritedNote.style.display = hasParent ? '' : 'none';
+    if (hasParent) {
+      inheritedNoteText.textContent = (opt && opt.dataset.sourceNames) || '—';
+    }
+  }
+
+  parentSelect.addEventListener('change', sync);
+  sync();
+})();
+</script>
 {% endblock %}

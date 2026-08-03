@@ -53,7 +53,7 @@ def catalogo_pdv(db):
         category=cat_loja,
     )
 
-    grupo = ReservaGroup(name="Acessos", source=source)
+    grupo = ReservaGroup(name="Acessos", sources=[source])
     db.session.add(grupo)
     db.session.flush()
     recurso = ReservaResource(

@@ -118,7 +118,7 @@ def _seed(app, stock: int):
         db.session.flush()
 
         cat = ReservaCategory(name="Day Use", source_id=source.id)
-        grupo = ReservaGroup(name="Acessos", source_id=source.id)
+        grupo = ReservaGroup(name="Acessos", sources=[source])
         db.session.add_all([cat, grupo])
         db.session.flush()
 

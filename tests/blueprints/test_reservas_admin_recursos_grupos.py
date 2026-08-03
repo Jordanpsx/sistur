@@ -67,7 +67,7 @@ class TestCriarRecurso:
         with app.app_context():
             source = _source()
             source_id = source.id
-            grupo = ReservaGroup(source_id=None, name="Churrasqueiras")
+            grupo = ReservaGroup(name="Churrasqueiras", sources=[source])
             _db.session.add(grupo)
             _db.session.commit()
             grupo_id = grupo.id
@@ -118,7 +118,7 @@ class TestCriarRecurso:
         funcionario_id = _setup_operador(app, db)
         with app.app_context():
             source_id = _source().id
-            grupo = ReservaGroup(source_id=None, name="Entradas")
+            grupo = ReservaGroup(name="Entradas")
             _db.session.add(grupo)
             _db.session.commit()
             grupo_id = grupo.id
@@ -134,11 +134,13 @@ class TestCriarRecurso:
 class TestCriarGrupo:
     def test_cria_grupo_raiz(self, app, db, client):
         funcionario_id = _setup_operador(app, db)
+        with app.app_context():
+            source_id = _source().id
         _login(client, funcionario_id)
 
         resp = client.post(
             "/reservas/admin/grupos/novo",
-            data={"name": "Camping"},
+            data={"name": "Camping", "source_ids": [str(source_id)]},
         )
 
         assert resp.status_code == 302
@@ -147,11 +149,21 @@ class TestCriarGrupo:
             grupo = _db.session.query(ReservaGroup).filter_by(name="Camping").first()
             assert grupo is not None
             assert grupo.parent_id is None
+            assert [s.id for s in grupo.sources] == [source_id]
+
+    def test_grupo_raiz_sem_local_retorna_erro(self, app, db, client):
+        funcionario_id = _setup_operador(app, db)
+        _login(client, funcionario_id)
+
+        resp = client.post("/reservas/admin/grupos/novo", data={"name": "Camping"})
+
+        assert resp.status_code == 400
+        assert "Selecione ao menos um local" in resp.get_data(as_text=True)
 
     def test_cria_subgrupo_vinculado_ao_pai(self, app, db, client):
         funcionario_id = _setup_operador(app, db)
         with app.app_context():
-            pai = ReservaGroup(source_id=None, name="Churrasqueiras")
+            pai = ReservaGroup(name="Churrasqueiras", sources=[_source()])
             _db.session.add(pai)
             _db.session.commit()
             pai_id = pai.id
@@ -168,15 +180,21 @@ class TestCriarGrupo:
             assert filho is not None
             assert filho.parent_id == pai_id
             assert filho.display_path == "Churrasqueiras > Pequenas"
+            assert filho.sources == []
+            assert [s.name for s in filho.effective_sources] == ["Cachoeira"]
 
     def test_nome_duplicado_no_mesmo_escopo_retorna_erro(self, app, db, client):
         funcionario_id = _setup_operador(app, db)
         with app.app_context():
-            _db.session.add(ReservaGroup(source_id=None, name="Camping"))
+            source_id = _source().id
+            _db.session.add(ReservaGroup(name="Camping", sources=[_db.session.get(ReservaSource, source_id)]))
             _db.session.commit()
 
         _login(client, funcionario_id)
-        resp = client.post("/reservas/admin/grupos/novo", data={"name": "Camping"})
+        resp = client.post(
+            "/reservas/admin/grupos/novo",
+            data={"name": "Camping", "source_ids": [str(source_id)]},
+        )
 
         assert resp.status_code == 400
         assert "já existe" in resp.get_data(as_text=True)
@@ -184,7 +202,7 @@ class TestCriarGrupo:
     def test_get_prefila_parent_id_da_query_string(self, app, db, client):
         funcionario_id = _setup_operador(app, db)
         with app.app_context():
-            pai = ReservaGroup(source_id=None, name="Churrasqueiras")
+            pai = ReservaGroup(name="Churrasqueiras", sources=[_source()])
             _db.session.add(pai)
             _db.session.commit()
             pai_id = pai.id
@@ -199,11 +217,13 @@ class TestCriarGrupo:
 
     def test_next_recursos_redireciona_para_tela_de_recursos(self, app, db, client):
         funcionario_id = _setup_operador(app, db)
+        with app.app_context():
+            source_id = _source().id
         _login(client, funcionario_id)
 
         resp = client.post(
             "/reservas/admin/grupos/novo",
-            data={"name": "Camping", "next": "recursos"},
+            data={"name": "Camping", "next": "recursos", "source_ids": [str(source_id)]},
         )
 
         assert resp.status_code == 302
@@ -211,11 +231,13 @@ class TestCriarGrupo:
 
     def test_sem_next_redireciona_para_listagem_de_grupos(self, app, db, client):
         funcionario_id = _setup_operador(app, db)
+        with app.app_context():
+            source_id = _source().id
         _login(client, funcionario_id)
 
         resp = client.post(
             "/reservas/admin/grupos/novo",
-            data={"name": "Trilhas"},
+            data={"name": "Trilhas", "source_ids": [str(source_id)]},
         )
 
         assert resp.status_code == 302
@@ -262,16 +284,16 @@ class TestListarRecursosComFiltroDeVenue:
         assert "Recurso A" in html
         assert "Recurso B" not in html
 
-    def test_filtro_por_source_id_mostra_apenas_grupos_daquele_local_e_globais(self, app, db, client):
+    def test_filtro_por_source_id_mostra_apenas_grupos_daquele_local_ou_com_vinculo(self, app, db, client):
         funcionario_id = _setup_operador(app, db)
         with app.app_context():
             s1 = _source("Cachoeira")
             s2 = _source("Vinhedo")
             s1_id = s1.id
             _db.session.add_all([
-                ReservaGroup(source_id=s1.id, name="Grupo Cachoeira"),
-                ReservaGroup(source_id=s2.id, name="Grupo Vinhedo"),
-                ReservaGroup(source_id=None, name="Grupo Global"),
+                ReservaGroup(name="Grupo Cachoeira", sources=[s1]),
+                ReservaGroup(name="Grupo Vinhedo", sources=[s2]),
+                ReservaGroup(name="Grupo Compartilhado", sources=[s1, s2]),
             ])
             _db.session.commit()
 
@@ -281,13 +303,35 @@ class TestListarRecursosComFiltroDeVenue:
         assert resp.status_code == 200
         html = resp.get_data(as_text=True)
         assert "Grupo Cachoeira" in html
-        assert "Grupo Global" in html
+        assert "Grupo Compartilhado" in html
+        assert "Grupo Vinhedo" not in html
+
+    def test_filtro_por_source_id_mostra_arvore_inteira_do_subgrupo_herdado(self, app, db, client):
+        funcionario_id = _setup_operador(app, db)
+        with app.app_context():
+            s1 = _source("Cachoeira")
+            s2 = _source("Vinhedo")
+            s1_id = s1.id
+            pai = ReservaGroup(name="Grupo Cachoeira", sources=[s1])
+            _db.session.add(pai)
+            _db.session.commit()
+            filho = ReservaGroup(name="Sub Cachoeira", parent_id=pai.id)
+            _db.session.add(filho)
+            _db.session.add(ReservaGroup(name="Grupo Vinhedo", sources=[s2]))
+            _db.session.commit()
+
+        _login(client, funcionario_id)
+        resp = client.get(f"/reservas/admin/recursos?source_id={s1_id}")
+
+        assert resp.status_code == 200
+        html = resp.get_data(as_text=True)
+        assert "Sub Cachoeira" in html
         assert "Grupo Vinhedo" not in html
 
     def test_botoes_criar_recurso_e_criar_grupo_filho_aparecem_por_grupo(self, app, db, client):
         funcionario_id = _setup_operador(app, db)
         with app.app_context():
-            grupo = ReservaGroup(source_id=None, name="Entradas")
+            grupo = ReservaGroup(name="Entradas")
             _db.session.add(grupo)
             _db.session.commit()
             grupo_id = grupo.id

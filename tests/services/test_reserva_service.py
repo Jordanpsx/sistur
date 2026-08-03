@@ -383,7 +383,7 @@ def churrasqueiras(db):
     db.session.add(cat)
     db.session.flush()
 
-    grupo = ReservaGroup(name="Churrasqueiras", source_id=source.id)
+    grupo = ReservaGroup(name="Churrasqueiras", sources=[source])
     db.session.add(grupo)
     db.session.flush()
 

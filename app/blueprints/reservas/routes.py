@@ -4512,20 +4512,22 @@ def admin_listar_recursos():
 
     Query params:
         source_id (int, opcional): filtra recursos e grupos exibidos por
-            local/venue. Um grupo aparece se pertencer àquele local
-            (ReservaGroup.source_id) ou for global (source_id NULL — grupos
-            globais aparecem em todos os locais, por definição). Quando
+            local/venue. Uma raiz de agrupamento aparece se seus `sources`
+            incluírem aquele local — sub-grupos sempre herdam do ancestral
+            raiz, então a árvore inteira daquela raiz acompanha. Quando
             ausente, mostra tudo de todos os locais (padrão atual).
     """
     selected_source_id = request.args.get("source_id", type=int)
 
-    # 1. Fetch all active groups (ordered), scoped to the selected venue
-    groups_query = db.session.query(ReservaGroup).filter(ReservaGroup.deleted_at.is_(None))
-    if selected_source_id:
-        groups_query = groups_query.filter(
-            db.or_(ReservaGroup.source_id.is_(None), ReservaGroup.source_id == selected_source_id)
-        )
-    all_groups = groups_query.order_by(ReservaGroup.sort_order, ReservaGroup.name).all()
+    # 1. Fetch all active groups (ordered) — filtragem por venue acontece
+    # depois de montar a árvore (ver root_groups abaixo), pois sub-grupos
+    # não têm `sources` próprios.
+    all_groups = (
+        db.session.query(ReservaGroup)
+        .filter(ReservaGroup.deleted_at.is_(None))
+        .order_by(ReservaGroup.sort_order, ReservaGroup.name)
+        .all()
+    )
 
     # 2. Fetch all active resources (optionally filtered by venue)
     resources_query = db.session.query(ReservaResource).filter(
@@ -4559,6 +4561,12 @@ def admin_listar_recursos():
             group_map[g.parent_id]["children"].append(group_map[g.id])
         else:
             root_groups.append(group_map[g.id])
+
+    if selected_source_id:
+        root_groups = [
+            rg for rg in root_groups
+            if selected_source_id in {s.id for s in rg["group"].sources}
+        ]
 
     return render_template(
         "reservas/admin/resources_list.html",
@@ -4973,21 +4981,56 @@ def admin_excluir_definitivo_recurso(resource_id):
 @login_required
 @require_permission("reservas", "create")
 def admin_listar_grupos():
-    """Lista todos os ReservaGroup ativos (deleted_at IS NULL).
+    """Lista todos os ReservaGroup ativos (deleted_at IS NULL) em árvore.
 
-    Apresenta grupos ordenados por fonte, então por sort_order e nome.
-    Sub-grupos são identificados pelo parent_id não nulo.
+    Organiza os dados em uma estrutura de árvore (raiz → sub-grupos em
+    profundidade arbitrária), mesmo padrão de admin_listar_recursos() e
+    admin_listar_itens().
+
+    Query params:
+        source_id (int, opcional): filtra a árvore por local/venue — mostra
+            apenas as raízes cujos `sources` incluem o local selecionado
+            (e toda a sua descendência, já que sub-grupos sempre herdam o
+            local do ancestral raiz). Quando ausente, mostra tudo.
 
     Returns:
         Renderização de reservas/admin/groups_list.html.
     """
-    groups = (
+    selected_source_id = request.args.get("source_id", type=int)
+
+    all_groups = (
         db.session.query(ReservaGroup)
         .filter(ReservaGroup.deleted_at.is_(None))
         .order_by(ReservaGroup.sort_order, ReservaGroup.name)
         .all()
     )
-    return render_template("reservas/admin/groups_list.html", groups=groups)
+    sources = (
+        db.session.query(ReservaSource)
+        .filter(ReservaSource.deleted_at.is_(None))
+        .order_by(ReservaSource.name)
+        .all()
+    )
+
+    group_map = {g.id: {"group": g, "children": []} for g in all_groups}
+    root_groups = []
+    for g in all_groups:
+        if g.parent_id and g.parent_id in group_map:
+            group_map[g.parent_id]["children"].append(group_map[g.id])
+        else:
+            root_groups.append(group_map[g.id])
+
+    if selected_source_id:
+        root_groups = [
+            rg for rg in root_groups
+            if selected_source_id in {s.id for s in rg["group"].sources}
+        ]
+
+    return render_template(
+        "reservas/admin/groups_list.html",
+        root_groups=root_groups,
+        sources=sources,
+        selected_source_id=selected_source_id,
+    )
 
 
 @bp.route("/admin/grupos/novo", methods=["GET", "POST"])
@@ -4998,7 +5041,11 @@ def admin_criar_grupo():
 
     Form fields:
         name (str): Nome do grupo (obrigatório).
-        source_id (int): ID da fonte para escopo (opcional — global se vazio).
+        source_ids (list[int]): IDs dos locais aos quais o grupo pertence.
+            Obrigatório (ao menos um) quando `parent_id` vazio (grupo raiz).
+            Ignorado quando `parent_id` é informado — sub-grupos nunca têm
+            locais próprios, sempre herdam do ancestral raiz dinamicamente
+            via ReservaGroup.effective_sources.
         parent_id (int): ID do grupo pai para criar sub-grupo (opcional).
         description (str): Descrição explicativa (opcional).
         sort_order (int): Ordem de exibição (opcional, padrão 0).
@@ -5018,8 +5065,6 @@ def admin_criar_grupo():
         POST: Redirect para admin_listar_grupos() (ou admin_listar_recursos()
             se `next=recursos`) ou formulário com erro (400).
     """
-    from datetime import datetime, timezone
-
     sources = (
         db.session.query(ReservaSource)
         .filter(ReservaSource.deleted_at.is_(None))
@@ -5044,7 +5089,7 @@ def admin_criar_grupo():
         )
 
     name = request.form.get("name", "").strip()
-    source_id_raw = request.form.get("source_id", "").strip()
+    source_ids_raw = request.form.getlist("source_ids")
     parent_id_raw = request.form.get("parent_id", "").strip()
     description = request.form.get("description", "").strip() or None
     sort_order_raw = request.form.get("sort_order", "0").strip()
@@ -5063,46 +5108,56 @@ def admin_criar_grupo():
     if not name:
         return _render_error("Nome do grupo é obrigatório.")
 
-    source_id = None
-    if source_id_raw:
-        try:
-            source_id = int(source_id_raw)
-        except (ValueError, TypeError):
-            return _render_error("Fonte inválida.")
-
     parent_id = None
     if parent_id_raw:
         try:
             parent_id = int(parent_id_raw)
         except (ValueError, TypeError):
             return _render_error("Grupo pai inválido.")
+        parent = db.session.get(ReservaGroup, parent_id)
+        if not parent or parent.deleted_at is not None:
+            return _render_error("Grupo pai inválido.")
+
+    source_objs = []
+    if parent_id is None:
+        try:
+            source_ids = [int(x) for x in source_ids_raw]
+        except (ValueError, TypeError):
+            return _render_error("Local inválido.")
+        if not source_ids:
+            return _render_error("Selecione ao menos um local.")
+        source_objs = (
+            db.session.query(ReservaSource)
+            .filter(ReservaSource.id.in_(source_ids), ReservaSource.deleted_at.is_(None))
+            .all()
+        )
+        if len(source_objs) != len(set(source_ids)):
+            return _render_error("Um ou mais locais selecionados são inválidos.")
 
     try:
         sort_order = int(sort_order_raw) if sort_order_raw else 0
     except (ValueError, TypeError):
         sort_order = 0
 
-    # Verify uniqueness (source_id, name)
-    existing = (
-        db.session.query(ReservaGroup)
-        .filter(
-            ReservaGroup.source_id == source_id,
-            db.func.lower(ReservaGroup.name) == name.lower(),
-            ReservaGroup.deleted_at.is_(None),
-        )
-        .first()
+    # Verify uniqueness among siblings (same parent_id)
+    existing_query = db.session.query(ReservaGroup).filter(
+        db.func.lower(ReservaGroup.name) == name.lower(),
+        ReservaGroup.deleted_at.is_(None),
     )
-    if existing:
-        scope = "global" if source_id is None else "nesta fonte"
-        return _render_error(f"Grupo '{name}' já existe ({scope}).")
+    existing_query = existing_query.filter(
+        ReservaGroup.parent_id.is_(None) if parent_id is None else ReservaGroup.parent_id == parent_id
+    )
+    if existing_query.first():
+        return _render_error(f"Grupo '{name}' já existe neste nível.")
 
     group = ReservaGroup(
-        source_id=source_id,
         parent_id=parent_id,
         name=name,
         description=description,
         sort_order=sort_order,
     )
+    if parent_id is None:
+        group.sources = source_objs
     db.session.add(group)
     db.session.commit()
 
@@ -5160,7 +5215,7 @@ def admin_editar_grupo(group_id: int):
         )
 
     name = request.form.get("name", "").strip()
-    source_id_raw = request.form.get("source_id", "").strip()
+    source_ids_raw = request.form.getlist("source_ids")
     parent_id_raw = request.form.get("parent_id", "").strip()
     description = request.form.get("description", "").strip() or None
     sort_order_raw = request.form.get("sort_order", "0").strip()
@@ -5177,49 +5232,58 @@ def admin_editar_grupo(group_id: int):
     if not name:
         return _render_error("Nome do grupo é obrigatório.")
 
-    source_id = None
-    if source_id_raw:
-        try:
-            source_id = int(source_id_raw)
-        except (ValueError, TypeError):
-            return _render_error("Fonte inválida.")
-
     parent_id = None
     if parent_id_raw:
         try:
             parent_id = int(parent_id_raw)
         except (ValueError, TypeError):
             return _render_error("Grupo pai inválido.")
+        parent = db.session.get(ReservaGroup, parent_id)
+        if not parent or parent.deleted_at is not None:
+            return _render_error("Grupo pai inválido.")
 
     # Prevent self-reference
     if parent_id == group_id:
         return _render_error("Um grupo não pode ser seu próprio pai.")
+
+    source_objs = []
+    if parent_id is None:
+        try:
+            source_ids = [int(x) for x in source_ids_raw]
+        except (ValueError, TypeError):
+            return _render_error("Local inválido.")
+        if not source_ids:
+            return _render_error("Selecione ao menos um local.")
+        source_objs = (
+            db.session.query(ReservaSource)
+            .filter(ReservaSource.id.in_(source_ids), ReservaSource.deleted_at.is_(None))
+            .all()
+        )
+        if len(source_objs) != len(set(source_ids)):
+            return _render_error("Um ou mais locais selecionados são inválidos.")
 
     try:
         sort_order = int(sort_order_raw) if sort_order_raw else 0
     except (ValueError, TypeError):
         sort_order = 0
 
-    # Verify uniqueness excluding current
-    existing = (
-        db.session.query(ReservaGroup)
-        .filter(
-            ReservaGroup.id != group_id,
-            ReservaGroup.source_id == source_id,
-            db.func.lower(ReservaGroup.name) == name.lower(),
-            ReservaGroup.deleted_at.is_(None),
-        )
-        .first()
+    # Verify uniqueness among siblings (same parent_id), excluding current
+    existing_query = db.session.query(ReservaGroup).filter(
+        ReservaGroup.id != group_id,
+        db.func.lower(ReservaGroup.name) == name.lower(),
+        ReservaGroup.deleted_at.is_(None),
     )
-    if existing:
-        scope = "global" if source_id is None else "nesta fonte"
-        return _render_error(f"Grupo '{name}' já existe ({scope}).")
+    existing_query = existing_query.filter(
+        ReservaGroup.parent_id.is_(None) if parent_id is None else ReservaGroup.parent_id == parent_id
+    )
+    if existing_query.first():
+        return _render_error(f"Grupo '{name}' já existe neste nível.")
 
-    group.source_id = source_id
     group.parent_id = parent_id
     group.name = name
     group.description = description
     group.sort_order = sort_order
+    group.sources = source_objs if parent_id is None else []
     db.session.commit()
 
 
@@ -5285,21 +5349,22 @@ def admin_listar_itens():
     Query params:
         source_id (int, opcional): filtra itens e grupos exibidos por
             local/venue. Itens são filtrados via join em ReservaCategory
-            (ReservaItem não tem source_id direto). Um grupo aparece se
-            pertencer àquele local (ReservaGroup.source_id) ou for global
-            (source_id NULL — grupos globais aparecem em todos os locais,
-            por definição). Quando ausente, mostra tudo de todos os locais
-            (padrão atual).
+            (ReservaItem não tem source_id direto). Uma raiz de agrupamento
+            aparece se seus `sources` incluírem aquele local — sub-grupos
+            sempre herdam do ancestral raiz. Quando ausente, mostra tudo de
+            todos os locais (padrão atual).
     """
     selected_source_id = request.args.get("source_id", type=int)
 
-    # 1. Fetch all active groups (ordered), scoped to the selected venue
-    groups_query = db.session.query(ReservaGroup).filter(ReservaGroup.deleted_at.is_(None))
-    if selected_source_id:
-        groups_query = groups_query.filter(
-            db.or_(ReservaGroup.source_id.is_(None), ReservaGroup.source_id == selected_source_id)
-        )
-    all_groups = groups_query.order_by(ReservaGroup.sort_order, ReservaGroup.name).all()
+    # 1. Fetch all active groups (ordered) — filtragem por venue acontece
+    # depois de montar a árvore (ver root_groups abaixo), pois sub-grupos
+    # não têm `sources` próprios.
+    all_groups = (
+        db.session.query(ReservaGroup)
+        .filter(ReservaGroup.deleted_at.is_(None))
+        .order_by(ReservaGroup.sort_order, ReservaGroup.name)
+        .all()
+    )
 
     # 2. Fetch all active items (optionally filtered by venue via category join)
     items_query = db.session.query(ReservaItem).filter(
@@ -5335,6 +5400,12 @@ def admin_listar_itens():
             group_map[g.parent_id]["children"].append(group_map[g.id])
         else:
             root_groups.append(group_map[g.id])
+
+    if selected_source_id:
+        root_groups = [
+            rg for rg in root_groups
+            if selected_source_id in {s.id for s in rg["group"].sources}
+        ]
 
     # Slug dictionary — apenas itens com internal_slug preenchido
     slug_items = (

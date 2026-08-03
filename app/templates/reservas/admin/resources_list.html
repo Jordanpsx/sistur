@@ -94,8 +94,9 @@
 
     <div class="mt-2 pl-4 md:pl-8 space-y-4 border-l-2 border-line ml-6">
         {# Group-scoped create actions #}
+        {% set eff_sources = group_data.group.effective_sources %}
         <div class="flex items-center gap-2 flex-wrap">
-            <a href="{{ url_for('reservas.admin_criar_recurso', group_id=group_data.group.id, source_id=group_data.group.source_id) }}"
+            <a href="{{ url_for('reservas.admin_criar_recurso', group_id=group_data.group.id, source_id=(eff_sources[0].id if eff_sources|length == 1 else None)) }}"
                class="inline-flex items-center gap-1.5 px-3 rounded-lg text-xs font-semibold
                       text-teal-700 dark:text-teal-300 bg-teal-50 dark:bg-teal-900/30
                       hover:bg-teal-100 dark:hover:bg-teal-800/40 transition-colors"

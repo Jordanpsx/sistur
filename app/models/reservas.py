@@ -39,6 +39,13 @@ from app.extensions import db
 # ---------------------------------------------------------------------------
 
 
+reserva_group_sources = db.Table(
+    "sistur_reserva_group_sources",
+    db.Column("group_id", db.Integer, db.ForeignKey("sistur_reserva_groups.id", ondelete="CASCADE"), primary_key=True),
+    db.Column("source_id", db.Integer, db.ForeignKey("sistur_reserva_sources.id", ondelete="CASCADE"), primary_key=True),
+)
+
+
 class ReservaGroup(db.Model):
     """Grupo hierárquico para organização visual de itens no painel admin.
 
@@ -50,8 +57,11 @@ class ReservaGroup(db.Model):
     A hierarquia suporta profundidade arbitrária via parent_id (N níveis).
     O atributo display_path percorre toda a cadeia de ancestrais.
 
-    source_id: NULL = grupo global (disponível em qualquer fonte).
-               Integer = grupo exclusivo de uma fonte específica.
+    sources: locais (ReservaSource) aos quais o grupo pertence — relação N:N.
+             Só populada em grupos raiz (parent_id IS NULL); um grupo raiz
+             precisa de ao menos um local. Sub-grupos nunca guardam locais
+             próprios — sempre herdam dinamicamente do ancestral raiz via
+             effective_sources, para nunca divergir do pai.
     parent_id: NULL = grupo raiz. Integer = sub-grupo de outro grupo (qualquer profundidade).
     deleted_at: soft-delete — ativo = deleted_at IS NULL.
     """
@@ -59,12 +69,6 @@ class ReservaGroup(db.Model):
     __tablename__ = "sistur_reserva_groups"
 
     id = db.Column(db.Integer, primary_key=True)
-    source_id = db.Column(
-        db.Integer,
-        db.ForeignKey("sistur_reserva_sources.id", ondelete="CASCADE"),
-        nullable=True,
-        index=True,
-    )
     parent_id = db.Column(
         db.Integer,
         db.ForeignKey("sistur_reserva_groups.id", ondelete="SET NULL"),
@@ -81,12 +85,8 @@ class ReservaGroup(db.Model):
         nullable=False,
     )
 
-    __table_args__ = (
-        db.UniqueConstraint("source_id", "name", name="uq_reserva_group_source_name"),
-    )
-
     # Relationships
-    source = db.relationship("ReservaSource", foreign_keys=[source_id], lazy="select")
+    sources = db.relationship("ReservaSource", secondary=reserva_group_sources, lazy="select")
     parent = db.relationship(
         "ReservaGroup",
         remote_side="ReservaGroup.id",
@@ -122,6 +122,28 @@ class ReservaGroup(db.Model):
             current = current.parent
         return " > ".join(parts)
 
+    @property
+    def effective_sources(self) -> list:
+        """Retorna os locais efetivos do grupo, herdando do ancestral raiz.
+
+        Grupos raiz (parent_id IS NULL) retornam seus próprios `sources`.
+        Sub-grupos sempre herdam do ancestral raiz — nunca guardam locais
+        próprios, para nunca divergir do grupo pai. Protege contra
+        referências circulares via conjunto visited (mesmo padrão de
+        display_path).
+
+        Returns:
+            Lista de ReservaSource do ancestral raiz da árvore.
+        """
+        current = self
+        visited: set[int] = set()
+        while current.parent and current.parent.deleted_at is None:
+            if current.parent.id in visited:
+                break  # guarda contra referência circular
+            visited.add(current.parent.id)
+            current = current.parent
+        return current.sources
+
     def to_dict_recursive(self) -> dict:
         """Serializa o grupo e todos os seus descendentes ativos em estrutura JSON aninhada.
 
@@ -129,7 +151,7 @@ class ReservaGroup(db.Model):
         precisam retornar a hierarquia completa de grupos em uma única chamada.
 
         Returns:
-            Dict com id, name, description, sort_order, source_id e lista children recursiva.
+            Dict com id, name, description, sort_order, source_ids e lista children recursiva.
         """
         return {
             "id": self.id,
@@ -137,7 +159,7 @@ class ReservaGroup(db.Model):
             "display_path": self.display_path,
             "description": self.description,
             "sort_order": self.sort_order,
-            "source_id": self.source_id,
+            "source_ids": [s.id for s in self.effective_sources],
             "children": [
                 child.to_dict_recursive()
                 for child in self.children
@@ -146,10 +168,7 @@ class ReservaGroup(db.Model):
         }
 
     def __repr__(self) -> str:
-        return (
-            f"<ReservaGroup id={self.id} name={self.name!r} "
-            f"parent_id={self.parent_id} source_id={self.source_id}>"
-        )
+        return f"<ReservaGroup id={self.id} name={self.name!r} parent_id={self.parent_id}>"
 
 
 # ---------------------------------------------------------------------------
