@@ -11,6 +11,7 @@ e trilha PdvOfflineSyncLog.
 """
 
 import uuid
+from datetime import datetime, timezone
 
 import pytest
 
@@ -891,3 +892,100 @@ class TestRelatorioTurno:
     def test_nao_encontrado(self, db):
         with pytest.raises(ValueError, match="não encontrado"):
             PdvService.relatorio_turno(9999)
+
+
+
+class TestCatalogoPrecoDoDia:
+    """O catálogo do PDV precisa EXIBIR o mesmo preço que a venda vai COBRAR.
+
+    ReservaService.catalogo() devolve sempre item.price (base). Sem a correção
+    em catalogo_pdv, a tela mostrava o preço base enquanto registrar_venda()
+    cobrava o preço do dia (dia útil / fim de semana / feriado) — divergência
+    invisível em dia útil e que só aparecia no fim de semana ou feriado.
+    """
+
+    @staticmethod
+    def _congelar_data(monkeypatch, quando):
+        """Fixa a data que o catálogo usa como referência de precificação."""
+        import app.services.pdv_service as pdv_mod
+
+        class _DT(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return quando
+
+        monkeypatch.setattr(pdv_mod, "datetime", _DT)
+
+    @staticmethod
+    def _preco_na_tela(source_id, item_id):
+        payload = PdvService.catalogo_pdv(source_id=source_id, favorite_item_ids=[])
+        for categoria in payload["source"]["categories"]:
+            for item in categoria["items"]:
+                if int(item["id"]) == item_id:
+                    return item["price"]
+        raise AssertionError(f"item {item_id} não encontrado no catálogo")
+
+    @staticmethod
+    def _item_tarifado(db, catalogo_pdv, **precos):
+        item = ReservaItem(
+            category_id=catalogo_pdv["lenha"].category_id,
+            name="Inteira",
+            billing_type="FIXED",
+            **precos,
+        )
+        db.session.add(item)
+        db.session.commit()
+        return item
+
+    def test_tela_usa_preco_de_fim_de_semana(self, db, catalogo_pdv, monkeypatch):
+        item = self._item_tarifado(
+            db, catalogo_pdv,
+            price=30, price_weekday=30, price_weekend=35, price_holiday=40,
+        )
+        self._congelar_data(
+            monkeypatch, datetime(2026, 8, 8, 15, 0, tzinfo=timezone.utc)  # sábado
+        )
+        assert self._preco_na_tela(catalogo_pdv["source"].id, item.id) == 35.0
+
+    def test_tela_usa_preco_de_dia_util(self, db, catalogo_pdv, monkeypatch):
+        item = self._item_tarifado(
+            db, catalogo_pdv,
+            price=30, price_weekday=22, price_weekend=35, price_holiday=40,
+        )
+        self._congelar_data(
+            monkeypatch, datetime(2026, 8, 3, 15, 0, tzinfo=timezone.utc)  # segunda
+        )
+        assert self._preco_na_tela(catalogo_pdv["source"].id, item.id) == 22.0
+
+    def test_tela_e_venda_concordam_no_fim_de_semana(self, db, catalogo_pdv, monkeypatch):
+        """O invariante que importa: exibido == cobrado."""
+        from app.services.reserva_pricing_service import ReservaPricingService
+
+        item = self._item_tarifado(
+            db, catalogo_pdv,
+            price=30, price_weekday=30, price_weekend=35, price_holiday=40,
+        )
+        sabado = datetime(2026, 8, 8, 15, 0, tzinfo=timezone.utc)
+        self._congelar_data(monkeypatch, sabado)
+
+        exibido = self._preco_na_tela(catalogo_pdv["source"].id, item.id)
+        cobrado = ReservaPricingService.calculate(
+            source_id=catalogo_pdv["source"].id,
+            check_in_date=datetime(2026, 8, 8),
+            check_out_date=datetime(2026, 8, 8),
+            items=[{"item_id": item.id, "quantity": 1}],
+        )["items_breakdown"][0]["unit_price"]
+
+        assert float(exibido) == float(cobrado) == 35.0
+
+    def test_item_sem_tarifa_por_dia_mantem_preco_base(self, db, catalogo_pdv):
+        preco = self._preco_na_tela(
+            catalogo_pdv["source"].id, catalogo_pdv["lenha"].id
+        )
+        assert preco == float(catalogo_pdv["lenha"].price)
+
+    def test_payload_expoe_a_data_usada_na_precificacao(self, db, catalogo_pdv):
+        payload = PdvService.catalogo_pdv(
+            source_id=catalogo_pdv["source"].id, favorite_item_ids=[]
+        )
+        assert "pricing_date" in payload

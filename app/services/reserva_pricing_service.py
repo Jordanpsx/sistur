@@ -515,6 +515,31 @@ class ReservaPricingService:
         # Dias úteis: weekday 0 (Seg) a 4 (Sex)
         return Decimal(str(item.price_weekday)) if item.price_weekday is not None else base
 
+    @classmethod
+    def precos_do_dia(cls, itens: list[ReservaItem], dia: date) -> dict[int, Decimal]:
+        """Retorna o preço aplicável a cada item em um único dia.
+
+        Aplica a mesma regra de tiered pricing usada em calculate()
+        (feriado > fim de semana > dia útil, com fallback para item.price),
+        carregando os feriados numa única query para todos os itens.
+
+        Serve para telas que precisam EXIBIR o preço de hoje — notadamente o
+        catálogo do PDV — garantindo que o valor mostrado seja o mesmo que a
+        venda vai cobrar.
+
+        Args:
+            itens: ReservaItem a precificar.
+            dia:   Data de referência.
+
+        Returns:
+            Dict {item_id: preço aplicável no dia}.
+        """
+        holiday_set = cls._load_holidays(dia, dia + timedelta(days=1))
+        return {
+            item.id: cls._price_for_day(dia, item, holiday_set)
+            for item in itens
+        }
+
     @staticmethod
     def _find_best_advance_discount(
         source_id: int,

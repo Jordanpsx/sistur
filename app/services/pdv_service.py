@@ -1186,7 +1186,7 @@ class PdvService(BaseService):
         Raises:
             ValueError: Se o venue não existir ou estiver inativo.
         """
-        from app.models.reservas import ReservaResource
+        from app.models.reservas import ReservaCategory, ReservaItem, ReservaResource
 
         catalogo = ReservaService.catalogo(source_id=source_id)
         if not catalogo:
@@ -1225,6 +1225,23 @@ class PdvService(BaseService):
                 "group_path": recurso.get("group_path"),
             })
 
+        # Preço do dia (dia útil / fim de semana / feriado). ReservaService.catalogo()
+        # devolve sempre item.price (base); sem esta correção a tela exibiria o
+        # preço base enquanto registrar_venda() cobraria o preço do dia.
+        # A referência de data é a MESMA de registrar_venda() — exibir e cobrar
+        # precisam concordar mesmo na virada do dia.
+        itens_do_venue = (
+            db.session.query(ReservaItem)
+            .join(ReservaItem.category)
+            .filter(
+                ReservaCategory.source_id == source_id,
+                ReservaItem.deleted_at.is_(None),
+                ReservaCategory.deleted_at.is_(None),
+            )
+            .all()
+        )
+        precos_hoje = ReservaPricingService.precos_do_dia(itens_do_venue, hoje)
+
         for category in source_out.get("categories", []):
             for item in category.get("items", []):
                 group_id = item.get("group_id")
@@ -1237,9 +1254,15 @@ class PdvService(BaseService):
                 item_id = int(item["id"])
                 item["pdv_is_favorite"] = item_id in favorite_rank
                 item["pdv_favorite_rank"] = favorite_rank.get(item_id)
+                if item_id in precos_hoje:
+                    item["price"] = float(precos_hoje[item_id])
 
         return {
             "source": source_out,
+            # Data usada para precificar. A SPA guarda o catálogo em IndexedDB
+            # para o modo offline; comparar com a data corrente permite detectar
+            # um catálogo do dia anterior (turno que atravessa a meia-noite).
+            "pricing_date": hoje.isoformat(),
             "generated_at": datetime.now(timezone.utc).isoformat(),
         }
 
