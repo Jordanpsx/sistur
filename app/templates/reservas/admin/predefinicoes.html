@@ -26,6 +26,15 @@
   .fav-row--sobre { box-shadow: inset 0 2px 0 0 var(--c-primary); }
   .fav-handle:active { cursor: grabbing; }
   .pref-dirty { color: var(--c-warning-fg); }
+
+  /* O atributo [hidden] tem a MESMA especificidade dos utilitários de display
+     do Tailwind (.flex / .inline-flex) e o preflight vem antes deles no CSS —
+     então o utilitário vence e esconder por JS não surtia efeito nas linhas do
+     catálogo. Reforço explícito abaixo. */
+  .cat-row[hidden],
+  .cat-add[hidden],
+  .cat-marca[hidden],
+  .fav-row[hidden] { display: none !important; }
 </style>
 
 {% set fav_ids = preferencia.pdv_favorite_item_ids if preferencia and preferencia.pdv_favorite_item_ids else [] %}
@@ -197,7 +206,7 @@
         <input type="search"
                id="cat-busca"
                class="r-input mb-3"
-               placeholder="Buscar por nome, categoria ou local…"
+               placeholder="Buscar por nome, categoria, local ou código…"
                autocomplete="off" />
 
         <div class="rounded-lg border border-line overflow-hidden">
@@ -207,7 +216,7 @@
                 data-item-id="{{ item.id }}"
                 data-nome="{{ item.name }}"
                 data-meta="{{ item.category.source.name if item.category and item.category.source else '—' }} · {{ item.category.name if item.category else '—' }} · Cód: {{ item.id }}"
-                data-busca="{{ (item.name ~ ' ' ~ (item.category.source.name if item.category and item.category.source else '') ~ ' ' ~ (item.category.name if item.category else '')) | lower }}">
+                data-busca="{{ (item.name ~ ' ' ~ (item.category.source.name if item.category and item.category.source else '') ~ ' ' ~ (item.category.name if item.category else '') ~ ' ' ~ item.id) | lower }}">
               <span class="min-w-0 flex-1">
                 <span class="block text-sm font-semibold text-content truncate">{{ item.name }}</span>
                 <span class="block text-xs text-content-muted truncate">
@@ -450,10 +459,23 @@
     marcarSujo();
   });
 
-  // Busca no catálogo
+  // Busca no catálogo. Ignora acento e caixa — os nomes são em pt-BR, então
+  // digitar "camping" precisa achar "Câmping" e "acao" precisa achar "Ação".
+  function normalizarBusca(texto) {
+    return (texto || '')
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '');
+  }
+
   if (catBusca) {
+    // Normaliza uma vez na carga, e não a cada tecla digitada.
+    catLista.querySelectorAll('.cat-row').forEach(function (row) {
+      row.dataset.busca = normalizarBusca(row.dataset.busca);
+    });
+
     catBusca.addEventListener('input', function () {
-      var termo = this.value.trim().toLowerCase();
+      var termo = normalizarBusca(this.value.trim());
       var visiveis = 0;
       catLista.querySelectorAll('.cat-row').forEach(function (row) {
         var bate = !termo || row.dataset.busca.indexOf(termo) !== -1;

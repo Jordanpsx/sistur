@@ -174,6 +174,41 @@ class TestRenderizacao:
         ]
         assert renderizados == [ids[2], ids[0], ids[1]]
 
+    def test_linhas_do_catalogo_sao_buscaveis_por_nome_local_categoria_e_codigo(
+        self, app, db, client
+    ):
+        funcionario_id, ids = _cenario(app)
+        _login(client, funcionario_id)
+
+        html = client.get(URL).get_data(as_text=True)
+
+        busca = re.search(
+            r'data-item-id="%d"[^>]*data-busca="([^"]*)"' % ids[0], html, re.S
+        )
+        assert busca, "linha do catálogo sem data-busca"
+        texto = busca.group(1)
+        assert "day use inteira" in texto  # nome
+        assert "cachoeira" in texto        # local
+        assert "day use" in texto          # categoria
+        assert str(ids[0]) in texto        # código
+
+    def test_esconder_linha_do_catalogo_vence_o_display_do_tailwind(
+        self, app, db, client
+    ):
+        """O filtro de busca esconde linhas via `hidden`, mas `.cat-row` usa a
+        classe `flex` do Tailwind — mesma especificidade de `[hidden]` e vindo
+        depois no CSS, o utilitário vencia e nada era escondido. A regra de
+        reforço precisa continuar existindo."""
+        funcionario_id, _ids = _cenario(app)
+        _login(client, funcionario_id)
+
+        html = client.get(URL).get_data(as_text=True)
+
+        regra = re.search(
+            r"\.cat-row\[hidden\][^{]*\{[^}]*display:\s*none\s*!important", html, re.S
+        )
+        assert regra, "faltou o reforço de [hidden] para as linhas do catálogo"
+
     def test_get_sem_favoritos_mostra_estado_vazio(self, app, db, client):
         funcionario_id, _ids = _cenario(app)
         _login(client, funcionario_id)
