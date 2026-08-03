@@ -2287,6 +2287,16 @@ def admin_predefinicoes():
         .all()
     )
 
+    def _favoritos_ordenados():
+        """Resolve os IDs favoritos salvos em objetos ReservaItem, na ordem salva.
+
+        A ordem de exibição no PDV é a própria ordem do array
+        ``pdv_favorite_item_ids``; itens deletados/inativos são descartados.
+        """
+        itens_por_id = {item.id: item for item in itens_pdv}
+        salvos = (preferencia.pdv_favorite_item_ids or []) if preferencia else []
+        return [itens_por_id[i] for i in salvos if i in itens_por_id]
+
     if request.method == "POST":
         src_raw = request.form.get("default_source_id", "").strip()
         cat_raw = request.form.get("default_category_id", "").strip()
@@ -2299,27 +2309,17 @@ def admin_predefinicoes():
         new_status = status_raw or None
         new_pdv_status = pdv_status_raw or None
 
-        favorite_pairs: list[tuple[int, int]] = []
+        # A ordem dos favoritos é a própria ordem de envio do formulário:
+        # controles HTML são submetidos em ordem de árvore do DOM, e a tela
+        # reordena as linhas (arrastar-e-soltar / setas) antes do submit.
         valid_item_ids = {item.id for item in itens_pdv}
-        for idx, item_raw in enumerate(favorite_raw):
+        new_pdv_favorites: list[int] = []
+        for item_raw in favorite_raw:
             if not str(item_raw).isdigit():
                 continue
             item_id = int(item_raw)
-            if item_id not in valid_item_ids:
-                continue
-            order_raw = request.form.get(f"pdv_favorite_order_{item_id}", "")
-            try:
-                order = int(order_raw)
-            except (TypeError, ValueError):
-                order = idx + 1
-            favorite_pairs.append((order, item_id))
-        new_pdv_favorites = [
-            item_id
-            for _, item_id in sorted(
-                favorite_pairs,
-                key=lambda pair: (pair[0], pair[1]),
-            )
-        ]
+            if item_id in valid_item_ids and item_id not in new_pdv_favorites:
+                new_pdv_favorites.append(item_id)
 
         # Validar que category pertence ao source selecionado (se ambos fornecidos)
         if new_source_id and new_category_id:
@@ -2330,6 +2330,7 @@ def admin_predefinicoes():
                     "reservas/admin/predefinicoes.html",
                     catalogo=catalogo,
                     itens_pdv=itens_pdv,
+                    favoritos_ordenados=_favoritos_ordenados(),
                     status_configs=status_configs,
                     preferencia=preferencia,
                 ), 400
@@ -2399,6 +2400,7 @@ def admin_predefinicoes():
         "reservas/admin/predefinicoes.html",
         catalogo=catalogo,
         itens_pdv=itens_pdv,
+        favoritos_ordenados=_favoritos_ordenados(),
         status_configs=status_configs,
         preferencia=preferencia,
     )

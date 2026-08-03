@@ -19,7 +19,52 @@
 
 {% block reservas_content %}
 
+<style>
+  /* Estados de arraste e feedback — tokens --c-* para acompanhar o tema. */
+  .fav-row { min-height: 44px; }
+  .fav-row--arrastando { opacity: .45; }
+  .fav-row--sobre { box-shadow: inset 0 2px 0 0 var(--c-primary); }
+  .fav-handle:active { cursor: grabbing; }
+  .pref-dirty { color: var(--c-warning-fg); }
+</style>
+
 {% set fav_ids = preferencia.pdv_favorite_item_ids if preferencia and preferencia.pdv_favorite_item_ids else [] %}
+
+{# Linha de favorito. Usada no loop inicial e como molde no <template> clonado
+   pelo JS (item = none) — assim as classes de tema ficam sempre no Jinja,
+   nunca em strings de innerHTML no JavaScript. #}
+{% macro fav_row(item) %}
+<li class="fav-row flex items-center gap-2 px-3 py-2 bg-surface" draggable="true"
+    data-item-id="{{ item.id if item else '' }}">
+  <input type="hidden" name="pdv_favorite_item_ids" value="{{ item.id if item else '' }}" />
+  <span class="fav-handle shrink-0 cursor-grab text-content-muted" aria-hidden="true" title="Arraste para reordenar">
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><circle cx="9" cy="6" r="1.6"/><circle cx="15" cy="6" r="1.6"/><circle cx="9" cy="12" r="1.6"/><circle cx="15" cy="12" r="1.6"/><circle cx="9" cy="18" r="1.6"/><circle cx="15" cy="18" r="1.6"/></svg>
+  </span>
+  <span class="fav-pos shrink-0 w-6 text-center text-xs font-bold text-teal-700 dark:text-teal-300">—</span>
+  <span class="min-w-0 flex-1">
+    <span class="fav-nome block text-sm font-semibold text-content truncate">{{ item.name if item else '' }}</span>
+    <span class="fav-meta block text-xs text-content-muted truncate">
+      {%- if item -%}
+      {{ item.category.source.name if item.category and item.category.source else '—' }}
+      · {{ item.category.name if item.category else '—' }}
+      · Cód: {{ item.id }}
+      {%- endif -%}
+    </span>
+  </span>
+  <button type="button" class="fav-up shrink-0 inline-flex items-center justify-center w-9 rounded-lg text-content-muted bg-surface-2 hover:bg-surface-2 transition-colors"
+          style="min-height: 44px;" aria-label="Mover para cima">
+    <svg width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="18 15 12 9 6 15"/></svg>
+  </button>
+  <button type="button" class="fav-down shrink-0 inline-flex items-center justify-center w-9 rounded-lg text-content-muted bg-surface-2 hover:bg-surface-2 transition-colors"
+          style="min-height: 44px;" aria-label="Mover para baixo">
+    <svg width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+  </button>
+  <button type="button" class="fav-remove shrink-0 inline-flex items-center justify-center w-9 rounded-lg text-red-600 dark:text-red-400 bg-red-50 dark:bg-red-900/30 hover:bg-red-100 dark:hover:bg-red-800/40 transition-colors"
+          style="min-height: 44px;" aria-label="Remover dos favoritos">
+    <svg width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+  </button>
+</li>
+{% endmacro %}
 
 <div class="max-w-4xl">
 
@@ -114,34 +159,56 @@
         </p>
       </div>
 
-      <div>
+      {# ── Favoritos: ordem real de exibição no PDV ── #}
+      <div class="mb-6">
         <div class="flex items-center justify-between gap-3 mb-3">
           <div>
             <label class="r-label mb-0">Itens favoritos do PDV</label>
-            <p class="r-hint">Marque os itens e informe a prioridade. Menor número aparece primeiro no catálogo.</p>
+            <p class="r-hint">
+              Arraste pela alça <span aria-hidden="true">⠿</span> ou use as setas para mudar a ordem.
+              O primeiro da lista aparece primeiro no catálogo do PDV.
+            </p>
           </div>
-          <span class="text-xs font-semibold text-content-muted bg-surface-2 border border-line rounded-lg px-2.5 py-1">
-            {{ fav_ids|length }} favorito{{ 's' if fav_ids|length != 1 else '' }}
+          <span id="fav-contador"
+                class="shrink-0 text-xs font-semibold text-content-muted bg-surface-2 border border-line rounded-lg px-2.5 py-1"
+                aria-live="polite">
+            {{ favoritos_ordenados|length }} favorito{{ 's' if favoritos_ordenados|length != 1 else '' }}
           </span>
         </div>
 
+        <ul id="fav-lista" class="rounded-lg border border-line divide-y divide-line overflow-hidden">
+          {% for item in favoritos_ordenados %}
+            {{ fav_row(item) }}
+          {% endfor %}
+        </ul>
+
+        <p id="fav-vazio"
+           class="px-4 py-8 text-sm text-content-muted text-center rounded-lg border border-line border-dashed"
+           {% if favoritos_ordenados %}hidden{% endif %}>
+          Nenhum favorito ainda — escolha itens no catálogo abaixo.
+        </p>
+      </div>
+
+      {# ── Catálogo: origem dos favoritos ── #}
+      <div>
+        <label class="r-label mb-0" for="cat-busca">Catálogo de itens</label>
+        <p class="r-hint mb-3">Busque e adicione itens à lista de favoritos acima.</p>
+
+        <input type="search"
+               id="cat-busca"
+               class="r-input mb-3"
+               placeholder="Buscar por nome, categoria ou local…"
+               autocomplete="off" />
+
         <div class="rounded-lg border border-line overflow-hidden">
-          <div class="grid grid-cols-[48px_minmax(0,1fr)_96px] gap-3 px-3 py-2 bg-surface-2 border-b border-line text-[11px] font-bold uppercase tracking-wide text-content-muted">
-            <span>Usar</span>
-            <span>Item</span>
-            <span>Ordem</span>
-          </div>
-          <div class="max-h-96 overflow-y-auto divide-y divide-line">
+          <ul id="cat-lista" class="max-h-80 overflow-y-auto divide-y divide-line">
             {% for item in itens_pdv %}
-            {% set selected = item.id in fav_ids %}
-            <label class="grid grid-cols-[48px_minmax(0,1fr)_96px] gap-3 px-3 py-2.5 items-center hover:bg-surface-2 transition-colors">
-              <span>
-                <input type="checkbox"
-                       name="pdv_favorite_item_ids"
-                       value="{{ item.id }}"
-                       {% if selected %}checked{% endif %} />
-              </span>
-              <span class="min-w-0">
+            <li class="cat-row flex items-center gap-3 px-3 py-2"
+                data-item-id="{{ item.id }}"
+                data-nome="{{ item.name }}"
+                data-meta="{{ item.category.source.name if item.category and item.category.source else '—' }} · {{ item.category.name if item.category else '—' }} · Cód: {{ item.id }}"
+                data-busca="{{ (item.name ~ ' ' ~ (item.category.source.name if item.category and item.category.source else '') ~ ' ' ~ (item.category.name if item.category else '')) | lower }}">
+              <span class="min-w-0 flex-1">
                 <span class="block text-sm font-semibold text-content truncate">{{ item.name }}</span>
                 <span class="block text-xs text-content-muted truncate">
                   {{ item.category.source.name if item.category and item.category.source else '—' }}
@@ -149,20 +216,30 @@
                   · Cód: {{ item.id }}
                 </span>
               </span>
-              <input type="number"
-                     name="pdv_favorite_order_{{ item.id }}"
-                     min="1"
-                     step="1"
-                     class="r-input text-sm"
-                     value="{{ fav_ids.index(item.id) + 1 if selected else loop.index }}" />
-            </label>
+              <button type="button"
+                      class="cat-add shrink-0 inline-flex items-center gap-1.5 px-3 rounded-lg text-xs font-semibold
+                             text-teal-700 dark:text-teal-300 bg-teal-50 dark:bg-teal-900/30
+                             hover:bg-teal-100 dark:hover:bg-teal-800/40 transition-colors"
+                      style="min-height: 44px;">
+                <svg width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+                Adicionar
+              </button>
+              <span class="cat-marca shrink-0 text-xs font-semibold text-content-muted px-2" hidden>Nos favoritos</span>
+            </li>
             {% endfor %}
-            {% if not itens_pdv %}
-            <div class="px-4 py-8 text-sm text-content-muted text-center">Nenhum item ativo encontrado.</div>
-            {% endif %}
-          </div>
+          </ul>
+          {% if not itens_pdv %}
+          <div class="px-4 py-8 text-sm text-content-muted text-center">Nenhum item ativo encontrado.</div>
+          {% endif %}
+          <p id="cat-sem-resultado" class="px-4 py-8 text-sm text-content-muted text-center" hidden>
+            Nenhum item corresponde à busca.
+          </p>
         </div>
       </div>
+
+      {# Molde clonado pelo JS ao adicionar um favorito. O markup (e portanto as
+         classes de tema) vive aqui no Jinja — o JS só clona e preenche texto. #}
+      <template id="fav-row-tpl">{{ fav_row(none) }}</template>
     </div>
 
     {# ── Ações ── #}
@@ -173,6 +250,9 @@
                      rounded-lg transition-colors min-h-[44px]">
         <svg width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-.125em" aria-hidden="true"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg> Salvar Predefinições
       </button>
+      <span id="aviso-dirty" class="pref-dirty text-xs font-semibold" role="status" hidden>
+        ● Alterações não salvas
+      </span>
       {% if preferencia and (preferencia.default_source_id or preferencia.default_category_id or preferencia.default_balcao_status or preferencia.pdv_default_status or preferencia.pdv_favorite_item_ids) %}
       <button type="button"
               id="btn-limpar"
@@ -294,7 +374,172 @@
     populateCategories(this.value, null);
   });
 
-  // Botão "Limpar tudo" — zera todos os selects e submete
+  // ── Favoritos do PDV: ordem, arrastar-e-soltar, setas e busca ──
+  var form      = document.getElementById('pref-form');
+  var favLista  = document.getElementById('fav-lista');
+  var favVazio  = document.getElementById('fav-vazio');
+  var favCont   = document.getElementById('fav-contador');
+  var catLista  = document.getElementById('cat-lista');
+  var catBusca  = document.getElementById('cat-busca');
+  var catNada   = document.getElementById('cat-sem-resultado');
+  var favTpl    = document.getElementById('fav-row-tpl');
+  var avisoSujo = document.getElementById('aviso-dirty');
+
+  var sujo = false;
+  var salvando = false;
+
+  function marcarSujo() {
+    sujo = true;
+    if (avisoSujo) avisoSujo.hidden = false;
+  }
+
+  // Renumera os badges de posição e sincroniza contador, estado vazio e
+  // disponibilidade dos botões no catálogo.
+  function sincronizar() {
+    var linhas = favLista.querySelectorAll('.fav-row');
+    linhas.forEach(function (li, i) {
+      li.querySelector('.fav-pos').textContent = i + 1;
+      li.querySelector('.fav-up').disabled = (i === 0);
+      li.querySelector('.fav-down').disabled = (i === linhas.length - 1);
+    });
+
+    favVazio.hidden = linhas.length > 0;
+    favCont.textContent = linhas.length + ' favorito' + (linhas.length === 1 ? '' : 's');
+
+    var favoritados = {};
+    linhas.forEach(function (li) { favoritados[li.dataset.itemId] = true; });
+    catLista.querySelectorAll('.cat-row').forEach(function (row) {
+      var jaTem = !!favoritados[row.dataset.itemId];
+      row.querySelector('.cat-add').hidden = jaTem;
+      row.querySelector('.cat-marca').hidden = !jaTem;
+    });
+  }
+
+  function trocar(li, direcao) {
+    var alvo = direcao < 0 ? li.previousElementSibling : li.nextElementSibling;
+    if (!alvo) return;
+    if (direcao < 0) favLista.insertBefore(li, alvo);
+    else favLista.insertBefore(alvo, li);
+    sincronizar();
+    marcarSujo();
+  }
+
+  // Cliques dentro da lista de favoritos (setas e remover)
+  favLista.addEventListener('click', function (e) {
+    var li = e.target.closest('.fav-row');
+    if (!li) return;
+    if (e.target.closest('.fav-up'))     { trocar(li, -1); return; }
+    if (e.target.closest('.fav-down'))   { trocar(li, 1);  return; }
+    if (e.target.closest('.fav-remove')) { li.remove(); sincronizar(); marcarSujo(); }
+  });
+
+  // Adicionar do catálogo → entra no fim da lista de favoritos
+  catLista.addEventListener('click', function (e) {
+    var btn = e.target.closest('.cat-add');
+    if (!btn) return;
+    var row = e.target.closest('.cat-row');
+    var li  = favTpl.content.firstElementChild.cloneNode(true);
+
+    li.dataset.itemId = row.dataset.itemId;
+    li.querySelector('input[name="pdv_favorite_item_ids"]').value = row.dataset.itemId;
+    li.querySelector('.fav-nome').textContent = row.dataset.nome;
+    li.querySelector('.fav-meta').textContent = row.dataset.meta;
+
+    favLista.appendChild(li);
+    sincronizar();
+    marcarSujo();
+  });
+
+  // Busca no catálogo
+  if (catBusca) {
+    catBusca.addEventListener('input', function () {
+      var termo = this.value.trim().toLowerCase();
+      var visiveis = 0;
+      catLista.querySelectorAll('.cat-row').forEach(function (row) {
+        var bate = !termo || row.dataset.busca.indexOf(termo) !== -1;
+        row.hidden = !bate;
+        if (bate) visiveis++;
+      });
+      catNada.hidden = visiveis > 0;
+    });
+  }
+
+  // Arrastar-e-soltar (desktop). Em toque não há evento de drag HTML5 —
+  // por isso as setas ↑ ↓ são o caminho equivalente no celular.
+  (function () {
+    var arrastando = null;
+
+    favLista.addEventListener('dragstart', function (e) {
+      var li = e.target.closest('.fav-row');
+      if (!li) return;
+      arrastando = li;
+      li.classList.add('fav-row--arrastando');
+      e.dataTransfer.effectAllowed = 'move';
+      e.dataTransfer.setData('text/plain', li.dataset.itemId);
+    });
+
+    favLista.addEventListener('dragend', function () {
+      if (arrastando) arrastando.classList.remove('fav-row--arrastando');
+      favLista.querySelectorAll('.fav-row--sobre').forEach(function (el) {
+        el.classList.remove('fav-row--sobre');
+      });
+      arrastando = null;
+    });
+
+    favLista.addEventListener('dragover', function (e) {
+      if (!arrastando) return;
+      var alvo = e.target.closest('.fav-row');
+      if (!alvo || alvo === arrastando) return;
+      e.preventDefault();
+      e.dataTransfer.dropEffect = 'move';
+      favLista.querySelectorAll('.fav-row--sobre').forEach(function (el) {
+        el.classList.remove('fav-row--sobre');
+      });
+      alvo.classList.add('fav-row--sobre');
+    });
+
+    favLista.addEventListener('dragleave', function (e) {
+      var alvo = e.target.closest('.fav-row');
+      if (alvo) alvo.classList.remove('fav-row--sobre');
+    });
+
+    favLista.addEventListener('drop', function (e) {
+      if (!arrastando) return;
+      var alvo = e.target.closest('.fav-row');
+      if (!alvo || alvo === arrastando) return;
+      e.preventDefault();
+      alvo.classList.remove('fav-row--sobre');
+
+      // Solta antes ou depois do alvo conforme a direção do movimento.
+      var linhas = Array.prototype.slice.call(favLista.querySelectorAll('.fav-row'));
+      if (linhas.indexOf(arrastando) < linhas.indexOf(alvo)) {
+        favLista.insertBefore(arrastando, alvo.nextElementSibling);
+      } else {
+        favLista.insertBefore(arrastando, alvo);
+      }
+      sincronizar();
+      marcarSujo();
+    });
+  })();
+
+  // Qualquer mudança nos selects também conta como alteração pendente
+  form.querySelectorAll('select').forEach(function (el) {
+    el.addEventListener('change', marcarSujo);
+  });
+
+  form.addEventListener('submit', function () { salvando = true; });
+
+  window.addEventListener('beforeunload', function (e) {
+    if (!sujo || salvando) return;
+    e.preventDefault();
+    e.returnValue = '';
+  });
+
+  sincronizar();
+
+  // Botão "Limpar tudo" — zera todos os selects e submete.
+  // Os favoritos agora são <input type="hidden"> em linhas do DOM: limpar
+  // significa remover as linhas (marcar .checked não teria efeito algum).
   var btnLimpar = document.getElementById('btn-limpar');
   if (btnLimpar) {
     btnLimpar.addEventListener('click', function () {
@@ -303,8 +548,10 @@
       selCategory.innerHTML = '<option value="">— Nenhuma —</option>';
       document.getElementById('pref-status').value = '';
       document.getElementById('pdv-status').value = '';
-      document.querySelectorAll('input[name="pdv_favorite_item_ids"]').forEach(function (el) { el.checked = false; });
-      document.getElementById('pref-form').submit();
+      favLista.querySelectorAll('.fav-row').forEach(function (li) { li.remove(); });
+      sincronizar();
+      salvando = true;
+      form.submit();
     });
   }
 
