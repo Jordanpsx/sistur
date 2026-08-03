@@ -262,6 +262,28 @@ class TestListarRecursosComFiltroDeVenue:
         assert "Recurso A" in html
         assert "Recurso B" not in html
 
+    def test_filtro_por_source_id_mostra_apenas_grupos_daquele_local_e_globais(self, app, db, client):
+        funcionario_id = _setup_operador(app, db)
+        with app.app_context():
+            s1 = _source("Cachoeira")
+            s2 = _source("Vinhedo")
+            s1_id = s1.id
+            _db.session.add_all([
+                ReservaGroup(source_id=s1.id, name="Grupo Cachoeira"),
+                ReservaGroup(source_id=s2.id, name="Grupo Vinhedo"),
+                ReservaGroup(source_id=None, name="Grupo Global"),
+            ])
+            _db.session.commit()
+
+        _login(client, funcionario_id)
+        resp = client.get(f"/reservas/admin/recursos?source_id={s1_id}")
+
+        assert resp.status_code == 200
+        html = resp.get_data(as_text=True)
+        assert "Grupo Cachoeira" in html
+        assert "Grupo Global" in html
+        assert "Grupo Vinhedo" not in html
+
     def test_botoes_criar_recurso_e_criar_grupo_filho_aparecem_por_grupo(self, app, db, client):
         funcionario_id = _setup_operador(app, db)
         with app.app_context():

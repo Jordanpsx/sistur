@@ -4511,15 +4511,21 @@ def admin_listar_recursos():
     Organiza os dados em uma estrutura de árvore baseada em ReservaGroup.
 
     Query params:
-        source_id (int, opcional): filtra recursos exibidos por local/venue.
-            Quando ausente, mostra recursos de todos os locais (padrão atual).
+        source_id (int, opcional): filtra recursos e grupos exibidos por
+            local/venue. Um grupo aparece se pertencer àquele local
+            (ReservaGroup.source_id) ou for global (source_id NULL — grupos
+            globais aparecem em todos os locais, por definição). Quando
+            ausente, mostra tudo de todos os locais (padrão atual).
     """
     selected_source_id = request.args.get("source_id", type=int)
 
-    # 1. Fetch all active groups (ordered)
-    all_groups = db.session.query(ReservaGroup).filter(
-        ReservaGroup.deleted_at.is_(None)
-    ).order_by(ReservaGroup.sort_order, ReservaGroup.name).all()
+    # 1. Fetch all active groups (ordered), scoped to the selected venue
+    groups_query = db.session.query(ReservaGroup).filter(ReservaGroup.deleted_at.is_(None))
+    if selected_source_id:
+        groups_query = groups_query.filter(
+            db.or_(ReservaGroup.source_id.is_(None), ReservaGroup.source_id == selected_source_id)
+        )
+    all_groups = groups_query.order_by(ReservaGroup.sort_order, ReservaGroup.name).all()
 
     # 2. Fetch all active resources (optionally filtered by venue)
     resources_query = db.session.query(ReservaResource).filter(
@@ -5277,16 +5283,23 @@ def admin_listar_itens():
     apenas itens com ``internal_slug`` preenchido.
 
     Query params:
-        source_id (int, opcional): filtra itens exibidos por local/venue, via join
-            em ReservaCategory (ReservaItem não tem source_id direto). Quando
-            ausente, mostra itens de todos os locais (padrão atual).
+        source_id (int, opcional): filtra itens e grupos exibidos por
+            local/venue. Itens são filtrados via join em ReservaCategory
+            (ReservaItem não tem source_id direto). Um grupo aparece se
+            pertencer àquele local (ReservaGroup.source_id) ou for global
+            (source_id NULL — grupos globais aparecem em todos os locais,
+            por definição). Quando ausente, mostra tudo de todos os locais
+            (padrão atual).
     """
     selected_source_id = request.args.get("source_id", type=int)
 
-    # 1. Fetch all active groups (ordered)
-    all_groups = db.session.query(ReservaGroup).filter(
-        ReservaGroup.deleted_at.is_(None)
-    ).order_by(ReservaGroup.sort_order, ReservaGroup.name).all()
+    # 1. Fetch all active groups (ordered), scoped to the selected venue
+    groups_query = db.session.query(ReservaGroup).filter(ReservaGroup.deleted_at.is_(None))
+    if selected_source_id:
+        groups_query = groups_query.filter(
+            db.or_(ReservaGroup.source_id.is_(None), ReservaGroup.source_id == selected_source_id)
+        )
+    all_groups = groups_query.order_by(ReservaGroup.sort_order, ReservaGroup.name).all()
 
     # 2. Fetch all active items (optionally filtered by venue via category join)
     items_query = db.session.query(ReservaItem).filter(
