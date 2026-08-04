@@ -22,6 +22,7 @@ from app.models.reservas import (
 from app.extensions import db as _db
 from app.services.blacklist_service import BlacklistService, ClientBlacklistedError
 from app.services.reserva_service import ReservaService
+from app.services.resource_notice_service import ResourceNoticeService
 from app.core.audit import AuditLog
 
 @pytest.fixture
@@ -80,6 +81,105 @@ def test_criar_reserva_sucesso(db, reserva_item):
     # 2. Assert Audit Log (Rule #6)
     logs = db.session.query(AuditLog).filter_by(action="create", module="reservas", entity_id=reserva.id).count()
     assert logs == 1
+
+def test_criar_reserva_bloqueada_por_aviso_source_falha(db, reserva_item):
+    """Aviso com blocks_source=True deve impedir a criação de reserva no período."""
+    source = reserva_item.category.source
+    check_in = date.today()
+    check_out = check_in + timedelta(days=1)
+
+    ResourceNoticeService.criar(
+        event_name="Manutenção geral",
+        start_date=check_in,
+        end_date=check_out,
+        blocks_source=True,
+        source_id=source.id,
+    )
+
+    payload = [{
+        "item_id": reserva_item.id,
+        "quantity": 1,
+        "price_override": "150.00",
+    }]
+
+    with pytest.raises(ValueError, match="Reservas bloqueadas"):
+        ReservaService.criar(
+            source_name="Cachoeira",
+            category_name="Day Use",
+            customer_name="João Silva",
+            customer_document="12345678901",
+            origin="WEB",
+            check_in_date=check_in,
+            check_out_date=check_out,
+            items_payload=payload,
+        )
+
+
+def test_criar_reserva_bloqueada_por_aviso_items_falha(db, reserva_item):
+    """Aviso com blocks_items=True (todos os itens) deve impedir a reserva do item."""
+    source = reserva_item.category.source
+    check_in = date.today()
+    check_out = check_in + timedelta(days=1)
+
+    ResourceNoticeService.criar(
+        event_name="Reforma do chalé",
+        start_date=check_in,
+        end_date=check_out,
+        blocks_items=True,
+        source_id=source.id,
+    )
+
+    payload = [{
+        "item_id": reserva_item.id,
+        "quantity": 1,
+        "price_override": "150.00",
+    }]
+
+    with pytest.raises(ValueError, match="está bloqueado"):
+        ReservaService.criar(
+            source_name="Cachoeira",
+            category_name="Day Use",
+            customer_name="João Silva",
+            customer_document="12345678901",
+            origin="WEB",
+            check_in_date=check_in,
+            check_out_date=check_out,
+            items_payload=payload,
+        )
+
+
+def test_criar_reserva_fora_periodo_aviso_sucesso(db, reserva_item):
+    """Aviso ativo em outro período não deve afetar reserva fora dessa janela."""
+    source = reserva_item.category.source
+    check_in = date.today()
+    check_out = check_in + timedelta(days=1)
+
+    ResourceNoticeService.criar(
+        event_name="Manutenção geral",
+        start_date=check_in + timedelta(days=30),
+        end_date=check_in + timedelta(days=31),
+        blocks_source=True,
+        source_id=source.id,
+    )
+
+    payload = [{
+        "item_id": reserva_item.id,
+        "quantity": 1,
+        "price_override": "150.00",
+    }]
+
+    reserva = ReservaService.criar(
+        source_name="Cachoeira",
+        category_name="Day Use",
+        customer_name="João Silva",
+        customer_document="12345678901",
+        origin="WEB",
+        check_in_date=check_in,
+        check_out_date=check_out,
+        items_payload=payload,
+    )
+    assert reserva.id is not None
+
 
 def test_criar_reserva_sem_item_falha(db):
     """Testa falha se nenhum item for passado."""
@@ -383,7 +483,7 @@ def churrasqueiras(db):
     db.session.add(cat)
     db.session.flush()
 
-    grupo = ReservaGroup(name="Churrasqueiras", source_id=source.id)
+    grupo = ReservaGroup(name="Churrasqueiras", sources=[source])
     db.session.add(grupo)
     db.session.flush()
 

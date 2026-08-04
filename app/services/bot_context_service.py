@@ -144,6 +144,10 @@ class BotContextService(BaseService):
             if partes_info:
                 rules_com_data += "\n\nINFORMATIVOS OFICIAIS:\n" + "\n\n".join(partes_info)
 
+        avisos_texto = BotContextService._avisos_ativos_texto(registro.source_id)
+        if avisos_texto:
+            rules_com_data += "\n\n" + avisos_texto
+
         return {
             "category": category,
             "source_id": registro.source_id,
@@ -531,6 +535,11 @@ class BotContextService(BaseService):
             context_block = BotContextService._build_context_block(
                 registro.business_rules_text, live_info, informativos
             )
+            avisos_texto = BotContextService._avisos_ativos_texto(registro.source_id)
+            if avisos_texto:
+                context_block = (
+                    f"{context_block}\n\n{avisos_texto}" if context_block else avisos_texto
+                )
 
         # Extrai ai_config do tools_json do venue config
         raw_ai_cfg = _tools_data.get("ai_config", {}) if isinstance(_tools_data, dict) else {}
@@ -621,6 +630,11 @@ class BotContextService(BaseService):
             context_block = catalog_data.get("merged_content", "")
             references = catalog_data.get("context_refs", [])
             live_info = {}
+            avisos_texto = BotContextService._avisos_ativos_texto(source_id)
+            if avisos_texto:
+                context_block = (
+                    f"{context_block}\n\n{avisos_texto}" if context_block else avisos_texto
+                )
 
         raw_ai_cfg = _tools_data.get("ai_config", {}) if isinstance(_tools_data, dict) else {}
         ai_config = {
@@ -969,6 +983,52 @@ class BotContextService(BaseService):
         except Exception:
             logger.warning("Falha ao carregar informativos para o bot.", exc_info=True)
             return []
+
+    @staticmethod
+    def _avisos_ativos_texto(source_id: int | None) -> str:
+        """Retorna bloco de texto com avisos de recurso ativos/futuros (próx. 180 dias).
+
+        Usado para que o bot exiba o aviso ao cliente e recuse reservas em
+        períodos com ``blocks_source``/``blocks_items`` ativo — a mesma
+        validação que ``ReservaService.criar`` aplica no servidor.
+
+        Args:
+            source_id: ID do source (venue) a consultar. None retorna avisos globais.
+
+        Returns:
+            String formatada pronta para concatenar ao prompt, ou "" se não
+            houver avisos no período.
+        """
+        try:
+            from datetime import date, timedelta
+
+            from app.services.resource_notice_service import ResourceNoticeService
+
+            notices = ResourceNoticeService.buscar_avisos_periodo(
+                date.today(), date.today() + timedelta(days=180), source_id
+            )
+            if not notices:
+                return ""
+
+            linhas = []
+            for notice in notices:
+                texto = ResourceNoticeService.formatar_texto(notice)
+                if notice.blocks_source:
+                    linhas.append(
+                        f"- {texto}: RESERVAS BLOQUEADAS NESTE PERÍODO. "
+                        f"NÃO crie nem cote reservas para essas datas — informe o "
+                        f"cliente sobre o bloqueio usando o texto acima."
+                    )
+                elif notice.blocks_items:
+                    linhas.append(
+                        f"- {texto}: alguns itens estão indisponíveis neste período."
+                    )
+                else:
+                    linhas.append(f"- {texto}")
+            return "AVISOS ATIVOS:\n" + "\n".join(linhas)
+        except Exception:
+            logger.warning("Falha ao carregar avisos de recurso para o bot.", exc_info=True)
+            return ""
 
     # ------------------------------------------------------------------
     # ESCRITA — Criar / Atualizar / Deletar

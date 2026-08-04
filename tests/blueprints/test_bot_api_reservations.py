@@ -158,7 +158,7 @@ def _make_resource(
 
 def _make_group(db, source: ReservaSource, *, name: str = "Churrasqueiras pequenas (A)") -> ReservaGroup:
     """Cria um agrupamento de reserva dentro de uma fonte."""
-    group = ReservaGroup(source_id=source.id, name=name)
+    group = ReservaGroup(name=name, sources=[source])
     db.session.add(group)
     db.session.flush()
     return group

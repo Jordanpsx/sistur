@@ -1520,6 +1520,14 @@ Suporta dois modos de resolução e duas versões de payload (`v=1` / `v=2`).
 > ¹ Fornecer `inbox_id` **ou** `category` — pelo menos um é obrigatório.
 > Slug existente em mais de um local exige `source_id` ou `inbox_id`.
 
+> **Avisos de bloqueio (`ResourceNotice`):** quando o local tem um aviso ativo/futuro
+> (próximos 180 dias) cadastrado em `/reservas/admin/config/avisos`, seu texto formatado é
+> injetado ao final de `rules` (v=1) ou `context_block` (v=2), sob o cabeçalho `AVISOS
+> ATIVOS:`. Avisos com `blocks_source=True` incluem a instrução explícita para o LLM não
+> criar nem cotar reservas no período e informar o cliente do bloqueio — a mesma regra é
+> reforçada no servidor por `ReservaService.criar` e por `POST /api/v1/bot/reservations/create`
+> e `/quote` (ver abaixo), que rejeitam a operação com `400` mesmo que o bot ignore a instrução.
+
 ---
 
 #### v=1 (padrão) — payload legado, retrocompatível
@@ -2039,12 +2047,15 @@ o bot não precisa enviar valores monetários.
 | 400 | — | `customer_document` com quantidade de dígitos diferente de 11 |
 | 400 | — | `resource_id` no item não é inteiro |
 | 400 | — | item_id não encontrado |
+| 400 | — | Aviso de recurso (`ResourceNotice`) com `blocks_source=True` ativo no período — reservas bloqueadas para o local |
+| 400 | — | Aviso de recurso com `blocks_items=True` cobrindo o item solicitado |
 | 403 | `CLIENT_BANNED` | Sem resposta do servidor. Tente novamente em instantes. |
 | 409 | `OVERBOOKING` | Recurso físico indisponível no período |
 | 500 | — | Erro interno inesperado |
 
 **Regras de negócio:**
 - `source_name` deve existir como `ReservaSource` ativo (`deleted_at IS NULL`).
+- Antes da validação de preço, o servidor verifica `ResourceNotice` ativos para o período (`ResourceNoticeService.buscar_avisos_periodo`); avisos com `blocks_source` rejeitam toda a reserva, avisos com `blocks_items` rejeitam apenas itens cobertos por `blocked_item_ids` (ou todos, se `blocked_item_ids` for `NULL`). Ver `/reservations/quote` para pré-checar o mesmo bloqueio antes de tentar criar.
 - O preço de cada item é calculado via `ReservaPricingService` (tarifas feriado / fim de semana / dia útil, early-bird, taxa de serviço) — nunca enviado pelo bot.
 - `customer_phone` é gravado em `metadata_info.telefone`; `metadata_info.origem_canal` é sempre `"bot"`.
 - `customer_document` aceita CPF formatado (ex: `123.456.789-09`); apenas os dígitos são persistidos.
@@ -2054,6 +2065,55 @@ o bot não precisa enviar valores monetários.
 - `expires_at` = criado_em + 15 minutos (soft-lock sem template).
 - A verificação de estoque usa `WITH FOR UPDATE` (lock pessimista) para prevenir race conditions em alta concorrência.
 - A criação é registrada no `AuditLog` com `ator_id = NULL`.
+
+---
+
+### `POST /api/v1/bot/reservations/quote`
+
+Simula o preço de uma reserva sem criá-la — mesma lógica de precificação e de
+bloqueio por `ResourceNotice` usadas pelo `/reservations/create`. Não persiste nada.
+
+**Content-Type:** `application/json`
+
+**Body JSON:**
+
+| Campo | Tipo | Obrig. | Descrição |
+|---|---|---|---|
+| `source_name` | string | ✅ | Nome do venue |
+| `category_name` | string | ✅ | Nome da categoria dentro do venue |
+| `check_in_date` | string | ✅ | Data de check-in (YYYY-MM-DD) |
+| `check_out_date` | string | ❌ | Data de check-out (YYYY-MM-DD). Padrão: check-in + 1 dia |
+| `items` | array | ✅ | `[{"item_id": int, "quantity": int}]` |
+
+**Resposta (200):**
+```json
+{
+  "status": "success",
+  "data": {
+    "subtotal": 240.00, "discount_amount": 0.0, "discount_details": {},
+    "service_fee": 0.0, "total": 240.00, "items_breakdown": [...],
+    "day_type": "weekday",
+    "check_in_date": "2026-07-15", "check_out_date": "2026-07-16",
+    "notices": [
+      {"id": 5, "formatted_text": "Manutenção geral de 20/07/2026 a 25/07/2026",
+       "blocks_source": false, "blocks_items": false, "scope": "local"}
+    ]
+  }
+}
+```
+
+`notices` lista todos os `ResourceNotice` ativos que intersectam o período consultado
+(bloqueantes ou apenas informativos), para o bot exibir o texto ao cliente mesmo quando
+a cotação segue permitida.
+
+**Erros:**
+
+| Status | Situação |
+|---|---|
+| 400 | Campo obrigatório ausente ou inválido, datas inválidas, `item_id`/`source_name`/`category_name` não encontrado |
+| 400 | Aviso de recurso com `blocks_source=True` ativo no período |
+| 400 | Aviso de recurso com `blocks_items=True` cobrindo algum item solicitado |
+| 500 | Erro interno inesperado |
 
 ---
 
