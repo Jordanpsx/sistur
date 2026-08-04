@@ -1,7 +1,7 @@
 # Copyright (c) 2026 Jordan Barbosa Machado — All Rights Reserved
 
 """
-Rotas de API pública — catálogo de reservas.
+Rotas de API pública — catálogo de reservas e Landing CMS.
 """
 
 from __future__ import annotations
@@ -11,6 +11,7 @@ from datetime import date as _date
 from flask import jsonify, request
 
 from app.blueprints.api_public import bp
+from app.services.landing_page_service import LandingPageService
 from app.services.reserva_service import ReservaService
 from app.services.resource_notice_service import ResourceNoticeService
 
@@ -105,3 +106,65 @@ def notices():
 
     notices_data = ResourceNoticeService.avisos_para_api(start_date, end_date, source_id)
     return jsonify({"notices": notices_data}), 200
+
+
+# ---------------------------------------------------------------------------
+# Landing CMS — payload estruturado consumido pelo Next.js
+# ---------------------------------------------------------------------------
+
+
+@bp.route("/pages/", defaults={"slug": ""}, methods=["GET"])
+@bp.route("/pages/<path:slug>", methods=["GET"])
+def landing_page(slug: str):
+    """Retorna o JSONB semântico de uma landing page publicada.
+
+    O ``<path:slug>`` é intencional: os permalinks legados do WordPress têm
+    profundidade arbitrária (ex.: ``turismo/cachoeira/como-chegar``) e um
+    ``<string:slug>`` não casaria com barras, quebrando o mandato de SEO.
+
+    Args:
+        slug: Caminho da página sem barra inicial. Vazio = home.
+
+    Query params:
+        locale (str): Locale desejado. Padrão "pt-BR".
+
+    Returns:
+        200 com o payload público, 304 se o ETag bater, 404 se não publicada.
+    """
+    locale = request.args.get("locale", "pt-BR").strip() or "pt-BR"
+
+    try:
+        slug_norm = LandingPageService.validar_slug(slug)
+    except ValueError:
+        # Slug malformado nunca corresponde a uma página — 404, não 400: este
+        # endpoint é público e não deve distinguir "inválido" de "inexistente".
+        return jsonify({"erro": "Página não encontrada."}), 404
+
+    page = LandingPageService.obter_publicada(slug_norm, locale)
+    if page is None:
+        return jsonify({"erro": "Página não encontrada."}), 404
+
+    # ETag permite ao Next.js revalidar sem transferir o payload inteiro.
+    if request.headers.get("If-None-Match") == page.etag:
+        return "", 304
+
+    resposta = jsonify(page.to_public_dict())
+    resposta.headers["ETag"] = page.etag
+    # s-maxage curto + SWR: se o webhook de revalidação falhar, a página se
+    # recupera sozinha em minutos em vez de ficar presa até o TTL longo.
+    resposta.headers["Cache-Control"] = "public, s-maxage=300, stale-while-revalidate=86400"
+    return resposta, 200
+
+
+@bp.route("/pages", methods=["GET"])
+def landing_pages_index():
+    """Lista os slugs publicados — alimenta generateStaticParams e o sitemap.
+
+    Query params:
+        locale (str): Locale desejado. Padrão "pt-BR".
+
+    Returns:
+        200 com {"pages": [{"slug", "updated_at", "noindex"}]}.
+    """
+    locale = request.args.get("locale", "pt-BR").strip() or "pt-BR"
+    return jsonify({"pages": LandingPageService.listar_slugs_publicados(locale)}), 200
