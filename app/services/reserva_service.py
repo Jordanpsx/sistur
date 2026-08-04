@@ -65,6 +65,7 @@ from app.services.blacklist_service import BlacklistService
 from app.services.base import BaseService
 from app.services.bot_conversation_state_service import BotConversationStateService
 from app.services.reserva_pricing_service import ReservaPricingService
+from app.services.resource_notice_service import ResourceNoticeService
 
 
 class ReservaService(BaseService):
@@ -397,6 +398,27 @@ class ReservaService(BaseService):
                 "quantity": quantity,
                 "price_override": price_override_decimal,
             })
+
+        # 7b. Validar avisos de bloqueio de recurso (ResourceNotice)
+        _notice_end = (check_out_date or check_in_date).date()
+        for _notice in ResourceNoticeService.buscar_avisos_periodo(
+            check_in_date.date(), _notice_end, source.id
+        ):
+            if _notice.blocks_source:
+                raise ValueError(
+                    f"Reservas bloqueadas para este local no período selecionado "
+                    f"({ResourceNoticeService.formatar_texto(_notice)})."
+                )
+            if _notice.blocks_items:
+                for entry in validated_items:
+                    if (
+                        _notice.blocked_item_ids is None
+                        or entry["item"].id in _notice.blocked_item_ids
+                    ):
+                        raise ValueError(
+                            f"Item '{entry['item'].name}' está bloqueado no período "
+                            f"selecionado ({ResourceNoticeService.formatar_texto(_notice)})."
+                        )
 
         # 8. Server-side pricing validation (Anti-Fraud)
         # Call ReservaPricingService to calculate the correct total

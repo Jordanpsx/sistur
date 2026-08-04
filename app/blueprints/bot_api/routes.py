@@ -3180,6 +3180,7 @@ def cotar_reserva():
             .first()
         )
 
+        resolved_items = []
         if category:
             from app.models.reservas import ReservaItem
             for it in items_list:
@@ -3206,8 +3207,33 @@ def cotar_reserva():
                             f"Use os item_ids da categoria '{category_name}' para refazer a cotação."
                         ),
                     }), 400
+                resolved_items.append(item)
 
         check_out, pricing_check_out = _bot_effective_checkout(category, check_in, requested_check_out)
+
+        from app.services.resource_notice_service import ResourceNoticeService
+        active_notices = ResourceNoticeService.buscar_avisos_periodo(
+            check_in, pricing_check_out or check_in, source.id
+        )
+        for notice in active_notices:
+            if notice.blocks_source:
+                return jsonify({
+                    "status": "error",
+                    "message": (
+                        f"Reservas bloqueadas para este local no período selecionado "
+                        f"({ResourceNoticeService.formatar_texto(notice)})."
+                    ),
+                }), 400
+            if notice.blocks_items:
+                for item in resolved_items:
+                    if notice.blocked_item_ids is None or item.id in notice.blocked_item_ids:
+                        return jsonify({
+                            "status": "error",
+                            "message": (
+                                f"Item '{item.name}' está bloqueado no período selecionado "
+                                f"({ResourceNoticeService.formatar_texto(notice)})."
+                            ),
+                        }), 400
 
         pricing = ReservaPricingService.calculate(
             source_id=source.id,
@@ -3240,6 +3266,9 @@ def cotar_reserva():
             "day_type": day_type,
             "check_in_date": check_in.isoformat(),
             "check_out_date": check_out.isoformat() if check_out else None,
+            "notices": ResourceNoticeService.avisos_para_api(
+                check_in, pricing_check_out or check_in, source.id
+            ),
         },
     }), 200
 
