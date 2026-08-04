@@ -22,8 +22,8 @@ class BotConversationStateService:
 
     _AUDIT_MODULE = "bot_conversation_states"
 
-    _CHILD_EXEMPT_MAX_AGE = 12  # PROMOCAO_JULHO_2026: normal=5
-    _CHILD_HALF_MAX_AGE = 12   # PROMOCAO_JULHO_2026: normal=12 (range vazio intencional)
+    _CHILD_EXEMPT_MAX_AGE = 5
+    _CHILD_HALF_MAX_AGE = 12
     _SENIOR_HALF_MIN_AGE = 60
 
     _STRING_FIELDS = {

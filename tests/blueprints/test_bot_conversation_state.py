@@ -634,7 +634,7 @@ def test_upsert_draft_entry_counts_resolve_full_half_and_exempt(client, source_c
                 "check_in_date": "2026-06-10",
                 "check_out_date": "2026-06-11",
                 "entry_counts": {"full": 2, "half": 1, "exempt": 1},
-                "entry_age_details": {"half": [65], "exempt": [5]},
+                "entry_age_details": {"half": [10], "exempt": [5]},
                 "entry_counts_confirmed": True,
                 "children_checked": True,
                 "children_count": 1,
@@ -686,10 +686,11 @@ def test_upsert_draft_children_ages_reclassify_people_count(client, source_campi
     assert first.status_code == 200
     assert second.status_code == 200
     data = second.get_json()["data"]
-    assert data["draft_summary"]["entry_counts"] == {"full": 1, "exempt": 2}
+    assert data["draft_summary"]["entry_counts"] == {"full": 1, "half": 1, "exempt": 1}
     assert data["draft_json"]["items"] == [
         {"item_id": source_camping_com_entrada["camping_entry"].id, "quantity": 1},
-        {"item_id": source_camping_com_entrada["camping_exempt"].id, "quantity": 2},
+        {"item_id": source_camping_com_entrada["camping_half"].id, "quantity": 1},
+        {"item_id": source_camping_com_entrada["camping_exempt"].id, "quantity": 1},
     ]
     assert data["draft_summary"]["ready_to_quote"] is True
 
@@ -733,10 +734,10 @@ def test_upsert_draft_guest_ages_classify_all_people(client, source_camping_com_
                 "check_in_date": "2026-06-10",
                 "check_out_date": "2026-06-11",
                 "people_count": 4,
-                "guest_ages": [30, 61, 65, 4],
+                "guest_ages": [30, 61, 10, 4],
                 "children_checked": True,
-                "children_count": 1,
-                "children_ages": [4],
+                "children_count": 2,
+                "children_ages": [10, 4],
                 "entry_counts_confirmed": True,
             },
         },
@@ -751,7 +752,7 @@ def test_upsert_draft_guest_ages_classify_all_people(client, source_camping_com_
         {"item_id": source_camping_com_entrada["camping_exempt"].id, "quantity": 1},
     ]
     assert data["draft_summary"]["entry_policy"] == {
-        "child_exempt_max_age": 12,
+        "child_exempt_max_age": 5,
         "child_half_max_age": 12,
         "senior_half_min_age": 60,
     }
@@ -1725,7 +1726,7 @@ def test_draft_only_half_entries_blocks_quote(client, source_camping_com_entrada
                 "check_in_date": check_in.isoformat(),
                 "check_out_date": check_out.isoformat(),
                 "entry_counts": {"half": 2},
-                "entry_age_details": {"half": [62, 68]},
+                "entry_age_details": {"half": [8, 10]},
                 "entry_counts_confirmed": True,
                 "items": [{"item_id": src["camping_half"].id, "quantity": 2}],
                 "booking_name": "Teste Halfonly",
@@ -1764,7 +1765,7 @@ def test_draft_half_and_exempt_no_full_blocks_quote(client, source_camping_com_e
                 "check_in_date": check_in.isoformat(),
                 "check_out_date": check_out.isoformat(),
                 "entry_counts": {"half": 1, "exempt": 1},
-                "entry_age_details": {"half": [65], "exempt": [3]},
+                "entry_age_details": {"half": [10], "exempt": [3]},
                 "entry_counts_confirmed": True,
                 "items": [
                     {"item_id": src["camping_half"].id, "quantity": 1},
