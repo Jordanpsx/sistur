@@ -88,6 +88,25 @@ def create_app(config_name: str = "default") -> Flask:
         return {"avisos_nao_lidos": 0, "ajustes_pendentes_count": 0}
 
     @app.context_processor
+    def inject_is_super_admin():
+        """Injeta is_super_admin em todos os templates para gatear a topbar.
+
+        Views que já passam is_super_admin explicitamente ao render_template
+        têm prioridade — este processor só preenche o valor quando ausente.
+        """
+        try:
+            from flask import session
+            fid = session.get("funcionario_id")
+            if fid:
+                from app.models.funcionario import Funcionario
+                f = db.session.get(Funcionario, fid)
+                if f and f.role and f.role.is_super_admin:
+                    return {"is_super_admin": True}
+        except Exception:
+            pass
+        return {"is_super_admin": False}
+
+    @app.context_processor
     def inject_permissions():
         """Injeta has_permission como callable em todos os templates."""
         from app.core.permissions import has_permission
