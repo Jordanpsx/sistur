@@ -82,6 +82,83 @@ def test_criar_reserva_sucesso(db, reserva_item):
     logs = db.session.query(AuditLog).filter_by(action="create", module="reservas", entity_id=reserva.id).count()
     assert logs == 1
 
+
+def test_listar_filtra_por_periodo_de_checkin(db, reserva_item):
+    """listar() com check_in_de/check_in_ate restringe pelo período de check-in."""
+    payload = [{"item_id": reserva_item.id, "quantity": 1, "price_override": "150.00"}]
+
+    reserva_julho = ReservaService.criar(
+        source_name="Cachoeira",
+        category_name="Day Use",
+        customer_name="Cliente Julho",
+        customer_document="12345678901",
+        origin="WEB",
+        check_in_date=date(2026, 7, 10),
+        check_out_date=date(2026, 7, 11),
+        items_payload=payload,
+    )
+    ReservaService.criar(
+        source_name="Cachoeira",
+        category_name="Day Use",
+        customer_name="Cliente Junho",
+        customer_document="98765432100",
+        origin="WEB",
+        check_in_date=date(2026, 6, 10),
+        check_out_date=date(2026, 6, 11),
+        items_payload=payload,
+    )
+
+    reservas, total = ReservaService.listar(
+        check_in_de=date(2026, 7, 1),
+        check_in_ate=date(2026, 7, 31),
+    )
+
+    assert total == 1
+    assert reservas[0].id == reserva_julho.id
+
+
+def test_listar_filtra_por_item_nome(db, reserva_item):
+    """listar() com item_nome só retorna reservas com aquele item/tarifa ativo."""
+    outro_item = ReservaItem(
+        name="Meia",
+        billing_type="PER_DAY",
+        price=75.00,
+        requires_deposit=False,
+        category_id=reserva_item.category_id,
+    )
+    db.session.add(outro_item)
+    db.session.commit()
+
+    check_in = date.today()
+    check_out = check_in + timedelta(days=1)
+
+    reserva_meia = ReservaService.criar(
+        source_name="Cachoeira",
+        category_name="Day Use",
+        customer_name="Cliente Meia",
+        customer_document="12345678901",
+        origin="WEB",
+        check_in_date=check_in,
+        check_out_date=check_out,
+        items_payload=[{"item_id": outro_item.id, "quantity": 1, "price_override": "75.00"}],
+    )
+    ReservaService.criar(
+        source_name="Cachoeira",
+        category_name="Day Use",
+        customer_name="Cliente Inteira",
+        customer_document="98765432100",
+        origin="WEB",
+        check_in_date=check_in,
+        check_out_date=check_out,
+        items_payload=[{"item_id": reserva_item.id, "quantity": 1, "price_override": "150.00"}],
+    )
+
+    reservas, total = ReservaService.listar(item_nome="Meia")
+
+    assert total == 1
+    assert reservas[0].id == reserva_meia.id
+
+
 def test_criar_reserva_bloqueada_por_aviso_source_falha(db, reserva_item):
     """Aviso com blocks_source=True deve impedir a criação de reserva no período."""
     source = reserva_item.category.source

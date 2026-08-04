@@ -16,6 +16,7 @@ from app.models.reservas import (
     Reserva,
     ReservaCategory,
     ReservaItem,
+    ReservaItemLink,
     ReservaOrigin,
     ReservaSource,
     ReservaStatus,
@@ -111,6 +112,18 @@ def _reserva(source: ReservaSource, nome: str) -> Reserva:
     db.session.add(reserva)
     db.session.flush()
     return reserva
+
+
+def _item_link(reserva: Reserva, item: ReservaItem, quantity: int = 1) -> ReservaItemLink:
+    link = ReservaItemLink(
+        reserva_id=reserva.id,
+        item_id=item.id,
+        quantity=quantity,
+        locked_price=item.price,
+    )
+    db.session.add(link)
+    db.session.flush()
+    return link
 
 
 def _actor(funcionario: Funcionario) -> ActorContext:
@@ -292,6 +305,63 @@ def test_buscar_reservas_filtra_por_venue_e_redige_campos(db):
     assert result["trace"]["returned_count"] == 1
     assert result["trace"]["total_count"] == 1
     assert result["trace"]["redactions"] == ["contact", "financial", "payments"]
+
+
+def test_buscar_reservas_filtra_por_periodo_de_checkin(db):
+    cachoeira = _source("Cachoeira")
+    role = _role("operador_cachoeira")
+    _scoped(role, "view", cachoeira.id)
+    funcionario = _funcionario(role, "39053344705")
+    reserva_julho = _reserva(cachoeira, "Cliente Julho")
+    reserva_junho = _reserva(cachoeira, "Cliente Junho")
+    reserva_junho.check_in_date = datetime(2026, 6, 15, tzinfo=timezone.utc)
+    db.session.flush()
+    actor = _actor(funcionario)
+
+    result = AIToolsService.buscar_reservas(
+        actor, check_in_de="2026-07-01", check_in_ate="2026-07-31", per_page=20
+    )
+
+    assert result["status"] == "success"
+    nomes = {r["customer_name"] for r in result["data"]["reservas"]}
+    assert nomes == {"Cliente Julho"}
+    assert result["trace"]["filters"]["check_in_de"] == "2026-07-01"
+    assert result["trace"]["filters"]["check_in_ate"] == "2026-07-31"
+
+
+def test_buscar_reservas_filtra_por_item_nome_e_traz_item_names_sem_preco(db):
+    cachoeira = _source("Cachoeira")
+    role = _role("operador_cachoeira")
+    _scoped(role, "view", cachoeira.id)
+    funcionario = _funcionario(role, "39053344705")
+    categoria = _category(cachoeira)
+    item_meia = _item(categoria, "Meia")
+    item_inteira = _item(categoria, "Inteira")
+    reserva_meia = _reserva(cachoeira, "Cliente Meia")
+    _item_link(reserva_meia, item_meia)
+    reserva_inteira = _reserva(cachoeira, "Cliente Inteira")
+    _item_link(reserva_inteira, item_inteira)
+    actor = _actor(funcionario)
+
+    result = AIToolsService.buscar_reservas(actor, item_nome="Meia", per_page=20)
+
+    assert result["status"] == "success"
+    reservas = result["data"]["reservas"]
+    assert len(reservas) == 1
+    assert reservas[0]["customer_name"] == "Cliente Meia"
+    assert reservas[0]["item_names"] == ["Meia"]
+    assert "unit_price" not in reservas[0]
+    assert "items" not in reservas[0]
+
+
+def test_buscar_reservas_data_invalida_retorna_erro(db):
+    role = _role("operador_cachoeira", [("reservas", "view")])
+    funcionario = _funcionario(role, "39053344705")
+    actor = _actor(funcionario)
+
+    result = AIToolsService.buscar_reservas(actor, check_in_de="não-é-data")
+
+    assert result["status"] == "error"
 
 
 def test_detalhar_reserva_bloqueia_venue_fora_do_escopo(db):

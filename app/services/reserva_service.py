@@ -569,6 +569,9 @@ class ReservaService(BaseService):
         categoria_id: int | None = None,
         status: str | None = None,
         q: str | None = None,
+        check_in_de: date | None = None,
+        check_in_ate: date | None = None,
+        item_nome: str | None = None,
         page: int = 1,
         per_page: int = 20,
         sort_by: str = "criado_em",
@@ -582,6 +585,10 @@ class ReservaService(BaseService):
             categoria_id: Filtro por ID de categoria (opcional)
             status: Filtro por status (PENDING, PAID, CANCELED, COMPLETED)
             q: Busca livre por nome, CPF ou telefone do cliente
+            check_in_de: Filtra reservas com check_in_date >= esta data (opcional)
+            check_in_ate: Filtra reservas com check_in_date <= esta data (opcional)
+            item_nome: Filtra reservas que possuem ao menos um item/tarifa ativo
+                cujo nome contém este texto (case-insensitive, opcional)
             page: Número da página (começa em 1)
             per_page: Quantidade de itens por página
             sort_by: Campo de ordenação (check_in_date, customer_name, status, total_amount, criado_em, visualizada_em)
@@ -629,6 +636,23 @@ class ReservaService(BaseService):
                     Reserva.metadata_info["telefone"].as_string().ilike(q_filter),
                 )
             )
+
+        if check_in_de:
+            query = query.filter(Reserva.check_in_date >= check_in_de)
+
+        if check_in_ate:
+            query = query.filter(Reserva.check_in_date <= check_in_ate)
+
+        if item_nome:
+            item_subq = (
+                db.session.query(ReservaItemLink.reserva_id)
+                .join(ReservaItem, ReservaItemLink.item_id == ReservaItem.id)
+                .filter(
+                    ReservaItemLink.deleted_at.is_(None),
+                    ReservaItem.name.ilike(f"%{item_nome}%"),
+                )
+            )
+            query = query.filter(Reserva.id.in_(item_subq))
 
         # Count total
         total = query.count()
