@@ -65,7 +65,10 @@ class AIToolsService:
                     "name": "buscar_reservas",
                     "description": (
                         "Busca reservas visíveis ao operador logado. Respeita "
-                        "escopo por venue e remove campos sensíveis sem permissão."
+                        "escopo por venue e remove campos sensíveis sem permissão. "
+                        "Cada reserva retornada inclui item_names (nomes dos itens/tarifas "
+                        "ativos da reserva, sem preço) — use para responder perguntas "
+                        "sobre qual tarifa/item cada reserva possui."
                     ),
                     "parameters": {
                         "type": "object",
@@ -81,6 +84,21 @@ class AIToolsService:
                             "status": {
                                 "type": "string",
                                 "description": "Status da reserva, como PENDING ou PAID.",
+                            },
+                            "check_in_de": {
+                                "type": "string",
+                                "description": "Filtra reservas com check-in a partir desta data, formato YYYY-MM-DD.",
+                            },
+                            "check_in_ate": {
+                                "type": "string",
+                                "description": "Filtra reservas com check-in até esta data, formato YYYY-MM-DD.",
+                            },
+                            "item_nome": {
+                                "type": "string",
+                                "description": (
+                                    "Filtra reservas que possuem ao menos um item/tarifa "
+                                    "ativo cujo nome contém este texto (ex: 'Meia', 'Inteira')."
+                                ),
                             },
                             "page": {"type": "integer", "minimum": 1},
                             "per_page": {"type": "integer", "minimum": 1, "maximum": 20},
@@ -737,6 +755,9 @@ class AIToolsService:
         q: str | None = None,
         source_id: int | None = None,
         status: str | None = None,
+        check_in_de: str | None = None,
+        check_in_ate: str | None = None,
+        item_nome: str | None = None,
         page: int = 1,
         per_page: int = 10,
     ) -> dict[str, Any]:
@@ -747,6 +768,9 @@ class AIToolsService:
             q: Busca livre por cliente/documento/telefone.
             source_id: Fonte/venue específica.
             status: Status de reserva.
+            check_in_de: Data mínima de check-in, formato ISO YYYY-MM-DD.
+            check_in_ate: Data máxima de check-in, formato ISO YYYY-MM-DD.
+            item_nome: Filtra por reservas com item/tarifa cujo nome contém este texto.
             page: Página de resultados.
             per_page: Quantidade por página, limitada para evitar exportação.
 
@@ -759,14 +783,26 @@ class AIToolsService:
             "q": (q or "").strip() or None,
             "source_id": source_id,
             "status": status,
+            "check_in_de": check_in_de,
+            "check_in_ate": check_in_ate,
+            "item_nome": (item_nome or "").strip() or None,
             "page": page,
             "per_page": per_page,
         }
+        try:
+            check_in_de_data = cls._parse_date(check_in_de, "check_in_de") if check_in_de else None
+            check_in_ate_data = cls._parse_date(check_in_ate, "check_in_ate") if check_in_ate else None
+        except ValueError as exc:
+            return cls._erro(str(exc), {"tool": "buscar_reservas", "filters": filters})
+
         try:
             reservas, total = ReservaService.listar(
                 source_id=source_id,
                 status=status,
                 q=filters["q"],
+                check_in_de=check_in_de_data,
+                check_in_ate=check_in_ate_data,
+                item_nome=filters["item_nome"],
                 page=page,
                 per_page=per_page,
                 actor=actor,
@@ -1227,6 +1263,11 @@ class AIToolsService:
             "pix_data": reserva.pix_data,
             "expires_at": reserva.expires_at.isoformat() if reserva.expires_at else None,
             "criado_em": reserva.criado_em.isoformat() if reserva.criado_em else None,
+            "item_names": sorted({
+                link.item.name
+                for link in reserva.items
+                if link.deleted_at is None and link.item is not None
+            }),
         }
         if include_items:
             data["items"] = [

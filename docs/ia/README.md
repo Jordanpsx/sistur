@@ -20,7 +20,7 @@ do operador logado e aplicam RBAC/policies antes de devolver dados ao modelo.
 
 | Tool | Descrição | Observação de permissão |
 |---|---|---|
-| `buscar_reservas` | Busca reservas visíveis ao operador. | Redige contato, financeiro e pagamento conforme RBAC. |
+| `buscar_reservas` | Busca reservas visíveis ao operador. Filtra por `q`, `source_id`, `status`, `check_in_de`/`check_in_ate` (período de check-in, ISO YYYY-MM-DD) e `item_nome` (nome de item/tarifa, ex: "Meia"). Cada reserva retornada inclui `item_names` (nomes dos itens ativos, sem preço). | Redige contato, financeiro e pagamento conforme RBAC. |
 | `detalhar_reserva` | Detalha uma reserva visível. | Revalida acesso à venue e redige campos sensíveis. |
 | `listar_itens_reserva` | Lista catálogo por venue/categoria. | Preços só aparecem com `reservas.view_financial`. |
 | `consultar_disponibilidade` | Consulta disponibilidade operacional por categoria/período. | Não retorna preços. |
