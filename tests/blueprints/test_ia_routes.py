@@ -509,3 +509,46 @@ def test_listar_chats_agrupa_favoritos_e_recentes(client_super):
     listagem = client_super.get("/admin/ia/chats").get_json()
     assert [c["id"] for c in listagem["favoritos"]] == [criado1["chat"]["id"]]
     assert [c["id"] for c in listagem["recentes"]] == [criado2["chat"]["id"]]
+
+
+# ---------------------------------------------------------------------------
+# Renomear conversa (/admin/ia/chats/<id>/titulo)
+# ---------------------------------------------------------------------------
+
+def test_renomear_chat_sem_sessao_401(client):
+    resp = client.patch("/admin/ia/chats/1/titulo", json={"titulo": "X"})
+    assert resp.status_code == 401
+
+
+def test_renomear_chat_sem_super_admin_403(client_comum):
+    resp = client_comum.patch("/admin/ia/chats/1/titulo", json={"titulo": "X"})
+    assert resp.status_code == 403
+
+
+def test_renomear_chat_altera_titulo(client_super):
+    criado = client_super.post("/admin/ia/chats", json={"historico": _HISTORICO_EXEMPLO}).get_json()
+    chat_id = criado["chat"]["id"]
+
+    resp = client_super.patch(f"/admin/ia/chats/{chat_id}/titulo", json={"titulo": "Nome escolhido"})
+    assert resp.status_code == 200
+    data = resp.get_json()
+    assert data["ok"] is True
+    assert data["chat"]["titulo"] == "Nome escolhido"
+    assert data["chat"]["historico"] == _HISTORICO_EXEMPLO
+
+    listagem = client_super.get("/admin/ia/chats").get_json()
+    assert listagem["recentes"][0]["titulo"] == "Nome escolhido"
+
+
+def test_renomear_chat_titulo_vazio_400(client_super):
+    criado = client_super.post("/admin/ia/chats", json={"historico": _HISTORICO_EXEMPLO}).get_json()
+    chat_id = criado["chat"]["id"]
+
+    resp = client_super.patch(f"/admin/ia/chats/{chat_id}/titulo", json={"titulo": "   "})
+    assert resp.status_code == 400
+    assert resp.get_json()["ok"] is False
+
+
+def test_renomear_chat_inexistente_404(client_super):
+    resp = client_super.patch("/admin/ia/chats/99999/titulo", json={"titulo": "X"})
+    assert resp.status_code == 404

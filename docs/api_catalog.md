@@ -263,6 +263,30 @@ Alterna (`toggle`) o status de favorito de uma conversa salva do operador logado
 
 ---
 
+### `PATCH /admin/ia/chats/<int:chat_id>/titulo`
+
+Renomeia uma conversa salva do operador logado. Não altera o `historico`.
+
+**Auth required:** Yes, `Funcionario.role.is_super_admin=True`
+**Content-Type:** `application/json`
+
+**Request body:**
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `titulo` | string | Yes | Novo título (não pode ser vazio) |
+
+**Success response:** `200 application/json` — `{"ok": true, "chat": {...}}`
+
+**Error responses:**
+
+| Status | Condição |
+|---|---|
+| `400` | `titulo` vazio |
+| `404` | Conversa não encontrada ou não pertence ao operador logado |
+
+---
+
 ### `GET /admin/ia/segredos`
 
 Renderiza o cofre de segredos/integrações. Valores são exibidos apenas como máscara.

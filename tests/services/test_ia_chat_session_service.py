@@ -234,6 +234,74 @@ def test_favoritar_id_inexistente_nao_encontrado(db):
 
 
 # ---------------------------------------------------------------------------
+# Renomear
+# ---------------------------------------------------------------------------
+
+def test_renomear_altera_titulo_sem_tocar_no_historico(db):
+    f = _funcionario()
+    sessao = IAChatSessionService.criar_ou_atualizar(
+        funcionario_id=f.id, historico=_historico("Original"), ator_id=f.id,
+    )
+    historico_original = list(sessao.historico)
+
+    renomeada = IAChatSessionService.renomear(
+        session_id=sessao.id, funcionario_id=f.id, titulo="Nome escolhido pelo operador", ator_id=f.id,
+    )
+
+    assert renomeada.id == sessao.id
+    assert renomeada.titulo == "Nome escolhido pelo operador"
+    assert renomeada.historico == historico_original
+
+
+def test_renomear_grava_audit_log(db):
+    f = _funcionario()
+    sessao = IAChatSessionService.criar_ou_atualizar(funcionario_id=f.id, historico=_historico(), ator_id=f.id)
+
+    IAChatSessionService.renomear(session_id=sessao.id, funcionario_id=f.id, titulo="Novo nome", ator_id=f.id)
+
+    count = db.session.query(AuditLog).filter_by(
+        action=AuditAction.update, module="ia_chat_sessions", entity_id=sessao.id,
+    ).count()
+    assert count == 1
+
+
+def test_renomear_titulo_vazio_levanta_valueerror(db):
+    f = _funcionario()
+    sessao = IAChatSessionService.criar_ou_atualizar(funcionario_id=f.id, historico=_historico(), ator_id=f.id)
+
+    with pytest.raises(ValueError, match="vazio"):
+        IAChatSessionService.renomear(session_id=sessao.id, funcionario_id=f.id, titulo="   ", ator_id=f.id)
+
+
+def test_renomear_sessao_de_outro_operador_nao_encontrado(db):
+    dono = _funcionario("11144477735")
+    outro = _funcionario("07699220030")
+    sessao = IAChatSessionService.criar_ou_atualizar(funcionario_id=dono.id, historico=_historico(), ator_id=dono.id)
+
+    with pytest.raises(ValueError, match="não encontrada"):
+        IAChatSessionService.renomear(session_id=sessao.id, funcionario_id=outro.id, titulo="Roubado", ator_id=outro.id)
+
+
+def test_renomear_id_inexistente_nao_encontrado(db):
+    f = _funcionario()
+    with pytest.raises(ValueError, match="não encontrada"):
+        IAChatSessionService.renomear(session_id=99999, funcionario_id=f.id, titulo="X", ator_id=f.id)
+
+
+def test_renomear_favorita_funciona_igual(db):
+    f = _funcionario()
+    sessao = IAChatSessionService.criar_ou_atualizar(funcionario_id=f.id, historico=_historico(), ator_id=f.id)
+    IAChatSessionService.favoritar(session_id=sessao.id, funcionario_id=f.id, ator_id=f.id)
+
+    renomeada = IAChatSessionService.renomear(
+        session_id=sessao.id, funcionario_id=f.id, titulo="Favorita renomeada", ator_id=f.id,
+    )
+
+    assert renomeada.favorito is True
+    assert renomeada.titulo == "Favorita renomeada"
+
+
+# ---------------------------------------------------------------------------
 # Listagem (sidebar)
 # ---------------------------------------------------------------------------
 

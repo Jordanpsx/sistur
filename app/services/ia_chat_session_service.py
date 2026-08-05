@@ -175,6 +175,55 @@ class IAChatSessionService(BaseService):
         return sessao
 
     # ------------------------------------------------------------------
+    # Renomear
+    # ------------------------------------------------------------------
+
+    @classmethod
+    def renomear(
+        cls,
+        *,
+        session_id: int,
+        funcionario_id: int,
+        titulo: str,
+        ator_id: int | None = None,
+    ) -> IAChatSession:
+        """Renomeia uma conversa salva — não altera o `historico`.
+
+        Args:
+            session_id: ID da sessão.
+            funcionario_id: Dono esperado da sessão (operador logado).
+            titulo: Novo título (não pode ser vazio).
+            ator_id: Operador que disparou a ação, para o log de auditoria.
+
+        Returns:
+            A `IAChatSession` com o novo título.
+
+        Raises:
+            ValueError: Sessão não encontrada/não pertence ao operador, ou
+                `titulo` vazio.
+        """
+        sessao = db.session.get(IAChatSession, int(session_id))
+        if not sessao or sessao.funcionario_id != funcionario_id:
+            raise ValueError("Sessão de chat não encontrada.")
+
+        titulo_limpo = (titulo or "").strip()
+        if not titulo_limpo:
+            raise ValueError("Título não pode ser vazio.")
+
+        anterior = BaseService._snapshot(sessao, _AUDIT_FIELDS)
+        sessao.titulo = titulo_limpo[:120]
+        db.session.flush()
+        AuditService.log_update(
+            "ia_chat_sessions",
+            entity_id=sessao.id,
+            previous_state=anterior,
+            new_state=BaseService._snapshot(sessao, _AUDIT_FIELDS),
+            actor_id=ator_id,
+        )
+        db.session.commit()
+        return sessao
+
+    # ------------------------------------------------------------------
     # Listagem (barra lateral)
     # ------------------------------------------------------------------
 

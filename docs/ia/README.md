@@ -203,13 +203,14 @@ operador, não telemetria de sistema best-effort.
 | Caracteres por mensagem | 4000 | Truncado |
 
 **Rotas:** `GET /admin/ia/chats`, `POST /admin/ia/chats`,
-`POST /admin/ia/chats/<id>/favorite` — ver `docs/api_catalog.md` para o
+`POST /admin/ia/chats/<id>/favorite`, `PATCH /admin/ia/chats/<id>/titulo`
+(renomear, sem tocar no histórico) — ver `docs/api_catalog.md` para o
 contrato completo. Nenhuma delas usa os decorators de página
 (`@_login_required`/`@_super_admin_required`): são endpoints `fetch()`-only,
 igual a `/perguntar` — erros de auth voltam como JSON, nunca redirect/abort HTML.
 
-**IDOR:** toda operação numa sessão específica (atualizar, favoritar) verifica
-`funcionario_id` do dono antes de agir. Fora do escopo do ator responde a
+**IDOR:** toda operação numa sessão específica (atualizar, favoritar, renomear)
+verifica `funcionario_id` do dono antes de agir. Fora do escopo do ator responde a
 mesma mensagem de "não encontrada" que um ID inexistente — não vaza a
 existência de conversas de outro operador.
 

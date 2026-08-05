@@ -307,6 +307,7 @@ window.IAChatUI = (function () {
    * @param {string} cfg.listUrl - GET que retorna {favoritos, recentes}.
    * @param {string} cfg.saveUrl - POST que cria/atualiza a sessão atual.
    * @param {Function} cfg.favoriteUrl - (id) => URL de POST .../favorite.
+   * @param {Function} cfg.renameUrl - (id) => URL de PATCH .../titulo.
    * @param {HTMLElement} cfg.containerEl - Onde renderizar as listas.
    * @param {HTMLElement|null} [cfg.newChatBtn] - Botão "nova conversa".
    * @param {Object} cfg.chatUI - Retorno de `mount()` — usado para carregar
@@ -314,7 +315,7 @@ window.IAChatUI = (function () {
    * @returns {Object} Handles: refresh, salvarAtual.
    */
   function mountHistory(cfg) {
-    const { listUrl, saveUrl, favoriteUrl, containerEl, newChatBtn = null, chatUI } = cfg;
+    const { listUrl, saveUrl, favoriteUrl, renameUrl, containerEl, newChatBtn = null, chatUI } = cfg;
 
     let currentId = null;
     let salvando = false;
@@ -351,6 +352,35 @@ window.IAChatUI = (function () {
         refresh();
       });
       item.appendChild(estrela);
+
+      if (typeof renameUrl === "function") {
+        const editar = document.createElement("button");
+        editar.type = "button";
+        editar.className = "ia-chat-hist-edit";
+        editar.title = "Renomear conversa";
+        editar.setAttribute("aria-label", "Renomear conversa");
+        editar.textContent = "✎";
+        editar.addEventListener("click", async (event) => {
+          event.stopPropagation();
+          const novoTitulo = window.prompt("Novo título da conversa:", chat.titulo || "");
+          if (novoTitulo === null) return; // cancelado
+          const limpo = novoTitulo.trim();
+          if (!limpo || limpo === chat.titulo) return;
+
+          const resp = await fetch(renameUrl(chat.id), {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ titulo: limpo }),
+          });
+          const data = await resp.json();
+          if (!data.ok) {
+            alert(data.erro || "Não foi possível renomear esta conversa.");
+            return;
+          }
+          refresh();
+        });
+        item.appendChild(editar);
+      }
 
       return item;
     };

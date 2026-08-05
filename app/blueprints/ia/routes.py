@@ -606,6 +606,45 @@ def favoritar_chat(chat_id: int):
     return jsonify({"ok": True, "chat": _serializar_chat_session(sessao)})
 
 
+@bp.route("/chats/<int:chat_id>/titulo", methods=["PATCH"])
+def renomear_chat(chat_id: int):
+    """Renomeia uma conversa salva do operador logado — não altera o histórico.
+
+    Sem decorators de página, pelo mesmo motivo de `listar_chats()`.
+
+    JSON de entrada:
+        titulo (str): Novo título (não pode ser vazio).
+
+    Args:
+        chat_id: ID da `IAChatSession`.
+
+    Returns:
+        JSON {"ok": True, "chat": {...}} ou {"ok": False, "erro": str}.
+
+    Raises:
+        HTTP 400: `titulo` vazio.
+        HTTP 404: Conversa não encontrada ou não pertence ao operador.
+    """
+    ator = _ator_sessao()
+    if not ator:
+        return jsonify({"ok": False, "erro": "Sessão expirada. Faça login novamente."}), 401
+    if not ator.role or not ator.role.is_super_admin:
+        return jsonify({"ok": False, "erro": "Sem permissão para usar o assistente."}), 403
+
+    payload = request.get_json(silent=True) or {}
+
+    try:
+        sessao = IAChatSessionService.renomear(
+            session_id=chat_id, funcionario_id=ator.id, titulo=payload.get("titulo"), ator_id=ator.id,
+        )
+    except ValueError as exc:
+        mensagem = str(exc)
+        status = 400 if "vazio" in mensagem else 404
+        return jsonify({"ok": False, "erro": mensagem}), status
+
+    return jsonify({"ok": True, "chat": _serializar_chat_session(sessao)})
+
+
 # ---------------------------------------------------------------------------
 # Logs de Uso (observabilidade)
 # ---------------------------------------------------------------------------

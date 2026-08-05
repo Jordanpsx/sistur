@@ -91,6 +91,11 @@
       cursor: pointer; font-size: 15px; color: var(--muted);
     }
     .ia-chat-hist-star.active { color: #d97706; }
+    .ia-chat-hist-edit {
+      flex-shrink: 0; width: 44px; height: 44px; border: none; background: none;
+      cursor: pointer; font-size: 13px; color: var(--muted);
+    }
+    .ia-chat-hist-edit:hover { color: var(--primary-dark); }
     .ia-chat-hist-vazio { font-size: 12px; color: var(--muted); padding: 8px 6px; }
     main {
       flex: 1; min-width: 0; width: 100%;
@@ -246,6 +251,7 @@
       listUrl: "{{ url_for('ia.listar_chats') }}",
       saveUrl: "{{ url_for('ia.salvar_chat') }}",
       favoriteUrl: (id) => "{{ url_for('ia.favoritar_chat', chat_id=0) }}".replace("/0/", "/" + id + "/"),
+      renameUrl: (id) => "{{ url_for('ia.renomear_chat', chat_id=0) }}".replace("/0/", "/" + id + "/"),
       containerEl: document.getElementById("historicoLista"),
       newChatBtn: document.getElementById("novaConversa"),
       chatUI: chatUI,
