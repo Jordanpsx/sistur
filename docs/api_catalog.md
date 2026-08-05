@@ -178,6 +178,7 @@ bloqueios por permissão.
 | `401` | `{ "ok": false, "erro": "Sessão expirada..." }` | Sem sessão ativa |
 | `403` | `{ "ok": false, "erro": "Sem permissão..." }` | Não-super-admin |
 | `503` | `{ "ok": false, "erro": "..." }` | IA desabilitada ou indisponível |
+| `200` | `{ "ok": false, "erro": "A operação atingiu o limite de etapas..." }` | Loop de ferramentas atingiu `LLMService._MAX_TOOL_ROUNDS` sem resposta final — falha explícita, nunca uma `resposta` vazia sem explicação. Registrado em `IAUsageLog(sucesso=False)`. |
 
 **Tools de RH disponíveis ao assistente (1.3, in-process — `AIToolsService`):**
 `listar_funcionarios_ativos`, `saldo_banco_horas`, `folha_ponto_resumo`,
@@ -187,6 +188,78 @@ duas últimas dependiam dos módulos 2.1–2.4 (concluídos). Todas exigem
 sem `funcionarios.view_all`/super admin, o operador só vê funcionários da
 própria área — mesmo padrão do audit viewer, também aplicado a
 `RHService.listar_com_filtros` (páginas `/rh/funcionarios` e dashboard).
+
+---
+
+### `GET /admin/ia/chats`
+
+Lista as conversas salvas do operador logado, para a barra lateral do chat.
+Sem decorators de página (igual a `/perguntar`) — chamada por `fetch()`, não
+navegação; erros de auth voltam como JSON, nunca redirect/abort HTML.
+
+**Auth required:** Yes, `Funcionario.role.is_super_admin=True` (checado manualmente, resposta JSON 401/403)
+**Response:** `200 application/json`
+
+```json
+{
+  "favoritos": [{"id": 1, "titulo": "...", "favorito": true, "historico": [...], "atualizado_em": "..."}],
+  "recentes": [{"id": 2, "titulo": "...", "favorito": false, "historico": [...], "atualizado_em": "..."}]
+}
+```
+
+No máximo 5 `favoritos` e 10 `recentes` (15 no total) — ver `IAChatSessionService`.
+Cada item já inclui o `historico` completo, para reabrir a conversa sem uma
+segunda chamada.
+
+---
+
+### `POST /admin/ia/chats`
+
+Cria uma nova conversa salva, ou atualiza uma existente do mesmo operador.
+
+**Auth required:** Yes, `Funcionario.role.is_super_admin=True`
+**Content-Type:** `application/json`
+
+**Request body:**
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `id` | int | No | ID de uma sessão existente para atualizar. Ausente cria uma nova. |
+| `historico` | array | Yes | Mensagens `{role, content}` — vazio ou inválido é rejeitado |
+| `titulo` | string | No | Título explícito. Sem ele, derivado das primeiras palavras da 1ª mensagem do operador. |
+
+**Success response:** `200 application/json` — `{"ok": true, "chat": {...}}`
+
+**Error responses:**
+
+| Status | Condição |
+|---|---|
+| `400` | `historico` vazio/inválido, ou `id` não pertence ao operador logado (mesma mensagem de "não encontrada" de um ID inexistente — não vaza a existência de conversas de outro operador) |
+| `401` / `403` | Sessão expirada / não-super-admin |
+
+**Regra de retenção (Regra A):** ao criar uma nova conversa, se o total de
+conversas **não-favoritas** do operador ultrapassar 10, a mais antiga é
+descartada automaticamente. Favoritas não contam para esse limite.
+
+**Retenção do histórico em si:** o array `historico` é truncado nas 60
+mensagens mais recentes na gravação (limite fixo em `IAChatSessionService`),
+para uma conversa muito longa não fazer a tabela crescer sem controle.
+
+---
+
+### `POST /admin/ia/chats/<int:chat_id>/favorite`
+
+Alterna (`toggle`) o status de favorito de uma conversa salva do operador logado.
+
+**Auth required:** Yes, `Funcionario.role.is_super_admin=True`
+**Success response:** `200 application/json` — `{"ok": true, "chat": {...}}`
+
+**Error responses:**
+
+| Status | Condição |
+|---|---|
+| `400` | `{"ok": false, "erro": "Limite de favoritos atingido."}` — operador já tem 5 conversas favoritadas (Regra B). Desfavoritar nunca é bloqueado. |
+| `404` | Conversa não encontrada ou não pertence ao operador logado |
 
 ---
 

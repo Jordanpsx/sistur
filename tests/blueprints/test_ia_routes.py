@@ -244,6 +244,25 @@ def test_perguntar_despacha_ao_llm(client_super):
     assert mock_call.call_args.kwargs["modulo"] == "assistente"
 
 
+def test_perguntar_limite_de_rodadas_retorna_ok_false_com_erro_explicito(client_super):
+    fake = {
+        "resposta": "",
+        "tool_calls": [{"nome": "buscar_reservas", "argumentos": {}, "resultado": {}}],
+        "rounds": 5,
+        "erro": "A operação atingiu o limite de etapas (muitas ferramentas encadeadas em sequência).",
+    }
+    with patch("app.blueprints.ia.routes.LLMService.chamar_com_ferramentas", return_value=fake):
+        resp = client_super.post(
+            "/admin/ia/perguntar",
+            json={"mensagem": "pergunta muito complexa", "historico": []},
+        )
+    assert resp.status_code == 200
+    data = resp.get_json()
+    assert data["ok"] is False
+    assert "limite de etapas" in data["erro"].lower()
+    assert "resposta" not in data  # nunca mistura resposta vazia com ok:false
+
+
 def test_perguntar_retorna_fontes_clicaveis_de_reservas(client_super):
     fake = {
         "resposta": "**Reserva encontrada**.",
@@ -377,3 +396,116 @@ def test_perguntar_ignora_historico_malformado(client_super):
     assert resp.status_code == 200
     mensagens = mock_call.call_args.args[0]
     assert mensagens[-1] == {"role": "user", "content": "reservas"}
+
+
+# ---------------------------------------------------------------------------
+# Histórico de Conversas (/admin/ia/chats)
+# ---------------------------------------------------------------------------
+
+_HISTORICO_EXEMPLO = [
+    {"role": "user", "content": "Quais reservas de hoje?"},
+    {"role": "assistant", "content": "Aqui está a resposta."},
+]
+
+
+def test_listar_chats_sem_sessao_401(client):
+    resp = client.get("/admin/ia/chats")
+    assert resp.status_code == 401
+
+
+def test_listar_chats_sem_super_admin_403(client_comum):
+    assert client_comum.get("/admin/ia/chats").status_code == 403
+
+
+def test_listar_chats_vazio(client_super):
+    resp = client_super.get("/admin/ia/chats")
+    assert resp.status_code == 200
+    assert resp.get_json() == {"favoritos": [], "recentes": []}
+
+
+def test_salvar_chat_cria_e_retorna_sessao(client_super):
+    resp = client_super.post("/admin/ia/chats", json={"historico": _HISTORICO_EXEMPLO})
+    assert resp.status_code == 200
+    data = resp.get_json()
+    assert data["ok"] is True
+    assert data["chat"]["titulo"] == "Quais reservas de hoje?"
+    assert data["chat"]["favorito"] is False
+    assert data["chat"]["historico"] == _HISTORICO_EXEMPLO
+
+    listagem = client_super.get("/admin/ia/chats").get_json()
+    assert len(listagem["recentes"]) == 1
+    assert listagem["recentes"][0]["id"] == data["chat"]["id"]
+
+
+def test_salvar_chat_historico_vazio_400(client_super):
+    resp = client_super.post("/admin/ia/chats", json={"historico": []})
+    assert resp.status_code == 400
+    assert resp.get_json()["ok"] is False
+
+
+def test_salvar_chat_atualiza_sessao_existente(client_super):
+    primeira = client_super.post("/admin/ia/chats", json={"historico": _HISTORICO_EXEMPLO}).get_json()
+    chat_id = primeira["chat"]["id"]
+
+    novo_historico = _HISTORICO_EXEMPLO + [
+        {"role": "user", "content": "E amanhã?"},
+        {"role": "assistant", "content": "Também tem 2."},
+    ]
+    resp = client_super.post("/admin/ia/chats", json={"id": chat_id, "historico": novo_historico})
+    data = resp.get_json()
+    assert data["ok"] is True
+    assert data["chat"]["id"] == chat_id
+    assert len(data["chat"]["historico"]) == 4
+
+
+def test_salvar_chat_id_inexistente_400(client_super):
+    resp = client_super.post("/admin/ia/chats", json={"id": 99999, "historico": _HISTORICO_EXEMPLO})
+    assert resp.status_code == 400
+    assert "não encontrada" in resp.get_json()["erro"]
+
+
+def test_favoritar_chat_toggle(client_super):
+    criado = client_super.post("/admin/ia/chats", json={"historico": _HISTORICO_EXEMPLO}).get_json()
+    chat_id = criado["chat"]["id"]
+
+    ligado = client_super.post(f"/admin/ia/chats/{chat_id}/favorite")
+    assert ligado.status_code == 200
+    assert ligado.get_json()["chat"]["favorito"] is True
+
+    desligado = client_super.post(f"/admin/ia/chats/{chat_id}/favorite")
+    assert desligado.get_json()["chat"]["favorito"] is False
+
+
+def test_favoritar_chat_inexistente_404(client_super):
+    resp = client_super.post("/admin/ia/chats/99999/favorite")
+    assert resp.status_code == 404
+
+
+def test_favoritar_chat_limite_atingido_400(client_super):
+    ids = []
+    for i in range(6):
+        criado = client_super.post(
+            "/admin/ia/chats",
+            json={"historico": [{"role": "user", "content": f"pergunta {i}"}, {"role": "assistant", "content": "ok"}]},
+        ).get_json()
+        ids.append(criado["chat"]["id"])
+
+    for cid in ids[:5]:
+        assert client_super.post(f"/admin/ia/chats/{cid}/favorite").status_code == 200
+
+    resp = client_super.post(f"/admin/ia/chats/{ids[5]}/favorite")
+    assert resp.status_code == 400
+    assert "Limite de favoritos" in resp.get_json()["erro"]
+
+
+def test_listar_chats_agrupa_favoritos_e_recentes(client_super):
+    criado1 = client_super.post("/admin/ia/chats", json={"historico": _HISTORICO_EXEMPLO}).get_json()
+    criado2 = client_super.post(
+        "/admin/ia/chats",
+        json={"historico": [{"role": "user", "content": "outra pergunta"}, {"role": "assistant", "content": "ok"}]},
+    ).get_json()
+    client_super.post(f"/admin/ia/chats/{criado1['chat']['id']}/favorite")
+
+    listagem = client_super.get("/admin/ia/chats").get_json()
+    assert [c["id"] for c in listagem["favoritos"]] == [criado1["chat"]["id"]]
+    assert [c["id"] for c in listagem["recentes"]] == [criado2["chat"]["id"]]

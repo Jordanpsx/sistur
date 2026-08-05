@@ -41,6 +41,7 @@ from app.core.access_policy import ActorContext
 from app.extensions import db
 from app.models.funcionario import Funcionario
 from app.services.ai_tools_service import AIToolsService
+from app.services.ia_chat_session_service import IAChatSessionService
 from app.services.ia_usage_service import IAUsageService
 from app.services.llm_service import (
     LLMDesabilitadoError,
@@ -462,6 +463,11 @@ def perguntar():
             ),
         }), 503
 
+    if resultado.get("erro"):
+        # Loop de ferramentas atingiu o limite de rodadas (LLMService.chamar_com_ferramentas)
+        # — falha explícita, nunca mais uma resposta vazia sem explicação no chat.
+        return jsonify({"ok": False, "erro": resultado["erro"]})
+
     resposta = resultado.get("resposta") or "(sem resposta do modelo)"
     fontes = _fontes_from_tool_calls(resultado.get("tool_calls", []))
     tool_trace = _tool_trace_from_tool_calls(resultado.get("tool_calls", []))
@@ -477,6 +483,127 @@ def perguntar():
         "fontes": fontes,
         "rounds": resultado.get("rounds", 0),
     })
+
+
+# ---------------------------------------------------------------------------
+# Histórico de Conversas (barra lateral)
+# ---------------------------------------------------------------------------
+
+def _serializar_chat_session(sessao) -> dict[str, Any]:
+    """Serializa uma IAChatSession para a barra lateral e para o save/load."""
+    return {
+        "id": sessao.id,
+        "titulo": sessao.titulo,
+        "favorito": sessao.favorito,
+        "historico": sessao.historico,
+        "atualizado_em": sessao.atualizado_em.isoformat() if sessao.atualizado_em else None,
+    }
+
+
+@bp.route("/chats", methods=["GET"])
+def listar_chats():
+    """Lista as conversas salvas do operador logado, para a barra lateral.
+
+    Sem decorators de página (`@_login_required`/`@_super_admin_required`)
+    de propósito — igual a `perguntar()`, esta é uma rota chamada por
+    `fetch()` do JS da barra lateral, não por navegação. Um redirect/abort
+    devolveria HTML onde o cliente espera JSON.
+
+    Returns:
+        JSON {"ok": False, "erro": str} com 401/403 se a sessão for inválida;
+        {"favoritos": [...], "recentes": [...]} em caso de sucesso — no
+        máximo 5 favoritos e 10 recentes (15 no total), cada item já com o
+        `historico` completo para permitir reabrir a conversa sem uma
+        segunda chamada.
+    """
+    ator = _ator_sessao()
+    if not ator:
+        return jsonify({"ok": False, "erro": "Sessão expirada. Faça login novamente."}), 401
+    if not ator.role or not ator.role.is_super_admin:
+        return jsonify({"ok": False, "erro": "Sem permissão para usar o assistente."}), 403
+
+    resultado = IAChatSessionService.listar_sidebar(funcionario_id=ator.id)
+    return jsonify({
+        "favoritos": [_serializar_chat_session(s) for s in resultado["favoritos"]],
+        "recentes": [_serializar_chat_session(s) for s in resultado["recentes"]],
+    })
+
+
+@bp.route("/chats", methods=["POST"])
+def salvar_chat():
+    """Cria ou atualiza uma conversa salva do operador logado.
+
+    Sem decorators de página, pelo mesmo motivo de `listar_chats()`.
+
+    JSON de entrada:
+        id (int, opcional): ID de uma sessão existente para atualizar. Ausente
+            cria uma nova sessão.
+        historico (list): Mensagens [{"role": "user"|"assistant", "content": str}].
+        titulo (str, opcional): Título explícito. Sem ele, é derivado da
+            primeira mensagem do operador.
+
+    Returns:
+        JSON {"ok": True, "chat": {...}} ou {"ok": False, "erro": str}.
+
+    Raises:
+        HTTP 400: `historico` vazio/inválido, ou `id` não pertence ao operador.
+    """
+    ator = _ator_sessao()
+    if not ator:
+        return jsonify({"ok": False, "erro": "Sessão expirada. Faça login novamente."}), 401
+    if not ator.role or not ator.role.is_super_admin:
+        return jsonify({"ok": False, "erro": "Sem permissão para usar o assistente."}), 403
+
+    payload = request.get_json(silent=True) or {}
+    session_id = payload.get("id")
+    titulo = (payload.get("titulo") or "").strip() or None
+
+    try:
+        sessao = IAChatSessionService.criar_ou_atualizar(
+            funcionario_id=ator.id,
+            historico=payload.get("historico"),
+            titulo=titulo,
+            session_id=int(session_id) if session_id else None,
+            ator_id=ator.id,
+        )
+    except (ValueError, TypeError) as exc:
+        return jsonify({"ok": False, "erro": str(exc)}), 400
+
+    return jsonify({"ok": True, "chat": _serializar_chat_session(sessao)})
+
+
+@bp.route("/chats/<int:chat_id>/favorite", methods=["POST"])
+def favoritar_chat(chat_id: int):
+    """Alterna o status de favorito de uma conversa salva do operador logado.
+
+    Sem decorators de página, pelo mesmo motivo de `listar_chats()`.
+
+    Args:
+        chat_id: ID da `IAChatSession`.
+
+    Returns:
+        JSON {"ok": True, "chat": {...}} ou {"ok": False, "erro": str}.
+
+    Raises:
+        HTTP 400: Limite de 5 favoritos atingido.
+        HTTP 404: Conversa não encontrada ou não pertence ao operador.
+    """
+    ator = _ator_sessao()
+    if not ator:
+        return jsonify({"ok": False, "erro": "Sessão expirada. Faça login novamente."}), 401
+    if not ator.role or not ator.role.is_super_admin:
+        return jsonify({"ok": False, "erro": "Sem permissão para usar o assistente."}), 403
+
+    try:
+        sessao = IAChatSessionService.favoritar(
+            session_id=chat_id, funcionario_id=ator.id, ator_id=ator.id,
+        )
+    except ValueError as exc:
+        mensagem = str(exc)
+        status = 400 if "Limite" in mensagem else 404
+        return jsonify({"ok": False, "erro": mensagem}), status
+
+    return jsonify({"ok": True, "chat": _serializar_chat_session(sessao)})
 
 
 # ---------------------------------------------------------------------------

@@ -172,6 +172,58 @@ def test_chamar_com_ferramentas_tool_inexistente_nao_quebra(db):
     }
 
 
+def test_chamar_com_ferramentas_atinge_limite_de_rodadas_retorna_erro_explicito(db):
+    # O modelo sempre pede uma tool nova — nunca fecha com uma resposta final.
+    responses = [
+        _chat_resp(tool_calls=[_tool_call(f"c{i}", "buscar_reservas", "{}")])
+        for i in range(5)
+    ]
+    fake = _FakeClient(chat_responses=responses)
+
+    with patch.object(LLMService, "_cliente", return_value=fake):
+        result = LLMService.chamar_com_ferramentas(
+            [{"role": "user", "content": "pergunta complexa"}],
+            tools=[{"type": "function", "function": {"name": "buscar_reservas"}}],
+            tool_dispatch={"buscar_reservas": lambda **k: {"ok": True}},
+            modulo="assistente",
+            max_rounds=5,
+        )
+
+    # Nunca mais uma resposta vazia silenciosa — erro explícito e específico.
+    assert result["resposta"] == ""
+    assert result["rounds"] == 5
+    assert "erro" in result
+    assert "limite de etapas" in result["erro"].lower()
+
+    # Registrado como falha em IAUsageLog — visível no painel /admin/ia/logs.
+    log_limite = (
+        db.session.query(IAUsageLog)
+        .filter_by(operacao="tool_call", sucesso=False, erro="Limite de rodadas atingido")
+        .one()
+    )
+    assert log_limite.modulo == "assistente"
+    assert log_limite.latencia_ms is not None
+
+
+def test_chamar_com_ferramentas_nao_atinge_limite_nao_retorna_erro(db):
+    responses = [
+        _chat_resp(tool_calls=[_tool_call("c1", "buscar_reservas", "{}")]),
+        _chat_resp(content="Aqui está."),
+    ]
+    fake = _FakeClient(chat_responses=responses)
+
+    with patch.object(LLMService, "_cliente", return_value=fake):
+        result = LLMService.chamar_com_ferramentas(
+            [{"role": "user", "content": "pergunta simples"}],
+            tools=[{"type": "function", "function": {"name": "buscar_reservas"}}],
+            tool_dispatch={"buscar_reservas": lambda **k: {"ok": True}},
+            max_rounds=5,
+        )
+
+    assert "erro" not in result
+    assert result["resposta"] == "Aqui está."
+
+
 def test_gerar_embedding_retorna_vetor_e_loga(db):
     fake = _FakeClient(embed_response=_embed_resp([0.1, 0.2, 0.3]))
     with patch.object(LLMService, "_cliente", return_value=fake):

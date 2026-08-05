@@ -6,10 +6,24 @@
 ## Escopo Atual
 
 - Acesso restrito a `super_admin`.
-- Chat administrativo em `/admin/ia/`.
+- Chat administrativo em `/admin/ia/`, mais um widget flutuante disponível em
+  todos os módulos (`_ia_chat_toggle.html` + `_ia_chat_widget.html`).
+- Histórico de conversas persistente em `/admin/ia/chats` — sobrevive a
+  reload de página (ver seção própria abaixo).
 - Cofre de segredos em `/admin/ia/segredos`.
+- Painel de observabilidade em `/admin/ia/logs` (`IAUsageLog`).
 - Tools read-only de Reservas e RH via `AIToolsService`.
 - Segredos sensíveis via `SecretService`, com valor criptografado e máscara.
+
+## Frontend — Fonte Única de UI
+
+`app/static/js/ia_chat.js` é a única implementação da lógica de chat
+(renderização rich-text, fontes, ferramentas usadas, envio/erro, e a barra
+lateral de histórico). Tanto a página cheia (`admin/ia/chat.html`) quanto o
+widget flutuante (`_ia_chat_widget.html`) chamam `IAChatUI.mount()` com os
+próprios elementos DOM e nomes de classe CSS — nenhuma lógica duplicada entre
+os dois. `IAChatUI.mountHistory()` monta a barra lateral/dropdown de
+conversas salvas sobre a mesma instância.
 
 ## Tools Internas
 
@@ -164,6 +178,40 @@ desligada, `/admin/ia/perguntar` responde `503` sem chamar a OpenAI. Exposto na 
 
 Salva `ia.modelo` (ex.: `gpt-4o-mini`). Campo vazio remove a configuração e volta ao
 padrão do sistema (env `SISTUR_OPENAI_MODEL` ou o hardcoded em `LLMService`).
+
+## Histórico de Conversas
+
+Diferente do restante da IA (que roda 100% stateless no servidor — o cliente
+reenvia o `historico` a cada `/perguntar`), a persistência do histórico é
+opcional e explícita: o frontend salva a conversa via `POST /admin/ia/chats`
+após cada rodada bem-sucedida (`onExchange` em `IAChatUI.mount()`).
+
+**Model:** `IAChatSession` (`app/models/ia_chat_session.py`), tabela
+`sistur_ia_chat_sessions`. Diferente de `IAUsageLog`, tem FK real
+(`funcionario_id`, `ondelete=CASCADE`) — histórico de chat é dado pessoal do
+operador, não telemetria de sistema best-effort.
+
+**Service:** `IAChatSessionService` (`app/services/ia_chat_session_service.py`).
+
+**Regras de retenção (invariantes de negócio, não preferência de UI):**
+
+| Regra | Limite | Comportamento ao exceder |
+|---|---|---|
+| A — Recentes | 10 conversas não-favoritas por operador | A mais antiga (por `atualizado_em`) é descartada automaticamente ao criar/atualizar |
+| B — Favoritos | 5 conversas favoritas por operador | `ValueError("Limite de favoritos atingido.")` → `400` na rota. Desfavoritar nunca é bloqueado. |
+| Mensagens por sessão | 60 mensagens (~30 trocas) | Truncado nas mais recentes na gravação |
+| Caracteres por mensagem | 4000 | Truncado |
+
+**Rotas:** `GET /admin/ia/chats`, `POST /admin/ia/chats`,
+`POST /admin/ia/chats/<id>/favorite` — ver `docs/api_catalog.md` para o
+contrato completo. Nenhuma delas usa os decorators de página
+(`@_login_required`/`@_super_admin_required`): são endpoints `fetch()`-only,
+igual a `/perguntar` — erros de auth voltam como JSON, nunca redirect/abort HTML.
+
+**IDOR:** toda operação numa sessão específica (atualizar, favoritar) verifica
+`funcionario_id` do dono antes de agir. Fora do escopo do ator responde a
+mesma mensagem de "não encontrada" que um ID inexistente — não vaza a
+existência de conversas de outro operador.
 
 ## Segurança
 

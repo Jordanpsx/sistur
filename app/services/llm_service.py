@@ -250,9 +250,13 @@ class LLMService(BaseService):
 
         Returns:
             Dict com:
-                - 'resposta' (str): texto final do modelo.
+                - 'resposta' (str): texto final do modelo. Vazio quando 'erro' presente.
                 - 'tool_calls' (list): [{nome, argumentos, resultado}] na ordem executada.
                 - 'rounds' (int): número de rodadas consumidas.
+                - 'erro' (str, opcional): presente quando o loop atinge `max_rounds`
+                  sem uma resposta final do modelo — nunca uma resposta vazia sem
+                  explicação. O chamador (rota `/admin/ia/perguntar`) deve tratar
+                  a presença desta chave como falha e devolver `ok: false`.
 
         Raises:
             LLMDesabilitadoError: IA desligada pelo kill switch.
@@ -261,6 +265,7 @@ class LLMService(BaseService):
         modelo_efetivo = cls._modelo(modelo)
         cliente = cls._cliente()
         limite = max_rounds or cls._MAX_TOOL_ROUNDS
+        inicio_total = time.monotonic()
 
         historico = list(mensagens)
         rastro_tools: list[dict] = []
@@ -333,11 +338,25 @@ class LLMService(BaseService):
                     "content": json.dumps(resultado, ensure_ascii=False, default=str),
                 })
 
-        # Atingiu o limite de rodadas sem resposta final.
+        # Atingiu o limite de rodadas sem resposta final — falha explícita, não
+        # uma resposta vazia silenciosa. Registrado como falha em IAUsageLog
+        # (visível no painel /admin/ia/logs) para detectar perguntas que
+        # sistematicamente estouram o limite de ferramentas encadeadas.
+        erro_limite = (
+            "A operação atingiu o limite de etapas (muitas ferramentas encadeadas "
+            "em sequência). Tente reformular a pergunta de forma mais específica "
+            "ou dividir em partes menores."
+        )
+        cls._registrar_uso(
+            operacao="tool_call", modulo=modulo, ator_id=ator_id,
+            modelo=modelo_efetivo, usage=None,
+            latencia_ms=cls._ms(inicio_total), sucesso=False, erro="Limite de rodadas atingido",
+        )
         return {
             "resposta": "",
             "tool_calls": rastro_tools,
             "rounds": rounds,
+            "erro": erro_limite,
         }
 
     @classmethod
