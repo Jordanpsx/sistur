@@ -124,6 +124,32 @@
     }
     .empty { padding: 2rem 1rem; text-align: center; color: var(--c-text-muted); font-size: 0.85rem; }
 
+    /* ─── Seletor de modelos da OpenAI ─── */
+    .buscar-modelos {
+      display: flex; align-items: center; gap: 0.75rem; flex-wrap: wrap;
+      margin-top: 1.25rem; padding-top: 1.25rem; border-top: 1px solid var(--c-border);
+    }
+    .status-modelos { font-size: 0.78rem; color: var(--c-text-muted); }
+    .lista-modelos {
+      margin-top: 0.875rem; padding: 0.875rem;
+      background: var(--c-surface-2); border-radius: 10px;
+    }
+    .lista-modelos-ajuda {
+      margin: 0 0 0.75rem; font-size: 0.75rem; line-height: 1.5; color: var(--c-text-muted);
+    }
+    .lista-modelos-ajuda a { color: var(--c-primary); }
+    .chips { display: flex; flex-wrap: wrap; gap: 0.4rem; }
+    .chip {
+      display: inline-flex; align-items: center; gap: 0.35rem;
+      min-height: 36px; padding: 0 0.7rem; border-radius: 99px;
+      border: 1px solid var(--c-border); background: var(--c-surface);
+      color: var(--c-text); font-family: 'DM Mono', monospace; font-size: 0.75rem;
+      cursor: pointer;
+    }
+    .chip:hover { border-color: var(--c-primary); color: var(--c-primary); }
+    .chip.tem-preco { opacity: 0.55; }
+    .chip-check { color: #059669; font-size: 0.7rem; }
+
     @media (max-width: 640px) {
       .topbar-inner { padding: 0 1rem; }
       .page-header { padding: 1.25rem 1rem; }
@@ -297,6 +323,26 @@
         </table>
       </div>
 
+      <div class="buscar-modelos">
+        <button type="button" class="btn" id="btnBuscarModelos">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <path d="M21 2v6h-6M3 12a9 9 0 0 1 15-6.7L21 8M3 22v-6h6M21 12a9 9 0 0 1-15 6.7L3 16"
+                  stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+          Buscar modelos da OpenAI
+        </button>
+        <span id="statusModelos" class="status-modelos"></span>
+      </div>
+
+      <div id="listaModelos" class="lista-modelos" hidden>
+        <p class="lista-modelos-ajuda">
+          Modelos que a chave configurada libera. Clique para preencher o campo abaixo —
+          o <strong>preço continua manual</strong>: a OpenAI não expõe valores por API.
+          Consulte em <a href="https://openai.com/api/pricing/" target="_blank" rel="noopener">openai.com/api/pricing</a>.
+        </p>
+        <div id="chipsModelos" class="chips"></div>
+      </div>
+
       <form method="POST" action="{{ url_for('ia.config_salvar_preco') }}" class="grid-preco">
         <div>
           <label class="field-label" for="modelo">Modelo</label>
@@ -323,6 +369,61 @@
     </div>
 
   </main>
+
+  <script>
+    (() => {
+      const btn = document.getElementById("btnBuscarModelos");
+      const status = document.getElementById("statusModelos");
+      const lista = document.getElementById("listaModelos");
+      const chips = document.getElementById("chipsModelos");
+      const campoModelo = document.getElementById("modelo");
+
+      btn.addEventListener("click", async () => {
+        btn.disabled = true;
+        status.textContent = "Consultando a OpenAI...";
+        try {
+          const resp = await fetch("{{ url_for('ia.config_modelos_disponiveis') }}");
+          const data = await resp.json();
+
+          if (!data.ok) {
+            status.textContent = data.erro || "Não foi possível listar os modelos.";
+            return;
+          }
+
+          chips.innerHTML = "";
+          for (const modelo of data.modelos) {
+            const chip = document.createElement("button");
+            chip.type = "button";
+            chip.className = "chip" + (modelo.tem_preco ? " tem-preco" : "");
+            chip.title = modelo.tem_preco
+              ? "Já tem preço cadastrado — clique para atualizar"
+              : "Clique para preencher o campo Modelo";
+            chip.textContent = modelo.id;
+            if (modelo.tem_preco) {
+              const check = document.createElement("span");
+              check.className = "chip-check";
+              check.textContent = "✓";
+              chip.appendChild(check);
+            }
+            chip.addEventListener("click", () => {
+              campoModelo.value = modelo.id;
+              campoModelo.focus();
+            });
+            chips.appendChild(chip);
+          }
+
+          const semPreco = data.modelos.filter((m) => !m.tem_preco).length;
+          status.textContent =
+            data.modelos.length + " modelo(s) disponível(is) · " + semPreco + " sem preço";
+          lista.hidden = false;
+        } catch (err) {
+          status.textContent = "Falha de rede ao consultar os modelos.";
+        } finally {
+          btn.disabled = false;
+        }
+      });
+    })();
+  </script>
 
 </body>
 

@@ -317,3 +317,60 @@ def test_gerar_embedding_retorna_vetor_e_loga(db):
 def test_gerar_embedding_texto_vazio_levanta_valueerror(db):
     with pytest.raises(ValueError):
         LLMService.gerar_embedding("")
+
+
+# ---------------------------------------------------------------------------
+# listar_modelos_disponiveis — filtro sobre GET /v1/models
+# ---------------------------------------------------------------------------
+
+class _FakeModels:
+    def __init__(self, ids):
+        self._ids = ids
+
+    def list(self):
+        return [SimpleNamespace(id=i) for i in self._ids]
+
+
+def _client_com_modelos(ids):
+    fake = _FakeClient()
+    fake.models = _FakeModels(ids)
+    return fake
+
+
+def test_listar_modelos_filtra_nao_chat_e_ordena(db):
+    fake = _client_com_modelos([
+        "gpt-4o-mini", "gpt-4o", "o3-mini",
+        # ruído que a API devolve de verdade e não serve para chat:
+        "text-embedding-3-small", "gpt-4o-mini-tts", "gpt-4o-transcribe",
+        "dall-e-3", "whisper-1", "omni-moderation-latest",
+        "babbage-002", "davinci-002", "gpt-3.5-turbo-instruct",
+    ])
+    with patch.object(LLMService, "_cliente", return_value=fake):
+        modelos = LLMService.listar_modelos_disponiveis()
+
+    assert modelos == ["gpt-4o", "gpt-4o-mini", "o3-mini"]
+
+
+def test_listar_modelos_omite_snapshots_datados_por_padrao(db):
+    fake = _client_com_modelos(["gpt-4o", "gpt-4o-2024-08-06", "gpt-4.1-mini-2025-04-14"])
+    with patch.object(LLMService, "_cliente", return_value=fake):
+        assert LLMService.listar_modelos_disponiveis() == ["gpt-4o"]
+
+
+def test_listar_modelos_pode_incluir_snapshots(db):
+    fake = _client_com_modelos(["gpt-4o", "gpt-4o-2024-08-06"])
+    with patch.object(LLMService, "_cliente", return_value=fake):
+        modelos = LLMService.listar_modelos_disponiveis(incluir_snapshots=True)
+    assert modelos == ["gpt-4o", "gpt-4o-2024-08-06"]
+
+
+def test_listar_modelos_falha_de_rede_vira_indisponivel(db):
+    class _Explode:
+        def list(self):
+            raise RuntimeError("connection reset")
+
+    fake = _FakeClient()
+    fake.models = _Explode()
+    with patch.object(LLMService, "_cliente", return_value=fake):
+        with pytest.raises(LLMIndisponivelError, match="listar modelos"):
+            LLMService.listar_modelos_disponiveis()

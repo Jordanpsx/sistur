@@ -301,6 +301,32 @@ Painel de configuração comercial da IA: tabela de preço por modelo e polític
 
 ---
 
+### `GET /admin/ia/config/modelos`
+
+Lista os modelos de chat que a chave da OpenAI configurada libera, marcando
+quais já têm preço cadastrado. Consulta `GET /v1/models` sob demanda (botão na
+tela), não a cada carregamento — é chamada de rede externa. Sem decorators de
+página: endpoint `fetch()`, erros de auth voltam como JSON.
+
+**Auth required:** Yes, `Funcionario.role.is_super_admin=True` (checado manualmente, resposta JSON 401/403)
+
+**Success response:** `200 application/json`
+
+```json
+{"ok": true, "modelos": [{"id": "gpt-4o", "tem_preco": false},
+                         {"id": "gpt-4o-mini", "tem_preco": true}]}
+```
+
+**Error responses:** `503` se a IA estiver desabilitada, sem chave, ou se a
+chamada à OpenAI falhar.
+
+> A OpenAI **não** expõe preço nessa API — o endpoint devolve apenas `id`,
+> `created`, `object` e `owned_by`. O preço em `IAModelPrice` continua sendo
+> preenchido manualmente; esta rota serve para acertar o nome do modelo e ver
+> o que a chave libera.
+
+---
+
 ### `POST /admin/ia/config/preco`
 
 Cria ou atualiza o preço de um modelo (upsert por `modelo`).

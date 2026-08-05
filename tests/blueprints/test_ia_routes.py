@@ -698,3 +698,58 @@ def test_config_remover_preco(client_super):
 
     with client_super.application.app_context():
         assert IAConfigService.listar_precos() == []
+
+
+# ---------------------------------------------------------------------------
+# Seletor de modelos da OpenAI (/admin/ia/config/modelos)
+# ---------------------------------------------------------------------------
+
+def test_modelos_disponiveis_sem_sessao_401(client):
+    assert client.get("/admin/ia/config/modelos").status_code == 401
+
+
+def test_modelos_disponiveis_sem_super_admin_403(client_comum):
+    assert client_comum.get("/admin/ia/config/modelos").status_code == 403
+
+
+def test_modelos_disponiveis_marca_quais_ja_tem_preco(client_super):
+    from app.services.ia_config_service import IAConfigService
+
+    with client_super.application.app_context():
+        IAConfigService.definir_preco(
+            modelo="gpt-4o-mini", preco_input_por_milhao="0.85",
+            preco_output_por_milhao="3.40", ator_id=None,
+        )
+
+    with patch(
+        "app.blueprints.ia.routes.LLMService.listar_modelos_disponiveis",
+        return_value=["gpt-4o", "gpt-4o-mini"],
+    ):
+        resp = client_super.get("/admin/ia/config/modelos")
+
+    assert resp.status_code == 200
+    data = resp.get_json()
+    assert data["ok"] is True
+    assert data["modelos"] == [
+        {"id": "gpt-4o", "tem_preco": False},
+        {"id": "gpt-4o-mini", "tem_preco": True},
+    ]
+
+
+def test_modelos_disponiveis_ia_indisponivel_retorna_503(client_super):
+    from app.services.llm_service import LLMIndisponivelError
+
+    with patch(
+        "app.blueprints.ia.routes.LLMService.listar_modelos_disponiveis",
+        side_effect=LLMIndisponivelError("SISTUR_OPENAI_API_KEY não configurada."),
+    ):
+        resp = client_super.get("/admin/ia/config/modelos")
+
+    assert resp.status_code == 503
+    assert resp.get_json()["ok"] is False
+
+
+def test_config_exibe_botao_de_buscar_modelos(client_super):
+    html = client_super.get("/admin/ia/config").get_data(as_text=True)
+    assert "Buscar modelos da OpenAI" in html
+    assert "btnBuscarModelos" in html

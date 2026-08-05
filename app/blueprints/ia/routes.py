@@ -807,6 +807,44 @@ def config():
     )
 
 
+@bp.route("/config/modelos", methods=["GET"])
+def config_modelos_disponiveis():
+    """Lista os modelos de chat que a chave da OpenAI configurada libera.
+
+    Sob demanda (botão na tela), não a cada carregamento — é uma chamada de
+    rede à OpenAI. Sem decorators de página: é endpoint `fetch()`, então
+    erros de auth voltam como JSON em vez de redirect/abort HTML.
+
+    A OpenAI **não** expõe preço nessa API, então o retorno traz só os ids,
+    marcando quais já têm preço cadastrado no Sistur.
+
+    Returns:
+        JSON {"ok": True, "modelos": [{"id": str, "tem_preco": bool}, ...]}
+        ou {"ok": False, "erro": str} com 401/403/503.
+    """
+    ator = _ator_sessao()
+    if not ator:
+        return jsonify({"ok": False, "erro": "Sessão expirada. Faça login novamente."}), 401
+    if not ator.role or not ator.role.is_super_admin:
+        return jsonify({"ok": False, "erro": "Sem permissão."}), 403
+
+    try:
+        ids = LLMService.listar_modelos_disponiveis()
+    except LLMDesabilitadoError:
+        return jsonify({
+            "ok": False,
+            "erro": "A IA está desabilitada (kill switch ia.habilitado=false).",
+        }), 503
+    except LLMIndisponivelError as exc:
+        return jsonify({"ok": False, "erro": str(exc)}), 503
+
+    com_preco = {p.modelo for p in IAConfigService.listar_precos()}
+    return jsonify({
+        "ok": True,
+        "modelos": [{"id": i, "tem_preco": i in com_preco} for i in ids],
+    })
+
+
 @bp.route("/config/preco", methods=["POST"])
 @_login_required
 @_super_admin_required

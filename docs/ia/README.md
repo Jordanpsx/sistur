@@ -193,6 +193,20 @@ dólar e reajusta sem aviso, então manter isso em código significaria um deplo
 a cada mudança e um número silenciosamente errado no intervalo. O operador
 informa o valor já convertido para BRL.
 
+O botão **"Buscar modelos da OpenAI"** consulta `GET /v1/models`
+(`LLMService.listar_modelos_disponiveis`) e lista os modelos de chat que a
+chave configurada realmente libera, marcando os que já têm preço. Serve para
+não errar o nome do modelo — um id inválido só apareceria como falha na
+primeira pergunta de alguém. **O preço continua manual: a OpenAI não expõe
+valores por API** (o endpoint devolve apenas `id`, `created`, `object`,
+`owned_by`). A consulta é sob demanda, não a cada carregamento da página —
+é uma chamada de rede externa.
+
+O filtro descarta o que não serve para chat (embeddings, TTS, transcrição,
+imagem, moderação, modelos legados de completion) e, por padrão, os snapshots
+datados: numa configuração de produção o que se quer fixar é o alias estável.
+Dos ~124 ids que a API devolve, sobram ~40.
+
 **Modelo e limite por função** (`IARoleConfig`) — é o que permite dar modelo
 mais capaz a quem lida com dado financeiro/RH e manter as demais funções num
 modelo econômico, com orçamento distinto por perfil.

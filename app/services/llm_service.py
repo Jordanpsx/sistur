@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import time
 from typing import Any, Callable
 
@@ -63,6 +64,16 @@ class LLMService(BaseService):
     _MAX_TOKENS_PADRAO = 1024
     _TIMEOUT_PADRAO = 30
     _MAX_TOOL_ROUNDS = 5
+
+    # `GET /v1/models` devolve ~124 ids, a maioria inútil para chat (embeddings,
+    # TTS, transcrição, imagem, moderação e modelos legados de completion).
+    # Filtramos por prefixo de família e removemos essas categorias por substring.
+    _MODELO_PREFIXOS_CHAT = ("gpt-", "o1", "o3", "o4", "chatgpt")
+    _MODELO_SUBSTRINGS_EXCLUIDAS = (
+        "embedding", "tts", "transcribe", "whisper", "dall-e", "image",
+        "moderation", "audio", "realtime", "babbage", "davinci", "codex",
+        "sora", "instruct",
+    )
 
     # ------------------------------------------------------------------
     # Configuração / guardrails
@@ -444,6 +455,48 @@ class LLMService(BaseService):
             latencia_ms=cls._ms(inicio), sucesso=True,
         )
         return list(resp.data[0].embedding)
+
+    @classmethod
+    def listar_modelos_disponiveis(cls, *, incluir_snapshots: bool = False) -> list[str]:
+        """Lista os modelos de chat aos quais a chave configurada tem acesso.
+
+        Consulta `GET /v1/models` e filtra para o que faz sentido no assistente.
+        **A OpenAI não expõe preço nessa API** — o retorno tem apenas
+        `id`/`created`/`object`/`owned_by`. Por isso a tabela de preço
+        (`IAModelPrice`) continua sendo preenchida à mão; esta lista serve para
+        escolher o modelo certo sem erro de digitação e para ver o que a chave
+        de fato libera.
+
+        Args:
+            incluir_snapshots: Se True, mantém as versões datadas
+                (ex.: ``gpt-4o-2024-08-06``). Por padrão só os aliases estáveis,
+                que é o que se quer fixar numa configuração de produção.
+
+        Returns:
+            Lista de ids ordenada alfabeticamente.
+
+        Raises:
+            LLMDesabilitadoError: IA desligada pelo kill switch.
+            LLMIndisponivelError: Chave ausente, SDK ausente ou falha de rede.
+        """
+        cliente = cls._cliente()
+        try:
+            modelos = list(cliente.models.list())
+        except Exception as exc:
+            raise LLMIndisponivelError(f"Falha ao listar modelos: {exc}") from exc
+
+        ids = []
+        for modelo in modelos:
+            model_id = str(getattr(modelo, "id", "") or "")
+            if not model_id.startswith(cls._MODELO_PREFIXOS_CHAT):
+                continue
+            if any(x in model_id for x in cls._MODELO_SUBSTRINGS_EXCLUIDAS):
+                continue
+            if not incluir_snapshots and re.search(r"-\d{4}-\d{2}-\d{2}$", model_id):
+                continue
+            ids.append(model_id)
+
+        return sorted(set(ids))
 
     # ------------------------------------------------------------------
     # Internos
