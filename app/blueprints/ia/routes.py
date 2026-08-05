@@ -22,6 +22,7 @@ despacha as ferramentas read-only de Reservas como chamadas Python, sempre com o
 from __future__ import annotations
 
 import functools
+from datetime import date
 from typing import Any
 
 from flask import (
@@ -40,6 +41,7 @@ from app.core.access_policy import ActorContext
 from app.extensions import db
 from app.models.funcionario import Funcionario
 from app.services.ai_tools_service import AIToolsService
+from app.services.ia_usage_service import IAUsageService
 from app.services.llm_service import (
     LLMDesabilitadoError,
     LLMIndisponivelError,
@@ -475,6 +477,69 @@ def perguntar():
         "fontes": fontes,
         "rounds": resultado.get("rounds", 0),
     })
+
+
+# ---------------------------------------------------------------------------
+# Logs de Uso (observabilidade)
+# ---------------------------------------------------------------------------
+
+def _parse_date_arg(value: str | None) -> date | None:
+    """Converte um query param de data (YYYY-MM-DD) em `date`, ignorando lixo."""
+    if not value:
+        return None
+    try:
+        return date.fromisoformat(value.strip())
+    except ValueError:
+        return None
+
+
+@bp.route("/logs", methods=["GET"])
+@_login_required
+@_super_admin_required
+def logs():
+    """Painel de observabilidade do uso da IA interna (`IAUsageLog`).
+
+    Somente leitura: lista, pagina e filtra as chamadas já registradas por
+    `LLMService._registrar_uso`, sem alterar nenhum comportamento da IA.
+
+    Query params:
+        modulo (str, opcional): filtra por módulo de origem (ex.: 'assistente').
+        status (str, opcional): 'sucesso' ou 'erro'.
+        data_inicio (str, opcional): YYYY-MM-DD — início do período (UTC).
+        data_fim (str, opcional): YYYY-MM-DD — fim do período (UTC).
+        page (int, opcional): página atual (default 1).
+
+    Returns:
+        Renderização de admin/ia/logs.html com paginação, filtros ativos e
+        os nomes dos operadores resolvidos para a página atual.
+    """
+    filtro_modulo = (request.args.get("modulo") or "").strip() or None
+    filtro_status = (request.args.get("status") or "").strip() or None
+    sucesso = {"sucesso": True, "erro": False}.get(filtro_status)
+
+    filtro_data_inicio_str = request.args.get("data_inicio", "")
+    filtro_data_fim_str = request.args.get("data_fim", "")
+    page = request.args.get("page", 1, type=int)
+
+    pagination, funcionarios_map, modulos_disponiveis = IAUsageService.listar(
+        page=page,
+        modulo=filtro_modulo,
+        sucesso=sucesso,
+        data_inicio=_parse_date_arg(filtro_data_inicio_str),
+        data_fim=_parse_date_arg(filtro_data_fim_str),
+    )
+
+    return render_template(
+        "admin/ia/logs.html",
+        pagination=pagination,
+        logs=pagination.items,
+        funcionarios_map=funcionarios_map,
+        modulos_disponiveis=modulos_disponiveis,
+        filtro_modulo=filtro_modulo,
+        filtro_status=filtro_status,
+        filtro_data_inicio=filtro_data_inicio_str,
+        filtro_data_fim=filtro_data_fim_str,
+    )
 
 
 # ---------------------------------------------------------------------------

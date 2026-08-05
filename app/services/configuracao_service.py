@@ -46,6 +46,8 @@ CHAVE_EMPRESA_ENDERECO      = "empresa.endereco"
 CHAVE_MP_ACCESS_TOKEN       = "mercadopago.access_token"
 CHAVE_MP_PUBLIC_KEY         = "mercadopago.public_key"
 CHAVE_SYSTEM_TIMEZONE       = "system.timezone"
+CHAVE_IA_HABILITADO         = "ia.habilitado"
+CHAVE_IA_MODELO             = "ia.modelo"
 
 # Metadados descritivos por chave — usados para popular a UI de configurações
 _METADADOS: dict[str, dict] = {
@@ -142,6 +144,23 @@ _METADADOS: dict[str, dict] = {
     CHAVE_BOT_DRAFT_LAST_CLEANUP_AT: {
         "tipo": SettingType.string,
         "descricao": "Timestamp ISO da última limpeza automática de rascunhos do bot.",
+        "padrao": None,
+    },
+    CHAVE_IA_HABILITADO: {
+        "tipo": SettingType.bool,
+        "descricao": (
+            "Kill switch do Assistente de IA interno (/admin/ia/). Desligado, "
+            "toda chamada retorna 503 sem consumir a API da OpenAI."
+        ),
+        "padrao": True,
+    },
+    CHAVE_IA_MODELO: {
+        "tipo": SettingType.string,
+        # padrao=None (não "gpt-4o-mini") de propósito: LLMService._modelo() resolve
+        # na ordem DB > SISTUR_OPENAI_MODEL (env) > padrão hardcoded. Um padrão não-nulo
+        # aqui faria o valor do banco sempre vencer, quebrando o fallback por env var
+        # quando nenhuma linha foi salva explicitamente na tela de Configurações.
+        "descricao": "Modelo OpenAI usado pelo Assistente de IA (ex.: gpt-4o-mini). Vazio usa o padrão do sistema.",
         "padrao": None,
     },
 }

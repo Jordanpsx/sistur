@@ -33,6 +33,8 @@ do operador logado e aplicam RBAC/policies antes de devolver dados ao modelo.
 | `listar_funcionarios_ativos` | Lista funcionários ativos com filtros leves. | Exige `funcionarios.view`; não retorna CPF, email, telefone, QR code nem documentos trabalhistas. |
 | `saldo_banco_horas` | Consulta saldo atual de banco de horas de um funcionário. | Exige `funcionarios.view`; resolve por `funcionario_id` ou nome quando houver match único. |
 | `folha_ponto_resumo` | Resume folha de ponto mensal com totais, saldo e dias de revisão. | Exige `folha_ponto.view`; retorna apenas horários operacionais e totais do mês. |
+| `funcionarios_de_folga` | Lista quem está de folga (ausência aprovada, escala ou jornada) em uma data. | Exige `funcionarios.view`. |
+| `escala_do_dia` | Lista quem está escalado numa data, cruzando escala com ponto (presente/atrasado/ausente/a revisar). | Exige `funcionarios.view`. |
 
 ## Rotas
 
@@ -143,6 +145,25 @@ Segredos atualmente no catálogo:
 ### `POST /admin/ia/segredos/<key>/remover`
 
 Desativa um segredo permitido pelo catálogo.
+
+## Observabilidade e Configuração
+
+### `GET /admin/ia/logs`
+
+Painel somente-leitura sobre `IAUsageLog` — tokens, latência e sucesso/erro de cada
+chamada, paginado e filtrável por módulo, status (`sucesso`/`erro`) e período
+(`data_inicio`/`data_fim`, `YYYY-MM-DD`). Service: `IAUsageService.listar()`.
+
+### `POST /admin/configuracoes/ia/toggle`
+
+Kill switch da IA — inverte `ia.habilitado`. Efeito imediato, sem deploy: com a IA
+desligada, `/admin/ia/perguntar` responde `503` sem chamar a OpenAI. Exposto na aba
+"Assistente IA" de `/admin/configuracoes/` (antes só editável via SQL direto).
+
+### `POST /admin/configuracoes/ia/modelo`
+
+Salva `ia.modelo` (ex.: `gpt-4o-mini`). Campo vazio remove a configuração e volta ao
+padrão do sistema (env `SISTUR_OPENAI_MODEL` ou o hardcoded em `LLMService`).
 
 ## Segurança
 

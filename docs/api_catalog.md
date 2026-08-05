@@ -232,6 +232,62 @@ Desativa um segredo permitido pelo catálogo.
 
 ---
 
+### `GET /admin/ia/logs`
+
+Painel de observabilidade do uso da IA interna — lista, pagina e filtra `IAUsageLog`
+(gravado por `LLMService._registrar_uso` a cada chamada à OpenAI). Somente leitura.
+
+**Auth required:** Yes, `Funcionario.role.is_super_admin=True`
+**Response:** `200 text/html` — `admin/ia/logs.html`
+
+**Query params:**
+
+| Param | Type | Required | Description |
+|---|---|---|---|
+| `modulo` | string | No | Filtra por módulo de origem (ex.: `assistente`, `reservas`) |
+| `status` | string | No | `sucesso` ou `erro` |
+| `data_inicio` | string (YYYY-MM-DD) | No | Início do período, UTC |
+| `data_fim` | string (YYYY-MM-DD) | No | Fim do período, UTC |
+| `page` | int | No | Página atual (default 1, 50 por página) |
+
+**Service:** `IAUsageService.listar()` — paginado, sem N+1 (nomes de operador resolvidos
+em uma query em lote por página; `IAUsageLog.ator_id` não tem FK por design).
+
+---
+
+## Module: Configurações — Assistente de IA
+
+### `POST /admin/configuracoes/ia/toggle`
+
+Liga/desliga o kill switch da IA (`ia.habilitado`). Efeito imediato — chamadas
+subsequentes a `/admin/ia/perguntar` retornam `503` sem consumir a API da OpenAI.
+
+**Auth required:** Yes, `Funcionario.role.is_super_admin=True`
+**Response:** `200 application/json` — `{"habilitado": bool}`
+
+**Audit:** `AuditLog(module="configuracoes")` via `ConfiguracaoService.set()`
+
+---
+
+### `POST /admin/configuracoes/ia/modelo`
+
+Salva o modelo OpenAI usado pelo Assistente de IA (`ia.modelo`).
+
+**Auth required:** Yes, `Funcionario.role.is_super_admin=True`
+**Content-Type:** `application/x-www-form-urlencoded`
+
+**Form fields:**
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `ia_modelo` | string | No | Identificador do modelo (ex.: `gpt-4o-mini`). Vazio limpa a configuração e volta ao padrão do sistema (env `SISTUR_OPENAI_MODEL` ou hardcoded em `LLMService`) |
+
+**Success response:** `302` -> `GET /admin/configuracoes/`
+
+**Audit:** `AuditLog(module="configuracoes")` via `ConfiguracaoService.set()`
+
+---
+
 ## Module: Funcionários (planned — `/admin/funcionarios`)
 
 > Not yet implemented. Planned for next sprint.

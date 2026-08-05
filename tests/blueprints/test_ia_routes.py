@@ -93,6 +93,76 @@ def test_segredos_super_admin_200(client_super):
     assert "Mercado Pago Access Token" in html
 
 
+def test_logs_sem_sessao_redireciona(client):
+    resp = client.get("/admin/ia/logs")
+    assert resp.status_code == 302
+    assert "/portal/login" in resp.headers["Location"]
+
+
+def test_logs_sem_super_admin_403(client_comum):
+    assert client_comum.get("/admin/ia/logs").status_code == 403
+
+
+def test_logs_super_admin_200_vazio(client_super):
+    resp = client_super.get("/admin/ia/logs")
+    assert resp.status_code == 200
+    html = resp.get_data(as_text=True)
+    assert "Nenhuma chamada registrada" in html
+
+
+def test_logs_lista_e_resolve_operador(client_super):
+    from datetime import datetime, timezone
+
+    from app.models.ia_usage_log import IAUsageLog
+
+    with client_super.application.app_context():
+        _db.session.add(IAUsageLog(
+            operacao="tool_call",
+            modulo="assistente",
+            ator_id=None,
+            modelo="gpt-4o-mini",
+            prompt_tokens=80,
+            completion_tokens=20,
+            total_tokens=100,
+            latencia_ms=900,
+            sucesso=True,
+            created_at=datetime.now(timezone.utc),
+        ))
+        _db.session.commit()
+
+    resp = client_super.get("/admin/ia/logs")
+    assert resp.status_code == 200
+    html = resp.get_data(as_text=True)
+    assert "assistente" in html
+    assert "100" in html
+    assert "sucesso" in html
+
+
+def test_logs_filtra_por_status_erro(client_super):
+    from datetime import datetime, timezone
+
+    from app.models.ia_usage_log import IAUsageLog
+
+    with client_super.application.app_context():
+        _db.session.add(IAUsageLog(
+            operacao="tool_call", modulo="assistente", ator_id=None, modelo="gpt-4o-mini",
+            prompt_tokens=0, completion_tokens=0, total_tokens=0, latencia_ms=100,
+            sucesso=False, erro="quota excedida", created_at=datetime.now(timezone.utc),
+        ))
+        _db.session.add(IAUsageLog(
+            operacao="tool_call", modulo="assistente", ator_id=None, modelo="gpt-4o-mini",
+            prompt_tokens=10, completion_tokens=5, total_tokens=15, latencia_ms=500,
+            sucesso=True, created_at=datetime.now(timezone.utc),
+        ))
+        _db.session.commit()
+
+    resp = client_super.get("/admin/ia/logs?status=erro")
+    assert resp.status_code == 200
+    html = resp.get_data(as_text=True)
+    assert "1 chamada registrada" in html
+    assert "quota excedida" in html  # embutido no botão "Ver erro" (payload do modal)
+
+
 def test_dashboard_super_admin_exibe_widget_chat_ia(client_super):
     resp = client_super.get("/portal/dashboard")
     assert resp.status_code == 200
