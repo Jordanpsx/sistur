@@ -707,7 +707,7 @@
 
       <div class="topbar-actions">
         {% include '_avisos_bell.html' %}
-        {% include '_ia_chat_widget.html' %}
+        {% include '_ia_chat_toggle.html' %}
         <span class="topbar-employee">{{ funcionario.nome.split()[0] | e }}</span>
         <a href="{{ url_for('portal.minha_senha_form') }}"
            title="Alterar senha"
@@ -1143,6 +1143,7 @@
     </div>
   </main>
 
+  {% include '_ia_chat_widget.html' %}
 
 </body>
 

@@ -1144,7 +1144,7 @@
         </div>
         <div style="display:flex;align-items:center;gap:.5rem;">
           {% include '_avisos_bell.html' %}
-          {% include '_ia_chat_widget.html' %}
+          {% include '_ia_chat_toggle.html' %}
           <a href="{{ url_for('rh.novo_funcionario') }}" class="btn-new">
             + Novo Colaborador
           </a>
@@ -1815,6 +1815,9 @@
       if (e.target === this) closeConfirm();
     });
   </script>
+
+  {% include '_ia_chat_widget.html' %}
+
 </body>
 
 </html>

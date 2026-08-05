@@ -1,0 +1,62 @@
+{#
+  _ia_chat_toggle.html — Botão de abrir o Assistente de IA, para a topbar.
+
+  Motivo de existir separado de _ia_chat_widget.html: o painel do chat usa
+  position:fixed ancorado no viewport. Se ele for incluído dentro de um
+  elemento com backdrop-filter/transform (como a topbar, que usa
+  backdrop-filter para o efeito de vidro), esse ancestral vira o containing
+  block do position:fixed por especificação CSS — o painel deixa de flutuar
+  no canto da tela e fica espremido dentro da topbar. Por isso o botão (que
+  pode ficar na topbar sem problema) e o painel (que não pode) são includes
+  separados — este arquivo é só o botão; o painel vive em _ia_chat_widget.html,
+  incluído perto de </body>, fora de qualquer ancestral com backdrop-filter.
+
+  Requer:
+    is_super_admin (bool) — injetado automaticamente pelo context processor
+                             inject_is_super_admin() (app/__init__.py)
+    _ia_chat_widget.html deve estar incluído em algum lugar da mesma página
+    (perto de </body>) — este botão só abre o painel definido lá.
+
+  Uso:
+    {% include '_ia_chat_toggle.html' %}   <!-- na topbar -->
+    ...
+    {% include '_ia_chat_widget.html' %}   <!-- perto de </body> -->
+#}
+{% if is_super_admin %}
+<style>
+  .ia-chat-toggle {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 44px;
+    height: 44px;
+    border: 0;
+    border-radius: 8px;
+    color: var(--c-text-muted, #64748b);
+    background: transparent;
+    cursor: pointer;
+    transition: background 0.15s, color 0.15s;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  .ia-chat-toggle:hover,
+  .ia-chat-toggle[aria-expanded="true"] {
+    color: #7c3aed;
+    background: #f5f3ff;
+  }
+</style>
+
+<button type="button"
+        class="ia-chat-toggle"
+        id="iaChatToggle"
+        aria-controls="iaChatPanel"
+        aria-expanded="false"
+        title="Assistente IA">
+  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+    <path d="M21 15a4 4 0 0 1-4 4H8l-5 3V7a4 4 0 0 1 4-4h10a4 4 0 0 1 4 4z"
+          stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M8 9h8M8 13h5"
+          stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+  </svg>
+</button>
+{% endif %}

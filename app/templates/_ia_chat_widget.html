@@ -1,13 +1,25 @@
 {#
-  _ia_chat_widget.html — Botão + painel do Assistente de IA, reutilizável na topbar.
+  _ia_chat_widget.html — Painel + script do Assistente de IA.
+
+  IMPORTANTE — onde incluir: perto de </body>, NUNCA dentro da topbar (ou de
+  qualquer ancestral com backdrop-filter/transform). O painel usa
+  position:fixed ancorado no viewport; um ancestral com backdrop-filter vira
+  o containing block por especificação CSS, e o painel fica espremido dentro
+  da topbar em vez de flutuar no canto da tela. O botão que abre este painel
+  é um include separado — veja _ia_chat_toggle.html — porque ele pode ficar
+  na topbar sem esse problema (não é position:fixed).
 
   Requer:
     is_super_admin (bool) — injetado automaticamente pelo context processor
                              inject_is_super_admin() (app/__init__.py)
     url_for('ia.perguntar') — blueprint 'ia' deve estar registrado
+    _ia_chat_toggle.html incluído em algum lugar da mesma página (a topbar,
+    normalmente) — fornece o botão #iaChatToggle que este script controla.
 
   Uso:
-    {% include '_ia_chat_widget.html' %}
+    {% include '_ia_chat_toggle.html' %}   <!-- na topbar -->
+    ...
+    {% include '_ia_chat_widget.html' %}   <!-- logo antes de </body> -->
 
   Acessibilidade:
     - Botão com aria-controls/aria-expanded ligados ao painel.
@@ -16,27 +28,6 @@
 #}
 {% if is_super_admin %}
 <style>
-  .ia-chat-toggle {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 44px;
-    height: 44px;
-    border: 0;
-    border-radius: 8px;
-    color: var(--c-text-muted, #64748b);
-    background: transparent;
-    cursor: pointer;
-    transition: background 0.15s, color 0.15s;
-    -webkit-tap-highlight-color: transparent;
-  }
-
-  .ia-chat-toggle:hover,
-  .ia-chat-toggle[aria-expanded="true"] {
-    color: #7c3aed;
-    background: #f5f3ff;
-  }
-
   .ia-chat-panel {
     position: fixed;
     right: 1rem;
@@ -360,20 +351,6 @@
     }
   }
 </style>
-
-<button type="button"
-        class="ia-chat-toggle"
-        id="iaChatToggle"
-        aria-controls="iaChatPanel"
-        aria-expanded="false"
-        title="Assistente IA">
-  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-    <path d="M21 15a4 4 0 0 1-4 4H8l-5 3V7a4 4 0 0 1 4-4h10a4 4 0 0 1 4 4z"
-          stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-    <path d="M8 9h8M8 13h5"
-          stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
-  </svg>
-</button>
 
 <section class="ia-chat-panel" id="iaChatPanel" aria-hidden="true" aria-labelledby="iaChatTitle">
   <header class="ia-chat-header">
