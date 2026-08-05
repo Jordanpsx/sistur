@@ -58,6 +58,12 @@ class IAUsageLog(db.Model):
 
     latencia_ms = db.Column(db.Integer, nullable=True)
 
+    # Custo em BRL calculado no momento da chamada a partir de IAModelPrice.
+    # Congelado por design: se o preço do modelo mudar depois, o histórico
+    # continua refletindo o que a chamada custou de fato quando aconteceu.
+    # NULL = não havia preço cadastrado para o modelo naquele momento.
+    custo_estimado = db.Column(db.Numeric(12, 6), nullable=True)
+
     sucesso = db.Column(db.Boolean, nullable=False, default=True)
     erro = db.Column(db.String(255), nullable=True)
 

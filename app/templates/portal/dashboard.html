@@ -1121,8 +1121,8 @@
       </a>
       {% endif %}
 
-      <!-- Assistente IA (interno, in-process) — visível apenas para super_admin -->
-      {% if is_super_admin %}
+      <!-- Assistente IA (interno, in-process) — liberado pela permissão ia.usar -->
+      {% if pode_usar_ia %}
       <a href="{{ url_for('ia.index') }}" class="mod-card mod-active" style="--mod-accent:#7c3aed;">
         <div class="mod-card-header">
           <div class="mod-icon" style="background:#ede9fe;color:#7c3aed;">
@@ -1133,10 +1133,10 @@
           </div>
           <div class="mod-card-titles">
             <h2 class="mod-card-title">Assistente IA</h2>
-            <span class="mod-badge" style="background:#ede9fe;color:#7c3aed;">Super Admin</span>
+            <span class="mod-badge" style="background:#ede9fe;color:#7c3aed;">Assistente</span>
           </div>
         </div>
-        <p class="mod-card-desc">Consulte reservas em linguagem natural e configure a chave da IA.</p>
+        <p class="mod-card-desc">Consulte reservas, RH e regras de negócio em linguagem natural.</p>
       </a>
       {% endif %}
 

@@ -95,24 +95,59 @@ class LLMService(BaseService):
         return os.environ.get("SISTUR_OPENAI_API_KEY", "").strip()
 
     @classmethod
-    def _modelo(cls, override: str | None = None) -> str:
+    def _modelo(cls, override: str | None = None, ator_id: int | None = None) -> str:
         """Resolve o modelo de chat a usar.
 
-        Prioridade: argumento explícito > SystemSetting `ia.modelo` > env > padrão.
+        Prioridade: argumento explícito > modelo da função do operador
+        (`IARoleConfig`) > SystemSetting `ia.modelo` > env > padrão.
+
+        A função do operador entra acima do padrão global justamente para
+        permitir modelo mais capaz a quem lida com dado financeiro/RH,
+        mantendo as demais funções num modelo econômico.
 
         Args:
             override: Modelo informado pela chamada, se houver.
+            ator_id: Operador da chamada, para resolver o modelo da função.
 
         Returns:
             Identificador do modelo (ex.: 'gpt-4o-mini').
         """
         if override:
             return override
+
+        if ator_id:
+            try:
+                from app.services.ia_config_service import IAConfigService
+
+                modelo_da_funcao = IAConfigService.modelo_para_funcionario(ator_id)
+                if modelo_da_funcao:
+                    return modelo_da_funcao
+            except Exception:
+                # Configuração indisponível não pode derrubar a IA — cai no padrão.
+                pass
+
         return (
             ConfiguracaoService.get("ia.modelo", None)
             or os.environ.get("SISTUR_OPENAI_MODEL")
             or cls._MODELO_PADRAO
         )
+
+    @staticmethod
+    def _verificar_limite(ator_id: int | None) -> None:
+        """Bloqueia a chamada se o operador estourou o teto diário da função.
+
+        Verificado antes de falar com a OpenAI — uma chamada que já nasceria
+        acima do teto não deve ser feita nem cobrada.
+
+        Args:
+            ator_id: Operador da chamada. None (job de sistema) não é limitado.
+
+        Raises:
+            LimiteDiarioExcedidoError: Se o gasto do dia já alcançou o teto.
+        """
+        from app.services.ia_config_service import IAConfigService
+
+        IAConfigService.verificar_limite(ator_id)
 
     @classmethod
     def _embed_modelo(cls, override: str | None = None) -> str:
@@ -188,8 +223,10 @@ class LLMService(BaseService):
         Raises:
             LLMDesabilitadoError: IA desligada pelo kill switch.
             LLMIndisponivelError: Falha de comunicação, quota ou configuração.
+            LimiteDiarioExcedidoError: Operador estourou o teto diário da função.
         """
-        modelo_efetivo = cls._modelo(modelo)
+        cls._verificar_limite(ator_id)
+        modelo_efetivo = cls._modelo(modelo, ator_id)
         cliente = cls._cliente()
         inicio = time.monotonic()
         try:
@@ -261,8 +298,10 @@ class LLMService(BaseService):
         Raises:
             LLMDesabilitadoError: IA desligada pelo kill switch.
             LLMIndisponivelError: Falha de comunicação, quota ou configuração.
+            LimiteDiarioExcedidoError: Operador estourou o teto diário da função.
         """
-        modelo_efetivo = cls._modelo(modelo)
+        cls._verificar_limite(ator_id)
+        modelo_efetivo = cls._modelo(modelo, ator_id)
         cliente = cls._cliente()
         limite = max_rounds or cls._MAX_TOOL_ROUNDS
         inicio_total = time.monotonic()
@@ -442,6 +481,17 @@ class LLMService(BaseService):
         prompt = int(getattr(usage, "prompt_tokens", 0) or 0)
         completion = int(getattr(usage, "completion_tokens", 0) or 0)
         total = int(getattr(usage, "total_tokens", 0) or 0) or (prompt + completion)
+
+        # Custo congelado no momento da chamada — se o preço do modelo mudar
+        # depois, o histórico continua refletindo o que a chamada custou de fato.
+        custo = None
+        try:
+            from app.services.ia_config_service import IAConfigService
+
+            custo = IAConfigService.custo_estimado(modelo, prompt, completion)
+        except Exception:  # sem preço/config não impede o registro do uso
+            custo = None
+
         try:
             db.session.add(IAUsageLog(
                 operacao=operacao,
@@ -452,6 +502,7 @@ class LLMService(BaseService):
                 completion_tokens=completion,
                 total_tokens=total,
                 latencia_ms=latencia_ms,
+                custo_estimado=custo,
                 sucesso=sucesso,
                 erro=(erro[:255] if erro else None),
             ))

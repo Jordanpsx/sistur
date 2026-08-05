@@ -13,12 +13,14 @@ Cobrem (com o cliente OpenAI mockado — sem rede e sem a SDK):
 
 from __future__ import annotations
 
+from decimal import Decimal
 from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
 from cryptography.fernet import Fernet
 
+from app.extensions import db as _db
 from app.models.ia_usage_log import IAUsageLog
 from app.services.configuracao_service import ConfiguracaoService
 from app.services.llm_service import (
@@ -222,6 +224,83 @@ def test_chamar_com_ferramentas_nao_atinge_limite_nao_retorna_erro(db):
 
     assert "erro" not in result
     assert result["resposta"] == "Aqui está."
+
+
+def test_modelo_da_funcao_tem_prioridade_sobre_padrao_global(db):
+    from app.models.funcionario import Funcionario
+    from app.models.role import Role
+    from app.services.ia_config_service import IAConfigService
+
+    role = Role(nome="supervisor_rh_llm", ativo=True)
+    _db.session.add(role)
+    _db.session.flush()
+    f = Funcionario(nome="Sup RH", cpf="52998224725", role_id=role.id, ativo=True)
+    _db.session.add(f)
+    _db.session.flush()
+    IAConfigService.definir_config_role(role_id=role.id, modelo="gpt-4o", ator_id=None)
+
+    # Sem ator herda o padrão; com ator usa o modelo da função.
+    assert LLMService._modelo() == LLMService._MODELO_PADRAO
+    assert LLMService._modelo(ator_id=f.id) == "gpt-4o"
+    # Override explícito continua ganhando de tudo.
+    assert LLMService._modelo("gpt-4.1", ator_id=f.id) == "gpt-4.1"
+
+
+def test_completar_bloqueia_quando_limite_diario_estourado(db):
+    from datetime import datetime, timezone
+
+    from app.models.funcionario import Funcionario
+    from app.models.role import Role
+    from app.services.ia_config_service import IAConfigService, LimiteDiarioExcedidoError
+
+    role = Role(nome="role_limitada", ativo=True)
+    _db.session.add(role)
+    _db.session.flush()
+    f = Funcionario(nome="Limitado", cpf="11144477735", role_id=role.id, ativo=True)
+    _db.session.add(f)
+    _db.session.flush()
+    IAConfigService.definir_config_role(role_id=role.id, limite_diario_brl="1.00", ator_id=None)
+
+    _db.session.add(IAUsageLog(
+        operacao="tool_call", modulo="assistente", ator_id=f.id, modelo="gpt-4o-mini",
+        prompt_tokens=10, completion_tokens=5, total_tokens=15,
+        custo_estimado=Decimal("1.00"), sucesso=True,
+        created_at=datetime.now(timezone.utc),
+    ))
+    _db.session.commit()
+
+    fake = _FakeClient(chat_responses=[_chat_resp(content="não deveria chegar aqui")])
+    with patch.object(LLMService, "_cliente", return_value=fake):
+        with pytest.raises(LimiteDiarioExcedidoError):
+            LLMService.completar([{"role": "user", "content": "oi"}], ator_id=f.id)
+
+
+def test_registrar_uso_grava_custo_estimado_a_partir_da_tabela_de_preco(db):
+    from app.services.ia_config_service import IAConfigService
+
+    IAConfigService.definir_preco(
+        modelo=LLMService._MODELO_PADRAO,
+        preco_input_por_milhao="1.00",
+        preco_output_por_milhao="4.00",
+        ator_id=None,
+    )
+
+    # 10 tokens de entrada + 5 de saída (do _usage() padrão do fake).
+    fake = _FakeClient(chat_responses=[_chat_resp(content="ok", usage=_usage(p=1_000_000, c=1_000_000))])
+    with patch.object(LLMService, "_cliente", return_value=fake):
+        LLMService.completar([{"role": "user", "content": "oi"}], modulo="assistente")
+
+    log = db.session.query(IAUsageLog).filter_by(operacao="completion").one()
+    assert Decimal(log.custo_estimado) == Decimal("5.00")  # 1.00 entrada + 4.00 saída
+
+
+def test_registrar_uso_sem_preco_cadastrado_grava_custo_none(db):
+    fake = _FakeClient(chat_responses=[_chat_resp(content="ok")])
+    with patch.object(LLMService, "_cliente", return_value=fake):
+        LLMService.completar([{"role": "user", "content": "oi"}])
+
+    log = db.session.query(IAUsageLog).filter_by(operacao="completion").one()
+    assert log.custo_estimado is None
 
 
 def test_gerar_embedding_retorna_vetor_e_loga(db):

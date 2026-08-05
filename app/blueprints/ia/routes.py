@@ -5,18 +5,34 @@ IA Interna do Sistur — Assistente in-process + Cofre de Segredos.
 
 Rotas
 -----
-GET  /admin/ia/                       → painel do assistente (chat)
-POST /admin/ia/perguntar              → uma rodada do assistente (JSON, in-process)
-GET  /admin/ia/segredos               → cofre de segredos/integrações
-POST /admin/ia/segredos/salvar        → grava/atualiza um segredo
-POST /admin/ia/segredos/<key>/remover → desativa um segredo
+GET   /admin/ia/                        → painel do assistente (chat)
+POST  /admin/ia/perguntar               → uma rodada do assistente (JSON, in-process)
+GET   /admin/ia/chats                   → conversas salvas do operador
+POST  /admin/ia/chats                   → cria/atualiza conversa salva
+POST  /admin/ia/chats/<id>/favorite     → alterna favorito
+PATCH /admin/ia/chats/<id>/titulo       → renomeia conversa
+GET   /admin/ia/logs                    → painel de uso/custo (IAUsageLog)
+GET   /admin/ia/config                  → preço por modelo e política por função
+POST  /admin/ia/config/preco            → grava preço de um modelo
+POST  /admin/ia/config/preco/remover    → remove preço de um modelo
+POST  /admin/ia/config/funcao           → grava modelo/limite de uma função
+GET   /admin/ia/segredos                → cofre de segredos/integrações
+POST  /admin/ia/segredos/salvar         → grava/atualiza um segredo
+POST  /admin/ia/segredos/<key>/remover  → desativa um segredo
 
 Controle de acesso
 ------------------
-Toda a área é exclusiva para `Role.is_super_admin = True` nesta primeira fase.
+Duas camadas distintas:
+
+- **Usar o assistente** (chat, conversas salvas): permissão RBAC `ia.usar`.
+  Concedê-la não amplia o que a pessoa enxerga — as tools recebem o
+  `ActorContext` dela e aplicam o mesmo RBAC/escopo/redação das telas normais.
+  Muda só o canal de consulta.
+- **Administrar a IA** (segredos, logs, preço, modelo e limite por função):
+  `Role.is_super_admin = True`.
+
 O assistente roda **in-process**: o `LLMService` chama a OpenAI diretamente e
-despacha as ferramentas read-only de Reservas como chamadas Python, sempre com o
-`ActorContext` do operador logado (RBAC/escopo/redação valem para a IA também).
+despacha as ferramentas read-only como chamadas Python, nunca por HTTP/n8n.
 """
 
 from __future__ import annotations
@@ -38,11 +54,14 @@ from flask import (
 )
 
 from app.core.access_policy import ActorContext
+from app.core.permissions import has_permission
 from app.extensions import db
 from app.models.funcionario import Funcionario
+from app.models.role import Role
 from app.services.ai_tools_service import AIToolsService
 from app.services.ia_chat_session_service import IAChatSessionService
 from app.services.ia_usage_service import IAUsageService
+from app.services.ia_config_service import IAConfigService, LimiteDiarioExcedidoError
 from app.services.llm_service import (
     LLMDesabilitadoError,
     LLMIndisponivelError,
@@ -139,6 +158,38 @@ def _super_admin_required(fn):
         if not ator:
             abort(401)
         if not ator.role or not ator.role.is_super_admin:
+            abort(403)
+        return fn(*args, **kwargs)
+    return wrapper
+
+
+def pode_usar_ia(funcionario_id: int | None) -> bool:
+    """Indica se o funcionário pode usar o assistente (permissão `ia.usar`).
+
+    Super admin passa pelo bypass padrão de `has_permission`. Conceder
+    `ia.usar` não amplia o que a pessoa enxerga: as tools continuam recebendo
+    o `ActorContext` dela e aplicando o mesmo RBAC das telas normais — muda
+    só o canal de consulta.
+
+    Args:
+        funcionario_id: Operador a verificar.
+
+    Returns:
+        True se puder usar o assistente.
+    """
+    if not funcionario_id:
+        return False
+    return has_permission(funcionario_id, "ia", "usar")
+
+
+def _ia_usar_required(fn):
+    """Aborta com 401/403 se o funcionário não puder usar o assistente."""
+    @functools.wraps(fn)
+    def wrapper(*args, **kwargs):
+        ator = _ator_sessao()
+        if not ator:
+            abort(401)
+        if not pode_usar_ia(ator.id):
             abort(403)
         return fn(*args, **kwargs)
     return wrapper
@@ -379,7 +430,7 @@ def _funcionario_subtitle(funcionario: dict[str, Any]) -> str:
 
 @bp.route("/", methods=["GET"])
 @_login_required
-@_super_admin_required
+@_ia_usar_required
 def index():
     """Exibe o painel do assistente de IA do Sistur.
 
@@ -416,7 +467,7 @@ def perguntar():
     ator = _ator_sessao()
     if not ator:
         return jsonify({"ok": False, "erro": "Sessão expirada. Faça login novamente."}), 401
-    if not ator.role or not ator.role.is_super_admin:
+    if not pode_usar_ia(ator.id):
         return jsonify({"ok": False, "erro": "Sem permissão para usar o assistente."}), 403
 
     payload = request.get_json(silent=True) or {}
@@ -449,6 +500,9 @@ def perguntar():
             modulo="assistente",
             ator_id=ator.id,
         )
+    except LimiteDiarioExcedidoError as exc:
+        # 429: cota esgotada, não é erro de permissão nem de configuração.
+        return jsonify({"ok": False, "erro": str(exc)}), 429
     except LLMDesabilitadoError:
         return jsonify({
             "ok": False,
@@ -519,7 +573,7 @@ def listar_chats():
     ator = _ator_sessao()
     if not ator:
         return jsonify({"ok": False, "erro": "Sessão expirada. Faça login novamente."}), 401
-    if not ator.role or not ator.role.is_super_admin:
+    if not pode_usar_ia(ator.id):
         return jsonify({"ok": False, "erro": "Sem permissão para usar o assistente."}), 403
 
     resultado = IAChatSessionService.listar_sidebar(funcionario_id=ator.id)
@@ -551,7 +605,7 @@ def salvar_chat():
     ator = _ator_sessao()
     if not ator:
         return jsonify({"ok": False, "erro": "Sessão expirada. Faça login novamente."}), 401
-    if not ator.role or not ator.role.is_super_admin:
+    if not pode_usar_ia(ator.id):
         return jsonify({"ok": False, "erro": "Sem permissão para usar o assistente."}), 403
 
     payload = request.get_json(silent=True) or {}
@@ -591,7 +645,7 @@ def favoritar_chat(chat_id: int):
     ator = _ator_sessao()
     if not ator:
         return jsonify({"ok": False, "erro": "Sessão expirada. Faça login novamente."}), 401
-    if not ator.role or not ator.role.is_super_admin:
+    if not pode_usar_ia(ator.id):
         return jsonify({"ok": False, "erro": "Sem permissão para usar o assistente."}), 403
 
     try:
@@ -628,7 +682,7 @@ def renomear_chat(chat_id: int):
     ator = _ator_sessao()
     if not ator:
         return jsonify({"ok": False, "erro": "Sessão expirada. Faça login novamente."}), 401
-    if not ator.role or not ator.role.is_super_admin:
+    if not pode_usar_ia(ator.id):
         return jsonify({"ok": False, "erro": "Sem permissão para usar o assistente."}), 403
 
     payload = request.get_json(silent=True) or {}
@@ -706,6 +760,128 @@ def logs():
         filtro_data_inicio=filtro_data_inicio_str,
         filtro_data_fim=filtro_data_fim_str,
     )
+
+
+# ---------------------------------------------------------------------------
+# Configuração comercial da IA (preço, modelo e limite por função)
+# ---------------------------------------------------------------------------
+
+@bp.route("/config", methods=["GET"])
+@_login_required
+@_super_admin_required
+def config():
+    """Painel de preço por modelo e política de IA por função.
+
+    Returns:
+        Renderização de admin/ia/config.html com a tabela de preço, as
+        funções do sistema com seu modelo/limite atuais e o gasto de hoje
+        por função (soma dos operadores daquela função).
+    """
+    precos = IAConfigService.listar_precos()
+    configs = {c.role_id: c for c in IAConfigService.listar_config_roles()}
+
+    roles = (
+        db.session.query(Role)
+        .filter_by(ativo=True)
+        .order_by(Role.nome)
+        .all()
+    )
+    linhas = [
+        {
+            "role": role,
+            "config": configs.get(role.id),
+            "modelo": (configs.get(role.id).modelo if configs.get(role.id) else None),
+            "limite": (
+                configs.get(role.id).limite_diario_brl if configs.get(role.id) else None
+            ),
+        }
+        for role in roles
+    ]
+
+    return render_template(
+        "admin/ia/config.html",
+        precos=precos,
+        linhas=linhas,
+        modelos_disponiveis=[p.modelo for p in precos if p.ativo],
+        modelo_padrao_global=LLMService._modelo(),
+    )
+
+
+@bp.route("/config/preco", methods=["POST"])
+@_login_required
+@_super_admin_required
+def config_salvar_preco():
+    """Cria ou atualiza o preço em R$/1M tokens de um modelo.
+
+    Form fields:
+        modelo (str): Identificador do modelo.
+        preco_input (str): R$ por 1M de tokens de entrada.
+        preco_output (str): R$ por 1M de tokens de saída.
+        ativo (str, opcional): presente = modelo aparece nos seletores.
+
+    Returns:
+        Redirect para o painel de configuração com flash de resultado.
+    """
+    try:
+        IAConfigService.definir_preco(
+            modelo=request.form.get("modelo") or "",
+            preco_input_por_milhao=request.form.get("preco_input") or "0",
+            preco_output_por_milhao=request.form.get("preco_output") or "0",
+            ativo=bool(request.form.get("ativo")),
+            ator_id=_get_ator_id(),
+        )
+        flash("Preço do modelo salvo.", "sucesso")
+    except ValueError as exc:
+        flash(str(exc), "erro")
+
+    return redirect(url_for("ia.config"))
+
+
+@bp.route("/config/preco/remover", methods=["POST"])
+@_login_required
+@_super_admin_required
+def config_remover_preco():
+    """Remove a linha de preço de um modelo.
+
+    Form fields:
+        modelo (str): Identificador do modelo a remover.
+
+    Returns:
+        Redirect para o painel de configuração com flash de resultado.
+    """
+    IAConfigService.remover_preco(
+        modelo=request.form.get("modelo") or "", ator_id=_get_ator_id()
+    )
+    flash("Preço removido.", "aviso")
+    return redirect(url_for("ia.config"))
+
+
+@bp.route("/config/funcao", methods=["POST"])
+@_login_required
+@_super_admin_required
+def config_salvar_funcao():
+    """Define modelo e teto diário de gasto de uma função.
+
+    Form fields:
+        role_id (int): Função alvo.
+        modelo (str, opcional): Vazio herda o modelo padrão global.
+        limite_diario (str, opcional): Vazio = sem teto.
+
+    Returns:
+        Redirect para o painel de configuração com flash de resultado.
+    """
+    try:
+        IAConfigService.definir_config_role(
+            role_id=int(request.form.get("role_id") or 0),
+            modelo=request.form.get("modelo"),
+            limite_diario_brl=request.form.get("limite_diario"),
+            ator_id=_get_ator_id(),
+        )
+        flash("Política da função salva.", "sucesso")
+    except (ValueError, TypeError) as exc:
+        flash(str(exc), "erro")
+
+    return redirect(url_for("ia.config"))
 
 
 # ---------------------------------------------------------------------------

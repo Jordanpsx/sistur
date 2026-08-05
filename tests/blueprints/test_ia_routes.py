@@ -552,3 +552,149 @@ def test_renomear_chat_titulo_vazio_400(client_super):
 def test_renomear_chat_inexistente_404(client_super):
     resp = client_super.patch("/admin/ia/chats/99999/titulo", json={"titulo": "X"})
     assert resp.status_code == 404
+
+
+# ---------------------------------------------------------------------------
+# RBAC: ia.usar libera o assistente para funções não-super-admin
+# ---------------------------------------------------------------------------
+
+@pytest.fixture
+def client_ia_usar(app, client, db):
+    """Cliente autenticado SEM super_admin, mas COM a permissão ia.usar."""
+    from app.models.role import RolePermission
+
+    with app.app_context():
+        role = Role(nome="supervisor_com_ia", descricao="Usa IA", is_super_admin=False, ativo=True)
+        _db.session.add(role)
+        _db.session.flush()
+        _db.session.add(RolePermission(role_id=role.id, modulo="ia", acao="usar"))
+        _db.session.flush()
+        fid = _criar_funcionario(role, cpf="39053344705").id
+    with client.session_transaction() as sess:
+        sess["funcionario_id"] = fid
+    return client
+
+
+def test_chat_liberado_para_quem_tem_ia_usar(client_ia_usar):
+    resp = client_ia_usar.get("/admin/ia/")
+    assert resp.status_code == 200
+
+
+def test_perguntar_liberado_para_quem_tem_ia_usar(client_ia_usar):
+    fake = {"resposta": "Ok.", "tool_calls": [], "rounds": 1}
+    with patch("app.blueprints.ia.routes.LLMService.chamar_com_ferramentas", return_value=fake):
+        resp = client_ia_usar.post("/admin/ia/perguntar", json={"mensagem": "oi", "historico": []})
+    assert resp.status_code == 200
+    assert resp.get_json()["ok"] is True
+
+
+def test_chats_liberados_para_quem_tem_ia_usar(client_ia_usar):
+    assert client_ia_usar.get("/admin/ia/chats").status_code == 200
+
+
+def test_config_continua_exclusiva_de_super_admin(client_ia_usar):
+    """ia.usar dá acesso ao chat, mas NÃO à administração da IA."""
+    assert client_ia_usar.get("/admin/ia/config").status_code == 403
+    assert client_ia_usar.get("/admin/ia/logs").status_code == 403
+    assert client_ia_usar.get("/admin/ia/segredos").status_code == 403
+
+
+def test_widget_aparece_para_quem_tem_ia_usar(client_ia_usar):
+    resp = client_ia_usar.get("/portal/dashboard")
+    assert resp.status_code == 200
+    assert 'id="iaChatToggle"' in resp.get_data(as_text=True)
+
+
+def test_chat_bloqueado_para_quem_nao_tem_ia_usar(client_comum):
+    assert client_comum.get("/admin/ia/").status_code == 403
+
+
+def test_perguntar_retorna_429_quando_limite_diario_estourado(client_super):
+    from app.services.ia_config_service import LimiteDiarioExcedidoError
+
+    with patch(
+        "app.blueprints.ia.routes.LLMService.chamar_com_ferramentas",
+        side_effect=LimiteDiarioExcedidoError("Limite diário de IA atingido (R$ 5.00 de R$ 5.00)."),
+    ):
+        resp = client_super.post("/admin/ia/perguntar", json={"mensagem": "oi", "historico": []})
+
+    assert resp.status_code == 429
+    data = resp.get_json()
+    assert data["ok"] is False
+    assert "Limite diário" in data["erro"]
+
+
+# ---------------------------------------------------------------------------
+# Página de configuração da IA
+# ---------------------------------------------------------------------------
+
+def test_config_super_admin_200(client_super):
+    resp = client_super.get("/admin/ia/config")
+    assert resp.status_code == 200
+    html = resp.get_data(as_text=True)
+    assert "Preço por modelo" in html
+    assert "Modelo e limite por função" in html
+
+
+def test_config_salvar_preco_grava(client_super):
+    from app.services.ia_config_service import IAConfigService
+
+    resp = client_super.post(
+        "/admin/ia/config/preco",
+        data={"modelo": "gpt-4o-mini", "preco_input": "0.85", "preco_output": "3.40", "ativo": "1"},
+        follow_redirects=True,
+    )
+    assert resp.status_code == 200
+
+    with client_super.application.app_context():
+        precos = IAConfigService.listar_precos()
+        assert [p.modelo for p in precos] == ["gpt-4o-mini"]
+
+
+def test_config_salvar_preco_invalido_mostra_erro(client_super):
+    resp = client_super.post(
+        "/admin/ia/config/preco",
+        data={"modelo": "x", "preco_input": "abc", "preco_output": "1"},
+        follow_redirects=True,
+    )
+    assert resp.status_code == 200
+    assert "número" in resp.get_data(as_text=True)
+
+
+def test_config_salvar_funcao_grava_modelo_e_limite(client_super):
+    from app.services.ia_config_service import IAConfigService
+
+    with client_super.application.app_context():
+        role = Role(nome="funcao_alvo", is_super_admin=False, ativo=True)
+        _db.session.add(role)
+        _db.session.commit()
+        role_id = role.id
+
+    resp = client_super.post(
+        "/admin/ia/config/funcao",
+        data={"role_id": role_id, "modelo": "gpt-4o", "limite_diario": "7.50"},
+        follow_redirects=True,
+    )
+    assert resp.status_code == 200
+
+    with client_super.application.app_context():
+        assert IAConfigService.modelo_para_funcionario is not None
+        configs = {c.role_id: c for c in IAConfigService.listar_config_roles()}
+        assert configs[role_id].modelo == "gpt-4o"
+        assert str(configs[role_id].limite_diario_brl) == "7.50"
+
+
+def test_config_remover_preco(client_super):
+    from app.services.ia_config_service import IAConfigService
+
+    client_super.post(
+        "/admin/ia/config/preco",
+        data={"modelo": "gpt-4o", "preco_input": "1", "preco_output": "1", "ativo": "1"},
+    )
+    resp = client_super.post(
+        "/admin/ia/config/preco/remover", data={"modelo": "gpt-4o"}, follow_redirects=True
+    )
+    assert resp.status_code == 200
+
+    with client_super.application.app_context():
+        assert IAConfigService.listar_precos() == []

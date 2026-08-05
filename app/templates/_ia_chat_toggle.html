@@ -12,8 +12,9 @@
   incluído perto de </body>, fora de qualquer ancestral com backdrop-filter.
 
   Requer:
-    is_super_admin (bool) — injetado automaticamente pelo context processor
-                             inject_is_super_admin() (app/__init__.py)
+    pode_usar_ia (bool) — injetado automaticamente pelo context processor
+                          inject_is_super_admin() (app/__init__.py); vem da
+                          permissão RBAC `ia.usar`, não de super_admin.
     _ia_chat_widget.html deve estar incluído em algum lugar da mesma página
     (perto de </body>) — este botão só abre o painel definido lá.
 
@@ -22,7 +23,7 @@
     ...
     {% include '_ia_chat_widget.html' %}   <!-- perto de </body> -->
 #}
-{% if is_super_admin %}
+{% if pode_usar_ia %}
 <style>
   .ia-chat-toggle {
     display: inline-flex;

@@ -89,22 +89,29 @@ def create_app(config_name: str = "default") -> Flask:
 
     @app.context_processor
     def inject_is_super_admin():
-        """Injeta is_super_admin em todos os templates para gatear a topbar.
+        """Injeta is_super_admin e pode_usar_ia para gatear a topbar.
 
-        Views que já passam is_super_admin explicitamente ao render_template
-        têm prioridade — este processor só preenche o valor quando ausente.
+        `pode_usar_ia` é separado de `is_super_admin` de propósito: o widget do
+        assistente é liberado pela permissão RBAC `ia.usar`, enquanto a
+        administração da IA (segredos, preço, limite) segue exclusiva de super
+        admin. Views que já passam is_super_admin explicitamente ao
+        render_template têm prioridade — este processor só preenche quando ausente.
         """
         try:
             from flask import session
             fid = session.get("funcionario_id")
             if fid:
+                from app.core.permissions import has_permission
                 from app.models.funcionario import Funcionario
                 f = db.session.get(Funcionario, fid)
-                if f and f.role and f.role.is_super_admin:
-                    return {"is_super_admin": True}
+                if f and f.ativo:
+                    return {
+                        "is_super_admin": bool(f.role and f.role.is_super_admin),
+                        "pode_usar_ia": has_permission(f.id, "ia", "usar"),
+                    }
         except Exception:
             pass
-        return {"is_super_admin": False}
+        return {"is_super_admin": False, "pode_usar_ia": False}
 
     @app.context_processor
     def inject_permissions():

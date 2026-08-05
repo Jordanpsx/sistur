@@ -5,9 +5,12 @@
 
 ## Escopo Atual
 
-- Acesso restrito a `super_admin`.
+- **Usar o assistente:** permissão RBAC `ia.usar` (não é mais exclusivo de
+  super_admin). **Administrar a IA** (segredos, logs, preço, modelo e limite
+  por função): `is_super_admin`.
 - Chat administrativo em `/admin/ia/`, mais um widget flutuante disponível em
   todos os módulos (`_ia_chat_toggle.html` + `_ia_chat_widget.html`).
+- Modelo e teto de gasto diário configuráveis **por função** em `/admin/ia/config`.
 - Histórico de conversas persistente em `/admin/ia/chats` — sobrevive a
   reload de página (ver seção própria abaixo).
 - Cofre de segredos em `/admin/ia/segredos`.
@@ -39,6 +42,7 @@ do operador logado e aplicam RBAC/policies antes de devolver dados ao modelo.
 | `listar_itens_reserva` | Lista catálogo por venue/categoria. | Preços só aparecem com `reservas.view_financial`. |
 | `consultar_disponibilidade` | Consulta disponibilidade operacional por categoria/período. | Não retorna preços. |
 | `cotar_reserva` | Calcula cotação read-only pela precificação oficial. | Exige `reservas.view_financial` na venue. |
+| `consultar_regras_negocio` | Regras oficiais por categoria (horários, cancelamento, restrições) a partir de `sistur_bot_intelligence`. Sem `categoria`, devolve o índice de categorias. | Respeita o escopo de venues do operador. |
 
 ### RH
 
@@ -178,6 +182,52 @@ desligada, `/admin/ia/perguntar` responde `503` sem chamar a OpenAI. Exposto na 
 
 Salva `ia.modelo` (ex.: `gpt-4o-mini`). Campo vazio remove a configuração e volta ao
 padrão do sistema (env `SISTUR_OPENAI_MODEL` ou o hardcoded em `LLMService`).
+
+### `GET /admin/ia/config` — preço, modelo e limite por função
+
+Painel exclusivo de super admin com duas tabelas:
+
+**Preço por modelo** (`IAModelPrice`) — R$ por 1 milhão de tokens, entrada e
+saída separadas. Editável na tela em vez de hardcoded: a OpenAI publica em
+dólar e reajusta sem aviso, então manter isso em código significaria um deploy
+a cada mudança e um número silenciosamente errado no intervalo. O operador
+informa o valor já convertido para BRL.
+
+**Modelo e limite por função** (`IARoleConfig`) — é o que permite dar modelo
+mais capaz a quem lida com dado financeiro/RH e manter as demais funções num
+modelo econômico, com orçamento distinto por perfil.
+
+Rotas de escrita: `POST /admin/ia/config/preco`,
+`POST /admin/ia/config/preco/remover`, `POST /admin/ia/config/funcao`.
+
+#### Regras de custo e limite
+
+| Regra | Comportamento |
+|---|---|
+| Resolução de modelo | override explícito > `IARoleConfig.modelo` da função > `SystemSetting ia.modelo` > env > padrão do `LLMService` |
+| Teto diário | **por pessoa**, não por função somada — duas pessoas na mesma função têm cada uma seu orçamento. Um teto compartilhado faria o primeiro operador do dia consumir a franquia dos colegas. |
+| Janela | dia em UTC, verificada **antes** da chamada: uma chamada que já nasceria acima do teto não é feita nem cobrada. Retorna `429`. |
+| Modelo sem preço | não bloqueia o uso — o custo vai `NULL` e o teto não é aplicável àquela chamada. Errar para o lado de deixar a operação seguir é preferível a travar o assistente por uma linha de configuração faltando. |
+| Custo no log | congelado na gravação (`IAUsageLog.custo_estimado`). Preço muda; o histórico precisa continuar dizendo o que a chamada custou de fato quando aconteceu. |
+| Operação de sistema | `ator_id=None` nunca é limitado — jobs internos não têm função nem orçamento. |
+
+## Recuperação por chave, não semântica
+
+`consultar_regras_negocio` lê `sistur_bot_intelligence` por filtro exato
+(`UNIQUE(source_id, category)`), sem embeddings. A decisão foi deliberada:
+
+- O corpus inteiro tem ~14 mil caracteres (~3,5k tokens) — **cabe num único
+  prompt**, então busca vetorial seria complexidade sem retorno.
+- O conteúdo **já tem chave estruturada**. Filtro por chave é exato; busca por
+  embedding é probabilística. Não se troca precisão por complexidade quando já
+  existe índice único.
+- Como tool (em vez de injetado no system prompt), não custa token nenhum nas
+  perguntas que não são sobre regras — o que importa porque o teto de gasto
+  acima é medido em dinheiro real.
+
+pgvector fica reservado para conteúdo genuinamente não-estruturado e grande
+(manuais, políticas de RH), onde não há chave e a busca semântica é o único
+caminho. Ainda não implementado.
 
 ## Histórico de Conversas
 

@@ -114,6 +114,18 @@ def _reserva(source: ReservaSource, nome: str) -> Reserva:
     return reserva
 
 
+def _regra(source: ReservaSource, categoria: str, texto: str):
+    """Cria uma linha de Bot Intelligence (regra de negócio) para a venue."""
+    from app.models.bot_intelligence import BotIntelligence
+
+    regra = BotIntelligence(
+        source_id=source.id, category=categoria, business_rules_text=texto
+    )
+    db.session.add(regra)
+    db.session.flush()
+    return regra
+
+
 def _item_link(reserva: Reserva, item: ReservaItem, quantity: int = 1) -> ReservaItemLink:
     link = ReservaItemLink(
         reserva_id=reserva.id,
@@ -145,6 +157,7 @@ def test_reservas_tool_schemas_e_dispatch(db):
         "listar_itens_reserva",
         "consultar_disponibilidade",
         "cotar_reserva",
+        "consultar_regras_negocio",
     }
     assert set(dispatch) == {
         "buscar_reservas",
@@ -152,6 +165,7 @@ def test_reservas_tool_schemas_e_dispatch(db):
         "listar_itens_reserva",
         "consultar_disponibilidade",
         "cotar_reserva",
+        "consultar_regras_negocio",
     }
 
 
@@ -637,3 +651,105 @@ def test_escala_do_dia_respeita_permissao_e_filtra_area(db):
     assert result["data"]["total"] == 1
     assert result["data"]["escalados"][0]["funcionario"]["nome"] == "Fulano A"
     assert result["data"]["escalados"][0]["status"] == "pendente"
+
+
+# ---------------------------------------------------------------------------
+# consultar_regras_negocio — recuperação por chave, não semântica
+# ---------------------------------------------------------------------------
+
+def test_consultar_regras_negocio_sem_categoria_lista_categorias(db):
+    cachoeira = _source("Cachoeira")
+    _regra(cachoeira, "reservas", "Check-in a partir das 9h.")
+    _regra(cachoeira, "churrasqueira", "Churrasqueira acompanha 2 mesas.")
+    role = _role("operador_cachoeira")
+    _scoped(role, "view", cachoeira.id)
+    actor = _actor(_funcionario(role, "39053344705"))
+
+    result = AIToolsService.consultar_regras_negocio(actor)
+
+    assert result["status"] == "success"
+    assert result["data"]["categorias"] == ["churrasqueira", "reservas"]
+    assert result["data"]["regras"] == []
+
+
+def test_consultar_regras_negocio_retorna_texto_da_categoria(db):
+    cachoeira = _source("Cachoeira")
+    _regra(cachoeira, "reservas", "Check-in a partir das 9h.")
+    _regra(cachoeira, "churrasqueira", "Churrasqueira acompanha 2 mesas.")
+    role = _role("operador_cachoeira")
+    _scoped(role, "view", cachoeira.id)
+    actor = _actor(_funcionario(role, "39053344705"))
+
+    result = AIToolsService.consultar_regras_negocio(actor, categoria="reservas")
+
+    assert result["status"] == "success"
+    regras = result["data"]["regras"]
+    assert len(regras) == 1
+    assert regras[0]["categoria"] == "reservas"
+    assert regras[0]["texto"] == "Check-in a partir das 9h."
+    assert regras[0]["source_name"] == "Cachoeira"
+    assert result["trace"]["returned_count"] == 1
+
+
+def test_consultar_regras_negocio_categoria_e_case_insensitive(db):
+    cachoeira = _source("Cachoeira")
+    _regra(cachoeira, "reservas", "Check-in a partir das 9h.")
+    role = _role("operador_cachoeira")
+    _scoped(role, "view", cachoeira.id)
+    actor = _actor(_funcionario(role, "39053344705"))
+
+    result = AIToolsService.consultar_regras_negocio(actor, categoria="RESERVAS")
+
+    assert result["status"] == "success"
+    assert result["data"]["regras"][0]["categoria"] == "reservas"
+
+
+def test_consultar_regras_negocio_categoria_inexistente_sugere_disponiveis(db):
+    cachoeira = _source("Cachoeira")
+    _regra(cachoeira, "reservas", "Check-in a partir das 9h.")
+    role = _role("operador_cachoeira")
+    _scoped(role, "view", cachoeira.id)
+    actor = _actor(_funcionario(role, "39053344705"))
+
+    result = AIToolsService.consultar_regras_negocio(actor, categoria="inexistente")
+
+    assert result["status"] == "error"
+    assert result["trace"]["categorias_disponiveis"] == ["reservas"]
+
+
+def test_consultar_regras_negocio_respeita_escopo_de_venue(db):
+    cachoeira = _source("Cachoeira")
+    vinhedo = _source("Vinhedo")
+    _regra(cachoeira, "reservas", "Regra da Cachoeira.")
+    _regra(vinhedo, "reservas", "Regra do Vinhedo.")
+    role = _role("operador_cachoeira")
+    _scoped(role, "view", cachoeira.id)
+    actor = _actor(_funcionario(role, "39053344705"))
+
+    result = AIToolsService.consultar_regras_negocio(actor, categoria="reservas")
+
+    regras = result["data"]["regras"]
+    assert len(regras) == 1
+    assert regras[0]["texto"] == "Regra da Cachoeira."
+
+
+def test_consultar_regras_negocio_sem_acesso_a_venue_nenhuma_retorna_vazio(db):
+    cachoeira = _source("Cachoeira")
+    _regra(cachoeira, "reservas", "Regra da Cachoeira.")
+    role = _role("sem_reservas")
+    actor = _actor(_funcionario(role, "39053344705"))
+
+    result = AIToolsService.consultar_regras_negocio(actor, categoria="reservas")
+
+    assert result["status"] == "success"
+    assert result["data"]["regras"] == []
+    assert result["trace"]["permission_blocks"] == ["reservas.view"]
+
+
+def test_consultar_regras_negocio_esta_no_schema_e_no_dispatch(db):
+    role = _role("reservas_view_regras", [("reservas", "view")])
+    actor = _actor(_funcionario(role, "39053344705"))
+
+    nomes = {s["function"]["name"] for s in AIToolsService.reservas_tool_schemas()}
+    assert "consultar_regras_negocio" in nomes
+    assert "consultar_regras_negocio" in AIToolsService.reservas_dispatch(actor)

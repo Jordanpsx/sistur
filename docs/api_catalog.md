@@ -104,14 +104,17 @@ Employee dashboard page.
 ## Module: IA Interna (`/admin/ia`)
 
 Assistente administrativo nativo do Sistur. Executa dentro do Flask, usando
-`LLMService` e tools in-process de Reservas/RH. Nesta fase, o acesso é restrito
-a `super_admin`.
+`LLMService` e tools in-process de Reservas/RH.
+
+**Duas camadas de acesso:** usar o assistente exige a permissão RBAC `ia.usar`;
+administrar a IA (segredos, logs, preço/modelo/limite por função) exige
+`Funcionario.role.is_super_admin=True`.
 
 ### `GET /admin/ia/`
 
 Renderiza o chat interno da IA.
 
-**Auth required:** Yes, `Funcionario.role.is_super_admin=True`
+**Auth required:** Yes, permissão `ia.usar`
 **Response:** `200 text/html` — `admin/ia/chat.html`
 
 ---
@@ -177,6 +180,7 @@ bloqueios por permissão.
 | `400` | `{ "ok": false, "erro": "Mensagem vazia." }` | Payload sem pergunta |
 | `401` | `{ "ok": false, "erro": "Sessão expirada..." }` | Sem sessão ativa |
 | `403` | `{ "ok": false, "erro": "Sem permissão..." }` | Não-super-admin |
+| `429` | `{ "ok": false, "erro": "Limite diário de IA atingido (R$ …)." }` | Operador estourou o teto de gasto diário da sua função (`IARoleConfig.limite_diario_brl`). Verificado antes da chamada — não consome API nem é cobrado. |
 | `503` | `{ "ok": false, "erro": "..." }` | IA desabilitada ou indisponível |
 | `200` | `{ "ok": false, "erro": "A operação atingiu o limite de etapas..." }` | Loop de ferramentas atingiu `LLMService._MAX_TOOL_ROUNDS` sem resposta final — falha explícita, nunca uma `resposta` vazia sem explicação. Registrado em `IAUsageLog(sucesso=False)`. |
 
@@ -284,6 +288,72 @@ Renomeia uma conversa salva do operador logado. Não altera o `historico`.
 |---|---|
 | `400` | `titulo` vazio |
 | `404` | Conversa não encontrada ou não pertence ao operador logado |
+
+---
+
+### `GET /admin/ia/config`
+
+Painel de configuração comercial da IA: tabela de preço por modelo e política
+(modelo + teto diário de gasto) por função.
+
+**Auth required:** Yes, `Funcionario.role.is_super_admin=True`
+**Response:** `200 text/html` — `admin/ia/config.html`
+
+---
+
+### `POST /admin/ia/config/preco`
+
+Cria ou atualiza o preço de um modelo (upsert por `modelo`).
+
+**Auth required:** Yes, `Funcionario.role.is_super_admin=True`
+**Content-Type:** `application/x-www-form-urlencoded`
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `modelo` | string | Yes | Identificador do modelo (ex.: `gpt-4o-mini`) |
+| `preco_input` | string | Yes | R$ por 1M de tokens de entrada (aceita vírgula decimal) |
+| `preco_output` | string | Yes | R$ por 1M de tokens de saída |
+| `ativo` | string | No | Presente = modelo aparece nos seletores |
+
+**Success response:** `302` -> `GET /admin/ia/config`
+**Audit:** `AuditLog(module="ia_config")`
+
+---
+
+### `POST /admin/ia/config/preco/remover`
+
+Remove a linha de preço de um modelo (idempotente).
+
+**Auth required:** Yes, `Funcionario.role.is_super_admin=True`
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `modelo` | string | Yes | Identificador do modelo a remover |
+
+**Success response:** `302` -> `GET /admin/ia/config`
+**Audit:** `AuditLog(module="ia_config")`
+
+---
+
+### `POST /admin/ia/config/funcao`
+
+Define o modelo e o teto diário de gasto de uma função (upsert por `role_id`).
+
+**Auth required:** Yes, `Funcionario.role.is_super_admin=True`
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `role_id` | int | Yes | Função alvo |
+| `modelo` | string | No | Vazio herda o modelo padrão global |
+| `limite_diario` | string | No | Teto em R$ por operador/dia. Vazio = sem teto |
+
+**Success response:** `302` -> `GET /admin/ia/config`
+**Audit:** `AuditLog(module="ia_config")`
+
+> O teto é **por pessoa**, não por função somada. A verificação ocorre antes da
+> chamada à OpenAI e devolve `429` em `/admin/ia/perguntar`. Modelos sem preço
+> cadastrado não têm custo mensurável e portanto não são limitáveis — o uso
+> segue funcionando e sendo registrado, apenas sem valor monetário.
 
 ---
 

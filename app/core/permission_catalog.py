@@ -60,6 +60,11 @@ PERMISSOES_DO_SISTEMA: dict[str, list[str]] = {
     ],
     "bot_intelligence": ["view", "test", "draft", "publish", "version"],
     "pdv": ["operate", "manage_shift", "view_reports"],
+    # usar = abrir o assistente interno e fazer perguntas. As tools continuam
+    # aplicando o RBAC do próprio operador (ActorContext), então conceder `usar`
+    # não amplia o que a pessoa enxerga — só muda o canal de consulta.
+    # configurar = tabela de preço, modelo e limite de gasto por função.
+    "ia": ["usar", "configurar"],
 }
 
 _LABELS_ACAO: dict[str, str] = {
@@ -94,6 +99,8 @@ _LABELS_ACAO: dict[str, str] = {
     "operate": "Operar Caixa",
     "manage_shift": "Abrir/Fechar Turno",
     "view_reports": "Ver Relatórios de Caixa",
+    "usar": "Usar Assistente",
+    "configurar": "Configurar IA (preço, modelo, limite)",
 }
 
 _LABELS_MODULO: dict[str, str] = {
@@ -118,6 +125,7 @@ _LABELS_MODULO: dict[str, str] = {
     "reservas": "Reservas",
     "bot_intelligence": "Bot Intelligence",
     "pdv": "PDV (Balcão)",
+    "ia": "Assistente de IA",
 }
 
 

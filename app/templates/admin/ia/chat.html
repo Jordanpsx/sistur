@@ -185,8 +185,11 @@
     </div>
     <div class="top-actions">
       <button type="button" class="btn" id="toggleSidebar">Histórico</button>
+      {% if is_super_admin %}
       <a href="{{ url_for('ia.logs') }}" class="btn">Logs</a>
+      <a href="{{ url_for('ia.config') }}" class="btn">Config</a>
       <a href="{{ url_for('ia.segredos') }}" class="btn">Segredos</a>
+      {% endif %}
     </div>
   </header>
 

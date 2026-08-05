@@ -18,6 +18,7 @@ from sqlalchemy import func
 
 from app.core.access_policy import ActorContext, ReservaAccessPolicy
 from app.extensions import db
+from app.models.bot_intelligence import BotIntelligence
 from app.models.funcionario import Funcionario
 from app.models.reservas import Reserva, ReservaCategory, ReservaItem, ReservaSource
 from app.services.calendar_service import CalendarService
@@ -239,6 +240,41 @@ class AIToolsService:
                     },
                 },
             },
+            {
+                "type": "function",
+                "function": {
+                    "name": "consultar_regras_negocio",
+                    "description": (
+                        "Consulta as regras de negócio oficiais de uma venue por "
+                        "categoria: horários, políticas de cancelamento, restrições "
+                        "de idade, o que está incluso, etc. Use SEMPRE que a pergunta "
+                        "for sobre política/regra/procedimento, em vez de responder "
+                        "de memória. Sem o parâmetro categoria, retorna a lista de "
+                        "categorias disponíveis para você escolher."
+                    ),
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "categoria": {
+                                "type": "string",
+                                "description": (
+                                    "Categoria da regra (ex.: 'reservas', 'churrasqueira', "
+                                    "'restaurante', 'cardapio', 'copa', 'evento', 'geral'). "
+                                    "Omita para listar as categorias existentes."
+                                ),
+                            },
+                            "source_id": {
+                                "type": "integer",
+                                "description": "ID da venue/fonte. Omita para abranger todas as venues visíveis.",
+                            },
+                            "source_name": {
+                                "type": "string",
+                                "description": "Nome exato da venue/fonte, usado se source_id não for informado.",
+                            },
+                        },
+                    },
+                },
+            },
         ]
 
     @classmethod
@@ -390,6 +426,7 @@ class AIToolsService:
             "listar_itens_reserva": lambda **kwargs: cls.listar_itens_reserva(actor, **kwargs),
             "consultar_disponibilidade": lambda **kwargs: cls.consultar_disponibilidade(actor, **kwargs),
             "cotar_reserva": lambda **kwargs: cls.cotar_reserva(actor, **kwargs),
+            "consultar_regras_negocio": lambda **kwargs: cls.consultar_regras_negocio(actor, **kwargs),
         }
 
     @classmethod
@@ -1219,6 +1256,122 @@ class AIToolsService:
                     "items_count": len(items_list),
                 },
                 "returned_count": len(pricing.get("items_breakdown") or []),
+                "redactions": [],
+                "permission_blocks": [],
+            },
+        )
+
+    @classmethod
+    def consultar_regras_negocio(
+        cls,
+        actor: ActorContext,
+        *,
+        categoria: str | None = None,
+        source_id: int | None = None,
+        source_name: str | None = None,
+    ) -> dict[str, Any]:
+        """Consulta regras de negócio de uma venue por categoria (Bot Intelligence).
+
+        Recuperação por chave, não semântica: `BotIntelligence` já tem
+        `UNIQUE(source_id, category)`, então a categoria certa é encontrada por
+        filtro exato — sem embedding e sem risco de trazer o trecho errado.
+        Sem `categoria`, devolve a lista de categorias para o modelo escolher.
+
+        Args:
+            actor: Contexto de autorização.
+            categoria: Categoria da regra. None lista as disponíveis.
+            source_id: Filtro por venue.
+            source_name: Filtro por nome de venue, se `source_id` não vier.
+
+        Returns:
+            Dict serializável com as regras da categoria, ou a lista de
+            categorias disponíveis quando `categoria` não é informada.
+        """
+        filtros = {
+            "categoria": (categoria or "").strip() or None,
+            "source_id": source_id,
+            "source_name": (source_name or "").strip() or None,
+        }
+
+        visible_source_ids = ReservaAccessPolicy.visible_source_ids(actor)
+        if visible_source_ids == []:
+            return cls._ok(
+                {"categorias": [], "regras": []},
+                {
+                    "tool": "consultar_regras_negocio",
+                    "filters": filtros,
+                    "returned_count": 0,
+                    "redactions": [],
+                    "permission_blocks": ["reservas.view"],
+                },
+            )
+
+        query = (
+            db.session.query(BotIntelligence)
+            .join(ReservaSource, BotIntelligence.source_id == ReservaSource.id)
+            .filter(
+                ReservaSource.deleted_at.is_(None),
+                ReservaSource.is_active.is_(True),
+            )
+            .order_by(ReservaSource.name, BotIntelligence.category)
+        )
+        if visible_source_ids is not None:
+            query = query.filter(ReservaSource.id.in_(visible_source_ids))
+        if source_id is not None:
+            query = query.filter(ReservaSource.id == int(source_id))
+        if filtros["source_name"]:
+            query = query.filter(ReservaSource.name == filtros["source_name"])
+
+        registros = query.all()
+
+        # Sem categoria: devolve o índice para o modelo escolher na próxima rodada.
+        if not filtros["categoria"]:
+            return cls._ok(
+                {
+                    "categorias": sorted({r.category for r in registros}),
+                    "regras": [],
+                },
+                {
+                    "tool": "consultar_regras_negocio",
+                    "filters": filtros,
+                    "returned_count": len({r.category for r in registros}),
+                    "redactions": [],
+                    "permission_blocks": [],
+                },
+            )
+
+        alvo = filtros["categoria"].lower()
+        encontrados = [r for r in registros if (r.category or "").lower() == alvo]
+
+        if not encontrados:
+            return cls._erro(
+                f"Categoria '{filtros['categoria']}' não encontrada.",
+                {
+                    "tool": "consultar_regras_negocio",
+                    "filters": filtros,
+                    "categorias_disponiveis": sorted({r.category for r in registros}),
+                },
+            )
+
+        return cls._ok(
+            {
+                "regras": [
+                    {
+                        "categoria": r.category,
+                        "source_id": r.source_id,
+                        "source_name": r.source.name if r.source else None,
+                        "texto": r.business_rules_text or "",
+                        "atualizado_em": (
+                            r.last_updated.isoformat() if r.last_updated else None
+                        ),
+                    }
+                    for r in encontrados
+                ],
+            },
+            {
+                "tool": "consultar_regras_negocio",
+                "filters": filtros,
+                "returned_count": len(encontrados),
                 "redactions": [],
                 "permission_blocks": [],
             },
