@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <!--
   Copyright (c) 2026 Jordan Barbosa Machado — All Rights Reserved
-  IA do Sistur — Configuração comercial (preço por modelo, política por função)
+  IA do Sistur — Configuração de multiplicadores e política por função
 -->
 <html lang="pt-BR">
 
@@ -104,7 +104,7 @@
       padding-top: 1.25rem; margin-top: 1rem; border-top: 1px solid var(--c-border);
     }
     @media (min-width: 768px) {
-      .grid-preco { grid-template-columns: 2fr 1fr 1fr auto auto; }
+      .grid-preco { grid-template-columns: 2fr 1fr auto auto; }
     }
     .field-label {
       display: block; font-size: 0.65rem; font-weight: 700; letter-spacing: 0.06em;
@@ -123,6 +123,15 @@
       background: var(--c-surface-2); border-radius: 8px; padding: 0.75rem 0.9rem; margin-top: 1rem;
     }
     .empty { padding: 2rem 1rem; text-align: center; color: var(--c-text-muted); font-size: 0.85rem; }
+
+    /* ─── Checkboxes de modelos por função ─── */
+    .checks { display: flex; flex-wrap: wrap; gap: 0.3rem 0.75rem; }
+    .check-modelo {
+      display: inline-flex; align-items: center; gap: 0.35rem;
+      min-height: 36px; cursor: pointer; user-select: none;
+    }
+    .check-modelo input { width: 18px; height: 18px; cursor: pointer; flex-shrink: 0; }
+    .sem-modelos { font-size: 0.75rem; color: var(--c-text-muted); font-style: italic; }
 
     /* ─── Seletor de modelos da OpenAI ─── */
     .buscar-modelos {
@@ -180,7 +189,7 @@
   <div class="page-header">
     <div class="page-header-inner">
       <h1>Configuração da IA</h1>
-      <p>Preço por modelo, modelo por função e teto de gasto diário por operador.</p>
+      <p>Multiplicador de consumo por modelo, modelos liberados e cota diária por função.</p>
     </div>
   </div>
 
@@ -198,12 +207,13 @@
 
     <!-- ── Política por função ─── -->
     <div class="card">
-      <p class="card-title">Modelo e limite por função</p>
+      <p class="card-title">Modelos e cota por função</p>
       <p class="card-desc">
-        Define qual modelo cada função usa e quanto cada operador dessa função pode gastar por dia.
-        O limite é <strong>por pessoa</strong>: duas pessoas na mesma função têm cada uma o seu orçamento.
-        Deixar o modelo em branco herda o padrão global
-        (<code class="td-mono">{{ modelo_padrao_global }}</code>); limite em branco = sem teto.
+        Marque os modelos que cada função pode escolher no chat — <strong>o primeiro marcado
+        vira o padrão</strong> dela. A cota é uma só, em <strong>tokens ponderados</strong>, e vale
+        <strong>por pessoa</strong> (duas pessoas na mesma função têm cada uma seu orçamento).
+        Cota em branco = sem limite; nenhum modelo marcado = só o padrão global
+        (<code class="td-mono">{{ modelo_padrao_global }}</code>), sem seletor no chat.
       </p>
 
       {% for linha in linhas %}
@@ -217,16 +227,14 @@
           <thead>
             <tr>
               <th>Função</th>
-              <th>Modelo</th>
-              <th>Limite diário (R$)</th>
+              <th>Modelos liberados</th>
+              <th>Cota diária (tokens)</th>
               <th></th>
             </tr>
           </thead>
           <tbody>
-            {# Os <form> ficam FORA da tabela e os campos os referenciam via
-               atributo form= (HTML5). <form> como filho direto de <tr> é
-               inválido: o parser do browser o move para fora da tabela e os
-               campos deixam de ser enviados. #}
+            {# <form> como filho direto de <tr> é inválido — os forms ficam
+               fora da tabela e os campos os referenciam via atributo form=. #}
             {% for linha in linhas %}
             <tr>
               <td>
@@ -236,22 +244,26 @@
                 {% endif %}
               </td>
               <td>
-                <select class="form-select" name="modelo" form="f-role-{{ linha.role.id }}"
-                        aria-label="Modelo de {{ linha.role.nome }}">
-                  <option value="">— padrão global —</option>
+                {% if modelos_disponiveis %}
+                <div class="checks">
                   {% for modelo in modelos_disponiveis %}
-                  <option value="{{ modelo }}" {% if modelo == linha.modelo %}selected{% endif %}>{{ modelo }}</option>
+                  <label class="check-modelo">
+                    <input type="checkbox" name="modelos" value="{{ modelo }}"
+                           form="f-role-{{ linha.role.id }}"
+                           {% if modelo in linha.modelos %}checked{% endif %} />
+                    <span class="td-mono">{{ modelo }}</span>
+                  </label>
                   {% endfor %}
-                  {% if linha.modelo and linha.modelo not in modelos_disponiveis %}
-                  <option value="{{ linha.modelo }}" selected>{{ linha.modelo }} (sem preço)</option>
-                  {% endif %}
-                </select>
+                </div>
+                {% else %}
+                <span class="sem-modelos">Cadastre multiplicadores abaixo para liberar modelos.</span>
+                {% endif %}
               </td>
               <td>
-                <input class="form-input" type="text" name="limite_diario" inputmode="decimal"
+                <input class="form-input" type="text" name="limite_diario" inputmode="numeric"
                        form="f-role-{{ linha.role.id }}"
                        value="{{ linha.limite if linha.limite is not none else '' }}"
-                       placeholder="sem teto" aria-label="Limite diário de {{ linha.role.nome }}" />
+                       placeholder="sem cota" aria-label="Cota diária de {{ linha.role.nome }}" />
               </td>
               <td>
                 <button type="submit" class="btn btn-primary" form="f-role-{{ linha.role.id }}">Salvar</button>
@@ -263,19 +275,22 @@
       </div>
 
       <p class="nota">
-        Só é possível aplicar teto de gasto a modelos com preço cadastrado abaixo — sem preço,
-        o custo da chamada fica desconhecido e o limite não tem como ser medido. A chamada continua
-        funcionando e sendo registrada nos logs, apenas sem valor monetário.
+        A cota é única de propósito. Um teto separado por modelo seria burlável: bastaria
+        esgotar a cota do modelo barato e trocar para o caro para ganhar orçamento novo.
+        Com cota única, trocar de modelo nunca devolve crédito já gasto — só muda a
+        velocidade com que o saldo restante queima, conforme o multiplicador.
       </p>
     </div>
 
-    <!-- ── Tabela de preço ─── -->
+    <!-- ── Multiplicadores ─── -->
     <div class="card">
-      <p class="card-title">Preço por modelo</p>
+      <p class="card-title">Multiplicador por modelo</p>
       <p class="card-desc">
-        Valores em <strong>reais por 1 milhão de tokens</strong>. A OpenAI publica em dólar e reajusta
-        sem aviso — informe aqui o valor já convertido. É esse número que alimenta o custo estimado
-        nos logs e o teto diário acima.
+        Quantos tokens de cota cada token real consome. O modelo base vale <strong>1,00</strong>;
+        um modelo ~30x mais caro deve valer <strong>30,00</strong> para queimar a cota na mesma
+        proporção. É uma razão entre modelos, não um preço — só muda quando a OpenAI altera a
+        relação de preços entre eles, o que é bem mais estável que o valor absoluto em reais.
+        Modelo sem multiplicador cadastrado consome de face (1,00).
       </p>
 
       <div class="table-scroll">
@@ -283,30 +298,28 @@
           <thead>
             <tr>
               <th>Modelo</th>
-              <th>Entrada (R$/1M)</th>
-              <th>Saída (R$/1M)</th>
+              <th>Multiplicador</th>
               <th>Status</th>
               <th></th>
             </tr>
           </thead>
           <tbody>
-            {% if precos %}
-            {% for preco in precos %}
+            {% if multiplicadores %}
+            {% for m in multiplicadores %}
             <tr>
-              <td class="td-mono">{{ preco.modelo }}</td>
-              <td class="td-mono">{{ '%.4f'|format(preco.preco_input_por_milhao) }}</td>
-              <td class="td-mono">{{ '%.4f'|format(preco.preco_output_por_milhao) }}</td>
+              <td class="td-mono">{{ m.modelo }}</td>
+              <td class="td-mono">{{ '%.2f'|format(m.multiplicador) }}&times;</td>
               <td>
-                {% if preco.ativo %}
+                {% if m.ativo %}
                 <span class="badge badge-on">ativo</span>
                 {% else %}
                 <span class="badge badge-off">inativo</span>
                 {% endif %}
               </td>
               <td>
-                <form method="POST" action="{{ url_for('ia.config_remover_preco') }}"
-                      onsubmit="return confirm('Remover o preço de {{ preco.modelo }}?');">
-                  <input type="hidden" name="modelo" value="{{ preco.modelo }}" />
+                <form method="POST" action="{{ url_for('ia.config_remover_multiplicador') }}"
+                      onsubmit="return confirm('Remover o multiplicador de {{ m.modelo }}?');">
+                  <input type="hidden" name="modelo" value="{{ m.modelo }}" />
                   <button type="submit" class="btn btn-quiet">Remover</button>
                 </form>
               </td>
@@ -314,8 +327,8 @@
             {% endfor %}
             {% else %}
             <tr>
-              <td colspan="5">
-                <div class="empty">Nenhum preço cadastrado. Adicione abaixo para habilitar custo e limites.</div>
+              <td colspan="4">
+                <div class="empty">Nenhum modelo cadastrado. Adicione abaixo para liberá-los às funções.</div>
               </td>
             </tr>
             {% endif %}
@@ -336,35 +349,31 @@
 
       <div id="listaModelos" class="lista-modelos" hidden>
         <p class="lista-modelos-ajuda">
-          Modelos que a chave configurada libera. Clique para preencher o campo abaixo —
-          o <strong>preço continua manual</strong>: a OpenAI não expõe valores por API.
-          Consulte em <a href="https://openai.com/api/pricing/" target="_blank" rel="noopener">openai.com/api/pricing</a>.
+          Modelos que a chave configurada libera. Clique para preencher o campo abaixo.
+          Para calibrar o multiplicador, compare os preços em
+          <a href="https://openai.com/api/pricing/" target="_blank" rel="noopener">openai.com/api/pricing</a>
+          — a OpenAI não expõe valores por API.
         </p>
         <div id="chipsModelos" class="chips"></div>
       </div>
 
-      <form method="POST" action="{{ url_for('ia.config_salvar_preco') }}" class="grid-preco">
+      <form method="POST" action="{{ url_for('ia.config_salvar_multiplicador') }}" class="grid-preco">
         <div>
           <label class="field-label" for="modelo">Modelo</label>
           <input class="form-input" type="text" id="modelo" name="modelo"
                  placeholder="gpt-4o-mini" autocomplete="off" required />
         </div>
         <div>
-          <label class="field-label" for="preco_input">Entrada (R$/1M)</label>
-          <input class="form-input" type="text" id="preco_input" name="preco_input"
-                 inputmode="decimal" placeholder="0.8500" required />
-        </div>
-        <div>
-          <label class="field-label" for="preco_output">Saída (R$/1M)</label>
-          <input class="form-input" type="text" id="preco_output" name="preco_output"
-                 inputmode="decimal" placeholder="3.4000" required />
+          <label class="field-label" for="multiplicador">Multiplicador</label>
+          <input class="form-input" type="text" id="multiplicador" name="multiplicador"
+                 inputmode="decimal" placeholder="1.00" required />
         </div>
         <div class="check-row">
           <input type="checkbox" id="ativo" name="ativo" value="1" checked
                  style="width:20px;height:20px;cursor:pointer;" />
           <label for="ativo" style="font-size:0.8rem;cursor:pointer;">Ativo</label>
         </div>
-        <button type="submit" class="btn btn-primary">Salvar preço</button>
+        <button type="submit" class="btn btn-primary">Salvar multiplicador</button>
       </form>
     </div>
 
@@ -394,12 +403,12 @@
           for (const modelo of data.modelos) {
             const chip = document.createElement("button");
             chip.type = "button";
-            chip.className = "chip" + (modelo.tem_preco ? " tem-preco" : "");
-            chip.title = modelo.tem_preco
-              ? "Já tem preço cadastrado — clique para atualizar"
+            chip.className = "chip" + (modelo.configurado ? " tem-preco" : "");
+            chip.title = modelo.configurado
+              ? "Já tem multiplicador — clique para atualizar"
               : "Clique para preencher o campo Modelo";
             chip.textContent = modelo.id;
-            if (modelo.tem_preco) {
+            if (modelo.configurado) {
               const check = document.createElement("span");
               check.className = "chip-check";
               check.textContent = "✓";
@@ -412,9 +421,9 @@
             chips.appendChild(chip);
           }
 
-          const semPreco = data.modelos.filter((m) => !m.tem_preco).length;
+          const semConfig = data.modelos.filter((m) => !m.configurado).length;
           status.textContent =
-            data.modelos.length + " modelo(s) disponível(is) · " + semPreco + " sem preço";
+            data.modelos.length + " modelo(s) disponível(is) · " + semConfig + " sem multiplicador";
           lista.hidden = false;
         } catch (err) {
           status.textContent = "Falha de rede ao consultar os modelos.";

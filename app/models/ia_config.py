@@ -1,52 +1,55 @@
 # Copyright (c) 2026 Jordan Barbosa Machado — All Rights Reserved
 
-"""Configuração comercial da IA — preço por modelo e política por função.
+"""Política de uso da IA — multiplicador por modelo e cota por função.
 
-Duas tabelas complementares:
+O controle de gasto é feito em **tokens ponderados**, não em reais:
 
-`IAModelPrice`
-    Preço em **reais por 1 milhão de tokens**, editável na tela — não
-    hardcoded. A OpenAI divulga preços em dólar e reajusta sem aviso; manter
-    isso em código significaria um deploy a cada mudança de tabela e um número
-    silenciosamente errado no intervalo. O operador informa o valor já
-    convertido para BRL, que é a moeda em que o limite de gasto é expresso.
+    tokens_ponderados = tokens_reais × multiplicador_do_modelo
 
-`IARoleConfig`
-    Modelo e teto de gasto diário por função (`Role`). É o que permite dar
-    modelo mais capaz a quem lida com dado financeiro/RH e manter as demais
-    funções num modelo econômico, com orçamento distinto por perfil.
+Cada função tem **uma única cota diária** e uma lista de modelos que pode
+usar. Um teto separado por modelo seria burlável: bastaria esgotar a cota do
+modelo barato e trocar para o caro para ganhar orçamento novo. Com cota única
++ multiplicador, trocar de modelo nunca devolve crédito já gasto — só muda a
+velocidade com que o saldo restante queima.
 
-Sem linha de preço para um modelo, o custo estimado é gravado como NULL em
-`IAUsageLog` — o uso continua funcionando e sendo registrado; apenas o valor
-monetário fica indisponível, e o limite diário não pode ser aplicado sobre
-aquele modelo (ver `IAConfigService.verificar_limite`).
+Por que tokens e não reais: preço em dólar reajusta sem aviso e exigiria
+manter uma tabela de câmbio correta para o limite não ficar silenciosamente
+errado. O multiplicador é uma razão entre modelos (o mini vale 1, o pro vale
+30), que só muda quando a OpenAI altera a relação de preços entre eles — bem
+mais estável que o valor absoluto.
 """
 
 from __future__ import annotations
 
 from datetime import datetime, timezone
 
+from sqlalchemy.dialects.postgresql import JSONB
+
 from app.extensions import db
 
+# Testes rodam em SQLite in-memory, que não entende JSONB — mesmo padrão de
+# app/models/landing.py: tipo nativo em Postgres, JSON genérico em SQLite.
+_JSONB = db.JSON().with_variant(JSONB(), "postgresql")
 
-class IAModelPrice(db.Model):
-    """Preço em BRL por 1 milhão de tokens de um modelo de IA.
+
+class IAModelMultiplier(db.Model):
+    """Peso de consumo de um modelo, relativo ao modelo base.
 
     Attributes:
         modelo: Identificador do modelo (ex.: ``gpt-4o-mini``), único.
-        preco_input_por_milhao: R$ por 1M de tokens de entrada (prompt).
-        preco_output_por_milhao: R$ por 1M de tokens de saída (completion).
+        multiplicador: Quantos tokens de cota cada token real consome.
+            Duas casas decimais. 1.00 = modelo base. 30.00 = queima a cota
+            trinta vezes mais rápido.
         ativo: False esconde o modelo dos seletores sem apagar o histórico
-            de preço nem quebrar o cálculo de custo de chamadas passadas.
+            nem afetar o consumo já registrado.
     """
 
-    __tablename__ = "sistur_ia_model_prices"
+    __tablename__ = "sistur_ia_model_multipliers"
 
     id = db.Column(db.Integer, primary_key=True)
     modelo = db.Column(db.String(80), unique=True, nullable=False, index=True)
 
-    preco_input_por_milhao = db.Column(db.Numeric(12, 4), nullable=False, default=0)
-    preco_output_por_milhao = db.Column(db.Numeric(12, 4), nullable=False, default=0)
+    multiplicador = db.Column(db.Numeric(6, 2), nullable=False, default=1)
 
     ativo = db.Column(db.Boolean, nullable=False, default=True)
 
@@ -65,22 +68,22 @@ class IAModelPrice(db.Model):
     def __repr__(self) -> str:
         """Representação legível para logs e depuração."""
         return (
-            f"<IAModelPrice modelo={self.modelo!r} in={self.preco_input_por_milhao}"
-            f" out={self.preco_output_por_milhao} ativo={self.ativo}>"
+            f"<IAModelMultiplier modelo={self.modelo!r} x{self.multiplicador}"
+            f" ativo={self.ativo}>"
         )
 
 
 class IARoleConfig(db.Model):
-    """Modelo de IA e teto de gasto diário atribuídos a uma função (Role).
+    """Modelos liberados e cota diária de tokens de uma função (Role).
 
     Attributes:
         role_id: Função à qual esta política se aplica (1:1, CASCADE).
-        modelo: Modelo usado pelos portadores desta função. NULL herda o
-            padrão global (`SystemSetting ia.modelo` → env → padrão do
-            `LLMService`).
-        limite_diario_brl: Teto de gasto em R$ por operador **por dia** (UTC).
-            NULL = sem teto. O limite é por pessoa, não por função somada:
-            duas pessoas na mesma função têm cada uma o seu orçamento.
+        modelos_permitidos: Lista de ids de modelo que os portadores desta
+            função podem escolher no chat. Vazia/NULL = só o padrão global.
+            O primeiro da lista é o padrão da função.
+        limite_diario_tokens: Cota diária em **tokens ponderados** por
+            operador (UTC). NULL = sem cota. É por pessoa, não por função
+            somada: duas pessoas na mesma função têm cada uma seu orçamento.
     """
 
     __tablename__ = "sistur_ia_role_configs"
@@ -94,8 +97,8 @@ class IARoleConfig(db.Model):
         index=True,
     )
 
-    modelo = db.Column(db.String(80), nullable=True)
-    limite_diario_brl = db.Column(db.Numeric(10, 2), nullable=True)
+    modelos_permitidos = db.Column(_JSONB, nullable=False, default=list)
+    limite_diario_tokens = db.Column(db.Integer, nullable=True)
 
     criado_em = db.Column(
         db.DateTime,
@@ -114,6 +117,6 @@ class IARoleConfig(db.Model):
     def __repr__(self) -> str:
         """Representação legível para logs e depuração."""
         return (
-            f"<IARoleConfig role_id={self.role_id} modelo={self.modelo!r}"
-            f" limite={self.limite_diario_brl}>"
+            f"<IARoleConfig role_id={self.role_id}"
+            f" modelos={self.modelos_permitidos} limite={self.limite_diario_tokens}>"
         )

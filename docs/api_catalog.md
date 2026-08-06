@@ -107,7 +107,7 @@ Assistente administrativo nativo do Sistur. Executa dentro do Flask, usando
 `LLMService` e tools in-process de Reservas/RH.
 
 **Duas camadas de acesso:** usar o assistente exige a permissão RBAC `ia.usar`;
-administrar a IA (segredos, logs, preço/modelo/limite por função) exige
+administrar a IA (segredos, logs, multiplicadores e cota por função) exige
 `Funcionario.role.is_super_admin=True`.
 
 ### `GET /admin/ia/`
@@ -132,6 +132,7 @@ Executa uma rodada do assistente com histórico enviado pelo cliente.
 |---|---|---|---|
 | `mensagem` | string | Yes | Pergunta atual do operador |
 | `historico` | array | No | Mensagens anteriores `{role, content}`; limitado no backend |
+| `modelo` | string | No | Modelo escolhido no seletor do chat. **Revalidado no servidor** contra a lista da função — o select é conveniência de UI, nunca a fonte de autorização. Ausente usa o padrão da função |
 
 **Success response:** `200 application/json`
 
@@ -179,8 +180,8 @@ bloqueios por permissão.
 |---|---|---|
 | `400` | `{ "ok": false, "erro": "Mensagem vazia." }` | Payload sem pergunta |
 | `401` | `{ "ok": false, "erro": "Sessão expirada..." }` | Sem sessão ativa |
-| `403` | `{ "ok": false, "erro": "Sem permissão..." }` | Não-super-admin |
-| `429` | `{ "ok": false, "erro": "Limite diário de IA atingido (R$ …)." }` | Operador estourou o teto de gasto diário da sua função (`IARoleConfig.limite_diario_brl`). Verificado antes da chamada — não consome API nem é cobrado. |
+| `403` | `{ "ok": false, "erro": "Sem permissão..." }` | Sem `ia.usar`, ou `modelo` pedido fora da lista da função (nesse caso a API não chega a ser chamada) |
+| `429` | `{ "ok": false, "erro": "Cota diária de IA esgotada (… tokens)." }` | Operador esgotou a cota diária de tokens ponderados da sua função (`IARoleConfig.limite_diario_tokens`). Verificado antes da chamada — não consome API. |
 | `503` | `{ "ok": false, "erro": "..." }` | IA desabilitada ou indisponível |
 | `200` | `{ "ok": false, "erro": "A operação atingiu o limite de etapas..." }` | Loop de ferramentas atingiu `LLMService._MAX_TOOL_ROUNDS` sem resposta final — falha explícita, nunca uma `resposta` vazia sem explicação. Registrado em `IAUsageLog(sucesso=False)`. |
 
@@ -293,8 +294,8 @@ Renomeia uma conversa salva do operador logado. Não altera o `historico`.
 
 ### `GET /admin/ia/config`
 
-Painel de configuração comercial da IA: tabela de preço por modelo e política
-(modelo + teto diário de gasto) por função.
+Painel de configuração da IA: multiplicador de consumo por modelo e política
+(modelos liberados + cota diária de tokens) por função.
 
 **Auth required:** Yes, `Funcionario.role.is_super_admin=True`
 **Response:** `200 text/html` — `admin/ia/config.html`
@@ -313,23 +314,23 @@ página: endpoint `fetch()`, erros de auth voltam como JSON.
 **Success response:** `200 application/json`
 
 ```json
-{"ok": true, "modelos": [{"id": "gpt-4o", "tem_preco": false},
-                         {"id": "gpt-4o-mini", "tem_preco": true}]}
+{"ok": true, "modelos": [{"id": "gpt-4o", "configurado": false},
+                         {"id": "gpt-4o-mini", "configurado": true}]}
 ```
 
 **Error responses:** `503` se a IA estiver desabilitada, sem chave, ou se a
 chamada à OpenAI falhar.
 
 > A OpenAI **não** expõe preço nessa API — o endpoint devolve apenas `id`,
-> `created`, `object` e `owned_by`. O preço em `IAModelPrice` continua sendo
-> preenchido manualmente; esta rota serve para acertar o nome do modelo e ver
-> o que a chave libera.
+> `created`, `object` e `owned_by`. O multiplicador em `IAModelMultiplier`
+> continua sendo calibrado manualmente; esta rota serve para acertar o nome do
+> modelo e ver o que a chave libera.
 
 ---
 
-### `POST /admin/ia/config/preco`
+### `POST /admin/ia/config/multiplicador`
 
-Cria ou atualiza o preço de um modelo (upsert por `modelo`).
+Cria ou atualiza o multiplicador de consumo de um modelo (upsert por `modelo`).
 
 **Auth required:** Yes, `Funcionario.role.is_super_admin=True`
 **Content-Type:** `application/x-www-form-urlencoded`
@@ -337,8 +338,7 @@ Cria ou atualiza o preço de um modelo (upsert por `modelo`).
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `modelo` | string | Yes | Identificador do modelo (ex.: `gpt-4o-mini`) |
-| `preco_input` | string | Yes | R$ por 1M de tokens de entrada (aceita vírgula decimal) |
-| `preco_output` | string | Yes | R$ por 1M de tokens de saída |
+| `multiplicador` | string | Yes | Quantos tokens de cota cada token real consome (aceita vírgula decimal). Deve ser > 0 |
 | `ativo` | string | No | Presente = modelo aparece nos seletores |
 
 **Success response:** `302` -> `GET /admin/ia/config`
@@ -346,9 +346,10 @@ Cria ou atualiza o preço de um modelo (upsert por `modelo`).
 
 ---
 
-### `POST /admin/ia/config/preco/remover`
+### `POST /admin/ia/config/multiplicador/remover`
 
-Remove a linha de preço de um modelo (idempotente).
+Remove o multiplicador de um modelo (idempotente). Sem multiplicador, o modelo
+volta a consumir de face (1,00).
 
 **Auth required:** Yes, `Funcionario.role.is_super_admin=True`
 
@@ -363,23 +364,26 @@ Remove a linha de preço de um modelo (idempotente).
 
 ### `POST /admin/ia/config/funcao`
 
-Define o modelo e o teto diário de gasto de uma função (upsert por `role_id`).
+Define os modelos liberados e a cota diária de tokens de uma função.
 
 **Auth required:** Yes, `Funcionario.role.is_super_admin=True`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `role_id` | int | Yes | Função alvo |
-| `modelo` | string | No | Vazio herda o modelo padrão global |
-| `limite_diario` | string | No | Teto em R$ por operador/dia. Vazio = sem teto |
+| `modelos` | list[str] | No | Ids de modelo liberados (checkboxes). O primeiro vira o padrão da função. Vazio = só o padrão global, sem seletor no chat |
+| `limite_diario` | string | No | Cota em tokens ponderados por operador/dia. Vazio = sem cota |
 
 **Success response:** `302` -> `GET /admin/ia/config`
 **Audit:** `AuditLog(module="ia_config")`
 
-> O teto é **por pessoa**, não por função somada. A verificação ocorre antes da
-> chamada à OpenAI e devolve `429` em `/admin/ia/perguntar`. Modelos sem preço
-> cadastrado não têm custo mensurável e portanto não são limitáveis — o uso
-> segue funcionando e sendo registrado, apenas sem valor monetário.
+> **Cota única com multiplicador, não teto por modelo.** Um teto separado por
+> modelo seria burlável: bastaria esgotar a cota do modelo barato e trocar para
+> o caro para ganhar orçamento novo. Aqui o consumo é
+> `total_tokens × multiplicador` acumulado num saldo único — trocar de modelo
+> nunca devolve crédito gasto, só muda a velocidade de queima. A cota é **por
+> pessoa**, verificada antes da chamada, e devolve `429` em
+> `/admin/ia/perguntar`.
 
 ---
 

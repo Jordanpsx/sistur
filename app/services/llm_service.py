@@ -109,15 +109,20 @@ class LLMService(BaseService):
     def _modelo(cls, override: str | None = None, ator_id: int | None = None) -> str:
         """Resolve o modelo de chat a usar.
 
-        Prioridade: argumento explícito > modelo da função do operador
-        (`IARoleConfig`) > SystemSetting `ia.modelo` > env > padrão.
+        Prioridade: argumento explícito > 1º modelo permitido da função do
+        operador (`IARoleConfig`) > SystemSetting `ia.modelo` > env > padrão.
 
         A função do operador entra acima do padrão global justamente para
         permitir modelo mais capaz a quem lida com dado financeiro/RH,
         mantendo as demais funções num modelo econômico.
 
+        ATENÇÃO: `override` é aceito como já validado. Quando ele vier do
+        cliente (seletor de modelo do chat), quem chama **precisa** ter
+        passado antes por `IAConfigService.validar_modelo` — senão qualquer
+        operador poderia pedir o modelo mais caro por requisição forjada.
+
         Args:
-            override: Modelo informado pela chamada, se houver.
+            override: Modelo já validado, se houver.
             ator_id: Operador da chamada, para resolver o modelo da função.
 
         Returns:
@@ -130,7 +135,7 @@ class LLMService(BaseService):
             try:
                 from app.services.ia_config_service import IAConfigService
 
-                modelo_da_funcao = IAConfigService.modelo_para_funcionario(ator_id)
+                modelo_da_funcao = IAConfigService.modelo_padrao_para(ator_id)
                 if modelo_da_funcao:
                     return modelo_da_funcao
             except Exception:
@@ -462,10 +467,10 @@ class LLMService(BaseService):
 
         Consulta `GET /v1/models` e filtra para o que faz sentido no assistente.
         **A OpenAI não expõe preço nessa API** — o retorno tem apenas
-        `id`/`created`/`object`/`owned_by`. Por isso a tabela de preço
-        (`IAModelPrice`) continua sendo preenchida à mão; esta lista serve para
-        escolher o modelo certo sem erro de digitação e para ver o que a chave
-        de fato libera.
+        `id`/`created`/`object`/`owned_by`. Por isso o multiplicador de consumo
+        (`IAModelMultiplier`) continua sendo calibrado à mão; esta lista serve
+        para escolher o modelo certo sem erro de digitação e para ver o que a
+        chave de fato libera.
 
         Args:
             incluir_snapshots: Se True, mantém as versões datadas
@@ -535,15 +540,16 @@ class LLMService(BaseService):
         completion = int(getattr(usage, "completion_tokens", 0) or 0)
         total = int(getattr(usage, "total_tokens", 0) or 0) or (prompt + completion)
 
-        # Custo congelado no momento da chamada — se o preço do modelo mudar
-        # depois, o histórico continua refletindo o que a chamada custou de fato.
-        custo = None
+        # Consumo congelado no momento da chamada — se o multiplicador do
+        # modelo mudar depois, o histórico continua refletindo o que a chamada
+        # consumiu de fato quando aconteceu.
+        ponderados = None
         try:
             from app.services.ia_config_service import IAConfigService
 
-            custo = IAConfigService.custo_estimado(modelo, prompt, completion)
-        except Exception:  # sem preço/config não impede o registro do uso
-            custo = None
+            ponderados = IAConfigService.tokens_ponderados(modelo, total)
+        except Exception:  # sem config não impede o registro do uso
+            ponderados = None
 
         try:
             db.session.add(IAUsageLog(
@@ -555,7 +561,7 @@ class LLMService(BaseService):
                 completion_tokens=completion,
                 total_tokens=total,
                 latencia_ms=latencia_ms,
-                custo_estimado=custo,
+                tokens_ponderados=ponderados,
                 sucesso=sucesso,
                 erro=(erro[:255] if erro else None),
             ))

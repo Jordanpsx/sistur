@@ -6,11 +6,12 @@
 ## Escopo Atual
 
 - **Usar o assistente:** permissão RBAC `ia.usar` (não é mais exclusivo de
-  super_admin). **Administrar a IA** (segredos, logs, preço, modelo e limite
+  super_admin). **Administrar a IA** (segredos, logs, multiplicadores e cota
   por função): `is_super_admin`.
 - Chat administrativo em `/admin/ia/`, mais um widget flutuante disponível em
   todos os módulos (`_ia_chat_toggle.html` + `_ia_chat_widget.html`).
-- Modelo e teto de gasto diário configuráveis **por função** em `/admin/ia/config`.
+- Modelos liberados e cota diária de tokens configuráveis **por função** em
+  `/admin/ia/config`, com seletor de modelo no chat.
 - Histórico de conversas persistente em `/admin/ia/chats` — sobrevive a
   reload de página (ver seção própria abaixo).
 - Cofre de segredos em `/admin/ia/segredos`.
@@ -60,7 +61,7 @@ do operador logado e aplicam RBAC/policies antes de devolver dados ao modelo.
 
 Renderiza o chat interno da IA.
 
-**Auth:** sessão de funcionário + role `is_super_admin=True`.
+**Auth:** sessão de funcionário + permissão `ia.usar`.
 
 Mostra aviso quando:
 
@@ -71,7 +72,7 @@ Mostra aviso quando:
 
 Executa uma rodada do assistente.
 
-**Auth:** sessão de funcionário + role `is_super_admin=True`.
+**Auth:** sessão de funcionário + permissão `ia.usar`.
 
 **Content-Type:** `application/json`
 
@@ -83,7 +84,8 @@ Payload:
   "historico": [
     {"role": "user", "content": "mensagem anterior"},
     {"role": "assistant", "content": "resposta anterior"}
-  ]
+  ],
+  "modelo": "gpt-4o"
 }
 ```
 
@@ -133,7 +135,8 @@ Erros esperados:
 |---|---|
 | `400` | Mensagem vazia |
 | `401` | Sessão expirada |
-| `403` | Operador não é super admin |
+| `403` | Sem `ia.usar`, ou modelo pedido fora da lista da função |
+| `429` | Cota diária de tokens esgotada |
 | `503` | IA desabilitada ou indisponível |
 
 ## Cofre de Segredos
@@ -183,47 +186,50 @@ desligada, `/admin/ia/perguntar` responde `503` sem chamar a OpenAI. Exposto na 
 Salva `ia.modelo` (ex.: `gpt-4o-mini`). Campo vazio remove a configuração e volta ao
 padrão do sistema (env `SISTUR_OPENAI_MODEL` ou o hardcoded em `LLMService`).
 
-### `GET /admin/ia/config` — preço, modelo e limite por função
+### `GET /admin/ia/config` — multiplicadores e cota por função
 
 Painel exclusivo de super admin com duas tabelas:
 
-**Preço por modelo** (`IAModelPrice`) — R$ por 1 milhão de tokens, entrada e
-saída separadas. Editável na tela em vez de hardcoded: a OpenAI publica em
-dólar e reajusta sem aviso, então manter isso em código significaria um deploy
-a cada mudança e um número silenciosamente errado no intervalo. O operador
-informa o valor já convertido para BRL.
+**Multiplicador por modelo** (`IAModelMultiplier`) — quantos tokens de cota
+cada token real consome. O modelo base vale 1,00; um modelo ~30x mais caro
+vale 30,00. É uma **razão entre modelos**, não um preço: só muda quando a
+OpenAI altera a relação de preços entre eles, o que é bem mais estável que o
+valor absoluto em reais — e dispensa manter tabela de câmbio.
 
-O botão **"Buscar modelos da OpenAI"** consulta `GET /v1/models`
-(`LLMService.listar_modelos_disponiveis`) e lista os modelos de chat que a
-chave configurada realmente libera, marcando os que já têm preço. Serve para
-não errar o nome do modelo — um id inválido só apareceria como falha na
-primeira pergunta de alguém. **O preço continua manual: a OpenAI não expõe
-valores por API** (o endpoint devolve apenas `id`, `created`, `object`,
-`owned_by`). A consulta é sob demanda, não a cada carregamento da página —
-é uma chamada de rede externa.
+**Modelos e cota por função** (`IARoleConfig`) — quais modelos cada função
+pode escolher no chat (o primeiro é o padrão dela) e a cota diária em tokens
+ponderados.
 
-O filtro descarta o que não serve para chat (embeddings, TTS, transcrição,
-imagem, moderação, modelos legados de completion) e, por padrão, os snapshots
-datados: numa configuração de produção o que se quer fixar é o alias estável.
-Dos ~124 ids que a API devolve, sobram ~40.
+Rotas de escrita: `POST /admin/ia/config/multiplicador`,
+`POST /admin/ia/config/multiplicador/remover`, `POST /admin/ia/config/funcao`.
 
-**Modelo e limite por função** (`IARoleConfig`) — é o que permite dar modelo
-mais capaz a quem lida com dado financeiro/RH e manter as demais funções num
-modelo econômico, com orçamento distinto por perfil.
+#### Por que cota única com multiplicador, e não teto por modelo
 
-Rotas de escrita: `POST /admin/ia/config/preco`,
-`POST /admin/ia/config/preco/remover`, `POST /admin/ia/config/funcao`.
+Um teto separado por modelo seria **burlável**: bastaria esgotar a cota do
+modelo barato e trocar para o caro para ganhar orçamento novo. Com cota única
+e multiplicador por modelo, trocar de modelo nunca devolve crédito já gasto —
+só muda a velocidade com que o saldo restante queima. Coberto por
+`test_trocar_de_modelo_nao_recupera_cota_gasta`.
 
-#### Regras de custo e limite
+#### Regras de cota e modelo
 
 | Regra | Comportamento |
 |---|---|
-| Resolução de modelo | override explícito > `IARoleConfig.modelo` da função > `SystemSetting ia.modelo` > env > padrão do `LLMService` |
-| Teto diário | **por pessoa**, não por função somada — duas pessoas na mesma função têm cada uma seu orçamento. Um teto compartilhado faria o primeiro operador do dia consumir a franquia dos colegas. |
-| Janela | dia em UTC, verificada **antes** da chamada: uma chamada que já nasceria acima do teto não é feita nem cobrada. Retorna `429`. |
-| Modelo sem preço | não bloqueia o uso — o custo vai `NULL` e o teto não é aplicável àquela chamada. Errar para o lado de deixar a operação seguir é preferível a travar o assistente por uma linha de configuração faltando. |
-| Custo no log | congelado na gravação (`IAUsageLog.custo_estimado`). Preço muda; o histórico precisa continuar dizendo o que a chamada custou de fato quando aconteceu. |
-| Operação de sistema | `ator_id=None` nunca é limitado — jobs internos não têm função nem orçamento. |
+| Consumo | `total_tokens × multiplicador do modelo`, congelado na gravação (`IAUsageLog.tokens_ponderados`). Multiplicador muda; o histórico precisa continuar dizendo o que a chamada consumiu quando aconteceu. |
+| Resolução de modelo | modelo escolhido no chat (validado) > 1º modelo permitido da função > `SystemSetting ia.modelo` > env > padrão do `LLMService` |
+| Validação do modelo | **sempre no servidor** (`IAConfigService.validar_modelo`). O seletor do chat manda a escolha do cliente; confiar nela deixaria qualquer operador pedir o modelo mais caro por requisição forjada. Fora da lista → `403`, sem chamar a API. |
+| Cota | **por pessoa**, não por função somada — duas pessoas na mesma função têm cada uma seu orçamento. |
+| Janela | dia em UTC, verificada **antes** da chamada: uma chamada que já nasceria acima da cota não é feita. Retorna `429`. |
+| Modelo sem multiplicador | não bloqueia — consome de face (1,00). A tela sinaliza os que faltam. Travar o assistente por uma linha de configuração ausente seria pior que medir de menos. |
+| Operação de sistema | `ator_id=None` nunca é limitado — jobs internos não têm função nem cota. |
+
+#### Seletor de modelo no chat
+
+Quando a função do operador tem modelos liberados, o chat (página cheia e
+widget) mostra um seletor. Sem modelos liberados, não há seletor e vale o
+padrão global. O valor escolhido vai no payload de `/perguntar` e é
+**revalidado no servidor** — o select é conveniência de UI, nunca a fonte de
+autorização.
 
 ## Recuperação por chave, não semântica
 

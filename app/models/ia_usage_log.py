@@ -58,11 +58,11 @@ class IAUsageLog(db.Model):
 
     latencia_ms = db.Column(db.Integer, nullable=True)
 
-    # Custo em BRL calculado no momento da chamada a partir de IAModelPrice.
-    # Congelado por design: se o preço do modelo mudar depois, o histórico
-    # continua refletindo o que a chamada custou de fato quando aconteceu.
-    # NULL = não havia preço cadastrado para o modelo naquele momento.
-    custo_estimado = db.Column(db.Numeric(12, 6), nullable=True)
+    # Consumo de cota: total_tokens × multiplicador do modelo no momento da
+    # chamada. Congelado por design — se o multiplicador mudar depois, o
+    # histórico continua refletindo o que a chamada consumiu de fato.
+    # Modelo sem multiplicador cadastrado usa 1.00 (consumo de face).
+    tokens_ponderados = db.Column(db.Numeric(14, 2), nullable=True)
 
     sucesso = db.Column(db.Boolean, nullable=False, default=True)
     erro = db.Column(db.String(255), nullable=True)

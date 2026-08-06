@@ -92,6 +92,9 @@ window.IAChatUI = (function () {
    *     (só o widget flutuante define isso).
    * @param {HTMLElement|null} [cfg.panelEl] - Painel a abrir/fechar.
    * @param {HTMLElement|null} [cfg.closeEl] - Botão de fechar o painel.
+   * @param {HTMLSelectElement|null} [cfg.modeloEl] - Seletor de modelo. Quando
+   *     presente, o valor escolhido vai no payload; o servidor revalida
+   *     contra a lista da função (nunca confiar só neste select).
    * @param {Function|null} [cfg.onExchange] - Callback (mensagem, resposta)
    *     chamado após cada rodada bem-sucedida — usado para autosave do
    *     histórico da conversa.
@@ -109,6 +112,7 @@ window.IAChatUI = (function () {
       toggleEl = null,
       panelEl = null,
       closeEl = null,
+      modeloEl = null,
       onExchange = null,
     } = cfg;
 
@@ -242,7 +246,13 @@ window.IAChatUI = (function () {
         const resp = await fetch(perguntarUrl, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ mensagem, historico }),
+          body: JSON.stringify({
+            mensagem,
+            historico,
+            // O servidor revalida contra a lista da função — este campo é
+            // conveniência de UI, nunca a fonte de autorização.
+            modelo: modeloEl ? modeloEl.value || null : null,
+          }),
         });
         const data = await resp.json();
         pensando.remove();

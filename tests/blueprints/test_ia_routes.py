@@ -614,14 +614,14 @@ def test_perguntar_retorna_429_quando_limite_diario_estourado(client_super):
 
     with patch(
         "app.blueprints.ia.routes.LLMService.chamar_com_ferramentas",
-        side_effect=LimiteDiarioExcedidoError("Limite diário de IA atingido (R$ 5.00 de R$ 5.00)."),
+        side_effect=LimiteDiarioExcedidoError("Cota diária de IA esgotada (5000 de 5000 tokens)."),
     ):
         resp = client_super.post("/admin/ia/perguntar", json={"mensagem": "oi", "historico": []})
 
     assert resp.status_code == 429
     data = resp.get_json()
     assert data["ok"] is False
-    assert "Limite diário" in data["erro"]
+    assert "Cota diária" in data["erro"]
 
 
 # ---------------------------------------------------------------------------
@@ -632,36 +632,35 @@ def test_config_super_admin_200(client_super):
     resp = client_super.get("/admin/ia/config")
     assert resp.status_code == 200
     html = resp.get_data(as_text=True)
-    assert "Preço por modelo" in html
-    assert "Modelo e limite por função" in html
+    assert "Multiplicador por modelo" in html
+    assert "Modelos e cota por função" in html
 
 
-def test_config_salvar_preco_grava(client_super):
+def test_config_salvar_multiplicador_grava(client_super):
     from app.services.ia_config_service import IAConfigService
 
     resp = client_super.post(
-        "/admin/ia/config/preco",
-        data={"modelo": "gpt-4o-mini", "preco_input": "0.85", "preco_output": "3.40", "ativo": "1"},
+        "/admin/ia/config/multiplicador",
+        data={"modelo": "gpt-4o-mini", "multiplicador": "1.00", "ativo": "1"},
         follow_redirects=True,
     )
     assert resp.status_code == 200
 
     with client_super.application.app_context():
-        precos = IAConfigService.listar_precos()
-        assert [p.modelo for p in precos] == ["gpt-4o-mini"]
+        assert [m.modelo for m in IAConfigService.listar_multiplicadores()] == ["gpt-4o-mini"]
 
 
-def test_config_salvar_preco_invalido_mostra_erro(client_super):
+def test_config_salvar_multiplicador_invalido_mostra_erro(client_super):
     resp = client_super.post(
-        "/admin/ia/config/preco",
-        data={"modelo": "x", "preco_input": "abc", "preco_output": "1"},
+        "/admin/ia/config/multiplicador",
+        data={"modelo": "x", "multiplicador": "abc"},
         follow_redirects=True,
     )
     assert resp.status_code == 200
     assert "número" in resp.get_data(as_text=True)
 
 
-def test_config_salvar_funcao_grava_modelo_e_limite(client_super):
+def test_config_salvar_funcao_grava_modelos_e_cota(client_super):
     from app.services.ia_config_service import IAConfigService
 
     with client_super.application.app_context():
@@ -672,32 +671,31 @@ def test_config_salvar_funcao_grava_modelo_e_limite(client_super):
 
     resp = client_super.post(
         "/admin/ia/config/funcao",
-        data={"role_id": role_id, "modelo": "gpt-4o", "limite_diario": "7.50"},
+        data={"role_id": role_id, "modelos": ["gpt-4o", "gpt-4o-mini"], "limite_diario": "5000"},
         follow_redirects=True,
     )
     assert resp.status_code == 200
 
     with client_super.application.app_context():
-        assert IAConfigService.modelo_para_funcionario is not None
         configs = {c.role_id: c for c in IAConfigService.listar_config_roles()}
-        assert configs[role_id].modelo == "gpt-4o"
-        assert str(configs[role_id].limite_diario_brl) == "7.50"
+        assert configs[role_id].modelos_permitidos == ["gpt-4o", "gpt-4o-mini"]
+        assert configs[role_id].limite_diario_tokens == 5000
 
 
-def test_config_remover_preco(client_super):
+def test_config_remover_multiplicador(client_super):
     from app.services.ia_config_service import IAConfigService
 
     client_super.post(
-        "/admin/ia/config/preco",
-        data={"modelo": "gpt-4o", "preco_input": "1", "preco_output": "1", "ativo": "1"},
+        "/admin/ia/config/multiplicador",
+        data={"modelo": "gpt-4o", "multiplicador": "10", "ativo": "1"},
     )
     resp = client_super.post(
-        "/admin/ia/config/preco/remover", data={"modelo": "gpt-4o"}, follow_redirects=True
+        "/admin/ia/config/multiplicador/remover", data={"modelo": "gpt-4o"}, follow_redirects=True
     )
     assert resp.status_code == 200
 
     with client_super.application.app_context():
-        assert IAConfigService.listar_precos() == []
+        assert IAConfigService.listar_multiplicadores() == []
 
 
 # ---------------------------------------------------------------------------
@@ -712,13 +710,12 @@ def test_modelos_disponiveis_sem_super_admin_403(client_comum):
     assert client_comum.get("/admin/ia/config/modelos").status_code == 403
 
 
-def test_modelos_disponiveis_marca_quais_ja_tem_preco(client_super):
+def test_modelos_disponiveis_marca_quais_ja_tem_multiplicador(client_super):
     from app.services.ia_config_service import IAConfigService
 
     with client_super.application.app_context():
-        IAConfigService.definir_preco(
-            modelo="gpt-4o-mini", preco_input_por_milhao="0.85",
-            preco_output_por_milhao="3.40", ator_id=None,
+        IAConfigService.definir_multiplicador(
+            modelo="gpt-4o-mini", multiplicador="1.00", ator_id=None
         )
 
     with patch(
@@ -731,8 +728,8 @@ def test_modelos_disponiveis_marca_quais_ja_tem_preco(client_super):
     data = resp.get_json()
     assert data["ok"] is True
     assert data["modelos"] == [
-        {"id": "gpt-4o", "tem_preco": False},
-        {"id": "gpt-4o-mini", "tem_preco": True},
+        {"id": "gpt-4o", "configurado": False},
+        {"id": "gpt-4o-mini", "configurado": True},
     ]
 
 
@@ -753,3 +750,91 @@ def test_config_exibe_botao_de_buscar_modelos(client_super):
     html = client_super.get("/admin/ia/config").get_data(as_text=True)
     assert "Buscar modelos da OpenAI" in html
     assert "btnBuscarModelos" in html
+
+
+# ---------------------------------------------------------------------------
+# Seletor de modelo no chat — validação server-side
+# ---------------------------------------------------------------------------
+
+def _liberar_modelos(app, role_nome: str, modelos: list[str]):
+    """Concede ia.usar e libera modelos a uma função; devolve o funcionario_id."""
+    from app.models.role import RolePermission
+    from app.services.ia_config_service import IAConfigService
+
+    with app.app_context():
+        role = Role(nome=role_nome, is_super_admin=False, ativo=True)
+        _db.session.add(role)
+        _db.session.flush()
+        _db.session.add(RolePermission(role_id=role.id, modulo="ia", acao="usar"))
+        _db.session.flush()
+        fid = _criar_funcionario(role, cpf="39053344705").id
+        IAConfigService.definir_config_role(
+            role_id=role.id, modelos_permitidos=modelos, ator_id=None
+        )
+    return fid
+
+
+def test_perguntar_usa_o_modelo_escolhido_quando_permitido(app, client, db):
+    fid = _liberar_modelos(app, "func_modelos_ok", ["gpt-4o-mini", "gpt-4o"])
+    with client.session_transaction() as sess:
+        sess["funcionario_id"] = fid
+
+    fake = {"resposta": "Ok.", "tool_calls": [], "rounds": 1}
+    with patch(
+        "app.blueprints.ia.routes.LLMService.chamar_com_ferramentas", return_value=fake
+    ) as mock_call:
+        resp = client.post(
+            "/admin/ia/perguntar",
+            json={"mensagem": "oi", "historico": [], "modelo": "gpt-4o"},
+        )
+
+    assert resp.status_code == 200
+    assert mock_call.call_args.kwargs["modelo"] == "gpt-4o"
+
+
+def test_perguntar_rejeita_modelo_fora_da_lista_da_funcao(app, client, db):
+    """Payload forjado pedindo modelo caro não pode passar."""
+    fid = _liberar_modelos(app, "func_modelos_restritos", ["gpt-4o-mini"])
+    with client.session_transaction() as sess:
+        sess["funcionario_id"] = fid
+
+    with patch("app.blueprints.ia.routes.LLMService.chamar_com_ferramentas") as mock_call:
+        resp = client.post(
+            "/admin/ia/perguntar",
+            json={"mensagem": "oi", "historico": [], "modelo": "gpt-5-pro"},
+        )
+
+    assert resp.status_code == 403
+    assert "não está liberado" in resp.get_json()["erro"]
+    # E, crucialmente, a chamada à IA nunca aconteceu.
+    mock_call.assert_not_called()
+
+
+def test_perguntar_sem_modelo_deixa_resolucao_padrao(app, client, db):
+    fid = _liberar_modelos(app, "func_sem_escolha", ["gpt-4o-mini"])
+    with client.session_transaction() as sess:
+        sess["funcionario_id"] = fid
+
+    fake = {"resposta": "Ok.", "tool_calls": [], "rounds": 1}
+    with patch(
+        "app.blueprints.ia.routes.LLMService.chamar_com_ferramentas", return_value=fake
+    ) as mock_call:
+        resp = client.post("/admin/ia/perguntar", json={"mensagem": "oi", "historico": []})
+
+    assert resp.status_code == 200
+    assert mock_call.call_args.kwargs["modelo"] is None
+
+
+def test_chat_exibe_seletor_quando_ha_modelos_liberados(app, client, db):
+    fid = _liberar_modelos(app, "func_com_seletor", ["gpt-4o-mini", "gpt-4o"])
+    with client.session_transaction() as sess:
+        sess["funcionario_id"] = fid
+
+    html = client.get("/admin/ia/").get_data(as_text=True)
+    assert 'id="modeloChat"' in html
+    assert "gpt-4o-mini" in html
+
+
+def test_chat_sem_modelos_liberados_nao_exibe_seletor(client_super):
+    html = client_super.get("/admin/ia/").get_data(as_text=True)
+    assert 'id="modeloChat"' not in html

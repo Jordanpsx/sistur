@@ -159,6 +159,20 @@
     .source-link strong { font-size: 14px; line-height: 1.25; }
     .source-link span { color: #64748b; font-size: 12px; line-height: 1.3; }
     .empty { color: var(--muted); text-align: center; font-size: 14px; margin: auto 0; }
+    .modelo-bar {
+      display: flex; align-items: center; gap: 8px;
+      padding-bottom: 4px;
+    }
+    .modelo-label {
+      font-size: 11px; font-weight: 700; letter-spacing: .06em;
+      text-transform: uppercase; color: var(--muted);
+    }
+    .modelo-select {
+      min-height: 36px; padding: 0 10px; border-radius: 8px;
+      border: 1px solid var(--border); background: #fff; color: #1e293b;
+      font-family: 'DM Mono', monospace; font-size: 12px; cursor: pointer;
+    }
+    .modelo-select:focus { outline: none; border-color: var(--primary); }
     .composer {
       position: sticky; bottom: 0; background: var(--bg-page);
       display: flex; gap: 8px; align-items: flex-end; padding-top: 4px;
@@ -218,6 +232,17 @@
         </div>
       </div>
 
+      {% if modelos_permitidos %}
+      <div class="modelo-bar">
+        <label class="modelo-label" for="modeloChat">Modelo</label>
+        <select class="modelo-select" id="modeloChat">
+          {% for modelo in modelos_permitidos %}
+          <option value="{{ modelo }}">{{ modelo }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      {% endif %}
+
       <form class="composer" id="form">
         <textarea id="entrada" placeholder="Escreva sua pergunta…" rows="1" autocomplete="off"></textarea>
         <button type="submit" class="btn btn-primary" id="enviar" style="min-height:48px;">Enviar</button>
@@ -236,6 +261,7 @@
       formEl: document.getElementById("form"),
       inputEl: document.getElementById("entrada"),
       sendEl: document.getElementById("enviar"),
+      modeloEl: document.getElementById("modeloChat"),
       classes: {
         msg: "msg",
         rich: "msg-rich",

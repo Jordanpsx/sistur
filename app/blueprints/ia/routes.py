@@ -11,11 +11,11 @@ GET   /admin/ia/chats                   → conversas salvas do operador
 POST  /admin/ia/chats                   → cria/atualiza conversa salva
 POST  /admin/ia/chats/<id>/favorite     → alterna favorito
 PATCH /admin/ia/chats/<id>/titulo       → renomeia conversa
-GET   /admin/ia/logs                    → painel de uso/custo (IAUsageLog)
-GET   /admin/ia/config                  → preço por modelo e política por função
-POST  /admin/ia/config/preco            → grava preço de um modelo
-POST  /admin/ia/config/preco/remover    → remove preço de um modelo
-POST  /admin/ia/config/funcao           → grava modelo/limite de uma função
+GET   /admin/ia/logs                    → painel de uso (IAUsageLog)
+GET   /admin/ia/config                  → multiplicadores e política por função
+POST  /admin/ia/config/multiplicador    → grava multiplicador de um modelo
+POST  /admin/ia/config/multiplicador/remover → remove multiplicador
+POST  /admin/ia/config/funcao           → grava modelos/cota de uma função
 GET   /admin/ia/segredos                → cofre de segredos/integrações
 POST  /admin/ia/segredos/salvar         → grava/atualiza um segredo
 POST  /admin/ia/segredos/<key>/remover  → desativa um segredo
@@ -28,7 +28,7 @@ Duas camadas distintas:
   Concedê-la não amplia o que a pessoa enxerga — as tools recebem o
   `ActorContext` dela e aplicam o mesmo RBAC/escopo/redação das telas normais.
   Muda só o canal de consulta.
-- **Administrar a IA** (segredos, logs, preço, modelo e limite por função):
+- **Administrar a IA** (segredos, logs, multiplicadores e cota por função):
   `Role.is_super_admin = True`.
 
 O assistente roda **in-process**: o `LLMService` chama a OpenAI diretamente e
@@ -61,7 +61,11 @@ from app.models.role import Role
 from app.services.ai_tools_service import AIToolsService
 from app.services.ia_chat_session_service import IAChatSessionService
 from app.services.ia_usage_service import IAUsageService
-from app.services.ia_config_service import IAConfigService, LimiteDiarioExcedidoError
+from app.services.ia_config_service import (
+    IAConfigService,
+    LimiteDiarioExcedidoError,
+    ModeloNaoPermitidoError,
+)
 from app.services.llm_service import (
     LLMDesabilitadoError,
     LLMIndisponivelError,
@@ -436,12 +440,15 @@ def index():
 
     Returns:
         Renderização de admin/ia/chat.html com o estado da IA (chave
-        configurada e modelo padrão) para orientar o operador.
+        configurada, modelos que a função libera e cota do dia) para
+        orientar o operador.
     """
+    ator = _ator_sessao()
     return render_template(
         "admin/ia/chat.html",
         ia_habilitada=bool(LLMService._habilitada()),
         chave_configurada=bool(LLMService._api_key()),
+        modelos_permitidos=IAConfigService.modelos_permitidos_para(ator.id),
     )
 
 
@@ -475,6 +482,14 @@ def perguntar():
     if not mensagem:
         return jsonify({"ok": False, "erro": "Mensagem vazia."}), 400
 
+    # O seletor do chat manda o modelo escolhido pelo cliente — validar aqui é
+    # obrigatório, senão qualquer operador pediria o modelo mais caro forjando
+    # a requisição.
+    try:
+        modelo_escolhido = IAConfigService.validar_modelo(ator.id, payload.get("modelo"))
+    except ModeloNaoPermitidoError as exc:
+        return jsonify({"ok": False, "erro": str(exc)}), 403
+
     historico_cliente = payload.get("historico") or []
     if not isinstance(historico_cliente, list):
         historico_cliente = []
@@ -497,6 +512,7 @@ def perguntar():
             mensagens,
             tools=tools,
             tool_dispatch=dispatch,
+            modelo=modelo_escolhido,
             modulo="assistente",
             ator_id=ator.id,
         )
@@ -770,39 +786,30 @@ def logs():
 @_login_required
 @_super_admin_required
 def config():
-    """Painel de preço por modelo e política de IA por função.
+    """Painel de multiplicadores de consumo e política de IA por função.
 
     Returns:
-        Renderização de admin/ia/config.html com a tabela de preço, as
-        funções do sistema com seu modelo/limite atuais e o gasto de hoje
-        por função (soma dos operadores daquela função).
+        Renderização de admin/ia/config.html com a tabela de multiplicadores
+        e, por função, os modelos liberados e a cota diária de tokens.
     """
-    precos = IAConfigService.listar_precos()
+    multiplicadores = IAConfigService.listar_multiplicadores()
     configs = {c.role_id: c for c in IAConfigService.listar_config_roles()}
 
-    roles = (
-        db.session.query(Role)
-        .filter_by(ativo=True)
-        .order_by(Role.nome)
-        .all()
-    )
+    roles = db.session.query(Role).filter_by(ativo=True).order_by(Role.nome).all()
     linhas = [
         {
             "role": role,
-            "config": configs.get(role.id),
-            "modelo": (configs.get(role.id).modelo if configs.get(role.id) else None),
-            "limite": (
-                configs.get(role.id).limite_diario_brl if configs.get(role.id) else None
-            ),
+            "modelos": (configs[role.id].modelos_permitidos if role.id in configs else []) or [],
+            "limite": (configs[role.id].limite_diario_tokens if role.id in configs else None),
         }
         for role in roles
     ]
 
     return render_template(
         "admin/ia/config.html",
-        precos=precos,
+        multiplicadores=multiplicadores,
         linhas=linhas,
-        modelos_disponiveis=[p.modelo for p in precos if p.ativo],
+        modelos_disponiveis=[m.modelo for m in multiplicadores if m.ativo],
         modelo_padrao_global=LLMService._modelo(),
     )
 
@@ -816,10 +823,10 @@ def config_modelos_disponiveis():
     erros de auth voltam como JSON em vez de redirect/abort HTML.
 
     A OpenAI **não** expõe preço nessa API, então o retorno traz só os ids,
-    marcando quais já têm preço cadastrado no Sistur.
+    marcando quais já têm multiplicador cadastrado no Sistur.
 
     Returns:
-        JSON {"ok": True, "modelos": [{"id": str, "tem_preco": bool}, ...]}
+        JSON {"ok": True, "modelos": [{"id": str, "configurado": bool}, ...]}
         ou {"ok": False, "erro": str} com 401/403/503.
     """
     ator = _ator_sessao()
@@ -838,48 +845,46 @@ def config_modelos_disponiveis():
     except LLMIndisponivelError as exc:
         return jsonify({"ok": False, "erro": str(exc)}), 503
 
-    com_preco = {p.modelo for p in IAConfigService.listar_precos()}
+    configurados = {m.modelo for m in IAConfigService.listar_multiplicadores()}
     return jsonify({
         "ok": True,
-        "modelos": [{"id": i, "tem_preco": i in com_preco} for i in ids],
+        "modelos": [{"id": i, "configurado": i in configurados} for i in ids],
     })
 
 
-@bp.route("/config/preco", methods=["POST"])
+@bp.route("/config/multiplicador", methods=["POST"])
 @_login_required
 @_super_admin_required
-def config_salvar_preco():
-    """Cria ou atualiza o preço em R$/1M tokens de um modelo.
+def config_salvar_multiplicador():
+    """Cria ou atualiza o multiplicador de consumo de um modelo.
 
     Form fields:
         modelo (str): Identificador do modelo.
-        preco_input (str): R$ por 1M de tokens de entrada.
-        preco_output (str): R$ por 1M de tokens de saída.
+        multiplicador (str): Quantos tokens de cota cada token real consome.
         ativo (str, opcional): presente = modelo aparece nos seletores.
 
     Returns:
         Redirect para o painel de configuração com flash de resultado.
     """
     try:
-        IAConfigService.definir_preco(
+        IAConfigService.definir_multiplicador(
             modelo=request.form.get("modelo") or "",
-            preco_input_por_milhao=request.form.get("preco_input") or "0",
-            preco_output_por_milhao=request.form.get("preco_output") or "0",
+            multiplicador=request.form.get("multiplicador") or "1",
             ativo=bool(request.form.get("ativo")),
             ator_id=_get_ator_id(),
         )
-        flash("Preço do modelo salvo.", "sucesso")
+        flash("Multiplicador salvo.", "sucesso")
     except ValueError as exc:
         flash(str(exc), "erro")
 
     return redirect(url_for("ia.config"))
 
 
-@bp.route("/config/preco/remover", methods=["POST"])
+@bp.route("/config/multiplicador/remover", methods=["POST"])
 @_login_required
 @_super_admin_required
-def config_remover_preco():
-    """Remove a linha de preço de um modelo.
+def config_remover_multiplicador():
+    """Remove o multiplicador de um modelo.
 
     Form fields:
         modelo (str): Identificador do modelo a remover.
@@ -887,10 +892,10 @@ def config_remover_preco():
     Returns:
         Redirect para o painel de configuração com flash de resultado.
     """
-    IAConfigService.remover_preco(
+    IAConfigService.remover_multiplicador(
         modelo=request.form.get("modelo") or "", ator_id=_get_ator_id()
     )
-    flash("Preço removido.", "aviso")
+    flash("Multiplicador removido.", "aviso")
     return redirect(url_for("ia.config"))
 
 
@@ -898,12 +903,13 @@ def config_remover_preco():
 @_login_required
 @_super_admin_required
 def config_salvar_funcao():
-    """Define modelo e teto diário de gasto de uma função.
+    """Define modelos liberados e cota diária de tokens de uma função.
 
     Form fields:
         role_id (int): Função alvo.
-        modelo (str, opcional): Vazio herda o modelo padrão global.
-        limite_diario (str, opcional): Vazio = sem teto.
+        modelos (list[str]): Ids de modelo liberados (checkboxes). O primeiro
+            marcado vira o padrão da função.
+        limite_diario (str, opcional): Cota em tokens ponderados. Vazio = sem cota.
 
     Returns:
         Redirect para o painel de configuração com flash de resultado.
@@ -911,8 +917,8 @@ def config_salvar_funcao():
     try:
         IAConfigService.definir_config_role(
             role_id=int(request.form.get("role_id") or 0),
-            modelo=request.form.get("modelo"),
-            limite_diario_brl=request.form.get("limite_diario"),
+            modelos_permitidos=request.form.getlist("modelos"),
+            limite_diario_tokens=request.form.get("limite_diario"),
             ator_id=_get_ator_id(),
         )
         flash("Política da função salva.", "sucesso")

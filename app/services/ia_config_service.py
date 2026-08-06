@@ -1,25 +1,28 @@
 # Copyright (c) 2026 Jordan Barbosa Machado — All Rights Reserved
 
-"""IAConfigService — preço por modelo, política por função e teto de gasto.
+"""IAConfigService — modelos liberados, multiplicadores e cota diária por função.
 
-Responde a três perguntas que o `LLMService` precisa fazer a cada chamada:
+Responde ao que o `LLMService` e a rota do chat precisam saber a cada chamada:
 
-1. Qual modelo este operador deve usar? (`modelo_para_funcionario`)
-2. Ele ainda tem orçamento hoje? (`verificar_limite`)
-3. Quanto esta chamada custou? (`custo_estimado`)
+1. Quais modelos este operador pode escolher? (`modelos_permitidos_para`)
+2. O modelo que ele pediu é permitido? (`validar_modelo`)
+3. Ele ainda tem cota hoje? (`verificar_limite`)
+4. Quanto esta chamada consumiu de cota? (`tokens_ponderados`)
 
 Decisões que valem registro:
 
-- **Custo congelado na gravação.** `IAUsageLog.custo_estimado` é calculado no
-  momento da chamada e nunca recalculado. Preço de modelo muda; o histórico
-  precisa continuar dizendo o que a chamada custou de fato quando aconteceu.
-- **Limite por pessoa, não por função.** Duas pessoas na mesma função têm cada
-  uma seu orçamento diário. Um teto compartilhado faria o primeiro operador do
-  dia consumir a franquia dos colegas.
-- **Modelo sem preço não bloqueia o uso.** Se não há `IAModelPrice` para o
-  modelo, o custo vai NULL e o teto não é aplicável àquela chamada — errar para
-  o lado de deixar a operação seguir é preferível a travar o assistente inteiro
-  por uma linha de configuração faltando. A tela sinaliza esses modelos.
+- **Cota única por função, com multiplicador por modelo.** Um teto separado
+  por modelo seria burlável: esgota-se a cota do modelo barato, troca-se para
+  o caro e ganha-se orçamento novo. Com cota única, trocar de modelo nunca
+  devolve crédito gasto — só muda a velocidade de queima.
+- **Validação do modelo é server-side, sempre.** O seletor no chat manda o
+  modelo escolhido pelo cliente; confiar nele deixaria qualquer operador pedir
+  o modelo mais caro por requisição forjada.
+- **Consumo congelado na gravação.** Multiplicador muda; o histórico precisa
+  continuar dizendo o que a chamada consumiu quando aconteceu.
+- **Modelo sem multiplicador não bloqueia.** Usa 1.00 (consumo de face) — a
+  tela sinaliza os que faltam. Travar o assistente por uma linha de
+  configuração ausente seria pior que medir de menos.
 
 Sem imports do Flask — puro Python, compatível com Cython.
 """
@@ -33,137 +36,139 @@ from typing import Any
 from app.core.audit import AuditService
 from app.extensions import db
 from app.models.funcionario import Funcionario
-from app.models.ia_config import IAModelPrice, IARoleConfig
+from app.models.ia_config import IAModelMultiplier, IARoleConfig
 from app.models.ia_usage_log import IAUsageLog
 from app.models.role import Role
 from app.services.base import BaseService
 
-_PRECO_AUDIT_FIELDS = [
-    "id",
-    "modelo",
-    "preco_input_por_milhao",
-    "preco_output_por_milhao",
-    "ativo",
-]
-_ROLE_AUDIT_FIELDS = ["id", "role_id", "modelo", "limite_diario_brl"]
+_MULT_AUDIT_FIELDS = ["id", "modelo", "multiplicador", "ativo"]
+_ROLE_AUDIT_FIELDS = ["id", "role_id", "modelos_permitidos", "limite_diario_tokens"]
 
-_UM_MILHAO = Decimal("1000000")
+# Modelo sem linha cadastrada consome de face.
+MULTIPLICADOR_PADRAO = Decimal("1.00")
 
 
 class LimiteDiarioExcedidoError(ValueError):
-    """Operador atingiu o teto de gasto diário da sua função.
+    """Operador atingiu a cota diária de tokens da sua função."""
 
-    Subclasse de ValueError para casar com o tratamento de erro já existente
-    nas rotas, mas identificável para devolver uma mensagem específica.
-    """
+
+class ModeloNaoPermitidoError(ValueError):
+    """Operador pediu um modelo que a função dele não libera."""
 
 
 class IAConfigService(BaseService):
-    """Configuração comercial da IA: preço, modelo e limite por função."""
+    """Modelos liberados, multiplicadores de consumo e cota diária por função."""
 
     # ------------------------------------------------------------------
-    # Tabela de preço
+    # Multiplicadores
     # ------------------------------------------------------------------
 
     @staticmethod
-    def listar_precos(*, apenas_ativos: bool = False) -> list[IAModelPrice]:
-        """Lista os preços cadastrados, ordenados por nome de modelo.
-
-        Args:
-            apenas_ativos: Quando True, omite modelos desativados.
-
-        Returns:
-            Lista de `IAModelPrice`.
-        """
-        query = db.session.query(IAModelPrice)
+    def listar_multiplicadores(*, apenas_ativos: bool = False) -> list[IAModelMultiplier]:
+        """Lista os multiplicadores cadastrados, ordenados por nome de modelo."""
+        query = db.session.query(IAModelMultiplier)
         if apenas_ativos:
             query = query.filter_by(ativo=True)
-        return query.order_by(IAModelPrice.modelo).all()
+        return query.order_by(IAModelMultiplier.modelo).all()
 
     @classmethod
-    def definir_preco(
+    def definir_multiplicador(
         cls,
         *,
         modelo: str,
-        preco_input_por_milhao: Any,
-        preco_output_por_milhao: Any,
+        multiplicador: Any,
         ativo: bool = True,
         ator_id: int | None = None,
-    ) -> IAModelPrice:
-        """Cria ou atualiza o preço de um modelo (upsert por `modelo`).
+    ) -> IAModelMultiplier:
+        """Cria ou atualiza o multiplicador de um modelo (upsert por `modelo`).
 
         Args:
             modelo: Identificador do modelo (ex.: ``gpt-4o-mini``).
-            preco_input_por_milhao: R$ por 1M de tokens de entrada.
-            preco_output_por_milhao: R$ por 1M de tokens de saída.
+            multiplicador: Quantos tokens de cota cada token real consome.
             ativo: Se o modelo aparece nos seletores.
             ator_id: Operador responsável, para o log de auditoria.
 
         Returns:
-            A `IAModelPrice` persistida.
+            O `IAModelMultiplier` persistido.
 
         Raises:
-            ValueError: `modelo` vazio ou preço negativo/não numérico.
+            ValueError: `modelo` vazio, ou multiplicador não numérico/não positivo.
         """
         BaseService._require(modelo, "modelo")
         modelo_limpo = modelo.strip()
+        valor = cls._multiplicador_decimal(multiplicador)
 
-        entrada = cls._preco_decimal(preco_input_por_milhao, "preco_input_por_milhao")
-        saida = cls._preco_decimal(preco_output_por_milhao, "preco_output_por_milhao")
-
-        preco = db.session.query(IAModelPrice).filter_by(modelo=modelo_limpo).first()
-        if preco is None:
-            preco = IAModelPrice(
-                modelo=modelo_limpo,
-                preco_input_por_milhao=entrada,
-                preco_output_por_milhao=saida,
-                ativo=bool(ativo),
+        registro = (
+            db.session.query(IAModelMultiplier).filter_by(modelo=modelo_limpo).first()
+        )
+        if registro is None:
+            registro = IAModelMultiplier(
+                modelo=modelo_limpo, multiplicador=valor, ativo=bool(ativo)
             )
-            db.session.add(preco)
+            db.session.add(registro)
             db.session.flush()
             AuditService.log_create(
                 "ia_config",
-                entity_id=preco.id,
-                new_state=BaseService._snapshot(preco, _PRECO_AUDIT_FIELDS),
+                entity_id=registro.id,
+                new_state=BaseService._snapshot(registro, _MULT_AUDIT_FIELDS),
                 actor_id=ator_id,
             )
         else:
-            anterior = BaseService._snapshot(preco, _PRECO_AUDIT_FIELDS)
-            preco.preco_input_por_milhao = entrada
-            preco.preco_output_por_milhao = saida
-            preco.ativo = bool(ativo)
+            anterior = BaseService._snapshot(registro, _MULT_AUDIT_FIELDS)
+            registro.multiplicador = valor
+            registro.ativo = bool(ativo)
             db.session.flush()
             AuditService.log_update(
                 "ia_config",
-                entity_id=preco.id,
+                entity_id=registro.id,
                 previous_state=anterior,
-                new_state=BaseService._snapshot(preco, _PRECO_AUDIT_FIELDS),
+                new_state=BaseService._snapshot(registro, _MULT_AUDIT_FIELDS),
                 actor_id=ator_id,
             )
 
         db.session.commit()
-        return preco
+        return registro
 
     @classmethod
-    def remover_preco(cls, *, modelo: str, ator_id: int | None = None) -> None:
-        """Remove a linha de preço de um modelo (idempotente).
-
-        Args:
-            modelo: Identificador do modelo.
-            ator_id: Operador responsável, para o log de auditoria.
-        """
-        preco = db.session.query(IAModelPrice).filter_by(modelo=(modelo or "").strip()).first()
-        if not preco:
+    def remover_multiplicador(cls, *, modelo: str, ator_id: int | None = None) -> None:
+        """Remove o multiplicador de um modelo (idempotente)."""
+        registro = (
+            db.session.query(IAModelMultiplier)
+            .filter_by(modelo=(modelo or "").strip())
+            .first()
+        )
+        if not registro:
             return
 
         AuditService.log_delete(
             "ia_config",
-            entity_id=preco.id,
-            previous_state=BaseService._snapshot(preco, _PRECO_AUDIT_FIELDS),
+            entity_id=registro.id,
+            previous_state=BaseService._snapshot(registro, _MULT_AUDIT_FIELDS),
             actor_id=ator_id,
         )
-        db.session.delete(preco)
+        db.session.delete(registro)
         db.session.commit()
+
+    @staticmethod
+    def multiplicador_de(modelo: str) -> Decimal:
+        """Retorna o multiplicador de um modelo, ou 1.00 se não cadastrado."""
+        registro = db.session.query(IAModelMultiplier).filter_by(modelo=modelo).first()
+        if not registro:
+            return MULTIPLICADOR_PADRAO
+        return Decimal(registro.multiplicador)
+
+    @classmethod
+    def tokens_ponderados(cls, modelo: str, total_tokens: int) -> Decimal:
+        """Converte tokens reais em consumo de cota para o modelo informado.
+
+        Args:
+            modelo: Modelo usado na chamada.
+            total_tokens: Tokens reais consumidos (entrada + saída).
+
+        Returns:
+            Consumo de cota, com duas casas decimais de precisão.
+        """
+        return Decimal(total_tokens or 0) * cls.multiplicador_de(modelo)
 
     # ------------------------------------------------------------------
     # Política por função
@@ -184,35 +189,39 @@ class IAConfigService(BaseService):
         cls,
         *,
         role_id: int,
-        modelo: str | None = None,
-        limite_diario_brl: Any = None,
+        modelos_permitidos: list[str] | None = None,
+        limite_diario_tokens: Any = None,
         ator_id: int | None = None,
     ) -> IARoleConfig:
-        """Define modelo e teto diário de uma função (upsert por `role_id`).
+        """Define modelos liberados e cota diária de uma função (upsert).
 
         Args:
             role_id: Função alvo.
-            modelo: Modelo a usar. Vazio/None herda o padrão global.
-            limite_diario_brl: Teto em R$ por operador/dia. Vazio/None = sem teto.
+            modelos_permitidos: Ids de modelo que a função pode escolher. O
+                primeiro é o padrão da função. Vazio = só o padrão global.
+            limite_diario_tokens: Cota diária em tokens ponderados por
+                operador. Vazio/None = sem cota.
             ator_id: Operador responsável, para o log de auditoria.
 
         Returns:
-            A `IARoleConfig` persistida.
+            O `IARoleConfig` persistido.
 
         Raises:
-            ValueError: Função não encontrada ou limite negativo/não numérico.
+            ValueError: Função não encontrada, ou cota negativa/não numérica.
         """
         role = db.session.get(Role, int(role_id))
         if not role:
             raise ValueError("Função não encontrada.")
 
-        modelo_limpo = (modelo or "").strip() or None
-        limite = cls._limite_decimal(limite_diario_brl)
+        modelos = cls._normalizar_modelos(modelos_permitidos)
+        limite = cls._limite_inteiro(limite_diario_tokens)
 
         config = db.session.query(IARoleConfig).filter_by(role_id=role.id).first()
         if config is None:
             config = IARoleConfig(
-                role_id=role.id, modelo=modelo_limpo, limite_diario_brl=limite
+                role_id=role.id,
+                modelos_permitidos=modelos,
+                limite_diario_tokens=limite,
             )
             db.session.add(config)
             db.session.flush()
@@ -224,8 +233,8 @@ class IAConfigService(BaseService):
             )
         else:
             anterior = BaseService._snapshot(config, _ROLE_AUDIT_FIELDS)
-            config.modelo = modelo_limpo
-            config.limite_diario_brl = limite
+            config.modelos_permitidos = modelos
+            config.limite_diario_tokens = limite
             db.session.flush()
             AuditService.log_update(
                 "ia_config",
@@ -239,71 +248,94 @@ class IAConfigService(BaseService):
         return config
 
     # ------------------------------------------------------------------
-    # Consultas usadas pelo LLMService
+    # Consultas usadas pelo chat e pelo LLMService
     # ------------------------------------------------------------------
 
     @staticmethod
-    def modelo_para_funcionario(funcionario_id: int | None) -> str | None:
-        """Retorna o modelo configurado para a função do operador.
+    def _config_do_funcionario(funcionario_id: int | None) -> IARoleConfig | None:
+        """Carrega a política da função do operador, ou None."""
+        if not funcionario_id:
+            return None
+        funcionario = db.session.get(Funcionario, int(funcionario_id))
+        if not funcionario or not funcionario.role_id:
+            return None
+        return db.session.query(IARoleConfig).filter_by(role_id=funcionario.role_id).first()
 
-        Args:
-            funcionario_id: Operador da chamada. None (operação de sistema)
-                não tem função e portanto herda o padrão global.
+    @classmethod
+    def modelos_permitidos_para(cls, funcionario_id: int | None) -> list[str]:
+        """Lista os modelos que o operador pode escolher no chat.
 
         Returns:
-            Identificador do modelo, ou None para herdar o padrão global.
+            Lista de ids. Vazia significa "só o padrão global do sistema" —
+            o operador não escolhe modelo.
         """
-        if not funcionario_id:
+        config = cls._config_do_funcionario(funcionario_id)
+        if not config or not config.modelos_permitidos:
+            return []
+        return [str(m) for m in config.modelos_permitidos]
+
+    @classmethod
+    def modelo_padrao_para(cls, funcionario_id: int | None) -> str | None:
+        """Retorna o primeiro modelo permitido da função, ou None."""
+        permitidos = cls.modelos_permitidos_para(funcionario_id)
+        return permitidos[0] if permitidos else None
+
+    @classmethod
+    def validar_modelo(cls, funcionario_id: int | None, modelo: str | None) -> str | None:
+        """Valida, no servidor, um modelo escolhido pelo cliente.
+
+        O seletor do chat envia o modelo escolhido; confiar nesse valor
+        deixaria qualquer operador pedir o modelo mais caro por requisição
+        forjada. Aqui ele é conferido contra a lista da função.
+
+        Args:
+            funcionario_id: Operador da chamada.
+            modelo: Modelo pedido. None/vazio devolve None (usa o padrão).
+
+        Returns:
+            O modelo validado, ou None para deixar a resolução padrão agir.
+
+        Raises:
+            ModeloNaoPermitidoError: Se o modelo não estiver liberado à função.
+        """
+        pedido = (modelo or "").strip()
+        if not pedido:
             return None
 
-        funcionario = db.session.get(Funcionario, int(funcionario_id))
-        if not funcionario or not funcionario.role_id:
-            return None
+        permitidos = cls.modelos_permitidos_para(funcionario_id)
+        if pedido not in permitidos:
+            raise ModeloNaoPermitidoError(
+                f"O modelo '{pedido}' não está liberado para a sua função."
+            )
+        return pedido
 
-        config = (
-            db.session.query(IARoleConfig).filter_by(role_id=funcionario.role_id).first()
-        )
-        if not config or not config.modelo:
+    @classmethod
+    def limite_diario_de(cls, funcionario_id: int | None) -> int | None:
+        """Retorna a cota diária de tokens ponderados da função, ou None."""
+        config = cls._config_do_funcionario(funcionario_id)
+        if not config or config.limite_diario_tokens is None:
             return None
-        return config.modelo
+        return int(config.limite_diario_tokens)
 
     @staticmethod
-    def limite_diario_de(funcionario_id: int | None) -> Decimal | None:
-        """Retorna o teto diário em R$ da função do operador, ou None se não houver."""
-        if not funcionario_id:
-            return None
-
-        funcionario = db.session.get(Funcionario, int(funcionario_id))
-        if not funcionario or not funcionario.role_id:
-            return None
-
-        config = (
-            db.session.query(IARoleConfig).filter_by(role_id=funcionario.role_id).first()
-        )
-        if not config or config.limite_diario_brl is None:
-            return None
-        return Decimal(config.limite_diario_brl)
-
-    @staticmethod
-    def gasto_do_dia(funcionario_id: int, *, dia: date | None = None) -> Decimal:
-        """Soma o custo estimado já gasto pelo operador no dia (UTC).
-
-        Chamadas sem preço cadastrado entram como zero — não há valor
-        monetário conhecido para somar.
+    def consumo_do_dia(funcionario_id: int, *, dia: date | None = None) -> Decimal:
+        """Soma os tokens ponderados já consumidos pelo operador no dia (UTC).
 
         Args:
             funcionario_id: Operador.
             dia: Dia a considerar. None usa hoje em UTC.
 
         Returns:
-            Total gasto em R$ no dia.
+            Total de tokens ponderados consumidos no dia.
         """
         alvo = dia or datetime.now(timezone.utc).date()
         inicio = datetime.combine(alvo, time.min, tzinfo=timezone.utc)
         fim = datetime.combine(alvo, time.max, tzinfo=timezone.utc)
 
         total = (
-            db.session.query(db.func.coalesce(db.func.sum(IAUsageLog.custo_estimado), 0))
+            db.session.query(
+                db.func.coalesce(db.func.sum(IAUsageLog.tokens_ponderados), 0)
+            )
             .filter(
                 IAUsageLog.ator_id == funcionario_id,
                 IAUsageLog.created_at >= inicio,
@@ -315,80 +347,67 @@ class IAConfigService(BaseService):
 
     @classmethod
     def verificar_limite(cls, funcionario_id: int | None) -> None:
-        """Bloqueia a chamada se o operador já estourou o teto diário.
+        """Bloqueia a chamada se o operador já esgotou a cota diária.
 
-        Verificado **antes** de chamar a API — uma chamada que começaria
-        acima do teto não deve ser feita nem cobrada.
+        Verificado **antes** de chamar a API — uma chamada que começaria acima
+        da cota não deve ser feita.
 
         Args:
-            funcionario_id: Operador da chamada. None (sistema) nunca é
-                limitado: jobs internos não têm função nem orçamento.
+            funcionario_id: Operador. None (sistema) nunca é limitado.
 
         Raises:
-            LimiteDiarioExcedidoError: Se o gasto do dia já alcançou o teto.
+            LimiteDiarioExcedidoError: Se o consumo do dia já alcançou a cota.
         """
         limite = cls.limite_diario_de(funcionario_id)
         if limite is None:
             return
 
-        gasto = cls.gasto_do_dia(int(funcionario_id))
-        if gasto >= limite:
+        consumo = cls.consumo_do_dia(int(funcionario_id))
+        if consumo >= limite:
             raise LimiteDiarioExcedidoError(
-                f"Limite diário de IA atingido (R$ {gasto:.2f} de R$ {limite:.2f}). "
+                f"Cota diária de IA esgotada ({consumo:.0f} de {limite} tokens). "
                 "O acesso volta automaticamente amanhã, ou fale com um administrador "
-                "para ajustar o limite da sua função."
+                "para ajustar a cota da sua função."
             )
-
-    @staticmethod
-    def custo_estimado(
-        modelo: str, prompt_tokens: int, completion_tokens: int
-    ) -> Decimal | None:
-        """Calcula o custo em R$ de uma chamada a partir da tabela de preço.
-
-        Args:
-            modelo: Modelo usado na chamada.
-            prompt_tokens: Tokens de entrada consumidos.
-            completion_tokens: Tokens de saída gerados.
-
-        Returns:
-            Custo em R$, ou None se o modelo não tiver preço cadastrado.
-        """
-        preco = db.session.query(IAModelPrice).filter_by(modelo=modelo).first()
-        if not preco:
-            return None
-
-        entrada = (Decimal(prompt_tokens or 0) / _UM_MILHAO) * Decimal(
-            preco.preco_input_por_milhao
-        )
-        saida = (Decimal(completion_tokens or 0) / _UM_MILHAO) * Decimal(
-            preco.preco_output_por_milhao
-        )
-        return entrada + saida
 
     # ------------------------------------------------------------------
     # Internos
     # ------------------------------------------------------------------
 
     @staticmethod
-    def _preco_decimal(valor: Any, campo: str) -> Decimal:
-        """Converte e valida um preço informado na tela."""
+    def _multiplicador_decimal(valor: Any) -> Decimal:
+        """Converte e valida um multiplicador informado na tela."""
         try:
             convertido = Decimal(str(valor).replace(",", ".").strip())
         except Exception as exc:
-            raise ValueError(f"{campo} deve ser um número.") from exc
-        if convertido < 0:
-            raise ValueError(f"{campo} não pode ser negativo.")
+            raise ValueError("multiplicador deve ser um número.") from exc
+        if convertido <= 0:
+            raise ValueError("multiplicador deve ser maior que zero.")
         return convertido
 
     @staticmethod
-    def _limite_decimal(valor: Any) -> Decimal | None:
-        """Converte e valida o teto diário; vazio vira None (sem teto)."""
+    def _limite_inteiro(valor: Any) -> int | None:
+        """Converte e valida a cota diária; vazio vira None (sem cota)."""
         if valor is None or str(valor).strip() == "":
             return None
         try:
-            convertido = Decimal(str(valor).replace(",", ".").strip())
-        except Exception as exc:
-            raise ValueError("limite_diario_brl deve ser um número.") from exc
+            convertido = int(str(valor).strip())
+        except (TypeError, ValueError) as exc:
+            raise ValueError("limite_diario_tokens deve ser um número inteiro.") from exc
         if convertido < 0:
-            raise ValueError("limite_diario_brl não pode ser negativo.")
+            raise ValueError("limite_diario_tokens não pode ser negativo.")
         return convertido
+
+    @staticmethod
+    def _normalizar_modelos(modelos: list[str] | None) -> list[str]:
+        """Limpa a lista de modelos preservando a ordem (o 1º é o padrão)."""
+        if not modelos:
+            return []
+        vistos: set[str] = set()
+        limpos: list[str] = []
+        for modelo in modelos:
+            nome = str(modelo or "").strip()
+            if nome and nome not in vistos:
+                vistos.add(nome)
+                limpos.append(nome)
+        return limpos

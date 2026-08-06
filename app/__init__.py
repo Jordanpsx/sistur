@@ -105,13 +105,22 @@ def create_app(config_name: str = "default") -> Flask:
                 from app.models.funcionario import Funcionario
                 f = db.session.get(Funcionario, fid)
                 if f and f.ativo:
+                    usa_ia = has_permission(f.id, "ia", "usar")
+                    modelos = []
+                    if usa_ia:
+                        # Só consulta a política de modelos para quem de fato
+                        # vê o widget — evita uma query extra em toda página
+                        # para a maioria dos operadores.
+                        from app.services.ia_config_service import IAConfigService
+                        modelos = IAConfigService.modelos_permitidos_para(f.id)
                     return {
                         "is_super_admin": bool(f.role and f.role.is_super_admin),
-                        "pode_usar_ia": has_permission(f.id, "ia", "usar"),
+                        "pode_usar_ia": usa_ia,
+                        "modelos_permitidos": modelos,
                     }
         except Exception:
             pass
-        return {"is_super_admin": False, "pode_usar_ia": False}
+        return {"is_super_admin": False, "pode_usar_ia": False, "modelos_permitidos": []}
 
     @app.context_processor
     def inject_permissions():

@@ -237,7 +237,9 @@ def test_modelo_da_funcao_tem_prioridade_sobre_padrao_global(db):
     f = Funcionario(nome="Sup RH", cpf="52998224725", role_id=role.id, ativo=True)
     _db.session.add(f)
     _db.session.flush()
-    IAConfigService.definir_config_role(role_id=role.id, modelo="gpt-4o", ator_id=None)
+    IAConfigService.definir_config_role(
+        role_id=role.id, modelos_permitidos=["gpt-4o"], ator_id=None
+    )
 
     # Sem ator herda o padrão; com ator usa o modelo da função.
     assert LLMService._modelo() == LLMService._MODELO_PADRAO
@@ -259,12 +261,14 @@ def test_completar_bloqueia_quando_limite_diario_estourado(db):
     f = Funcionario(nome="Limitado", cpf="11144477735", role_id=role.id, ativo=True)
     _db.session.add(f)
     _db.session.flush()
-    IAConfigService.definir_config_role(role_id=role.id, limite_diario_brl="1.00", ator_id=None)
+    IAConfigService.definir_config_role(
+        role_id=role.id, limite_diario_tokens="1000", ator_id=None
+    )
 
     _db.session.add(IAUsageLog(
         operacao="tool_call", modulo="assistente", ator_id=f.id, modelo="gpt-4o-mini",
         prompt_tokens=10, completion_tokens=5, total_tokens=15,
-        custo_estimado=Decimal("1.00"), sucesso=True,
+        tokens_ponderados=Decimal("1000"), sucesso=True,
         created_at=datetime.now(timezone.utc),
     ))
     _db.session.commit()
@@ -275,32 +279,29 @@ def test_completar_bloqueia_quando_limite_diario_estourado(db):
             LLMService.completar([{"role": "user", "content": "oi"}], ator_id=f.id)
 
 
-def test_registrar_uso_grava_custo_estimado_a_partir_da_tabela_de_preco(db):
+def test_registrar_uso_grava_tokens_ponderados_pelo_multiplicador(db):
     from app.services.ia_config_service import IAConfigService
 
-    IAConfigService.definir_preco(
-        modelo=LLMService._MODELO_PADRAO,
-        preco_input_por_milhao="1.00",
-        preco_output_por_milhao="4.00",
-        ator_id=None,
+    IAConfigService.definir_multiplicador(
+        modelo=LLMService._MODELO_PADRAO, multiplicador="30", ator_id=None
     )
 
-    # 10 tokens de entrada + 5 de saída (do _usage() padrão do fake).
-    fake = _FakeClient(chat_responses=[_chat_resp(content="ok", usage=_usage(p=1_000_000, c=1_000_000))])
+    # _usage() padrão do fake: total_tokens=15.
+    fake = _FakeClient(chat_responses=[_chat_resp(content="ok")])
     with patch.object(LLMService, "_cliente", return_value=fake):
         LLMService.completar([{"role": "user", "content": "oi"}], modulo="assistente")
 
     log = db.session.query(IAUsageLog).filter_by(operacao="completion").one()
-    assert Decimal(log.custo_estimado) == Decimal("5.00")  # 1.00 entrada + 4.00 saída
+    assert Decimal(log.tokens_ponderados) == Decimal("450")  # 15 × 30
 
 
-def test_registrar_uso_sem_preco_cadastrado_grava_custo_none(db):
+def test_registrar_uso_sem_multiplicador_usa_consumo_de_face(db):
     fake = _FakeClient(chat_responses=[_chat_resp(content="ok")])
     with patch.object(LLMService, "_cliente", return_value=fake):
         LLMService.completar([{"role": "user", "content": "oi"}])
 
     log = db.session.query(IAUsageLog).filter_by(operacao="completion").one()
-    assert log.custo_estimado is None
+    assert Decimal(log.tokens_ponderados) == Decimal("15")
 
 
 def test_gerar_embedding_retorna_vetor_e_loga(db):
