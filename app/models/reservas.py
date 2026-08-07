@@ -460,6 +460,10 @@ class ReservaCategory(db.Model):
     )
     name = db.Column(db.String(100), nullable=False)
     single_day_only = db.Column(db.Boolean, nullable=False, default=False)
+    # Horário limite (fuso do sistema) para aceitar reserva com check-in no mesmo dia,
+    # via WEB/BOT. NULL = sem limite (comportamento padrão). Balcão nunca é bloqueado —
+    # o operador avalia a situação real do local no momento da venda.
+    same_day_cutoff_time = db.Column(db.Time, nullable=True, default=None)
     deleted_at = db.Column(db.DateTime, nullable=True, default=None)
     criado_em = db.Column(
         db.DateTime,

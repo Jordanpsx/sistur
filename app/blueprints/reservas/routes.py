@@ -45,7 +45,7 @@ correspondente (@require_permission).
 from __future__ import annotations
 
 import json
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 
 from flask import Blueprint, Response, abort, current_app, flash, jsonify, redirect, render_template, request, send_from_directory, session, url_for
@@ -4316,6 +4316,7 @@ def admin_criar_categoria():
         source_id = request.form.get("source_id", "")
         name = request.form.get("name", "").strip()
         single_day_only = request.form.get("single_day_only") == "on"
+        same_day_cutoff_raw = request.form.get("same_day_cutoff_time", "").strip()
 
         try:
             source_id = int(source_id)
@@ -4334,6 +4335,18 @@ def admin_criar_categoria():
                 sources=sources,
                 error="Nome da categoria é obrigatório."
             ), 400
+
+        same_day_cutoff_time = None
+        if same_day_cutoff_raw:
+            try:
+                same_day_cutoff_time = time.fromisoformat(same_day_cutoff_raw)
+            except ValueError:
+                return render_template(
+                    "reservas/admin/category_form.html",
+                    category=None,
+                    sources=sources,
+                    error="Horário limite para reserva no mesmo dia inválido."
+                ), 400
 
         # Verify source exists
         source = db.session.get(ReservaSource, source_id)
@@ -4365,6 +4378,7 @@ def admin_criar_categoria():
             source_id=source_id,
             name=name,
             single_day_only=single_day_only,
+            same_day_cutoff_time=same_day_cutoff_time,
         )
         db.session.add(category)
         db.session.commit()
@@ -4409,6 +4423,7 @@ def admin_editar_categoria(category_id):
         source_id = request.form.get("source_id", "")
         name = request.form.get("name", "").strip()
         single_day_only = request.form.get("single_day_only") == "on"
+        same_day_cutoff_raw = request.form.get("same_day_cutoff_time", "").strip()
 
         try:
             source_id = int(source_id)
@@ -4427,6 +4442,18 @@ def admin_editar_categoria(category_id):
                 sources=sources,
                 error="Nome da categoria é obrigatório."
             ), 400
+
+        same_day_cutoff_time = None
+        if same_day_cutoff_raw:
+            try:
+                same_day_cutoff_time = time.fromisoformat(same_day_cutoff_raw)
+            except ValueError:
+                return render_template(
+                    "reservas/admin/category_form.html",
+                    category=category,
+                    sources=sources,
+                    error="Horário limite para reserva no mesmo dia inválido."
+                ), 400
 
         # Verify source exists
         source = db.session.get(ReservaSource, source_id)
@@ -4457,6 +4484,7 @@ def admin_editar_categoria(category_id):
         category.source_id = source_id
         category.name = name
         category.single_day_only = single_day_only
+        category.same_day_cutoff_time = same_day_cutoff_time
         db.session.commit()
 
     

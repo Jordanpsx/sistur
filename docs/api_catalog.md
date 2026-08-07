@@ -2310,6 +2310,7 @@ o bot não precisa enviar valores monetários.
 | 400 | — | item_id não encontrado |
 | 400 | — | Aviso de recurso (`ResourceNotice`) com `blocks_source=True` ativo no período — reservas bloqueadas para o local |
 | 400 | — | Aviso de recurso com `blocks_items=True` cobrindo o item solicitado |
+| 400 | — | `check_in_date` é hoje e o horário atual já passou do `same_day_cutoff_time` configurado na categoria (`ReservaCategory`) |
 | 403 | `CLIENT_BANNED` | Sem resposta do servidor. Tente novamente em instantes. |
 | 409 | `OVERBOOKING` | Recurso físico indisponível no período |
 | 500 | — | Erro interno inesperado |
@@ -2317,6 +2318,7 @@ o bot não precisa enviar valores monetários.
 **Regras de negócio:**
 - `source_name` deve existir como `ReservaSource` ativo (`deleted_at IS NULL`).
 - Antes da validação de preço, o servidor verifica `ResourceNotice` ativos para o período (`ResourceNoticeService.buscar_avisos_periodo`); avisos com `blocks_source` rejeitam toda a reserva, avisos com `blocks_items` rejeitam apenas itens cobertos por `blocked_item_ids` (ou todos, se `blocked_item_ids` for `NULL`). Ver `/reservations/quote` para pré-checar o mesmo bloqueio antes de tentar criar.
+- Se a `ReservaCategory` tiver `same_day_cutoff_time` configurado (horário no fuso do sistema, `America/Sao_Paulo` por padrão) e `check_in_date` for a data de hoje, a reserva é recusada quando o horário atual já passou do cutoff. Aplica-se apenas a `origin` `WEB`/`BOT` — vendas de balcão (`BALCAO`) nunca são bloqueadas por este limite, pois o operador avalia a disponibilidade real do local no momento da venda. Configurável em `/reservas/admin/categorias/<id>/editar`.
 - O preço de cada item é calculado via `ReservaPricingService` (tarifas feriado / fim de semana / dia útil, early-bird, taxa de serviço) — nunca enviado pelo bot.
 - `customer_phone` é gravado em `metadata_info.telefone`; `metadata_info.origem_canal` é sempre `"bot"`.
 - `customer_document` aceita CPF formatado (ex: `123.456.789-09`); apenas os dígitos são persistidos.
