@@ -58,6 +58,12 @@ class IAUsageLog(db.Model):
 
     latencia_ms = db.Column(db.Integer, nullable=True)
 
+    # Consumo de cota: total_tokens × multiplicador do modelo no momento da
+    # chamada. Congelado por design — se o multiplicador mudar depois, o
+    # histórico continua refletindo o que a chamada consumiu de fato.
+    # Modelo sem multiplicador cadastrado usa 1.00 (consumo de face).
+    tokens_ponderados = db.Column(db.Numeric(14, 2), nullable=True)
+
     sucesso = db.Column(db.Boolean, nullable=False, default=True)
     erro = db.Column(db.String(255), nullable=True)
 

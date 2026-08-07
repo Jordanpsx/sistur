@@ -4,7 +4,7 @@
 Testes para o ReservaService.
 """
 
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, time, timedelta, timezone
 
 import pytest
 
@@ -157,6 +157,78 @@ def test_listar_filtra_por_item_nome(db, reserva_item):
 
     assert total == 1
     assert reservas[0].id == reserva_meia.id
+
+
+def test_criar_reserva_mesmo_dia_apos_cutoff_falha(db, reserva_item):
+    """Categoria com same_day_cutoff_time deve recusar check-in hoje após o horário via WEB."""
+    reserva_item.category.same_day_cutoff_time = time(0, 0)
+    db.session.commit()
+
+    payload = [{
+        "item_id": reserva_item.id,
+        "quantity": 1,
+        "price_override": "150.00",
+    }]
+
+    with pytest.raises(ValueError, match="só são aceitas até"):
+        ReservaService.criar(
+            source_name="Cachoeira",
+            category_name="Day Use",
+            customer_name="João Silva",
+            customer_document="12345678901",
+            origin="WEB",
+            check_in_date=date.today(),
+            check_out_date=date.today() + timedelta(days=1),
+            items_payload=payload,
+        )
+
+
+def test_criar_reserva_dia_seguinte_com_cutoff_sucesso(db, reserva_item):
+    """Cutoff de mesmo dia não deve afetar reservas com check-in futuro."""
+    reserva_item.category.same_day_cutoff_time = time(0, 0)
+    db.session.commit()
+
+    payload = [{
+        "item_id": reserva_item.id,
+        "quantity": 1,
+        "price_override": "150.00",
+    }]
+
+    reserva = ReservaService.criar(
+        source_name="Cachoeira",
+        category_name="Day Use",
+        customer_name="João Silva",
+        customer_document="12345678901",
+        origin="WEB",
+        check_in_date=date.today() + timedelta(days=1),
+        check_out_date=date.today() + timedelta(days=2),
+        items_payload=payload,
+    )
+    assert reserva.id is not None
+
+
+def test_criar_reserva_balcao_ignora_cutoff_mesmo_dia(db, reserva_item):
+    """Vendas de balcão (BALCAO) não são bloqueadas pelo cutoff de mesmo dia."""
+    reserva_item.category.same_day_cutoff_time = time(0, 0)
+    db.session.commit()
+
+    payload = [{
+        "item_id": reserva_item.id,
+        "quantity": 1,
+        "price_override": "150.00",
+    }]
+
+    reserva = ReservaService.criar(
+        source_name="Cachoeira",
+        category_name="Day Use",
+        customer_name="João Silva",
+        customer_document="12345678901",
+        origin="BALCAO",
+        check_in_date=date.today(),
+        check_out_date=date.today() + timedelta(days=1),
+        items_payload=payload,
+    )
+    assert reserva.id is not None
 
 
 def test_criar_reserva_bloqueada_por_aviso_source_falha(db, reserva_item):

@@ -15,8 +15,14 @@ from flask import jsonify, request
 
 from app.blueprints.api_internal.routes import require_internal_token
 from app.blueprints.pagamentos import bp
+from app.services.integration_log_service import IntegrationLogService
 
 logger = logging.getLogger(__name__)
+
+# Throttle do log de "public key ausente": o WordPress consulta /config a cada 5 min
+# por site. Sem throttle isso inunda /admin/logs com centenas de linhas idênticas.
+_CONFIG_LOG_THROTTLE_SEG = 3600
+_ultimo_log_public_key: float = 0.0
 
 
 # ---------------------------------------------------------------------------
@@ -27,25 +33,13 @@ logger = logging.getLogger(__name__)
 def _obter_customer_name(reserva_id) -> str | None:
     """Busca o nome do cliente da reserva de forma segura, sem propagar exceções.
 
-    Usado nos handlers de erro para enriquecer o IntegrationLog mesmo quando
-    o contexto da reserva pode estar parcialmente inválido.
-
     Args:
         reserva_id: ID da reserva (int ou string). None retorna None.
 
     Returns:
         Nome do cliente ou None se não encontrado.
     """
-    if not reserva_id:
-        return None
-    try:
-        from app.extensions import db
-        from app.models.reservas import Reserva
-
-        reserva = db.session.get(Reserva, int(reserva_id))
-        return reserva.customer_name if reserva else None
-    except Exception:
-        return None
+    return IntegrationLogService.buscar_customer_name(reserva_id)
 
 
 def _registrar_log_erro(
@@ -59,8 +53,9 @@ def _registrar_log_erro(
 ) -> None:
     """Persiste um IntegrationLog de erro de pagamento/QR code no banco de dados.
 
-    Falhas nesta função são silenciadas via logger para não mascarar o erro
-    original que disparou o log (o caller já retorna a resposta de erro ao cliente).
+    Wrapper fino sobre IntegrationLogService — mantido porque os handlers deste
+    blueprint já usam esta assinatura posicional. Falhas são silenciadas para não
+    mascarar o erro original que disparou o log.
 
     Args:
         reserva_id:    ID da reserva afetada (pode ser None).
@@ -71,43 +66,27 @@ def _registrar_log_erro(
         raw_payload:   Dict com dados brutos para diagnóstico (opcional).
         status_detail: status_detail retornado pelo MP (ex: cc_rejected_insufficient_amount).
     """
+    IntegrationLogService.registrar(
+        error_source=error_source,
+        error_code=error_code,
+        error_message=error_message,
+        reserva_id=reserva_id,
+        customer_name=customer_name,
+        raw_payload=raw_payload,
+        status_detail=status_detail,
+        ip_address=_client_ip(),
+    )
+
+
+def _client_ip() -> str | None:
+    """Extrai o IP de origem considerando proxies reversos, sem propagar erros."""
     try:
-        from app.extensions import db
-        from app.models.integration_log import IntegrationLog
-
-        rid: int | None = None
-        if reserva_id is not None:
-            try:
-                rid = int(reserva_id)
-            except (ValueError, TypeError):
-                rid = None
-
-        log = IntegrationLog(
-            reserva_id=rid,
-            customer_name=(customer_name[:255] if customer_name else None),
-            error_source=error_source,
-            error_code=error_code,
-            error_message=error_message[:2000] if error_message else None,
-            error_category=IntegrationLog.classify(error_source, error_code),
-            mp_status_detail=status_detail[:100] if status_detail else None,
-            raw_payload=raw_payload,
-        )
-        db.session.add(log)
-        db.session.commit()
-        logger.debug(
-            "IntegrationLog criado: id=%s source=%s reserva_id=%s customer=%r",
-            log.id,
-            error_source,
-            rid,
-            customer_name,
-        )
-    except Exception as exc:
-        logger.error(
-            "Falha ao persistir IntegrationLog (source=%s reserva_id=%s): %s",
-            error_source,
-            reserva_id,
-            exc,
-        )
+        forwarded = request.headers.get("X-Forwarded-For", "")
+        if forwarded:
+            return forwarded.split(",")[0].strip()[:45]
+        return (request.remote_addr or "")[:45] or None
+    except Exception:
+        return None
 
 
 @bp.route("/process", methods=["POST"])
@@ -405,12 +384,39 @@ def payment_config():
     Endpoint público (sem autenticação) — expõe apenas a Public Key do Mercado Pago,
     necessária para inicializar o MP Bricks no frontend. O Access Token nunca é exposto.
 
+    Sem public key o MP Bricks não inicializa e **nenhum** cliente consegue pagar
+    pelo site. Como a falha acontece no browser, ela não deixaria rastro algum —
+    por isso a ausência da chave é registrada em /admin/logs (com throttle de 1h
+    para não inundar o painel, já que o WordPress consulta este endpoint a cada
+    5 minutos).
+
     Returns:
         200: { "enabled": bool, "public_key": str }
     """
+    import time
+
     from app.services.configuracao_service import CHAVE_MP_PUBLIC_KEY, ConfiguracaoService
 
+    global _ultimo_log_public_key
+
     public_key = ConfiguracaoService.get(CHAVE_MP_PUBLIC_KEY) or ""
+
+    if not public_key:
+        agora = time.monotonic()
+        if agora - _ultimo_log_public_key > _CONFIG_LOG_THROTTLE_SEG:
+            _ultimo_log_public_key = agora
+            _registrar_log_erro(
+                reserva_id=None,
+                customer_name=None,
+                error_source="MP_BRICKS",
+                error_code="MP_PUBLIC_KEY_MISSING",
+                error_message=(
+                    "Public Key do Mercado Pago não configurada em Configurações. "
+                    "O checkout do site não carrega o formulário de pagamento para "
+                    "nenhum cliente até que a chave seja preenchida."
+                ),
+            )
+
     return jsonify({
         "enabled": bool(public_key),
         "public_key": public_key,
@@ -449,13 +455,46 @@ def webhook():
 
     logger.info("Webhook MP recebido: type=%s", data.get("type") or data.get("action"))
 
+    # payment_id da notificação — usado apenas para enriquecer o log de falha.
+    _notif_payment_id = str((data.get("data") or {}).get("id", "") or data.get("data_id", ""))
+
     try:
         result = MercadoPagoService.processar_webhook(data)
     except RuntimeError as exc:
         logger.error("Erro de configuração no webhook MP: %s", exc)
+        # Falha crítica e silenciosa: o cliente pagou no MP e a reserva nunca
+        # sai de PENDING, porque o Sistur não consegue confirmar o pagamento.
+        _registrar_log_erro(
+            reserva_id=None,
+            customer_name=None,
+            error_source="SISTUR_SYNC",
+            error_code="WEBHOOK_CONFIG_ERROR",
+            error_message=(
+                f"Webhook do Mercado Pago não pôde ser processado por erro de "
+                f"configuração: {exc}. Pagamentos confirmados no MP não estão "
+                f"atualizando as reservas."
+            ),
+            raw_payload={"mp_payment_id": _notif_payment_id, "notification": data},
+        )
         return jsonify({"erro": str(exc)}), 500
     except Exception as exc:
         logger.exception("Erro inesperado no webhook MP")
+        _registrar_log_erro(
+            reserva_id=None,
+            customer_name=None,
+            error_source="SISTUR_SYNC",
+            error_code="WEBHOOK_UNEXPECTED_ERROR",
+            error_message=(
+                f"Erro inesperado ao processar webhook do Mercado Pago "
+                f"(mp_payment_id={_notif_payment_id or 'desconhecido'}): {exc}. "
+                f"A reserva correspondente pode ter ficado sem confirmação de pagamento."
+            ),
+            raw_payload={
+                "mp_payment_id": _notif_payment_id,
+                "notification": data,
+                "exception": str(exc),
+            },
+        )
         return jsonify({"erro": "Erro interno.", "detalhe": str(exc)}), 500
 
     # O MP exige HTTP 200 para considerar a notificação processada com sucesso

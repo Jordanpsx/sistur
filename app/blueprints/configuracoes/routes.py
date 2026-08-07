@@ -58,6 +58,8 @@ from app.services.configuracao_service import (
     CHAVE_EMPRESA_RAZAO_SOCIAL,
     CHAVE_EMPRESA_CNPJ,
     CHAVE_EMPRESA_ENDERECO,
+    CHAVE_IA_HABILITADO,
+    CHAVE_IA_MODELO,
     CHAVE_MP_ACCESS_TOKEN,
     CHAVE_MP_PUBLIC_KEY,
     CHAVE_SYSTEM_TIMEZONE,
@@ -71,6 +73,10 @@ bp = Blueprint("configuracoes", __name__)
 
 _LABELS_ACAO = {acao: label_acao(acao) for acoes in PERMISSOES_DO_SISTEMA.values() for acao in acoes}
 _LABELS_MODULO = {modulo: label_modulo(modulo) for modulo in PERMISSOES_DO_SISTEMA}
+
+# Sugestões para o dropdown de modelo do Assistente de IA — apenas UI, a lista
+# não limita o que pode ser salvo (o campo "personalizado" aceita qualquer string).
+_IA_MODELOS_SUGERIDOS = ["gpt-4o-mini", "gpt-4o", "gpt-4.1-mini", "gpt-4.1"]
 
 
 # ---------------------------------------------------------------------------
@@ -276,6 +282,9 @@ def index():
         fusos_disponiveis=FUSOS_DISPONIVEIS,
         geofence_locations=geofence_locations,
         eventos_calendario=eventos_calendario,
+        ia_habilitado=todas.get(CHAVE_IA_HABILITADO, True),
+        ia_modelo=todas.get(CHAVE_IA_MODELO) or "",
+        ia_modelos_sugeridos=_IA_MODELOS_SUGERIDOS,
     )
 
 
@@ -504,6 +513,58 @@ def salvar_fuso_horario():
 
     ConfiguracaoService.set(CHAVE_SYSTEM_TIMEZONE, tz_str, ator_id=ator_id)
     flash(f"Fuso horário atualizado para {tz_str}.", "sucesso")
+    return redirect(url_for("configuracoes.index"))
+
+
+# ---------------------------------------------------------------------------
+# Assistente de IA — kill switch e modelo
+# ---------------------------------------------------------------------------
+
+@bp.route("/ia/toggle", methods=["POST"])
+@_login_required
+@_super_admin_required
+def toggle_ia():
+    """Liga ou desliga o Assistente de IA interno (kill switch).
+
+    Inverte `ia.habilitado`. Efeito imediato: com a IA desligada, toda
+    chamada a `/admin/ia/perguntar` passa a responder 503 sem consumir a
+    API da OpenAI — sem precisar de deploy nem acesso ao banco.
+
+    Returns:
+        JSON com o novo estado: {"habilitado": bool}.
+    """
+    estado_atual = bool(ConfiguracaoService.get(CHAVE_IA_HABILITADO, True))
+    novo_estado = not estado_atual
+
+    ConfiguracaoService.set(CHAVE_IA_HABILITADO, novo_estado, ator_id=_get_ator_id())
+
+    return jsonify({"habilitado": novo_estado})
+
+
+@bp.route("/ia/modelo", methods=["POST"])
+@_login_required
+@_super_admin_required
+def salvar_ia_modelo():
+    """Salva o modelo OpenAI usado pelo Assistente de IA.
+
+    Form fields:
+        ia_modelo (str): Identificador do modelo (ex.: 'gpt-4o-mini').
+            Vazio limpa a configuração e volta a usar o padrão do sistema
+            (env `SISTUR_OPENAI_MODEL` ou o hardcoded em `LLMService`).
+
+    Returns:
+        Redirect para o painel de configurações com flash de confirmação.
+    """
+    ator_id = _get_ator_id()
+    modelo = (request.form.get("ia_modelo") or "").strip()
+
+    if not modelo:
+        ConfiguracaoService.set(CHAVE_IA_MODELO, None, ator_id=ator_id)
+        flash("Modelo da IA restaurado para o padrão do sistema.", "sucesso")
+        return redirect(url_for("configuracoes.index"))
+
+    ConfiguracaoService.set(CHAVE_IA_MODELO, modelo, ator_id=ator_id)
+    flash(f"Modelo da IA atualizado para {modelo}.", "sucesso")
     return redirect(url_for("configuracoes.index"))
 
 

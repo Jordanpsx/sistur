@@ -598,7 +598,7 @@
         <!-- Right-side actions -->
         <div class="flex items-center gap-2.5 shrink-0">
           {% include '_avisos_bell.html' %}
-          {% include '_ia_chat_widget.html' %}
+          {% include '_ia_chat_toggle.html' %}
           {% block page_actions %}{% endblock %}
         </div>
 
@@ -660,6 +660,8 @@
   </script>
 
   {% block extra_js %}{% endblock %}
+
+  {% include '_ia_chat_widget.html' %}
 
 </body>
 </html>

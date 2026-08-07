@@ -1,0 +1,439 @@
+<!DOCTYPE html>
+<!--
+  Copyright (c) 2026 Jordan Barbosa Machado — All Rights Reserved
+  IA do Sistur — Configuração de multiplicadores e política por função
+-->
+<html lang="pt-BR">
+
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>{{ company_name }} | Configuração da IA</title>
+
+  {% include '_design_system.html' %}
+
+  <style>
+    * { box-sizing: border-box; }
+
+    body {
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      background-color: var(--c-bg);
+      margin: 0;
+      color: var(--c-text);
+    }
+
+    /* ─── Topbar ─── */
+    .topbar {
+      position: sticky; top: 0; z-index: 50;
+      background: color-mix(in srgb, var(--c-surface) 88%, transparent);
+      backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px);
+      border-bottom: 1px solid var(--c-border);
+    }
+    .topbar-inner {
+      max-width: 1100px; margin: 0 auto; padding: 0 1.5rem; height: 60px;
+      display: flex; align-items: center; justify-content: space-between; gap: 1rem;
+    }
+    .topbar-title { font-size: 0.9rem; font-weight: 700; color: var(--c-text); }
+    .topbar-sub { color: var(--c-text-muted); font-weight: 400; }
+    .topbar-back {
+      display: flex; align-items: center; gap: 0.375rem; min-height: 44px;
+      font-size: 0.8rem; font-weight: 600; color: var(--c-text-muted);
+      text-decoration: none; padding: 0.375rem 0.875rem;
+      border-radius: 8px; border: 1px solid var(--c-border); transition: all 0.15s;
+    }
+    .topbar-back:hover { background: var(--c-surface-2); border-color: var(--c-primary); color: var(--c-primary); }
+
+    /* ─── Page header ─── */
+    .page-header { background: linear-gradient(135deg, #4c1d95 0%, #6d28d9 100%); padding: 1.75rem 1.5rem; }
+    .page-header-inner { max-width: 1100px; margin: 0 auto; }
+    .page-header h1 { font-size: 1.4rem; font-weight: 800; color: #fff; margin: 0 0 0.2rem; letter-spacing: -0.02em; }
+    .page-header p { font-size: 0.78rem; color: rgba(255,255,255,0.6); margin: 0; }
+
+    .main { max-width: 1100px; margin: 0 auto; padding: 1.5rem 1.5rem 3rem; }
+
+    .card {
+      background: var(--c-surface); border: 1px solid var(--c-border);
+      border-radius: 14px; padding: 1.5rem; margin-bottom: 1.25rem;
+    }
+    .card-title { font-size: 0.95rem; font-weight: 800; color: var(--c-text); margin: 0 0 0.25rem; }
+    .card-desc { font-size: 0.8rem; color: var(--c-text-muted); margin: 0 0 1.25rem; line-height: 1.5; }
+
+    .table-scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.83rem; min-width: 620px; }
+    thead { background: var(--c-surface-2); border-bottom: 1px solid var(--c-border); }
+    thead th {
+      text-align: left; padding: 0.7rem 0.85rem; font-size: 0.65rem; font-weight: 700;
+      letter-spacing: 0.08em; text-transform: uppercase; color: var(--c-text-muted); white-space: nowrap;
+    }
+    tbody tr { border-bottom: 1px solid color-mix(in srgb, var(--c-border) 60%, transparent); }
+    tbody tr:last-child { border-bottom: none; }
+    tbody td { padding: 0.6rem 0.85rem; vertical-align: middle; }
+    .td-mono { font-family: 'DM Mono', monospace; font-size: 0.78rem; }
+
+    .badge {
+      display: inline-block; font-size: 0.62rem; font-weight: 700; letter-spacing: 0.05em;
+      text-transform: uppercase; padding: 0.2rem 0.55rem; border-radius: 99px;
+    }
+    .badge-on { background: color-mix(in srgb, #059669 12%, var(--c-surface)); color: color-mix(in srgb, #059669 90%, var(--c-text)); }
+    .badge-off { background: var(--c-surface-2); color: var(--c-text-muted); }
+    .badge-warn { background: color-mix(in srgb, #d97706 14%, var(--c-surface)); color: color-mix(in srgb, #d97706 92%, var(--c-text)); }
+
+    .form-input, .form-select {
+      width: 100%; min-height: 44px; padding: 0 0.75rem;
+      border: 1px solid var(--c-border); border-radius: 8px;
+      background: var(--c-surface-2); color: var(--c-text);
+      font-family: inherit; font-size: 0.85rem;
+    }
+    .form-select { cursor: pointer; }
+    .form-input:focus, .form-select:focus { outline: none; border-color: var(--c-primary); background: var(--c-surface); }
+
+    .btn {
+      display: inline-flex; align-items: center; justify-content: center; gap: 0.35rem;
+      min-height: 44px; padding: 0 1.1rem; border-radius: 8px;
+      font-size: 0.82rem; font-weight: 600; font-family: inherit;
+      cursor: pointer; border: 1px solid var(--c-border);
+      background: var(--c-surface); color: var(--c-text); text-decoration: none;
+    }
+    .btn-primary { background: var(--c-primary); border-color: var(--c-primary); color: #fff; }
+    .btn-primary:hover { background: color-mix(in srgb, var(--c-primary) 82%, #000); }
+    .btn-quiet { background: transparent; color: var(--c-text-muted); }
+    .btn-quiet:hover { background: var(--c-danger-bg); color: var(--c-danger-fg); border-color: color-mix(in srgb, var(--c-danger-fg) 35%, transparent); }
+
+    .grid-preco {
+      display: grid; grid-template-columns: 1fr; gap: 0.75rem; align-items: end;
+      padding-top: 1.25rem; margin-top: 1rem; border-top: 1px solid var(--c-border);
+    }
+    @media (min-width: 768px) {
+      .grid-preco { grid-template-columns: 2fr 1fr auto auto; }
+    }
+    .field-label {
+      display: block; font-size: 0.65rem; font-weight: 700; letter-spacing: 0.06em;
+      text-transform: uppercase; color: var(--c-text-muted); margin-bottom: 0.3rem;
+    }
+    .check-row { display: flex; align-items: center; gap: 0.4rem; min-height: 44px; }
+
+    .flash-list { list-style: none; padding: 0; margin: 0 0 1rem; }
+    .flash-msg { padding: 0.75rem 1rem; border-radius: 10px; font-size: 0.85rem; margin-bottom: 0.5rem; }
+    .flash-sucesso { background: var(--c-success-bg); color: var(--c-success-fg); border: 1px solid var(--c-success-bd); }
+    .flash-erro { background: var(--c-danger-bg); color: var(--c-danger-fg); border: 1px solid var(--c-danger-bd); }
+    .flash-aviso { background: var(--c-warning-bg); color: var(--c-warning-fg); border: 1px solid var(--c-warning-bd); }
+
+    .nota {
+      font-size: 0.75rem; color: var(--c-text-muted); line-height: 1.5;
+      background: var(--c-surface-2); border-radius: 8px; padding: 0.75rem 0.9rem; margin-top: 1rem;
+    }
+    .empty { padding: 2rem 1rem; text-align: center; color: var(--c-text-muted); font-size: 0.85rem; }
+
+    /* ─── Checkboxes de modelos por função ─── */
+    .checks { display: flex; flex-wrap: wrap; gap: 0.3rem 0.75rem; }
+    .check-modelo {
+      display: inline-flex; align-items: center; gap: 0.35rem;
+      min-height: 36px; cursor: pointer; user-select: none;
+    }
+    .check-modelo input { width: 18px; height: 18px; cursor: pointer; flex-shrink: 0; }
+    .sem-modelos { font-size: 0.75rem; color: var(--c-text-muted); font-style: italic; }
+
+    /* ─── Seletor de modelos da OpenAI ─── */
+    .buscar-modelos {
+      display: flex; align-items: center; gap: 0.75rem; flex-wrap: wrap;
+      margin-top: 1.25rem; padding-top: 1.25rem; border-top: 1px solid var(--c-border);
+    }
+    .status-modelos { font-size: 0.78rem; color: var(--c-text-muted); }
+    .lista-modelos {
+      margin-top: 0.875rem; padding: 0.875rem;
+      background: var(--c-surface-2); border-radius: 10px;
+    }
+    .lista-modelos-ajuda {
+      margin: 0 0 0.75rem; font-size: 0.75rem; line-height: 1.5; color: var(--c-text-muted);
+    }
+    .lista-modelos-ajuda a { color: var(--c-primary); }
+    .chips { display: flex; flex-wrap: wrap; gap: 0.4rem; }
+    .chip {
+      display: inline-flex; align-items: center; gap: 0.35rem;
+      min-height: 36px; padding: 0 0.7rem; border-radius: 99px;
+      border: 1px solid var(--c-border); background: var(--c-surface);
+      color: var(--c-text); font-family: 'DM Mono', monospace; font-size: 0.75rem;
+      cursor: pointer;
+    }
+    .chip:hover { border-color: var(--c-primary); color: var(--c-primary); }
+    .chip.tem-preco { opacity: 0.55; }
+    .chip-check { color: #059669; font-size: 0.7rem; }
+
+    @media (max-width: 640px) {
+      .topbar-inner { padding: 0 1rem; }
+      .page-header { padding: 1.25rem 1rem; }
+      .page-header h1 { font-size: 1.15rem; }
+      .main { padding: 1rem 1rem 2.5rem; }
+      .card { padding: 1.1rem; }
+    }
+  </style>
+</head>
+
+<body>
+
+  <header class="topbar">
+    <div class="topbar-inner">
+      <span class="topbar-title">
+        {{ company_name | e }}
+        <span class="topbar-sub">| Configuração da IA</span>
+      </span>
+      <a href="{{ url_for('ia.index') }}" class="topbar-back">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none">
+          <path d="M19 12H5M12 5l-7 7 7 7" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+        Assistente IA
+      </a>
+    </div>
+  </header>
+
+  <div class="page-header">
+    <div class="page-header-inner">
+      <h1>Configuração da IA</h1>
+      <p>Multiplicador de consumo por modelo, modelos liberados e cota diária por função.</p>
+    </div>
+  </div>
+
+  <main class="main">
+
+    {% with messages = get_flashed_messages(with_categories=true) %}
+    {% if messages %}
+    <ul class="flash-list">
+      {% for category, message in messages %}
+      <li class="flash-msg flash-{{ category }}">{{ message | e }}</li>
+      {% endfor %}
+    </ul>
+    {% endif %}
+    {% endwith %}
+
+    <!-- ── Política por função ─── -->
+    <div class="card">
+      <p class="card-title">Modelos e cota por função</p>
+      <p class="card-desc">
+        Marque os modelos que cada função pode escolher no chat — <strong>o primeiro marcado
+        vira o padrão</strong> dela. A cota é uma só, em <strong>tokens ponderados</strong>, e vale
+        <strong>por pessoa</strong> (duas pessoas na mesma função têm cada uma seu orçamento).
+        Cota em branco = sem limite; nenhum modelo marcado = só o padrão global
+        (<code class="td-mono">{{ modelo_padrao_global }}</code>), sem seletor no chat.
+      </p>
+
+      {% for linha in linhas %}
+      <form id="f-role-{{ linha.role.id }}" method="POST" action="{{ url_for('ia.config_salvar_funcao') }}">
+        <input type="hidden" name="role_id" value="{{ linha.role.id }}" />
+      </form>
+      {% endfor %}
+
+      <div class="table-scroll">
+        <table>
+          <thead>
+            <tr>
+              <th>Função</th>
+              <th>Modelos liberados</th>
+              <th>Cota diária (tokens)</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody>
+            {# <form> como filho direto de <tr> é inválido — os forms ficam
+               fora da tabela e os campos os referenciam via atributo form=. #}
+            {% for linha in linhas %}
+            <tr>
+              <td>
+                <strong>{{ linha.role.nome }}</strong>
+                {% if linha.role.is_super_admin %}
+                <br><span class="badge badge-warn">super admin</span>
+                {% endif %}
+              </td>
+              <td>
+                {% if modelos_disponiveis %}
+                <div class="checks">
+                  {% for modelo in modelos_disponiveis %}
+                  <label class="check-modelo">
+                    <input type="checkbox" name="modelos" value="{{ modelo }}"
+                           form="f-role-{{ linha.role.id }}"
+                           {% if modelo in linha.modelos %}checked{% endif %} />
+                    <span class="td-mono">{{ modelo }}</span>
+                  </label>
+                  {% endfor %}
+                </div>
+                {% else %}
+                <span class="sem-modelos">Cadastre multiplicadores abaixo para liberar modelos.</span>
+                {% endif %}
+              </td>
+              <td>
+                <input class="form-input" type="text" name="limite_diario" inputmode="numeric"
+                       form="f-role-{{ linha.role.id }}"
+                       value="{{ linha.limite if linha.limite is not none else '' }}"
+                       placeholder="sem cota" aria-label="Cota diária de {{ linha.role.nome }}" />
+              </td>
+              <td>
+                <button type="submit" class="btn btn-primary" form="f-role-{{ linha.role.id }}">Salvar</button>
+              </td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+
+      <p class="nota">
+        A cota é única de propósito. Um teto separado por modelo seria burlável: bastaria
+        esgotar a cota do modelo barato e trocar para o caro para ganhar orçamento novo.
+        Com cota única, trocar de modelo nunca devolve crédito já gasto — só muda a
+        velocidade com que o saldo restante queima, conforme o multiplicador.
+      </p>
+    </div>
+
+    <!-- ── Multiplicadores ─── -->
+    <div class="card">
+      <p class="card-title">Multiplicador por modelo</p>
+      <p class="card-desc">
+        Quantos tokens de cota cada token real consome. O modelo base vale <strong>1,00</strong>;
+        um modelo ~30x mais caro deve valer <strong>30,00</strong> para queimar a cota na mesma
+        proporção. É uma razão entre modelos, não um preço — só muda quando a OpenAI altera a
+        relação de preços entre eles, o que é bem mais estável que o valor absoluto em reais.
+        Modelo sem multiplicador cadastrado consome de face (1,00).
+      </p>
+
+      <div class="table-scroll">
+        <table>
+          <thead>
+            <tr>
+              <th>Modelo</th>
+              <th>Multiplicador</th>
+              <th>Status</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody>
+            {% if multiplicadores %}
+            {% for m in multiplicadores %}
+            <tr>
+              <td class="td-mono">{{ m.modelo }}</td>
+              <td class="td-mono">{{ '%.2f'|format(m.multiplicador) }}&times;</td>
+              <td>
+                {% if m.ativo %}
+                <span class="badge badge-on">ativo</span>
+                {% else %}
+                <span class="badge badge-off">inativo</span>
+                {% endif %}
+              </td>
+              <td>
+                <form method="POST" action="{{ url_for('ia.config_remover_multiplicador') }}"
+                      onsubmit="return confirm('Remover o multiplicador de {{ m.modelo }}?');">
+                  <input type="hidden" name="modelo" value="{{ m.modelo }}" />
+                  <button type="submit" class="btn btn-quiet">Remover</button>
+                </form>
+              </td>
+            </tr>
+            {% endfor %}
+            {% else %}
+            <tr>
+              <td colspan="4">
+                <div class="empty">Nenhum modelo cadastrado. Adicione abaixo para liberá-los às funções.</div>
+              </td>
+            </tr>
+            {% endif %}
+          </tbody>
+        </table>
+      </div>
+
+      <div class="buscar-modelos">
+        <button type="button" class="btn" id="btnBuscarModelos">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <path d="M21 2v6h-6M3 12a9 9 0 0 1 15-6.7L21 8M3 22v-6h6M21 12a9 9 0 0 1-15 6.7L3 16"
+                  stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+          Buscar modelos da OpenAI
+        </button>
+        <span id="statusModelos" class="status-modelos"></span>
+      </div>
+
+      <div id="listaModelos" class="lista-modelos" hidden>
+        <p class="lista-modelos-ajuda">
+          Modelos que a chave configurada libera. Clique para preencher o campo abaixo.
+          Para calibrar o multiplicador, compare os preços em
+          <a href="https://openai.com/api/pricing/" target="_blank" rel="noopener">openai.com/api/pricing</a>
+          — a OpenAI não expõe valores por API.
+        </p>
+        <div id="chipsModelos" class="chips"></div>
+      </div>
+
+      <form method="POST" action="{{ url_for('ia.config_salvar_multiplicador') }}" class="grid-preco">
+        <div>
+          <label class="field-label" for="modelo">Modelo</label>
+          <input class="form-input" type="text" id="modelo" name="modelo"
+                 placeholder="gpt-4o-mini" autocomplete="off" required />
+        </div>
+        <div>
+          <label class="field-label" for="multiplicador">Multiplicador</label>
+          <input class="form-input" type="text" id="multiplicador" name="multiplicador"
+                 inputmode="decimal" placeholder="1.00" required />
+        </div>
+        <div class="check-row">
+          <input type="checkbox" id="ativo" name="ativo" value="1" checked
+                 style="width:20px;height:20px;cursor:pointer;" />
+          <label for="ativo" style="font-size:0.8rem;cursor:pointer;">Ativo</label>
+        </div>
+        <button type="submit" class="btn btn-primary">Salvar multiplicador</button>
+      </form>
+    </div>
+
+  </main>
+
+  <script>
+    (() => {
+      const btn = document.getElementById("btnBuscarModelos");
+      const status = document.getElementById("statusModelos");
+      const lista = document.getElementById("listaModelos");
+      const chips = document.getElementById("chipsModelos");
+      const campoModelo = document.getElementById("modelo");
+
+      btn.addEventListener("click", async () => {
+        btn.disabled = true;
+        status.textContent = "Consultando a OpenAI...";
+        try {
+          const resp = await fetch("{{ url_for('ia.config_modelos_disponiveis') }}");
+          const data = await resp.json();
+
+          if (!data.ok) {
+            status.textContent = data.erro || "Não foi possível listar os modelos.";
+            return;
+          }
+
+          chips.innerHTML = "";
+          for (const modelo of data.modelos) {
+            const chip = document.createElement("button");
+            chip.type = "button";
+            chip.className = "chip" + (modelo.configurado ? " tem-preco" : "");
+            chip.title = modelo.configurado
+              ? "Já tem multiplicador — clique para atualizar"
+              : "Clique para preencher o campo Modelo";
+            chip.textContent = modelo.id;
+            if (modelo.configurado) {
+              const check = document.createElement("span");
+              check.className = "chip-check";
+              check.textContent = "✓";
+              chip.appendChild(check);
+            }
+            chip.addEventListener("click", () => {
+              campoModelo.value = modelo.id;
+              campoModelo.focus();
+            });
+            chips.appendChild(chip);
+          }
+
+          const semConfig = data.modelos.filter((m) => !m.configurado).length;
+          status.textContent =
+            data.modelos.length + " modelo(s) disponível(is) · " + semConfig + " sem multiplicador";
+          lista.hidden = false;
+        } catch (err) {
+          status.textContent = "Falha de rede ao consultar os modelos.";
+        } finally {
+          btn.disabled = false;
+        }
+      });
+    })();
+  </script>
+
+</body>
+
+</html>

@@ -74,6 +74,21 @@
         </label>
       </div>
 
+      <!-- Same-day booking cutoff -->
+      <div class="mb-5">
+        <label class="r-label" for="same_day_cutoff_time">Horário limite para reserva no mesmo dia</label>
+        <input type="time"
+               id="same_day_cutoff_time"
+               name="same_day_cutoff_time"
+               class="r-input"
+               value="{{ category.same_day_cutoff_time.strftime('%H:%M') if category and category.same_day_cutoff_time else '' }}" />
+        <p class="r-hint">
+          Opcional. Depois deste horário, reservas via site ou bot com check-in para HOJE são
+          recusadas automaticamente. Deixe em branco para não aplicar limite. Não afeta vendas
+          feitas pelo balcão (o operador avalia a disponibilidade real no local).
+        </p>
+      </div>
+
       <div class="flex items-center gap-3 pt-2">
         <button type="submit"
                 class="inline-flex items-center gap-1.5 px-4 py-2.5 bg-teal-600 hover:bg-teal-700

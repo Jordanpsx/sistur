@@ -24,6 +24,8 @@ import re
 import uuid
 from datetime import datetime, timedelta, timezone
 
+from app.services.integration_log_service import IntegrationLogService
+
 logger = logging.getLogger(__name__)
 
 # Regex para detectar external_reference no formato UUID (novo) vs. legado (ausente/string)
@@ -325,6 +327,34 @@ class MercadoPagoService:
         reserva = db.session.get(Reserva, reserva_id)
         if not reserva or reserva.deleted_at is not None:
             raise ValueError(f"Reserva {reserva_id} não encontrada ou foi deletada.")
+
+        # Soft lock vencido: o cliente demorou no checkout e o estoque já pode ter
+        # sido tomado por outra reserva. O pagamento NÃO é bloqueado (isso quebraria
+        # PIX de última hora), mas precisa ficar visível — é a origem típica de
+        # "paguei e minha vaga sumiu" e hoje não deixava nenhum rastro.
+        if (
+            reserva.expires_at is not None
+            and reserva.status == ReservaStatus.PENDING
+        ):
+            expira = reserva.expires_at
+            if expira.tzinfo is None:
+                expira = expira.replace(tzinfo=timezone.utc)
+            if expira < datetime.now(timezone.utc):
+                IntegrationLogService.registrar(
+                    error_source="SISTUR_QR",
+                    error_code="PAYMENT_ON_EXPIRED_RESERVA",
+                    error_message=(
+                        f"Pagamento iniciado para a reserva #{reserva_id} com soft lock "
+                        f"já expirado em {expira.isoformat()}. O estoque pode ter sido "
+                        f"liberado para outro cliente — verificar overbooking."
+                    ),
+                    reserva_id=reserva_id,
+                    customer_name=reserva.customer_name,
+                    raw_payload={
+                        "expires_at": expira.isoformat(),
+                        "payment_method_id": dados.get("payment_method_id"),
+                    },
+                )
 
         payment_method_id = dados.get("payment_method_id", "")
         payment_type = dados.get("payment_type", "")
@@ -1345,6 +1375,26 @@ class MercadoPagoService:
             logger.warning(
                 "Webhook novo: PaymentTransaction %s não encontrada.", transaction_id
             )
+            if mp_status == "approved":
+                # Dinheiro recebido no MP sem transação correspondente no Sistur:
+                # nenhuma reserva será confirmada e o cliente vai reclamar.
+                # Precisa aparecer em /admin/logs para conciliação manual.
+                IntegrationLogService.registrar(
+                    error_source="SISTUR_SYNC",
+                    error_code="WEBHOOK_ORPHAN_TRANSACTION",
+                    error_message=(
+                        f"Pagamento aprovado no Mercado Pago (mp_payment_id={payment_id}) "
+                        f"referencia a transação {transaction_id}, que não existe no Sistur. "
+                        f"O pagamento não foi vinculado a nenhuma reserva — conciliar manualmente."
+                    ),
+                    raw_payload={
+                        "mp_payment_id": payment_id,
+                        "transaction_id": transaction_id,
+                        "transaction_amount": mp_payment.get("transaction_amount"),
+                        "payer_email": (mp_payment.get("payer") or {}).get("email"),
+                    },
+                    status_detail=mp_payment.get("status_detail"),
+                )
             return {"msg": f"PaymentTransaction {transaction_id} não encontrada."}
 
         # Atualiza campos de rastreio (mesmo que status não mude)
@@ -1495,6 +1545,24 @@ class MercadoPagoService:
             logger.warning(
                 "Webhook legado: nenhuma Reserva com payment_id=%s.", payment_id
             )
+            if mp_status == "approved":
+                # Pagamento aprovado sem reserva vinculada — mesmo cenário órfão do
+                # caminho novo: cliente pagou e nada foi confirmado.
+                IntegrationLogService.registrar(
+                    error_source="SISTUR_SYNC",
+                    error_code="WEBHOOK_ORPHAN_PAYMENT",
+                    error_message=(
+                        f"Pagamento aprovado no Mercado Pago (mp_payment_id={payment_id}) "
+                        f"sem reserva correspondente no Sistur. O pagamento não confirmou "
+                        f"nenhuma reserva — conciliar manualmente."
+                    ),
+                    raw_payload={
+                        "mp_payment_id": payment_id,
+                        "transaction_amount": mp_payment.get("transaction_amount"),
+                        "payer_email": (mp_payment.get("payer") or {}).get("email"),
+                    },
+                    status_detail=mp_payment.get("status_detail"),
+                )
             return {"msg": f"Reserva com payment_id={payment_id} não encontrada."}
 
         if mp_status == "approved" and reserva.status not in (

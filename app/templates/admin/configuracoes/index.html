@@ -100,6 +100,7 @@
     .icon-estoque     { background: color-mix(in srgb, #ea580c 12%, var(--c-surface)); color: color-mix(in srgb, #ea580c 90%, var(--c-text)); }
     .icon-restaurante { background: color-mix(in srgb, #059669 12%, var(--c-surface)); color: color-mix(in srgb, #059669 90%, var(--c-text)); }
     .icon-financeiro  { background: color-mix(in srgb, #0284c7 12%, var(--c-surface)); color: color-mix(in srgb, #0284c7 90%, var(--c-text)); }
+    .icon-ia          { background: color-mix(in srgb, #7c3aed 12%, var(--c-surface)); color: color-mix(in srgb, #7c3aed 90%, var(--c-text)); }
 
     /* ─── Responsive ─── */
     @media (max-width: 640px) {
@@ -213,6 +214,7 @@
         <button class="tab-btn" role="tab" data-tab="calendario" aria-selected="false">Calendário Global</button>
         <button class="tab-btn" role="tab" data-tab="mercadopago" aria-selected="false">Mercado Pago</button>
         <button class="tab-btn" role="tab" data-tab="fuso-horario" aria-selected="false">Fuso Horário</button>
+        <button class="tab-btn" role="tab" data-tab="ia" aria-selected="false">Assistente IA</button>
       </div>
     </div>
   </div>
@@ -677,6 +679,73 @@
       </div>
     </div>
 
+    <!-- ── Tab: Assistente IA ─── -->
+    <div id="tab-ia" class="tab-panel" role="tabpanel">
+
+      <div class="section-card">
+        <div style="margin-bottom:1.25rem;">
+          <p class="section-title">Kill Switch</p>
+          <p class="section-desc" style="margin-top:.2rem;">
+            Desliga o Assistente de IA (<code class="code-inline">/admin/ia/</code>) para todo mundo,
+            imediatamente, sem deploy. Com a IA desligada, o chat responde que está indisponível e
+            nenhuma chamada é feita à OpenAI — o gasto para nesse instante.
+          </p>
+        </div>
+
+        <div class="module-row">
+          <div class="module-info">
+            <div class="module-icon icon-ia">🤖</div>
+            <div>
+              <p class="module-name">Assistente de IA</p>
+              <p class="module-status {% if ia_habilitado %}status-on{% else %}status-off{% endif %}" id="status-ia">
+                {% if ia_habilitado %}Ativo{% else %}Desativado{% endif %}
+              </p>
+            </div>
+          </div>
+          <label class="switch" id="switch-ia" title="Ligar/desligar o Assistente de IA">
+            <input type="checkbox" {% if ia_habilitado %}checked{% endif %}
+              onchange="toggleIA(this)" aria-label="Assistente de IA" />
+            <span class="slider"></span>
+          </label>
+        </div>
+      </div>
+
+      <div class="section-card">
+        <div style="margin-bottom:1.25rem;">
+          <p class="section-title">Modelo</p>
+          <p class="section-desc" style="margin-top:.2rem;">
+            Modelo OpenAI usado pelo Assistente de IA em todas as respostas e chamadas de
+            ferramenta. Deixe em branco para usar o padrão do sistema
+            (<code class="code-inline">gpt-4o-mini</code>, salvo override por variável de ambiente).
+          </p>
+        </div>
+
+        <form method="POST" action="{{ url_for('configuracoes.salvar_ia_modelo') }}">
+          <div class="form-group">
+            <label class="form-label" for="ia_modelo">Modelo</label>
+            <select class="form-input" id="ia_modelo_select" style="cursor:pointer;"
+              onchange="document.getElementById('ia_modelo').value = this.value">
+              <option value="">— selecione um sugerido —</option>
+              {% for modelo in ia_modelos_sugeridos %}
+              <option value="{{ modelo }}" {% if modelo == ia_modelo %}selected{% endif %}>{{ modelo }}</option>
+              {% endfor %}
+            </select>
+            <p class="form-hint">
+              Ou digite qualquer identificador de modelo diretamente no campo abaixo.
+            </p>
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="ia_modelo">Modelo (personalizado)</label>
+            <input class="form-input" type="text" id="ia_modelo" name="ia_modelo"
+              value="{{ ia_modelo }}" placeholder="gpt-4o-mini" autocomplete="off" />
+            <p class="form-hint">Campo vazio = usa o padrão do sistema.</p>
+          </div>
+          <button type="submit" class="btn-primary">Salvar Modelo</button>
+        </form>
+      </div>
+
+    </div>
+
   </main>
 
   <!-- ── Modal: Editar Evento do Calendário ─── -->
@@ -780,6 +849,30 @@
         checkbox.checked = data.ativo;
         statusEl.textContent = data.ativo ? 'Ativo' : 'Desativado';
         statusEl.className = 'module-status ' + (data.ativo ? 'status-on' : 'status-off');
+      } catch (err) {
+        checkbox.checked = !checkbox.checked;
+        alert('Erro ao alterar configuração. Tente novamente.');
+      } finally {
+        switchEl.classList.remove('loading');
+        checkbox.disabled = false;
+      }
+    }
+
+    // ── Assistente IA — kill switch ──────────────────────────────────────────
+    async function toggleIA(checkbox) {
+      const switchEl = document.getElementById('switch-ia');
+      const statusEl = document.getElementById('status-ia');
+      switchEl.classList.add('loading');
+      checkbox.disabled = true;
+      try {
+        const res = await fetch('/admin/configuracoes/ia/toggle', {
+          method: 'POST', headers: { 'X-Requested-With': 'XMLHttpRequest' }
+        });
+        if (!res.ok) throw new Error('Erro na requisição');
+        const data = await res.json();
+        checkbox.checked = data.habilitado;
+        statusEl.textContent = data.habilitado ? 'Ativo' : 'Desativado';
+        statusEl.className = 'module-status ' + (data.habilitado ? 'status-on' : 'status-off');
       } catch (err) {
         checkbox.checked = !checkbox.checked;
         alert('Erro ao alterar configuração. Tente novamente.');

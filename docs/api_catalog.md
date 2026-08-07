@@ -104,14 +104,17 @@ Employee dashboard page.
 ## Module: IA Interna (`/admin/ia`)
 
 Assistente administrativo nativo do Sistur. Executa dentro do Flask, usando
-`LLMService` e tools in-process de Reservas/RH. Nesta fase, o acesso é restrito
-a `super_admin`.
+`LLMService` e tools in-process de Reservas/RH.
+
+**Duas camadas de acesso:** usar o assistente exige a permissão RBAC `ia.usar`;
+administrar a IA (segredos, logs, multiplicadores e cota por função) exige
+`Funcionario.role.is_super_admin=True`.
 
 ### `GET /admin/ia/`
 
 Renderiza o chat interno da IA.
 
-**Auth required:** Yes, `Funcionario.role.is_super_admin=True`
+**Auth required:** Yes, permissão `ia.usar`
 **Response:** `200 text/html` — `admin/ia/chat.html`
 
 ---
@@ -129,6 +132,7 @@ Executa uma rodada do assistente com histórico enviado pelo cliente.
 |---|---|---|---|
 | `mensagem` | string | Yes | Pergunta atual do operador |
 | `historico` | array | No | Mensagens anteriores `{role, content}`; limitado no backend |
+| `modelo` | string | No | Modelo escolhido no seletor do chat. **Revalidado no servidor** contra a lista da função — o select é conveniência de UI, nunca a fonte de autorização. Ausente usa o padrão da função |
 
 **Success response:** `200 application/json`
 
@@ -176,8 +180,10 @@ bloqueios por permissão.
 |---|---|---|
 | `400` | `{ "ok": false, "erro": "Mensagem vazia." }` | Payload sem pergunta |
 | `401` | `{ "ok": false, "erro": "Sessão expirada..." }` | Sem sessão ativa |
-| `403` | `{ "ok": false, "erro": "Sem permissão..." }` | Não-super-admin |
+| `403` | `{ "ok": false, "erro": "Sem permissão..." }` | Sem `ia.usar`, ou `modelo` pedido fora da lista da função (nesse caso a API não chega a ser chamada) |
+| `429` | `{ "ok": false, "erro": "Cota diária de IA esgotada (… tokens)." }` | Operador esgotou a cota diária de tokens ponderados da sua função (`IARoleConfig.limite_diario_tokens`). Verificado antes da chamada — não consome API. |
 | `503` | `{ "ok": false, "erro": "..." }` | IA desabilitada ou indisponível |
+| `200` | `{ "ok": false, "erro": "A operação atingiu o limite de etapas..." }` | Loop de ferramentas atingiu `LLMService._MAX_TOOL_ROUNDS` sem resposta final — falha explícita, nunca uma `resposta` vazia sem explicação. Registrado em `IAUsageLog(sucesso=False)`. |
 
 **Tools de RH disponíveis ao assistente (1.3, in-process — `AIToolsService`):**
 `listar_funcionarios_ativos`, `saldo_banco_horas`, `folha_ponto_resumo`,
@@ -187,6 +193,197 @@ duas últimas dependiam dos módulos 2.1–2.4 (concluídos). Todas exigem
 sem `funcionarios.view_all`/super admin, o operador só vê funcionários da
 própria área — mesmo padrão do audit viewer, também aplicado a
 `RHService.listar_com_filtros` (páginas `/rh/funcionarios` e dashboard).
+
+---
+
+### `GET /admin/ia/chats`
+
+Lista as conversas salvas do operador logado, para a barra lateral do chat.
+Sem decorators de página (igual a `/perguntar`) — chamada por `fetch()`, não
+navegação; erros de auth voltam como JSON, nunca redirect/abort HTML.
+
+**Auth required:** Yes, `Funcionario.role.is_super_admin=True` (checado manualmente, resposta JSON 401/403)
+**Response:** `200 application/json`
+
+```json
+{
+  "favoritos": [{"id": 1, "titulo": "...", "favorito": true, "historico": [...], "atualizado_em": "..."}],
+  "recentes": [{"id": 2, "titulo": "...", "favorito": false, "historico": [...], "atualizado_em": "..."}]
+}
+```
+
+No máximo 5 `favoritos` e 10 `recentes` (15 no total) — ver `IAChatSessionService`.
+Cada item já inclui o `historico` completo, para reabrir a conversa sem uma
+segunda chamada.
+
+---
+
+### `POST /admin/ia/chats`
+
+Cria uma nova conversa salva, ou atualiza uma existente do mesmo operador.
+
+**Auth required:** Yes, `Funcionario.role.is_super_admin=True`
+**Content-Type:** `application/json`
+
+**Request body:**
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `id` | int | No | ID de uma sessão existente para atualizar. Ausente cria uma nova. |
+| `historico` | array | Yes | Mensagens `{role, content}` — vazio ou inválido é rejeitado |
+| `titulo` | string | No | Título explícito. Sem ele, derivado das primeiras palavras da 1ª mensagem do operador. |
+
+**Success response:** `200 application/json` — `{"ok": true, "chat": {...}}`
+
+**Error responses:**
+
+| Status | Condição |
+|---|---|
+| `400` | `historico` vazio/inválido, ou `id` não pertence ao operador logado (mesma mensagem de "não encontrada" de um ID inexistente — não vaza a existência de conversas de outro operador) |
+| `401` / `403` | Sessão expirada / não-super-admin |
+
+**Regra de retenção (Regra A):** ao criar uma nova conversa, se o total de
+conversas **não-favoritas** do operador ultrapassar 10, a mais antiga é
+descartada automaticamente. Favoritas não contam para esse limite.
+
+**Retenção do histórico em si:** o array `historico` é truncado nas 60
+mensagens mais recentes na gravação (limite fixo em `IAChatSessionService`),
+para uma conversa muito longa não fazer a tabela crescer sem controle.
+
+---
+
+### `POST /admin/ia/chats/<int:chat_id>/favorite`
+
+Alterna (`toggle`) o status de favorito de uma conversa salva do operador logado.
+
+**Auth required:** Yes, `Funcionario.role.is_super_admin=True`
+**Success response:** `200 application/json` — `{"ok": true, "chat": {...}}`
+
+**Error responses:**
+
+| Status | Condição |
+|---|---|
+| `400` | `{"ok": false, "erro": "Limite de favoritos atingido."}` — operador já tem 5 conversas favoritadas (Regra B). Desfavoritar nunca é bloqueado. |
+| `404` | Conversa não encontrada ou não pertence ao operador logado |
+
+---
+
+### `PATCH /admin/ia/chats/<int:chat_id>/titulo`
+
+Renomeia uma conversa salva do operador logado. Não altera o `historico`.
+
+**Auth required:** Yes, `Funcionario.role.is_super_admin=True`
+**Content-Type:** `application/json`
+
+**Request body:**
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `titulo` | string | Yes | Novo título (não pode ser vazio) |
+
+**Success response:** `200 application/json` — `{"ok": true, "chat": {...}}`
+
+**Error responses:**
+
+| Status | Condição |
+|---|---|
+| `400` | `titulo` vazio |
+| `404` | Conversa não encontrada ou não pertence ao operador logado |
+
+---
+
+### `GET /admin/ia/config`
+
+Painel de configuração da IA: multiplicador de consumo por modelo e política
+(modelos liberados + cota diária de tokens) por função.
+
+**Auth required:** Yes, `Funcionario.role.is_super_admin=True`
+**Response:** `200 text/html` — `admin/ia/config.html`
+
+---
+
+### `GET /admin/ia/config/modelos`
+
+Lista os modelos de chat que a chave da OpenAI configurada libera, marcando
+quais já têm preço cadastrado. Consulta `GET /v1/models` sob demanda (botão na
+tela), não a cada carregamento — é chamada de rede externa. Sem decorators de
+página: endpoint `fetch()`, erros de auth voltam como JSON.
+
+**Auth required:** Yes, `Funcionario.role.is_super_admin=True` (checado manualmente, resposta JSON 401/403)
+
+**Success response:** `200 application/json`
+
+```json
+{"ok": true, "modelos": [{"id": "gpt-4o", "configurado": false},
+                         {"id": "gpt-4o-mini", "configurado": true}]}
+```
+
+**Error responses:** `503` se a IA estiver desabilitada, sem chave, ou se a
+chamada à OpenAI falhar.
+
+> A OpenAI **não** expõe preço nessa API — o endpoint devolve apenas `id`,
+> `created`, `object` e `owned_by`. O multiplicador em `IAModelMultiplier`
+> continua sendo calibrado manualmente; esta rota serve para acertar o nome do
+> modelo e ver o que a chave libera.
+
+---
+
+### `POST /admin/ia/config/multiplicador`
+
+Cria ou atualiza o multiplicador de consumo de um modelo (upsert por `modelo`).
+
+**Auth required:** Yes, `Funcionario.role.is_super_admin=True`
+**Content-Type:** `application/x-www-form-urlencoded`
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `modelo` | string | Yes | Identificador do modelo (ex.: `gpt-4o-mini`) |
+| `multiplicador` | string | Yes | Quantos tokens de cota cada token real consome (aceita vírgula decimal). Deve ser > 0 |
+| `ativo` | string | No | Presente = modelo aparece nos seletores |
+
+**Success response:** `302` -> `GET /admin/ia/config`
+**Audit:** `AuditLog(module="ia_config")`
+
+---
+
+### `POST /admin/ia/config/multiplicador/remover`
+
+Remove o multiplicador de um modelo (idempotente). Sem multiplicador, o modelo
+volta a consumir de face (1,00).
+
+**Auth required:** Yes, `Funcionario.role.is_super_admin=True`
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `modelo` | string | Yes | Identificador do modelo a remover |
+
+**Success response:** `302` -> `GET /admin/ia/config`
+**Audit:** `AuditLog(module="ia_config")`
+
+---
+
+### `POST /admin/ia/config/funcao`
+
+Define os modelos liberados e a cota diária de tokens de uma função.
+
+**Auth required:** Yes, `Funcionario.role.is_super_admin=True`
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `role_id` | int | Yes | Função alvo |
+| `modelos` | list[str] | No | Ids de modelo liberados (checkboxes). O primeiro vira o padrão da função. Vazio = só o padrão global, sem seletor no chat |
+| `limite_diario` | string | No | Cota em tokens ponderados por operador/dia. Vazio = sem cota |
+
+**Success response:** `302` -> `GET /admin/ia/config`
+**Audit:** `AuditLog(module="ia_config")`
+
+> **Cota única com multiplicador, não teto por modelo.** Um teto separado por
+> modelo seria burlável: bastaria esgotar a cota do modelo barato e trocar para
+> o caro para ganhar orçamento novo. Aqui o consumo é
+> `total_tokens × multiplicador` acumulado num saldo único — trocar de modelo
+> nunca devolve crédito gasto, só muda a velocidade de queima. A cota é **por
+> pessoa**, verificada antes da chamada, e devolve `429` em
+> `/admin/ia/perguntar`.
 
 ---
 
@@ -229,6 +426,62 @@ Desativa um segredo permitido pelo catálogo.
 **Success response:** `302` -> `GET /admin/ia/segredos`
 
 **Audit:** `AuditLog(module="secrets")`
+
+---
+
+### `GET /admin/ia/logs`
+
+Painel de observabilidade do uso da IA interna — lista, pagina e filtra `IAUsageLog`
+(gravado por `LLMService._registrar_uso` a cada chamada à OpenAI). Somente leitura.
+
+**Auth required:** Yes, `Funcionario.role.is_super_admin=True`
+**Response:** `200 text/html` — `admin/ia/logs.html`
+
+**Query params:**
+
+| Param | Type | Required | Description |
+|---|---|---|---|
+| `modulo` | string | No | Filtra por módulo de origem (ex.: `assistente`, `reservas`) |
+| `status` | string | No | `sucesso` ou `erro` |
+| `data_inicio` | string (YYYY-MM-DD) | No | Início do período, UTC |
+| `data_fim` | string (YYYY-MM-DD) | No | Fim do período, UTC |
+| `page` | int | No | Página atual (default 1, 50 por página) |
+
+**Service:** `IAUsageService.listar()` — paginado, sem N+1 (nomes de operador resolvidos
+em uma query em lote por página; `IAUsageLog.ator_id` não tem FK por design).
+
+---
+
+## Module: Configurações — Assistente de IA
+
+### `POST /admin/configuracoes/ia/toggle`
+
+Liga/desliga o kill switch da IA (`ia.habilitado`). Efeito imediato — chamadas
+subsequentes a `/admin/ia/perguntar` retornam `503` sem consumir a API da OpenAI.
+
+**Auth required:** Yes, `Funcionario.role.is_super_admin=True`
+**Response:** `200 application/json` — `{"habilitado": bool}`
+
+**Audit:** `AuditLog(module="configuracoes")` via `ConfiguracaoService.set()`
+
+---
+
+### `POST /admin/configuracoes/ia/modelo`
+
+Salva o modelo OpenAI usado pelo Assistente de IA (`ia.modelo`).
+
+**Auth required:** Yes, `Funcionario.role.is_super_admin=True`
+**Content-Type:** `application/x-www-form-urlencoded`
+
+**Form fields:**
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `ia_modelo` | string | No | Identificador do modelo (ex.: `gpt-4o-mini`). Vazio limpa a configuração e volta ao padrão do sistema (env `SISTUR_OPENAI_MODEL` ou hardcoded em `LLMService`) |
+
+**Success response:** `302` -> `GET /admin/configuracoes/`
+
+**Audit:** `AuditLog(module="configuracoes")` via `ConfiguracaoService.set()`
 
 ---
 
@@ -1000,7 +1253,8 @@ Cria reserva via token Bearer (`QR_SERVICE_TOKEN`) — endpoint machine-to-machi
 **Auth required:** `Authorization: Bearer {QR_SERVICE_TOKEN}` (não usa sessão)
 **Permission required:** None (autenticação por token de serviço)
 **Response:** `201 application/json` — `{sucesso, reserva_id, group_id, expires_at}`
-**Errors:** `401` (token inválido), `400` (validação de campos ou divergência de preço), `403` (`CLIENT_BANNED`)
+**Errors:** `401` (token inválido), `400` (validação de campos ou divergência de preço), `403` (`CLIENT_BANNED`), `500` (erro inesperado — JSON, não HTML)
+**Observabilidade:** toda falha (400/403/500) grava um `IntegrationLog` com `error_source=SISTUR_SYNC` e código `INGEST_*`, visível em `/admin/logs`.
 **For full schema, see `docs/reservas/README.md` → `POST /api/internal/reservas/ingest`.**
 
 ---
@@ -1435,11 +1689,17 @@ Persiste um erro de integração de pagamento vindo do frontend WordPress.
 
 | Campo | Tipo | Obrigatório | Descrição |
 |---|---|---|---|
-| `error_source` | string | Sim | `MP_BRICKS` \| `WP_INTERNAL` \| `SISTUR_SYNC` |
+| `error_source` | string | Sim | `MP_BRICKS` \| `WP_INTERNAL` \| `SISTUR_SYNC` \| `SISTUR_QR` |
 | `error_message` | string | Sim | Descrição do erro (max 2000 chars) |
 | `reservation_id` | int | Não | ID da reserva no SISTUR, se disponível |
+| `customer_name` | string | Não | Nome do cliente afetado (max 255 chars) |
 | `error_code` | string | Não | Código de erro do MP ou sistema (max 100 chars) |
+| `mp_status_detail` | string | Não | `status_detail` do MP (também lido de `raw_data.status_detail`) |
 | `raw_data` | object | Não | Objeto bruto do erro (ignorado se não for dict) |
+
+> ⚠️ **Chamado pelo servidor WordPress, não pelo browser.** A base URL do Sistur é
+> DNS interno do Docker; o browser do cliente não a alcança. O plugin expõe o proxy
+> `admin-ajax.php?action=rcg_log_client_error` para os erros de origem no browser.
 
 **Resposta de sucesso (HTTP 201):**
 
@@ -1454,6 +1714,7 @@ Persiste um erro de integração de pagamento vindo do frontend WordPress.
 | 400 | Payload JSON ausente ou inválido |
 | 400 | `error_source` não é um dos valores aceitos |
 | 400 | `error_message` vazio ou ausente |
+| 500 | Falha ao persistir o log |
 
 ---
 
@@ -2049,6 +2310,7 @@ o bot não precisa enviar valores monetários.
 | 400 | — | item_id não encontrado |
 | 400 | — | Aviso de recurso (`ResourceNotice`) com `blocks_source=True` ativo no período — reservas bloqueadas para o local |
 | 400 | — | Aviso de recurso com `blocks_items=True` cobrindo o item solicitado |
+| 400 | — | `check_in_date` é hoje e o horário atual já passou do `same_day_cutoff_time` configurado na categoria (`ReservaCategory`) |
 | 403 | `CLIENT_BANNED` | Sem resposta do servidor. Tente novamente em instantes. |
 | 409 | `OVERBOOKING` | Recurso físico indisponível no período |
 | 500 | — | Erro interno inesperado |
@@ -2056,6 +2318,7 @@ o bot não precisa enviar valores monetários.
 **Regras de negócio:**
 - `source_name` deve existir como `ReservaSource` ativo (`deleted_at IS NULL`).
 - Antes da validação de preço, o servidor verifica `ResourceNotice` ativos para o período (`ResourceNoticeService.buscar_avisos_periodo`); avisos com `blocks_source` rejeitam toda a reserva, avisos com `blocks_items` rejeitam apenas itens cobertos por `blocked_item_ids` (ou todos, se `blocked_item_ids` for `NULL`). Ver `/reservations/quote` para pré-checar o mesmo bloqueio antes de tentar criar.
+- Se a `ReservaCategory` tiver `same_day_cutoff_time` configurado (horário no fuso do sistema, `America/Sao_Paulo` por padrão) e `check_in_date` for a data de hoje, a reserva é recusada quando o horário atual já passou do cutoff. Aplica-se apenas a `origin` `WEB`/`BOT` — vendas de balcão (`BALCAO`) nunca são bloqueadas por este limite, pois o operador avalia a disponibilidade real do local no momento da venda. Configurável em `/reservas/admin/categorias/<id>/editar`.
 - O preço de cada item é calculado via `ReservaPricingService` (tarifas feriado / fim de semana / dia útil, early-bird, taxa de serviço) — nunca enviado pelo bot.
 - `customer_phone` é gravado em `metadata_info.telefone`; `metadata_info.origem_canal` é sempre `"bot"`.
 - `customer_document` aceita CPF formatado (ex: `123.456.789-09`); apenas os dígitos são persistidos.

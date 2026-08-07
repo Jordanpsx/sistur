@@ -286,6 +286,25 @@ class ReservaService(BaseService):
 
         check_out_date = cls._normalize_single_day_checkout(category, check_out_date)
 
+        # 6b. Horário limite para reserva no mesmo dia (WEB/BOT — balcão sempre pode
+        # avaliar a situação real no local e faz override manual via force_overbooking).
+        if (
+            category.same_day_cutoff_time is not None
+            and origin_enum in (ReservaOrigin.WEB, ReservaOrigin.BOT)
+        ):
+            from app.services.timezone_service import TimezoneService
+
+            agora_local = datetime.now(TimezoneService.system_timezone())
+            if (
+                check_in_date.date() == agora_local.date()
+                and agora_local.time() > category.same_day_cutoff_time
+            ):
+                raise ValueError(
+                    f"Reservas de '{category.name}' para hoje só são aceitas até as "
+                    f"{category.same_day_cutoff_time.strftime('%H:%M')}. Entre em contato "
+                    "diretamente com o local para verificar disponibilidade de última hora."
+                )
+
         # 7. Process items and validate stock
         validated_items = []
         seen_resource_ids: set[int] = set()

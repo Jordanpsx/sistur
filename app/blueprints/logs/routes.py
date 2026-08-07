@@ -12,11 +12,10 @@ from flask import request, jsonify
 from flask_cors import cross_origin
 
 from app.blueprints.logs import bp
-from app.extensions import db
-from app.models.integration_log import IntegrationLog
+from app.services.integration_log_service import FONTES_VALIDAS, IntegrationLogService
 
 # Conjunto fechado de origens aceitas para evitar poluição de dados
-_VALID_SOURCES = frozenset({"MP_BRICKS", "WP_INTERNAL", "SISTUR_SYNC", "SISTUR_QR"})
+_VALID_SOURCES = FONTES_VALIDAS
 
 # Limites de tamanho para evitar payload abusivo
 _MAX_MESSAGE_LEN = 2000
@@ -101,23 +100,22 @@ def log_payment_error():
     if raw_detail is not None:
         mp_status_detail = str(raw_detail).strip()[:100] or None
 
-    log = IntegrationLog(
-        reserva_id=reservation_id,
-        customer_name=customer_name,
+    log_id = IntegrationLogService.registrar(
         error_source=error_source,
         error_code=error_code,
         error_message=error_message,
-        error_category=IntegrationLog.classify(error_source, error_code),
-        mp_status_detail=mp_status_detail,
+        reserva_id=reservation_id,
+        customer_name=customer_name,
         raw_payload=raw_payload,
+        status_detail=mp_status_detail,
         ip_address=_get_client_ip(),
         user_agent=(request.headers.get("User-Agent", "")[:_MAX_UA_LEN] or None),
     )
 
-    db.session.add(log)
-    db.session.commit()
+    if log_id is None:
+        return jsonify({"erro": "Falha ao persistir o log."}), 500
 
-    return jsonify({"logged": True, "id": log.id}), 201
+    return jsonify({"logged": True, "id": log_id}), 201
 
 
 # ---------------------------------------------------------------------------

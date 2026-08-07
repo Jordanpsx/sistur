@@ -13,12 +13,14 @@ Cobrem (com o cliente OpenAI mockado — sem rede e sem a SDK):
 
 from __future__ import annotations
 
+from decimal import Decimal
 from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
 from cryptography.fernet import Fernet
 
+from app.extensions import db as _db
 from app.models.ia_usage_log import IAUsageLog
 from app.services.configuracao_service import ConfiguracaoService
 from app.services.llm_service import (
@@ -172,6 +174,136 @@ def test_chamar_com_ferramentas_tool_inexistente_nao_quebra(db):
     }
 
 
+def test_chamar_com_ferramentas_atinge_limite_de_rodadas_retorna_erro_explicito(db):
+    # O modelo sempre pede uma tool nova — nunca fecha com uma resposta final.
+    responses = [
+        _chat_resp(tool_calls=[_tool_call(f"c{i}", "buscar_reservas", "{}")])
+        for i in range(5)
+    ]
+    fake = _FakeClient(chat_responses=responses)
+
+    with patch.object(LLMService, "_cliente", return_value=fake):
+        result = LLMService.chamar_com_ferramentas(
+            [{"role": "user", "content": "pergunta complexa"}],
+            tools=[{"type": "function", "function": {"name": "buscar_reservas"}}],
+            tool_dispatch={"buscar_reservas": lambda **k: {"ok": True}},
+            modulo="assistente",
+            max_rounds=5,
+        )
+
+    # Nunca mais uma resposta vazia silenciosa — erro explícito e específico.
+    assert result["resposta"] == ""
+    assert result["rounds"] == 5
+    assert "erro" in result
+    assert "limite de etapas" in result["erro"].lower()
+
+    # Registrado como falha em IAUsageLog — visível no painel /admin/ia/logs.
+    log_limite = (
+        db.session.query(IAUsageLog)
+        .filter_by(operacao="tool_call", sucesso=False, erro="Limite de rodadas atingido")
+        .one()
+    )
+    assert log_limite.modulo == "assistente"
+    assert log_limite.latencia_ms is not None
+
+
+def test_chamar_com_ferramentas_nao_atinge_limite_nao_retorna_erro(db):
+    responses = [
+        _chat_resp(tool_calls=[_tool_call("c1", "buscar_reservas", "{}")]),
+        _chat_resp(content="Aqui está."),
+    ]
+    fake = _FakeClient(chat_responses=responses)
+
+    with patch.object(LLMService, "_cliente", return_value=fake):
+        result = LLMService.chamar_com_ferramentas(
+            [{"role": "user", "content": "pergunta simples"}],
+            tools=[{"type": "function", "function": {"name": "buscar_reservas"}}],
+            tool_dispatch={"buscar_reservas": lambda **k: {"ok": True}},
+            max_rounds=5,
+        )
+
+    assert "erro" not in result
+    assert result["resposta"] == "Aqui está."
+
+
+def test_modelo_da_funcao_tem_prioridade_sobre_padrao_global(db):
+    from app.models.funcionario import Funcionario
+    from app.models.role import Role
+    from app.services.ia_config_service import IAConfigService
+
+    role = Role(nome="supervisor_rh_llm", ativo=True)
+    _db.session.add(role)
+    _db.session.flush()
+    f = Funcionario(nome="Sup RH", cpf="52998224725", role_id=role.id, ativo=True)
+    _db.session.add(f)
+    _db.session.flush()
+    IAConfigService.definir_config_role(
+        role_id=role.id, modelos_permitidos=["gpt-4o"], ator_id=None
+    )
+
+    # Sem ator herda o padrão; com ator usa o modelo da função.
+    assert LLMService._modelo() == LLMService._MODELO_PADRAO
+    assert LLMService._modelo(ator_id=f.id) == "gpt-4o"
+    # Override explícito continua ganhando de tudo.
+    assert LLMService._modelo("gpt-4.1", ator_id=f.id) == "gpt-4.1"
+
+
+def test_completar_bloqueia_quando_limite_diario_estourado(db):
+    from datetime import datetime, timezone
+
+    from app.models.funcionario import Funcionario
+    from app.models.role import Role
+    from app.services.ia_config_service import IAConfigService, LimiteDiarioExcedidoError
+
+    role = Role(nome="role_limitada", ativo=True)
+    _db.session.add(role)
+    _db.session.flush()
+    f = Funcionario(nome="Limitado", cpf="11144477735", role_id=role.id, ativo=True)
+    _db.session.add(f)
+    _db.session.flush()
+    IAConfigService.definir_config_role(
+        role_id=role.id, limite_diario_tokens="1000", ator_id=None
+    )
+
+    _db.session.add(IAUsageLog(
+        operacao="tool_call", modulo="assistente", ator_id=f.id, modelo="gpt-4o-mini",
+        prompt_tokens=10, completion_tokens=5, total_tokens=15,
+        tokens_ponderados=Decimal("1000"), sucesso=True,
+        created_at=datetime.now(timezone.utc),
+    ))
+    _db.session.commit()
+
+    fake = _FakeClient(chat_responses=[_chat_resp(content="não deveria chegar aqui")])
+    with patch.object(LLMService, "_cliente", return_value=fake):
+        with pytest.raises(LimiteDiarioExcedidoError):
+            LLMService.completar([{"role": "user", "content": "oi"}], ator_id=f.id)
+
+
+def test_registrar_uso_grava_tokens_ponderados_pelo_multiplicador(db):
+    from app.services.ia_config_service import IAConfigService
+
+    IAConfigService.definir_multiplicador(
+        modelo=LLMService._MODELO_PADRAO, multiplicador="30", ator_id=None
+    )
+
+    # _usage() padrão do fake: total_tokens=15.
+    fake = _FakeClient(chat_responses=[_chat_resp(content="ok")])
+    with patch.object(LLMService, "_cliente", return_value=fake):
+        LLMService.completar([{"role": "user", "content": "oi"}], modulo="assistente")
+
+    log = db.session.query(IAUsageLog).filter_by(operacao="completion").one()
+    assert Decimal(log.tokens_ponderados) == Decimal("450")  # 15 × 30
+
+
+def test_registrar_uso_sem_multiplicador_usa_consumo_de_face(db):
+    fake = _FakeClient(chat_responses=[_chat_resp(content="ok")])
+    with patch.object(LLMService, "_cliente", return_value=fake):
+        LLMService.completar([{"role": "user", "content": "oi"}])
+
+    log = db.session.query(IAUsageLog).filter_by(operacao="completion").one()
+    assert Decimal(log.tokens_ponderados) == Decimal("15")
+
+
 def test_gerar_embedding_retorna_vetor_e_loga(db):
     fake = _FakeClient(embed_response=_embed_resp([0.1, 0.2, 0.3]))
     with patch.object(LLMService, "_cliente", return_value=fake):
@@ -186,3 +318,60 @@ def test_gerar_embedding_retorna_vetor_e_loga(db):
 def test_gerar_embedding_texto_vazio_levanta_valueerror(db):
     with pytest.raises(ValueError):
         LLMService.gerar_embedding("")
+
+
+# ---------------------------------------------------------------------------
+# listar_modelos_disponiveis — filtro sobre GET /v1/models
+# ---------------------------------------------------------------------------
+
+class _FakeModels:
+    def __init__(self, ids):
+        self._ids = ids
+
+    def list(self):
+        return [SimpleNamespace(id=i) for i in self._ids]
+
+
+def _client_com_modelos(ids):
+    fake = _FakeClient()
+    fake.models = _FakeModels(ids)
+    return fake
+
+
+def test_listar_modelos_filtra_nao_chat_e_ordena(db):
+    fake = _client_com_modelos([
+        "gpt-4o-mini", "gpt-4o", "o3-mini",
+        # ruído que a API devolve de verdade e não serve para chat:
+        "text-embedding-3-small", "gpt-4o-mini-tts", "gpt-4o-transcribe",
+        "dall-e-3", "whisper-1", "omni-moderation-latest",
+        "babbage-002", "davinci-002", "gpt-3.5-turbo-instruct",
+    ])
+    with patch.object(LLMService, "_cliente", return_value=fake):
+        modelos = LLMService.listar_modelos_disponiveis()
+
+    assert modelos == ["gpt-4o", "gpt-4o-mini", "o3-mini"]
+
+
+def test_listar_modelos_omite_snapshots_datados_por_padrao(db):
+    fake = _client_com_modelos(["gpt-4o", "gpt-4o-2024-08-06", "gpt-4.1-mini-2025-04-14"])
+    with patch.object(LLMService, "_cliente", return_value=fake):
+        assert LLMService.listar_modelos_disponiveis() == ["gpt-4o"]
+
+
+def test_listar_modelos_pode_incluir_snapshots(db):
+    fake = _client_com_modelos(["gpt-4o", "gpt-4o-2024-08-06"])
+    with patch.object(LLMService, "_cliente", return_value=fake):
+        modelos = LLMService.listar_modelos_disponiveis(incluir_snapshots=True)
+    assert modelos == ["gpt-4o", "gpt-4o-2024-08-06"]
+
+
+def test_listar_modelos_falha_de_rede_vira_indisponivel(db):
+    class _Explode:
+        def list(self):
+            raise RuntimeError("connection reset")
+
+    fake = _FakeClient()
+    fake.models = _Explode()
+    with patch.object(LLMService, "_cliente", return_value=fake):
+        with pytest.raises(LLMIndisponivelError, match="listar modelos"):
+            LLMService.listar_modelos_disponiveis()

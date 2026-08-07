@@ -5,11 +5,29 @@
 
 ## Escopo Atual
 
-- Acesso restrito a `super_admin`.
-- Chat administrativo em `/admin/ia/`.
+- **Usar o assistente:** permissão RBAC `ia.usar` (não é mais exclusivo de
+  super_admin). **Administrar a IA** (segredos, logs, multiplicadores e cota
+  por função): `is_super_admin`.
+- Chat administrativo em `/admin/ia/`, mais um widget flutuante disponível em
+  todos os módulos (`_ia_chat_toggle.html` + `_ia_chat_widget.html`).
+- Modelos liberados e cota diária de tokens configuráveis **por função** em
+  `/admin/ia/config`, com seletor de modelo no chat.
+- Histórico de conversas persistente em `/admin/ia/chats` — sobrevive a
+  reload de página (ver seção própria abaixo).
 - Cofre de segredos em `/admin/ia/segredos`.
+- Painel de observabilidade em `/admin/ia/logs` (`IAUsageLog`).
 - Tools read-only de Reservas e RH via `AIToolsService`.
 - Segredos sensíveis via `SecretService`, com valor criptografado e máscara.
+
+## Frontend — Fonte Única de UI
+
+`app/static/js/ia_chat.js` é a única implementação da lógica de chat
+(renderização rich-text, fontes, ferramentas usadas, envio/erro, e a barra
+lateral de histórico). Tanto a página cheia (`admin/ia/chat.html`) quanto o
+widget flutuante (`_ia_chat_widget.html`) chamam `IAChatUI.mount()` com os
+próprios elementos DOM e nomes de classe CSS — nenhuma lógica duplicada entre
+os dois. `IAChatUI.mountHistory()` monta a barra lateral/dropdown de
+conversas salvas sobre a mesma instância.
 
 ## Tools Internas
 
@@ -25,6 +43,7 @@ do operador logado e aplicam RBAC/policies antes de devolver dados ao modelo.
 | `listar_itens_reserva` | Lista catálogo por venue/categoria. | Preços só aparecem com `reservas.view_financial`. |
 | `consultar_disponibilidade` | Consulta disponibilidade operacional por categoria/período. | Não retorna preços. |
 | `cotar_reserva` | Calcula cotação read-only pela precificação oficial. | Exige `reservas.view_financial` na venue. |
+| `consultar_regras_negocio` | Regras oficiais por categoria (horários, cancelamento, restrições) a partir de `sistur_bot_intelligence`. Sem `categoria`, devolve o índice de categorias. | Respeita o escopo de venues do operador. |
 
 ### RH
 
@@ -33,6 +52,8 @@ do operador logado e aplicam RBAC/policies antes de devolver dados ao modelo.
 | `listar_funcionarios_ativos` | Lista funcionários ativos com filtros leves. | Exige `funcionarios.view`; não retorna CPF, email, telefone, QR code nem documentos trabalhistas. |
 | `saldo_banco_horas` | Consulta saldo atual de banco de horas de um funcionário. | Exige `funcionarios.view`; resolve por `funcionario_id` ou nome quando houver match único. |
 | `folha_ponto_resumo` | Resume folha de ponto mensal com totais, saldo e dias de revisão. | Exige `folha_ponto.view`; retorna apenas horários operacionais e totais do mês. |
+| `funcionarios_de_folga` | Lista quem está de folga (ausência aprovada, escala ou jornada) em uma data. | Exige `funcionarios.view`. |
+| `escala_do_dia` | Lista quem está escalado numa data, cruzando escala com ponto (presente/atrasado/ausente/a revisar). | Exige `funcionarios.view`. |
 
 ## Rotas
 
@@ -40,7 +61,7 @@ do operador logado e aplicam RBAC/policies antes de devolver dados ao modelo.
 
 Renderiza o chat interno da IA.
 
-**Auth:** sessão de funcionário + role `is_super_admin=True`.
+**Auth:** sessão de funcionário + permissão `ia.usar`.
 
 Mostra aviso quando:
 
@@ -51,7 +72,7 @@ Mostra aviso quando:
 
 Executa uma rodada do assistente.
 
-**Auth:** sessão de funcionário + role `is_super_admin=True`.
+**Auth:** sessão de funcionário + permissão `ia.usar`.
 
 **Content-Type:** `application/json`
 
@@ -63,7 +84,8 @@ Payload:
   "historico": [
     {"role": "user", "content": "mensagem anterior"},
     {"role": "assistant", "content": "resposta anterior"}
-  ]
+  ],
+  "modelo": "gpt-4o"
 }
 ```
 
@@ -113,7 +135,8 @@ Erros esperados:
 |---|---|
 | `400` | Mensagem vazia |
 | `401` | Sessão expirada |
-| `403` | Operador não é super admin |
+| `403` | Sem `ia.usar`, ou modelo pedido fora da lista da função |
+| `429` | Cota diária de tokens esgotada |
 | `503` | IA desabilitada ou indisponível |
 
 ## Cofre de Segredos
@@ -143,6 +166,123 @@ Segredos atualmente no catálogo:
 ### `POST /admin/ia/segredos/<key>/remover`
 
 Desativa um segredo permitido pelo catálogo.
+
+## Observabilidade e Configuração
+
+### `GET /admin/ia/logs`
+
+Painel somente-leitura sobre `IAUsageLog` — tokens, latência e sucesso/erro de cada
+chamada, paginado e filtrável por módulo, status (`sucesso`/`erro`) e período
+(`data_inicio`/`data_fim`, `YYYY-MM-DD`). Service: `IAUsageService.listar()`.
+
+### `POST /admin/configuracoes/ia/toggle`
+
+Kill switch da IA — inverte `ia.habilitado`. Efeito imediato, sem deploy: com a IA
+desligada, `/admin/ia/perguntar` responde `503` sem chamar a OpenAI. Exposto na aba
+"Assistente IA" de `/admin/configuracoes/` (antes só editável via SQL direto).
+
+### `POST /admin/configuracoes/ia/modelo`
+
+Salva `ia.modelo` (ex.: `gpt-4o-mini`). Campo vazio remove a configuração e volta ao
+padrão do sistema (env `SISTUR_OPENAI_MODEL` ou o hardcoded em `LLMService`).
+
+### `GET /admin/ia/config` — multiplicadores e cota por função
+
+Painel exclusivo de super admin com duas tabelas:
+
+**Multiplicador por modelo** (`IAModelMultiplier`) — quantos tokens de cota
+cada token real consome. O modelo base vale 1,00; um modelo ~30x mais caro
+vale 30,00. É uma **razão entre modelos**, não um preço: só muda quando a
+OpenAI altera a relação de preços entre eles, o que é bem mais estável que o
+valor absoluto em reais — e dispensa manter tabela de câmbio.
+
+**Modelos e cota por função** (`IARoleConfig`) — quais modelos cada função
+pode escolher no chat (o primeiro é o padrão dela) e a cota diária em tokens
+ponderados.
+
+Rotas de escrita: `POST /admin/ia/config/multiplicador`,
+`POST /admin/ia/config/multiplicador/remover`, `POST /admin/ia/config/funcao`.
+
+#### Por que cota única com multiplicador, e não teto por modelo
+
+Um teto separado por modelo seria **burlável**: bastaria esgotar a cota do
+modelo barato e trocar para o caro para ganhar orçamento novo. Com cota única
+e multiplicador por modelo, trocar de modelo nunca devolve crédito já gasto —
+só muda a velocidade com que o saldo restante queima. Coberto por
+`test_trocar_de_modelo_nao_recupera_cota_gasta`.
+
+#### Regras de cota e modelo
+
+| Regra | Comportamento |
+|---|---|
+| Consumo | `total_tokens × multiplicador do modelo`, congelado na gravação (`IAUsageLog.tokens_ponderados`). Multiplicador muda; o histórico precisa continuar dizendo o que a chamada consumiu quando aconteceu. |
+| Resolução de modelo | modelo escolhido no chat (validado) > 1º modelo permitido da função > `SystemSetting ia.modelo` > env > padrão do `LLMService` |
+| Validação do modelo | **sempre no servidor** (`IAConfigService.validar_modelo`). O seletor do chat manda a escolha do cliente; confiar nela deixaria qualquer operador pedir o modelo mais caro por requisição forjada. Fora da lista → `403`, sem chamar a API. |
+| Cota | **por pessoa**, não por função somada — duas pessoas na mesma função têm cada uma seu orçamento. |
+| Janela | dia em UTC, verificada **antes** da chamada: uma chamada que já nasceria acima da cota não é feita. Retorna `429`. |
+| Modelo sem multiplicador | não bloqueia — consome de face (1,00). A tela sinaliza os que faltam. Travar o assistente por uma linha de configuração ausente seria pior que medir de menos. |
+| Operação de sistema | `ator_id=None` nunca é limitado — jobs internos não têm função nem cota. |
+
+#### Seletor de modelo no chat
+
+Quando a função do operador tem modelos liberados, o chat (página cheia e
+widget) mostra um seletor. Sem modelos liberados, não há seletor e vale o
+padrão global. O valor escolhido vai no payload de `/perguntar` e é
+**revalidado no servidor** — o select é conveniência de UI, nunca a fonte de
+autorização.
+
+## Recuperação por chave, não semântica
+
+`consultar_regras_negocio` lê `sistur_bot_intelligence` por filtro exato
+(`UNIQUE(source_id, category)`), sem embeddings. A decisão foi deliberada:
+
+- O corpus inteiro tem ~14 mil caracteres (~3,5k tokens) — **cabe num único
+  prompt**, então busca vetorial seria complexidade sem retorno.
+- O conteúdo **já tem chave estruturada**. Filtro por chave é exato; busca por
+  embedding é probabilística. Não se troca precisão por complexidade quando já
+  existe índice único.
+- Como tool (em vez de injetado no system prompt), não custa token nenhum nas
+  perguntas que não são sobre regras — o que importa porque o teto de gasto
+  acima é medido em dinheiro real.
+
+pgvector fica reservado para conteúdo genuinamente não-estruturado e grande
+(manuais, políticas de RH), onde não há chave e a busca semântica é o único
+caminho. Ainda não implementado.
+
+## Histórico de Conversas
+
+Diferente do restante da IA (que roda 100% stateless no servidor — o cliente
+reenvia o `historico` a cada `/perguntar`), a persistência do histórico é
+opcional e explícita: o frontend salva a conversa via `POST /admin/ia/chats`
+após cada rodada bem-sucedida (`onExchange` em `IAChatUI.mount()`).
+
+**Model:** `IAChatSession` (`app/models/ia_chat_session.py`), tabela
+`sistur_ia_chat_sessions`. Diferente de `IAUsageLog`, tem FK real
+(`funcionario_id`, `ondelete=CASCADE`) — histórico de chat é dado pessoal do
+operador, não telemetria de sistema best-effort.
+
+**Service:** `IAChatSessionService` (`app/services/ia_chat_session_service.py`).
+
+**Regras de retenção (invariantes de negócio, não preferência de UI):**
+
+| Regra | Limite | Comportamento ao exceder |
+|---|---|---|
+| A — Recentes | 10 conversas não-favoritas por operador | A mais antiga (por `atualizado_em`) é descartada automaticamente ao criar/atualizar |
+| B — Favoritos | 5 conversas favoritas por operador | `ValueError("Limite de favoritos atingido.")` → `400` na rota. Desfavoritar nunca é bloqueado. |
+| Mensagens por sessão | 60 mensagens (~30 trocas) | Truncado nas mais recentes na gravação |
+| Caracteres por mensagem | 4000 | Truncado |
+
+**Rotas:** `GET /admin/ia/chats`, `POST /admin/ia/chats`,
+`POST /admin/ia/chats/<id>/favorite`, `PATCH /admin/ia/chats/<id>/titulo`
+(renomear, sem tocar no histórico) — ver `docs/api_catalog.md` para o
+contrato completo. Nenhuma delas usa os decorators de página
+(`@_login_required`/`@_super_admin_required`): são endpoints `fetch()`-only,
+igual a `/perguntar` — erros de auth voltam como JSON, nunca redirect/abort HTML.
+
+**IDOR:** toda operação numa sessão específica (atualizar, favoritar, renomear)
+verifica `funcionario_id` do dono antes de agir. Fora do escopo do ator responde a
+mesma mensagem de "não encontrada" que um ID inexistente — não vaza a
+existência de conversas de outro operador.
 
 ## Segurança
 

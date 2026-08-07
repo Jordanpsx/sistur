@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import time
 from typing import Any, Callable
 
@@ -64,6 +65,16 @@ class LLMService(BaseService):
     _TIMEOUT_PADRAO = 30
     _MAX_TOOL_ROUNDS = 5
 
+    # `GET /v1/models` devolve ~124 ids, a maioria inútil para chat (embeddings,
+    # TTS, transcrição, imagem, moderação e modelos legados de completion).
+    # Filtramos por prefixo de família e removemos essas categorias por substring.
+    _MODELO_PREFIXOS_CHAT = ("gpt-", "o1", "o3", "o4", "chatgpt")
+    _MODELO_SUBSTRINGS_EXCLUIDAS = (
+        "embedding", "tts", "transcribe", "whisper", "dall-e", "image",
+        "moderation", "audio", "realtime", "babbage", "davinci", "codex",
+        "sora", "instruct",
+    )
+
     # ------------------------------------------------------------------
     # Configuração / guardrails
     # ------------------------------------------------------------------
@@ -95,24 +106,64 @@ class LLMService(BaseService):
         return os.environ.get("SISTUR_OPENAI_API_KEY", "").strip()
 
     @classmethod
-    def _modelo(cls, override: str | None = None) -> str:
+    def _modelo(cls, override: str | None = None, ator_id: int | None = None) -> str:
         """Resolve o modelo de chat a usar.
 
-        Prioridade: argumento explícito > SystemSetting `ia.modelo` > env > padrão.
+        Prioridade: argumento explícito > 1º modelo permitido da função do
+        operador (`IARoleConfig`) > SystemSetting `ia.modelo` > env > padrão.
+
+        A função do operador entra acima do padrão global justamente para
+        permitir modelo mais capaz a quem lida com dado financeiro/RH,
+        mantendo as demais funções num modelo econômico.
+
+        ATENÇÃO: `override` é aceito como já validado. Quando ele vier do
+        cliente (seletor de modelo do chat), quem chama **precisa** ter
+        passado antes por `IAConfigService.validar_modelo` — senão qualquer
+        operador poderia pedir o modelo mais caro por requisição forjada.
 
         Args:
-            override: Modelo informado pela chamada, se houver.
+            override: Modelo já validado, se houver.
+            ator_id: Operador da chamada, para resolver o modelo da função.
 
         Returns:
             Identificador do modelo (ex.: 'gpt-4o-mini').
         """
         if override:
             return override
+
+        if ator_id:
+            try:
+                from app.services.ia_config_service import IAConfigService
+
+                modelo_da_funcao = IAConfigService.modelo_padrao_para(ator_id)
+                if modelo_da_funcao:
+                    return modelo_da_funcao
+            except Exception:
+                # Configuração indisponível não pode derrubar a IA — cai no padrão.
+                pass
+
         return (
             ConfiguracaoService.get("ia.modelo", None)
             or os.environ.get("SISTUR_OPENAI_MODEL")
             or cls._MODELO_PADRAO
         )
+
+    @staticmethod
+    def _verificar_limite(ator_id: int | None) -> None:
+        """Bloqueia a chamada se o operador estourou o teto diário da função.
+
+        Verificado antes de falar com a OpenAI — uma chamada que já nasceria
+        acima do teto não deve ser feita nem cobrada.
+
+        Args:
+            ator_id: Operador da chamada. None (job de sistema) não é limitado.
+
+        Raises:
+            LimiteDiarioExcedidoError: Se o gasto do dia já alcançou o teto.
+        """
+        from app.services.ia_config_service import IAConfigService
+
+        IAConfigService.verificar_limite(ator_id)
 
     @classmethod
     def _embed_modelo(cls, override: str | None = None) -> str:
@@ -188,8 +239,10 @@ class LLMService(BaseService):
         Raises:
             LLMDesabilitadoError: IA desligada pelo kill switch.
             LLMIndisponivelError: Falha de comunicação, quota ou configuração.
+            LimiteDiarioExcedidoError: Operador estourou o teto diário da função.
         """
-        modelo_efetivo = cls._modelo(modelo)
+        cls._verificar_limite(ator_id)
+        modelo_efetivo = cls._modelo(modelo, ator_id)
         cliente = cls._cliente()
         inicio = time.monotonic()
         try:
@@ -250,17 +303,24 @@ class LLMService(BaseService):
 
         Returns:
             Dict com:
-                - 'resposta' (str): texto final do modelo.
+                - 'resposta' (str): texto final do modelo. Vazio quando 'erro' presente.
                 - 'tool_calls' (list): [{nome, argumentos, resultado}] na ordem executada.
                 - 'rounds' (int): número de rodadas consumidas.
+                - 'erro' (str, opcional): presente quando o loop atinge `max_rounds`
+                  sem uma resposta final do modelo — nunca uma resposta vazia sem
+                  explicação. O chamador (rota `/admin/ia/perguntar`) deve tratar
+                  a presença desta chave como falha e devolver `ok: false`.
 
         Raises:
             LLMDesabilitadoError: IA desligada pelo kill switch.
             LLMIndisponivelError: Falha de comunicação, quota ou configuração.
+            LimiteDiarioExcedidoError: Operador estourou o teto diário da função.
         """
-        modelo_efetivo = cls._modelo(modelo)
+        cls._verificar_limite(ator_id)
+        modelo_efetivo = cls._modelo(modelo, ator_id)
         cliente = cls._cliente()
         limite = max_rounds or cls._MAX_TOOL_ROUNDS
+        inicio_total = time.monotonic()
 
         historico = list(mensagens)
         rastro_tools: list[dict] = []
@@ -333,11 +393,25 @@ class LLMService(BaseService):
                     "content": json.dumps(resultado, ensure_ascii=False, default=str),
                 })
 
-        # Atingiu o limite de rodadas sem resposta final.
+        # Atingiu o limite de rodadas sem resposta final — falha explícita, não
+        # uma resposta vazia silenciosa. Registrado como falha em IAUsageLog
+        # (visível no painel /admin/ia/logs) para detectar perguntas que
+        # sistematicamente estouram o limite de ferramentas encadeadas.
+        erro_limite = (
+            "A operação atingiu o limite de etapas (muitas ferramentas encadeadas "
+            "em sequência). Tente reformular a pergunta de forma mais específica "
+            "ou dividir em partes menores."
+        )
+        cls._registrar_uso(
+            operacao="tool_call", modulo=modulo, ator_id=ator_id,
+            modelo=modelo_efetivo, usage=None,
+            latencia_ms=cls._ms(inicio_total), sucesso=False, erro="Limite de rodadas atingido",
+        )
         return {
             "resposta": "",
             "tool_calls": rastro_tools,
             "rounds": rounds,
+            "erro": erro_limite,
         }
 
     @classmethod
@@ -387,6 +461,48 @@ class LLMService(BaseService):
         )
         return list(resp.data[0].embedding)
 
+    @classmethod
+    def listar_modelos_disponiveis(cls, *, incluir_snapshots: bool = False) -> list[str]:
+        """Lista os modelos de chat aos quais a chave configurada tem acesso.
+
+        Consulta `GET /v1/models` e filtra para o que faz sentido no assistente.
+        **A OpenAI não expõe preço nessa API** — o retorno tem apenas
+        `id`/`created`/`object`/`owned_by`. Por isso o multiplicador de consumo
+        (`IAModelMultiplier`) continua sendo calibrado à mão; esta lista serve
+        para escolher o modelo certo sem erro de digitação e para ver o que a
+        chave de fato libera.
+
+        Args:
+            incluir_snapshots: Se True, mantém as versões datadas
+                (ex.: ``gpt-4o-2024-08-06``). Por padrão só os aliases estáveis,
+                que é o que se quer fixar numa configuração de produção.
+
+        Returns:
+            Lista de ids ordenada alfabeticamente.
+
+        Raises:
+            LLMDesabilitadoError: IA desligada pelo kill switch.
+            LLMIndisponivelError: Chave ausente, SDK ausente ou falha de rede.
+        """
+        cliente = cls._cliente()
+        try:
+            modelos = list(cliente.models.list())
+        except Exception as exc:
+            raise LLMIndisponivelError(f"Falha ao listar modelos: {exc}") from exc
+
+        ids = []
+        for modelo in modelos:
+            model_id = str(getattr(modelo, "id", "") or "")
+            if not model_id.startswith(cls._MODELO_PREFIXOS_CHAT):
+                continue
+            if any(x in model_id for x in cls._MODELO_SUBSTRINGS_EXCLUIDAS):
+                continue
+            if not incluir_snapshots and re.search(r"-\d{4}-\d{2}-\d{2}$", model_id):
+                continue
+            ids.append(model_id)
+
+        return sorted(set(ids))
+
     # ------------------------------------------------------------------
     # Internos
     # ------------------------------------------------------------------
@@ -423,6 +539,18 @@ class LLMService(BaseService):
         prompt = int(getattr(usage, "prompt_tokens", 0) or 0)
         completion = int(getattr(usage, "completion_tokens", 0) or 0)
         total = int(getattr(usage, "total_tokens", 0) or 0) or (prompt + completion)
+
+        # Consumo congelado no momento da chamada — se o multiplicador do
+        # modelo mudar depois, o histórico continua refletindo o que a chamada
+        # consumiu de fato quando aconteceu.
+        ponderados = None
+        try:
+            from app.services.ia_config_service import IAConfigService
+
+            ponderados = IAConfigService.tokens_ponderados(modelo, total)
+        except Exception:  # sem config não impede o registro do uso
+            ponderados = None
+
         try:
             db.session.add(IAUsageLog(
                 operacao=operacao,
@@ -433,6 +561,7 @@ class LLMService(BaseService):
                 completion_tokens=completion,
                 total_tokens=total,
                 latencia_ms=latencia_ms,
+                tokens_ponderados=ponderados,
                 sucesso=sucesso,
                 erro=(erro[:255] if erro else None),
             ))
