@@ -1253,7 +1253,8 @@ Cria reserva via token Bearer (`QR_SERVICE_TOKEN`) — endpoint machine-to-machi
 **Auth required:** `Authorization: Bearer {QR_SERVICE_TOKEN}` (não usa sessão)
 **Permission required:** None (autenticação por token de serviço)
 **Response:** `201 application/json` — `{sucesso, reserva_id, group_id, expires_at}`
-**Errors:** `401` (token inválido), `400` (validação de campos ou divergência de preço), `403` (`CLIENT_BANNED`)
+**Errors:** `401` (token inválido), `400` (validação de campos ou divergência de preço), `403` (`CLIENT_BANNED`), `500` (erro inesperado — JSON, não HTML)
+**Observabilidade:** toda falha (400/403/500) grava um `IntegrationLog` com `error_source=SISTUR_SYNC` e código `INGEST_*`, visível em `/admin/logs`.
 **For full schema, see `docs/reservas/README.md` → `POST /api/internal/reservas/ingest`.**
 
 ---
@@ -1688,11 +1689,17 @@ Persiste um erro de integração de pagamento vindo do frontend WordPress.
 
 | Campo | Tipo | Obrigatório | Descrição |
 |---|---|---|---|
-| `error_source` | string | Sim | `MP_BRICKS` \| `WP_INTERNAL` \| `SISTUR_SYNC` |
+| `error_source` | string | Sim | `MP_BRICKS` \| `WP_INTERNAL` \| `SISTUR_SYNC` \| `SISTUR_QR` |
 | `error_message` | string | Sim | Descrição do erro (max 2000 chars) |
 | `reservation_id` | int | Não | ID da reserva no SISTUR, se disponível |
+| `customer_name` | string | Não | Nome do cliente afetado (max 255 chars) |
 | `error_code` | string | Não | Código de erro do MP ou sistema (max 100 chars) |
+| `mp_status_detail` | string | Não | `status_detail` do MP (também lido de `raw_data.status_detail`) |
 | `raw_data` | object | Não | Objeto bruto do erro (ignorado se não for dict) |
+
+> ⚠️ **Chamado pelo servidor WordPress, não pelo browser.** A base URL do Sistur é
+> DNS interno do Docker; o browser do cliente não a alcança. O plugin expõe o proxy
+> `admin-ajax.php?action=rcg_log_client_error` para os erros de origem no browser.
 
 **Resposta de sucesso (HTTP 201):**
 
@@ -1707,6 +1714,7 @@ Persiste um erro de integração de pagamento vindo do frontend WordPress.
 | 400 | Payload JSON ausente ou inválido |
 | 400 | `error_source` não é um dos valores aceitos |
 | 400 | `error_message` vazio ou ausente |
+| 500 | Falha ao persistir o log |
 
 ---
 

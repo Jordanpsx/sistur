@@ -198,6 +198,55 @@ def recursos_disponibilidade():
     }), 200
 
 
+# ---------------------------------------------------------------------------
+# Logging de falhas de criação de reserva (visível em /admin/logs)
+# ---------------------------------------------------------------------------
+
+# Campos do payload de ingest seguros para gravar no log (sem dados pessoais além
+# do necessário para localizar a reserva).
+_CAMPOS_LOG_INGEST = (
+    "source_name", "category_name", "customer_name",
+    "check_in_date", "check_out_date", "items", "item_id", "quantity",
+)
+
+
+def _payload_resumido(data: dict) -> dict:
+    """Extrai do payload apenas os campos úteis para diagnóstico do erro."""
+    if not isinstance(data, dict):
+        return {}
+    return {k: data[k] for k in _CAMPOS_LOG_INGEST if k in data}
+
+
+def _log_ingest_erro(
+    customer_name: str | None,
+    error_code: str,
+    error_message: str,
+    raw_payload: dict | None = None,
+) -> None:
+    """Registra uma falha de criação de reserva como IntegrationLog(SISTUR_SYNC).
+
+    Args:
+        customer_name: Nome do cliente informado no payload, quando disponível.
+        error_code:    Código curto do tipo de falha (INGEST_*).
+        error_message: Descrição legível do problema.
+        raw_payload:   Dados brutos para diagnóstico (opcional).
+    """
+    from app.services.integration_log_service import IntegrationLogService
+
+    forwarded = request.headers.get("X-Forwarded-For", "")
+    ip = forwarded.split(",")[0].strip() if forwarded else request.remote_addr
+
+    IntegrationLogService.registrar(
+        error_source="SISTUR_SYNC",
+        error_code=error_code,
+        error_message=error_message,
+        customer_name=customer_name,
+        raw_payload=raw_payload,
+        ip_address=ip,
+        user_agent=request.headers.get("User-Agent"),
+    )
+
+
 @bp.route("/reservas/ingest", methods=["POST"])
 @require_internal_token
 def ingest_reserva():
@@ -228,8 +277,15 @@ def ingest_reserva():
         metadata_info (dict): Metadados adicionais explícitos.
         ...outros campos: incorporados ao metadata_info.
 
+    Toda falha aqui impede o cliente de chegar à tela de pagamento. Por isso cada
+    caminho de erro registra um IntegrationLog (source=SISTUR_SYNC) — sem ele a
+    reclamação "não consegui reservar" não deixa nenhum rastro em /admin/logs.
+
     Returns:
         JSON da reserva criada com soft lock 15min.
+        400: Payload inválido ou recusado pelas regras de negócio.
+        403: Cliente bloqueado (blacklist).
+        500: Erro inesperado ao criar a reserva.
     """
     from datetime import date, datetime
     from app.services.reserva_service import ReservaService
@@ -243,24 +299,46 @@ def ingest_reserva():
 
     data = request.get_json(silent=True)
     if not data:
+        _log_ingest_erro(None, "INGEST_EMPTY_BODY", "Requisição de criação de reserva sem body JSON.")
         return jsonify({"erro": "Body JSON ausente."}), 400
+
+    _cliente = str(data.get("customer_name") or "") or None
 
     # Campos base obrigatórios
     required = ["source_name", "category_name", "customer_name", "check_in_date"]
     for field in required:
         if field not in data:
+            _log_ingest_erro(
+                _cliente,
+                "INGEST_VALIDATION_ERROR",
+                f"Criação de reserva recusada: campo obrigatório ausente '{field}'.",
+                raw_payload={"campo_ausente": field, "payload": _payload_resumido(data)},
+            )
             return jsonify({"erro": f"Campo obrigatório ausente: '{field}'."}), 400
 
     # Deve ter items array OU item_id + price_override
     has_items_array = bool(data.get("items"))
     has_single_item = "item_id" in data and "price_override" in data
     if not has_items_array and not has_single_item:
+        _log_ingest_erro(
+            _cliente,
+            "INGEST_EMPTY_ITEMS",
+            "Criação de reserva recusada: payload sem itens. Normalmente indica slug "
+            "de catálogo não encontrado no WordPress (item renomeado/removido no Sistur).",
+            raw_payload={"payload": _payload_resumido(data)},
+        )
         return jsonify({"erro": "Payload deve conter 'items' (array) ou 'item_id' + 'price_override'."}), 400
 
     try:
         check_in = _parse_dt(data["check_in_date"])
         check_out = _parse_dt(data["check_out_date"]) if data.get("check_out_date") else None
     except ValueError:
+        _log_ingest_erro(
+            _cliente,
+            "INGEST_VALIDATION_ERROR",
+            "Criação de reserva recusada: formato de data inválido "
+            f"(check_in={data.get('check_in_date')!r} check_out={data.get('check_out_date')!r}).",
+        )
         return jsonify({"erro": "Formato de data inválido. Use YYYY-MM-DD ou YYYY-MM-DDTHH:MM."}), 400
 
     source_name = data.pop("source_name")
@@ -303,6 +381,14 @@ def ingest_reserva():
         )
     except ClientBlacklistedError as exc:
         public_message = "Sem resposta do servidor. Tente novamente em instantes."
+        _log_ingest_erro(
+            customer_name,
+            "INGEST_CLIENT_BANNED",
+            f"Criação de reserva bloqueada pela blacklist para '{customer_name}' "
+            f"(documento={customer_document or 'não informado'}). O cliente vê uma "
+            f"mensagem genérica e reclama que o site não deixa reservar.",
+            raw_payload={"code": exc.code, "customer_document": customer_document},
+        )
         return jsonify({
             "sucesso": False,
             "status": "error",
@@ -311,7 +397,37 @@ def ingest_reserva():
             "message": public_message,
         }), 403
     except ValueError as exc:
+        # Inclui a divergência de preço da checagem anti-fraude, item inexistente
+        # e estoque esgotado — todas impedem o cliente de pagar.
+        _log_ingest_erro(
+            customer_name,
+            "INGEST_REJECTED",
+            f"Criação de reserva recusada: {exc}",
+            raw_payload={
+                "source_name": source_name,
+                "category_name": category_name,
+                "items": items_payload,
+                "check_in_date": check_in.isoformat(),
+                "check_out_date": check_out.isoformat() if check_out else None,
+            },
+        )
         return jsonify({"erro": str(exc)}), 400
+    except Exception as exc:
+        # Sem este handler o Flask devolveria uma página de erro 500 e o WordPress
+        # exibiria "erro desconhecido" — sem nenhum registro em /admin/logs.
+        logger.exception("Erro inesperado ao criar reserva via ingest.")
+        _log_ingest_erro(
+            customer_name,
+            "INGEST_UNEXPECTED_ERROR",
+            f"Erro inesperado ao criar reserva: {exc}",
+            raw_payload={
+                "source_name": source_name,
+                "category_name": category_name,
+                "items": items_payload,
+                "exception": str(exc),
+            },
+        )
+        return jsonify({"erro": "Erro interno ao criar a reserva."}), 500
 
     return jsonify({
         "sucesso":      True,

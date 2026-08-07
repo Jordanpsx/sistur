@@ -69,23 +69,38 @@ class IntegrationLog(db.Model):
 
         'system'       → falha de infra, config ou código (precisa de ação técnica).
         'client_bank'  → cartão recusado pelo banco/MP (sem ação técnica necessária).
-        'invalid_data' → dados inválidos enviados pelo cliente ou proxy WP (CPF errado, etc.).
+        'invalid_data' → contexto inválido vindo do cliente ou do proxy WP: CPF errado,
+                         nonce expirado (página em cache), reserva já expirada ou cliente
+                         bloqueado. Não indica bug — indica atendimento a fazer.
+
+        Nota: MP_BRICKS não é mais classificado em bloco como 'client_bank'. Erros do
+        Brick incluem falhas de carregamento do SDK e configuração ausente (public key),
+        que são falhas de sistema e precisam aparecer no filtro 'system'.
         """
         src  = (error_source or "").upper()
         code = (error_code   or "").upper()
-
-        if src == "MP_BRICKS":
-            return "client_bank"
 
         if (code.startswith("CC_REJECTED")
                 or code.startswith("CARD_MP_")
                 or code == "PAYMENT_REJECTED_OR_FAILED"):
             return "client_bank"
 
+        # Falhas do Brick que são claramente de infra/config do nosso lado.
+        if code in {"BRICK_CREATE_FAILED", "MP_SDK_LOAD_FAILED", "MP_PUBLIC_KEY_MISSING"}:
+            return "system"
+
         if ("VALIDATION_ERROR" in code
                 or "INVALID_USER" in code
-                or code in {"CARD_SISTUR_400", "PIX_SISTUR_400"}):
+                or "INVALID_INPUT" in code
+                or "NONCE" in code
+                or "CLIENT_BANNED" in code
+                or "EXPIRED" in code
+                or code in {"CARD_SISTUR_400", "PIX_SISTUR_400", "INGEST_SISTUR_400"}):
             return "invalid_data"
+
+        if src == "MP_BRICKS":
+            # Demais erros do Brick continuam sendo recusa/limitação do meio de pagamento.
+            return "client_bank"
 
         return "system"
 

@@ -154,6 +154,31 @@ Interface administrativa para visualizar os logs de integração por período.
 
 ---
 
+## Serviço de registro — `IntegrationLogService`
+
+Todo log passa por `app/services/integration_log_service.py`. Ele trunca campos,
+classifica o erro, aceita `reserva_id` como int/str e **nunca propaga exceção** —
+o chamador está sempre num caminho de erro e não pode ser interrompido por uma
+falha secundária de persistência.
+
+```python
+from app.services.integration_log_service import IntegrationLogService
+
+IntegrationLogService.registrar(
+    error_source="SISTUR_SYNC",
+    error_code="WEBHOOK_ORPHAN_TRANSACTION",
+    error_message="…",
+    reserva_id=123,
+    customer_name="Maria",
+    raw_payload={"mp_payment_id": "456"},
+)
+```
+
+Origem fora do conjunto válido não descarta o log: vira `SISTUR_SYNC` com o valor
+original preservado na mensagem.
+
+---
+
 ## Auto-logging pelo Sistur (SISTUR_QR)
 
 Desde a atualização de 2026-03-30, o próprio backend do Sistur persiste automaticamente `IntegrationLog` ao detectar erros nos endpoints de pagamento.
@@ -165,10 +190,35 @@ Desde a atualização de 2026-03-30, o próprio backend do Sistur persiste autom
 | `PAYMENT_VALIDATION_ERROR` | Reserva inválida ou dados inconsistentes | `POST /api/v1/payments/process` |
 | `PAYMENT_CONFIG_ERROR` | `MP_ACCESS_TOKEN` não configurado | `POST /api/v1/payments/process` |
 | `PAYMENT_UNEXPECTED_ERROR` | Exceção não esperada no processamento | `POST /api/v1/payments/process` |
+| `PAYMENT_ON_EXPIRED_RESERVA` | Pagamento iniciado com soft lock já vencido (não bloqueia — alerta de overbooking) | `POST /api/v1/payments/process` |
 | `PIX_VALIDATION_ERROR` | Reserva inválida na geração de PIX manual | `POST /api/v1/payments/generate-manual-pix` |
 | `PIX_CONFIG_ERROR` | `MP_ACCESS_TOKEN` não configurado | `POST /api/v1/payments/generate-manual-pix` |
 | `PIX_UNEXPECTED_ERROR` | Exceção não esperada na geração de PIX | `POST /api/v1/payments/generate-manual-pix` |
 | `PIX_NO_QR_CODE` | MP processou mas não retornou QR Code | `POST /api/v1/payments/generate-manual-pix` |
+
+### Falhas de sincronização (`SISTUR_SYNC`)
+
+Cobrem os dois pontos cegos mais graves: pagamento confirmado que não vira reserva,
+e reserva que nem chega a existir para o cliente poder pagar.
+
+| Código do erro | Descrição | Onde |
+|---|---|---|
+| `WEBHOOK_CONFIG_ERROR` | Webhook do MP não processado por erro de configuração — pagamentos aprovados não atualizam reservas | `POST /api/v1/payments/webhook` |
+| `WEBHOOK_UNEXPECTED_ERROR` | Exceção inesperada no webhook — a reserva pode ficar sem confirmação | `POST /api/v1/payments/webhook` |
+| `WEBHOOK_ORPHAN_TRANSACTION` | Pagamento **aprovado** cujo `external_reference` não existe no Sistur — conciliar manualmente | `MercadoPagoService._processar_webhook_novo` |
+| `WEBHOOK_ORPHAN_PAYMENT` | Pagamento **aprovado** sem reserva com aquele `payment_id` (caminho legado) | `MercadoPagoService._processar_webhook_legado` |
+| `INGEST_EMPTY_BODY` | Requisição de criação de reserva sem body | `POST /api/internal/reservas/ingest` |
+| `INGEST_VALIDATION_ERROR` | Campo obrigatório ausente ou data em formato inválido | idem |
+| `INGEST_EMPTY_ITEMS` | Payload sem itens — normalmente slug de catálogo não resolvido no WordPress | idem |
+| `INGEST_REJECTED` | Recusa de regra de negócio: divergência de preço (anti-fraude), item inexistente, estoque esgotado | idem |
+| `INGEST_CLIENT_BANNED` | Cliente na blacklist — vê mensagem genérica e reclama que não consegue reservar | idem |
+| `INGEST_UNEXPECTED_ERROR` | Exceção inesperada ao criar a reserva (antes, devolvia HTML de erro sem log) | idem |
+
+### Configuração de pagamento ausente (`MP_BRICKS`)
+
+| Código do erro | Descrição | Onde |
+|---|---|---|
+| `MP_PUBLIC_KEY_MISSING` | Public Key do MP não configurada — o checkout não carrega para **nenhum** cliente. Throttle de 1h para não inundar o painel | `GET /api/v1/payments/config` |
 
 ### Dados registrados em cada log `SISTUR_QR`
 
@@ -182,33 +232,63 @@ Desde a atualização de 2026-03-30, o próprio backend do Sistur persiste autom
 
 ## Integração WordPress
 
-O plugin WordPress envia erros via `fetch()` para `POST /api/logs/payment-error` nos seguintes momentos:
+### ⚠️ O browser do cliente NÃO chama este endpoint diretamente
 
-1. **Bricks onError callback:** Quando o Mercado Pago Bricks retorna `status = "rejected"` ou `"cancelled"`
-2. **Falha de criação de reserva:** Quando o WordPress não consegue criar a reserva no SISTUR antes de abrir o checkout
-3. **Timeout de polling:** Quando o webhook de confirmação não chega dentro do prazo esperado
+A `sistur_api_base_url` configurada no WordPress é um nome de DNS interno do Docker
+(`http://sistur-flask:5000`). O browser do cliente final não resolve esse host — e,
+numa página HTTPS, uma chamada `http://` é bloqueada como mixed content antes de sair.
+Enquanto o JS apontou direto para lá, **todo log de origem no browser se perdeu em
+silêncio** (por isso a tabela nunca teve nenhuma linha `MP_BRICKS` vinda de cliente real).
 
-**Exemplo de integração JS:**
+O caminho correto é o proxy server-side do plugin:
+
+```
+browser → POST admin-ajax.php?action=rcg_log_client_error  (WordPress)
+        → POST /api/logs/payment-error                     (Sistur, rede interna)
+```
+
+O proxy é público (`nopriv` — o cliente não está logado), com limite de
+`RCG_CLIENT_LOG_MAX_POR_MINUTO` (20) requisições por IP por minuto e redação
+server-side de campos de cartão (`token`, `securityCode`, `cvv`…), que nunca são
+persistidos.
+
+**Uso no JS do plugin** (`assets/js/shared/rcg-error-logger.js`):
 
 ```javascript
-async function reportPaymentError(errorSource, message, reservationId, errorCode, rawData) {
-  try {
-    await fetch('/api/logs/payment-error', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        error_source: errorSource,
-        error_message: message,
-        reservation_id: reservationId,
-        error_code: errorCode,
-        raw_data: rawData,
-      }),
-    });
-  } catch (_) {
-    // Silently fail — logging must never break the payment UI
-  }
-}
+window.RCG_ErrorLogger.log({
+  source: 'WP_INTERNAL',            // ou MP_BRICKS
+  code: 'DAYUSE_PIX_AJAX_ERROR',
+  message: 'Falha ao gerar o QR Code PIX (Day Use): timeout',
+  reservationId: 123,
+  customerName: 'Maria',
+  raw: RCG_ErrorLogger.fromXhr(xhr, status),
+});
 ```
+
+### Códigos emitidos pelo plugin
+
+| Código | Quando |
+|---|---|
+| `INGEST_NONCE_INVALID` | Formulário recusado por nonce vencido (página em cache) |
+| `INGEST_EMPTY_ITEMS` | Nenhum item resolvido no catálogo Sistur |
+| `INGEST_PRICING_FAILED` | Falha na simulação de preços antes de criar a reserva |
+| `INGEST_SISTUR_<status>` | Sistur recusou a criação com HTTP 4xx/5xx |
+| `INGEST_NETWORK_ERROR` | Sistur inalcançável a partir do WordPress |
+| `INGEST_CLIENT_BANNED` | Cliente bloqueado pela blacklist |
+| `PIX_INVALID_INPUT` | Valor ou e-mail inválidos ao gerar PIX |
+| `PIX_MISSING_RESERVA_ID` | Formulário não enviou o ID da pré-reserva |
+| `PIX_MISSING_TOKEN` / `CARD_MISSING_TOKEN` | Token da API do Sistur não configurado no WP |
+| `PIX_NETWORK_ERROR` / `PIX_SISTUR_<status>` | Falha de rede ou recusa do Sistur ao gerar PIX |
+| `CARD_NONCE_INVALID` | Pagamento com cartão recusado por nonce inválido/expirado |
+| `CARD_MISSING_RESERVA_ID` | Pagamento com cartão sem ID de reserva |
+| `CARD_INVALID_INPUT` | Corpo da requisição de cartão vazio/ilegível |
+| `CARD_NETWORK_ERROR` / `CARD_SISTUR_<status>` | Falha de rede ou recusa do Sistur no cartão |
+| `CARD_PHP_EXCEPTION` | Exceção PHP no handler de cartão |
+| `MP_SDK_LOAD_FAILED` | SDK do Mercado Pago não carregou no browser (adblock, rede, CDN) |
+| `BRICK_CREATE_FAILED` | Formulário de pagamento não renderizou |
+| `DAYUSE_INGEST_AJAX_ERROR` / `CAMPING_INGEST_AJAX_ERROR` | Falha de rede ao criar a pré-reserva |
+| `DAYUSE_PIX_AJAX_ERROR` / `CAMPING_PIX_AJAX_ERROR` | Falha de rede ao gerar o QR Code PIX |
+| `CARD_CLIENT_NETWORK_ERROR` | Falha de rede ao enviar o pagamento com cartão |
 
 ---
 
