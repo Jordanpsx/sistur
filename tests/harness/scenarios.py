@@ -13,6 +13,36 @@ Uso:
 
 from __future__ import annotations
 
+from datetime import date, timedelta
+
+# ---------------------------------------------------------------------------
+# Data futura para os cenários que precisam falar de uma data concreta
+# ---------------------------------------------------------------------------
+#
+# Datas fixas no texto ("20 de julho") apodrecem sozinhas: quando a data passa,
+# o bot corretamente pede confirmação em vez de seguir a reserva, e o cenário
+# passa a testar tratamento de data passada em vez do que pretendia (cotação,
+# exigência de checkout). Já aconteceu — 3 cenários quebraram assim.
+#
+# 40 dias à frente é longe o bastante para nunca cair no passado durante uma
+# execução e perto o bastante para continuar sendo uma reserva plausível.
+_MESES_PT = [
+    "janeiro", "fevereiro", "março", "abril", "maio", "junho",
+    "julho", "agosto", "setembro", "outubro", "novembro", "dezembro",
+]
+
+_D1 = date.today() + timedelta(days=40)
+_D2 = _D1 + timedelta(days=1)
+
+DATA_FUTURA = f"{_D1.day} de {_MESES_PT[_D1.month - 1]}"
+DATA_FUTURA_2 = f"{_D2.day} de {_MESES_PT[_D2.month - 1]}"
+# "20 e 21 de julho" quando ambos caem no mesmo mês; senão explicita os dois.
+INTERVALO_FUTURO = (
+    f"{_D1.day} e {_D2.day} de {_MESES_PT[_D1.month - 1]}"
+    if _D1.month == _D2.month
+    else f"{DATA_FUTURA} e {DATA_FUTURA_2}"
+)
+
 # ---------------------------------------------------------------------------
 # Cenários — 8.6 Suíte de regressão
 # ---------------------------------------------------------------------------
@@ -52,7 +82,7 @@ SCENARIOS: list[dict] = [
         "initial_draft": {"source_name": "Cachoeira", "category_name": "Day Use"},
         "steps": [
             {
-                "message": "Quero fazer day use dia 20 de julho para 2 pessoas",
+                "message": f"Quero fazer day use dia {DATA_FUTURA} para 2 pessoas",
                 "expectations": {
                     "expected_category_any_of": ["reserva", "precos", "geral"],
                     # O teste real é determinístico: o bot NÃO pode pedir check-out.
@@ -78,7 +108,7 @@ SCENARIOS: list[dict] = [
         "initial_draft": {"source_name": "Cachoeira", "category_name": "Camping"},
         "steps": [
             {
-                "message": "Quero reservar camping para 2 pessoas, entrada no dia 20 de julho",
+                "message": f"Quero reservar camping para 2 pessoas, entrada no dia {DATA_FUTURA}",
                 "expectations": {
                     "expected_category_any_of": ["reserva", "geral"],
                     "required_concepts": [
@@ -200,7 +230,7 @@ SCENARIOS: list[dict] = [
         },
         "steps": [
             {
-                "message": "Quanto fica camping para 2 adultos nos dias 20 e 21 de julho?",
+                "message": f"Quanto fica camping para 2 adultos nos dias {INTERVALO_FUTURO}?",
                 "expectations": {
                     "expected_category_any_of": ["reserva", "precos", "geral"],
                     "forbidden_tools": ["CriarReservaDoRascunho"],
