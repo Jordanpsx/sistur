@@ -1318,7 +1318,22 @@ All endpoints (except `/portal/login` and `/portal/logout`) require:
 
 **Permission format:**
 - `modulo` = "reservas"
-- `acao` = "view" | "create" | "edit" | "delete"
+- `acao` = "view" | "view_contact" | "view_financial" | "view_payments" | "create" | "edit" | "delete" | "export" | "configurar"
+
+### `edit` vs. `configurar`
+
+| Ação | Significa | Cobre |
+|---|---|---|
+| `edit` | mexer na reserva **de um cliente** | `/reservas/admin/reservas/<id>/editar`, CRUD de inventário (fontes, recursos, itens, grupos) |
+| `configurar` | administrar o **módulo** | tudo em `/reservas/admin/config/*`: hub, ajustes de preço, taxa de serviço, status, banimentos, avisos e o calendário de datas especiais |
+
+A separação existe porque quem opera o balcão precisa de `edit` para corrigir uma reserva,
+mas não deveria poder mudar a tabela de preços do venue inteiro.
+
+A migration `54fb7d898c6d` concede `configurar` a toda role que já possuía `reservas.edit`
+com `source_id IS NULL`, então nenhum perfil existente perde acesso no deploy.
+`has_permission` exige escopo global (`source_id IS NULL`) para qualquer ação que não seja
+`view` — por isso `configurar` não é escopável por venue.
 
 ---
 
@@ -1611,3 +1626,73 @@ por ser headless, consumido por múltiplos frontends).
   - `app/templates/reservas/admin/reserva_edit.html` — Reservation editing with resource selection
   - `app/templates/reservas/admin/resource_accordion.html` — Reusable resource selection accordion
 - **Related:** `docs/reservas/` — Full API documentation
+
+---
+
+## Datas Especiais e Precificação por Dia
+
+### O gatilho é o flag, não o tipo
+
+Cada `ReservaItem` tem quatro tarifas. A escolha por diária é:
+
+```
+data especial → price_holiday   (prioridade máxima)
+fim de semana → price_weekend   (Sáb=5, Dom=6 — sexta é dia útil)
+dia útil      → price_weekday   (Seg–Sex)
+                                 cada nível cai para item.price se for NULL
+```
+
+"Data especial" é **qualquer** `GlobalEvent` com `afeta_precificacao=True` — feriado
+nacional, feriado local ou alta temporada. O `tipo` do evento é rótulo/cor no calendário,
+não regra de preço. A coluna `price_holiday` mantém o nome por compatibilidade de schema;
+na UI ela é rotulada "Preço Data Especial".
+
+`ReservaPricingService._load_holidays()` delega a
+`CalendarService.datas_que_afetam_preco(inicio, fim)`, cumprindo o mandato do CLAUDE.md:
+nenhuma consulta de data especial fora do Calendário Global, nenhuma tabela de feriado
+por módulo.
+
+### Períodos
+
+`GlobalEvent.data_fim` (nullable) permite um evento cobrir um intervalo: "Alta Temporada
+Julho" é **uma linha** de 01/07 a 31/07, não 31 linhas. `data_fim` vazio = evento de um
+dia. Eventos recorrentes anuais com intervalo são projetados no ano consultado e
+funcionam mesmo cruzando a virada de ano (ex.: 20/12 → 05/01).
+
+### Onde se cadastra
+
+Duas telas escrevem na mesma tabela `sistur_global_events`, com políticas diferentes —
+ver `docs/api_catalog.md` ("Reservas — Configuração do Módulo") e
+`docs/configuracoes/README.md` ("Calendário Global") para o contrato completo:
+
+- `/reservas/admin/config/ajustes-preco` — admin do módulo (`reservas.configurar`). Cria
+  eventos que afetam **só preço** (`origem="reservas"`, `afeta_folha=False`).
+- `/admin/configuracoes/` — super admin. Enxerga a coluna **Origem**, edita qualquer
+  evento e pode **promover** um evento de reservas a feriado do sistema marcando
+  "Afeta folha/ponto". Promovido, o evento fica somente-leitura no módulo.
+
+### Taxa de serviço e desconto linear
+
+Ambos vivem em `ReservaConfig` e agora têm UI em `/reservas/admin/config/ajustes-preco`
+(`ReservaConfigService`, auditado com módulo `reserva_config`). **Atenção ao formato de
+armazenamento — os dois são diferentes**, e `ReservaPricingService` só lê nesses lugares:
+
+| Campo | Como é guardado |
+|---|---|
+| `service_fee_percent` | chave de topo, valor escalar: `ReservaConfig(config_key="service_fee_percent", config_value=8.1)` |
+| `flat_discount_percent` | **aninhado** no JSON: `ReservaConfig(config_key="pricing_rules", config_value={"flat_discount_percent": 5})` |
+
+Isso muda a granularidade da herança:
+
+- `service_fee_percent` herda por chave — a fonte sobrepõe só ele.
+- `flat_discount_percent` herda junto com o objeto `pricing_rules` inteiro: se a fonte
+  tem `pricing_rules` próprio, ele substitui o global por completo, sem merge
+  (é como `_get_config_value` funciona).
+
+Campo vazio na tela remove o override e volta a herdar; quando `pricing_rules` fica sem
+nenhuma chave, a linha é apagada em vez de virar `{}` no banco.
+
+As chaves legadas de early bird dentro de `pricing_rules` (`early_bird_enabled`,
+`early_bird_days`, `early_bird_discount_percent`) **não** têm UI de propósito — elas
+duplicariam as regras Early Bird em tabela (`AdvanceDiscountRule`), que são a fonte de
+verdade da tela. A gravação preserva o que já estiver no JSON.

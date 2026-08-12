@@ -133,22 +133,61 @@ major-version range (`WeasyPrint>=64.0,<65`).
 
 | Method | Purpose |
 |--------|---------|
-| `CalendarService.eh_feriado(date)` | Check if a date is a holiday (national or local) |
-| `CalendarService.obter_eventos_mes(year, month)` | Get all events for a given month |
-| `CalendarService.eh_alta_temporada(start, end)` | Check if a date range overlaps high season |
+| `CalendarService.eh_feriado(date)` | Holiday for **payroll** purposes (national/local only) |
+| `CalendarService.datas_que_afetam_preco(start, end)` | Set of dates with **pricing** effect in `[start, end)` |
+| `CalendarService.obter_eventos_mes(year, month)` | All events touching a given month |
+| `CalendarService.eh_alta_temporada(start, end)` | Whether a range overlaps high season |
+| `CalendarService.editavel_por_reservas(event)` | Whether the Reservas module may edit the event |
+
+### The Flag Decides, Not the Type
+
+Two independent switches on `GlobalEvent`, and they answer to different consumers:
+
+| Flag | Consumer | Rule |
+|---|---|---|
+| `afeta_precificacao` | Reservas / PDV / bot pricing | **Any** type counts. A `HIGH_SEASON` event with this flag makes the day use the item's `price_holiday` tier exactly like a holiday. |
+| `afeta_folha` | Ponto, banco de horas, avisos | Only `NATIONAL_HOLIDAY` / `LOCAL_HOLIDAY`. `eh_feriado()` deliberately ignores `HIGH_SEASON` — high season changes prices, not working hours. |
+
+`ReservaPricingService._load_holidays()` is a thin delegate to
+`datas_que_afetam_preco()`; the `price_holiday` column keeps its name for schema
+compatibility but is labelled "Preço Data Especial" in the UI.
 
 ### Event Types (`TipoEvento`)
 
 | Type | Description | Affects |
 |------|-------------|---------|
-| `NATIONAL_HOLIDAY` | National holiday (e.g., Christmas, Independence Day) | Payroll, pricing |
-| `LOCAL_HOLIDAY` | Municipal/state holiday | Payroll, pricing |
-| `MAINTENANCE` | Scheduled maintenance window | Operations |
-| `HIGH_SEASON` | Tourism high season period | Pricing |
+| `NATIONAL_HOLIDAY` | National holiday (e.g., Christmas, Independence Day) | Payroll and/or pricing, per flags |
+| `LOCAL_HOLIDAY` | Municipal/state holiday | Payroll and/or pricing, per flags |
+| `MAINTENANCE` | Scheduled maintenance window | Operations (global calendar only) |
+| `HIGH_SEASON` | Tourism high season period | Pricing only |
+
+Type is a label/colour for the calendar UI. It gates `afeta_folha`, never `afeta_precificacao`.
+
+### Date Ranges
+
+`data_fim` (nullable) lets one event span a period: "Alta Temporada Julho" is **one row**
+from Jul 1 to Jul 31, not 31 rows. Empty `data_fim` = single-day event.
 
 ### Recurring Events
 
-Events with `recorrente_anual=True` match on month+day regardless of year (e.g., Christmas on Dec 25 matches every year).
+Events with `recorrente_anual=True` match on month+day regardless of year (e.g., Christmas on Dec 25 matches every year). Recurring **ranges** are projected onto the queried year and handle year-end wrap (e.g., Dec 20 → Jan 5).
+
+### Two Doors, One Table (`origem`)
+
+`sistur_global_events` stays the single source of truth — there is still no per-module
+holiday table. What differs is the write policy of each screen:
+
+| | `/admin/configuracoes/` | `/reservas/admin/config/ajustes-preco` |
+|---|---|---|
+| Access | `Role.is_super_admin` | `reservas.configurar` |
+| Creatable types | all, incl. `MAINTENANCE` | `NATIONAL_HOLIDAY`, `LOCAL_HOLIDAY`, `HIGH_SEASON` |
+| `afeta_folha` on create | free | forced `False` |
+| `origem` written | `global` | `reservas` |
+| May edit | any event | only `origem="reservas"` **and** `afeta_folha=False` |
+
+Ticking "Afeta folha/ponto" on a `reservas`-origin event is the **promotion**: it becomes a
+system holiday and management moves to the global screen — the Reservas module keeps
+showing it, read-only.
 
 ---
 

@@ -72,6 +72,40 @@ Confirma o que `CLAUDE.md` já descreve conceitualmente — as rotas de fato viv
 | `POST /calendario/<id>/editar` | `CalendarService.atualizar` |
 | `POST /calendario/<id>/deletar` | `CalendarService.deletar` |
 
+**Form fields:** `titulo`, `data_evento` (`YYYY-MM-DD`), `data_fim` (opcional — último dia
+do intervalo, inclusive; vazio = evento de um dia), `tipo`, `afeta_precificacao`,
+`afeta_folha`, `recorrente_anual` (checkboxes com valor `"1"`).
+
+#### Esta tela não é mais a única porta de entrada
+
+O admin do módulo de Reservas também cadastra datas especiais, pelo calendário de
+`/reservas/admin/config/ajustes-preco` (permissão `reservas.configurar`). A tabela é a
+mesma — `sistur_global_events` continua sendo fonte única — o que muda é a política:
+
+| | Calendário Global (aqui) | Calendário de Reservas |
+|---|---|---|
+| Quem acessa | `Role.is_super_admin` | `reservas.configurar` |
+| Tipos que pode criar | todos, inclusive `MAINTENANCE` | `NATIONAL_HOLIDAY`, `LOCAL_HOLIDAY`, `HIGH_SEASON` |
+| `afeta_folha` | livre | sempre `False` na criação |
+| `origem` gravada | `global` | `reservas` |
+| Pode editar | qualquer evento | só `origem="reservas"` **e** `afeta_folha=False` |
+
+A coluna **Origem** na tabela mostra de onde veio cada evento. Marcar "Afeta folha/ponto"
+num evento de origem `reservas` é a **promoção**: o evento vira feriado do sistema
+(conta para ponto e banco de horas) e passa a ser gerido exclusivamente aqui — no módulo
+de Reservas ele fica somente-leitura, com cadeado.
+
+#### `afeta_precificacao` manda mais que `tipo`
+
+Qualquer evento com `afeta_precificacao=True` faz as reservas usarem a tarifa de **data
+especial** do item (coluna `price_holiday`), independentemente do tipo — feriado e alta
+temporada valem igual. Antes, só `NATIONAL_HOLIDAY`/`LOCAL_HOLIDAY` tinham efeito e
+`HIGH_SEASON` era rótulo sem consequência.
+
+`afeta_folha`, ao contrário, segue restrito a feriado nacional/local:
+`CalendarService.eh_feriado()` — que alimenta ponto e banco de horas — ignora
+`HIGH_SEASON` de propósito. Alta temporada muda preço, não jornada.
+
 ### Bot Intelligence (admin do bot WhatsApp — maior área não documentada até agora)
 
 | Rota | Propósito |

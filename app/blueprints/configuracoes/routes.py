@@ -71,7 +71,12 @@ from app.services.role_service import RoleService
 
 bp = Blueprint("configuracoes", __name__)
 
-_LABELS_ACAO = {acao: label_acao(acao) for acoes in PERMISSOES_DO_SISTEMA.values() for acao in acoes}
+# Aninhado por módulo: o mesmo slug de ação pode ter rótulos diferentes conforme
+# o grupo (ex.: `configurar` em `ia` e em `reservas`).
+_LABELS_ACAO = {
+    modulo: {acao: label_acao(acao, modulo) for acao in acoes}
+    for modulo, acoes in PERMISSOES_DO_SISTEMA.items()
+}
 _LABELS_MODULO = {modulo: label_modulo(modulo) for modulo in PERMISSOES_DO_SISTEMA}
 
 # Sugestões para o dropdown de modelo do Assistente de IA — apenas UI, a lista
@@ -1054,7 +1059,9 @@ def calendario_criar():
 
     Form fields:
         titulo (str): Nome descritivo do evento.
-        data_evento (str): Data no formato YYYY-MM-DD.
+        data_evento (str): Data inicial no formato YYYY-MM-DD.
+        data_fim (str): Data final no formato YYYY-MM-DD. Opcional — vazio
+            significa evento de um dia só.
         tipo (str): Tipo do evento (NATIONAL_HOLIDAY, LOCAL_HOLIDAY, etc.).
         afeta_precificacao (str): '1' se afeta precificação.
         afeta_folha (str): '1' se afeta folha de pagamento.
@@ -1071,6 +1078,8 @@ def calendario_criar():
         titulo = request.form["titulo"].strip()
         data_str = request.form["data_evento"]
         data_evento = date_type.fromisoformat(data_str)
+        data_fim_str = (request.form.get("data_fim") or "").strip()
+        data_fim = date_type.fromisoformat(data_fim_str) if data_fim_str else None
         tipo_str = request.form["tipo"]
         tipo = _TIPO_EVENTO_MAP.get(tipo_str)
         if not tipo:
@@ -1087,6 +1096,7 @@ def calendario_criar():
         CalendarService.criar(
             titulo=titulo,
             data_evento=data_evento,
+            data_fim=data_fim,
             tipo=tipo,
             afeta_precificacao=afeta_precificacao,
             afeta_folha=afeta_folha,
@@ -1112,7 +1122,8 @@ def calendario_editar(event_id: int):
 
     Form fields:
         titulo (str): Novo nome do evento.
-        data_evento (str): Nova data no formato YYYY-MM-DD.
+        data_evento (str): Nova data inicial no formato YYYY-MM-DD.
+        data_fim (str): Nova data final. Vazio volta o evento a um dia só.
         tipo (str): Novo tipo do evento.
         afeta_precificacao (str): '1' se afeta precificação.
         afeta_folha (str): '1' se afeta folha de pagamento.
@@ -1129,6 +1140,8 @@ def calendario_editar(event_id: int):
         titulo = request.form["titulo"].strip()
         data_str = request.form["data_evento"]
         data_evento = date_type.fromisoformat(data_str)
+        data_fim_str = (request.form.get("data_fim") or "").strip()
+        data_fim = date_type.fromisoformat(data_fim_str) if data_fim_str else None
         tipo_str = request.form["tipo"]
         tipo = _TIPO_EVENTO_MAP.get(tipo_str)
         if not tipo:
@@ -1146,6 +1159,8 @@ def calendario_editar(event_id: int):
             event_id=event_id,
             titulo=titulo,
             data_evento=data_evento,
+            data_fim=data_fim,
+            limpar_data_fim=data_fim is None,
             tipo=tipo,
             afeta_precificacao=afeta_precificacao,
             afeta_folha=afeta_folha,

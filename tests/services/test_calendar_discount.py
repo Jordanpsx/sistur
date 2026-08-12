@@ -538,7 +538,9 @@ class TestCalendarDiscountRoutes:
         )
 
         assert resp.status_code == 200
-        data = resp.get_json()
+        # Envelope {discounts, eventos} desde a separação dos calendários:
+        # a camada de datas especiais (Calendário Global) divide a mesma grade.
+        data = resp.get_json()["discounts"]
         assert len(data) == 1
         assert data[0]["date"] == "2027-03-15"
         assert "tiers" in data[0]
@@ -563,7 +565,7 @@ class TestCalendarDiscountRoutes:
         )
 
         assert resp.status_code == 200
-        tiers = resp.get_json()[0]["tiers"]
+        tiers = resp.get_json()["discounts"][0]["tiers"]
         assert len(tiers) == 2
         stay_tiers = [t for t in tiers if t.get("min_stay_days") == 3]
         assert len(stay_tiers) == 1

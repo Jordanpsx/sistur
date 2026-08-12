@@ -48,6 +48,10 @@ PERMISSOES_DO_SISTEMA: dict[str, list[str]] = {
         "manage_restaurante",
         "manage_bot_intelligence",
     ],
+    # configurar = administrar o MÓDULO (telas /reservas/admin/config/*): status,
+    # banimentos, ajustes de preço, avisos e o calendário de datas especiais.
+    # Distinta de `edit`, que é mexer numa reserva de um cliente. Quem opera o
+    # balcão não deveria poder mudar a tabela de preços do venue inteiro.
     "reservas": [
         "view",
         "view_contact",
@@ -57,6 +61,7 @@ PERMISSOES_DO_SISTEMA: dict[str, list[str]] = {
         "edit",
         "delete",
         "export",
+        "configurar",
     ],
     "bot_intelligence": ["view", "test", "draft", "publish", "version"],
     "pdv": ["operate", "manage_shift", "view_reports"],
@@ -100,7 +105,15 @@ _LABELS_ACAO: dict[str, str] = {
     "manage_shift": "Abrir/Fechar Turno",
     "view_reports": "Ver Relatórios de Caixa",
     "usar": "Usar Assistente",
-    "configurar": "Configurar IA (preço, modelo, limite)",
+    "configurar": "Configurar Módulo",
+}
+
+# Rótulos que dependem do módulo. O slug de ação é compartilhado entre grupos
+# (ex.: `configurar` existe em `ia` e em `reservas`), então quando o texto
+# genérico de `_LABELS_ACAO` não descreve bem o caso, a especialização entra aqui.
+_LABELS_ACAO_POR_MODULO: dict[tuple[str, str], str] = {
+    ("ia", "configurar"): "Configurar IA (preço, modelo, limite)",
+    ("reservas", "configurar"): "Configurar Módulo (preços, status, calendário)",
 }
 
 _LABELS_MODULO: dict[str, str] = {
@@ -141,15 +154,24 @@ def label_modulo(modulo: str) -> str:
     return _LABELS_MODULO.get(modulo, modulo)
 
 
-def label_acao(acao: str) -> str:
+def label_acao(acao: str, modulo: str | None = None) -> str:
     """Retorna o rótulo legível de uma ação de permissão.
+
+    Quando `modulo` é informado, um rótulo específico do módulo tem precedência
+    sobre o genérico — necessário porque o mesmo slug de ação aparece em grupos
+    diferentes com significados diferentes (ex.: ``configurar``).
 
     Args:
         acao: Slug da ação (ex.: ``view_financial``).
+        modulo: Slug do módulo, para desambiguar ações homônimas.
 
     Returns:
         Rótulo legível para UI; fallback para o próprio slug.
     """
+    if modulo is not None:
+        especifico = _LABELS_ACAO_POR_MODULO.get((modulo, acao))
+        if especifico:
+            return especifico
     return _LABELS_ACAO.get(acao, acao)
 
 

@@ -3098,3 +3098,123 @@ guard de escopo de `relatorios.view`/`view_all`. Herda o kill switch
 desligada ou sem chave configurada, o relatório é servido normalmente
 (`200`), só sem a seção, com uma mensagem curta explicando o motivo no lugar
 dela. `pdf` grava `com_analise_ia` (bool) no `new_state` do `AuditAction.export`.
+
+---
+
+## Module: Reservas — Configuração do Módulo (`/reservas/admin/config`)
+
+Todas as rotas exigem `@login_required` + `@require_permission("reservas", "configurar")`.
+
+> **Mudança de permissão.** As telas de `/reservas/admin/config/*` saíram de
+> `reservas.edit` para a ação nova `reservas.configurar`. `reservas.edit` continua
+> significando "editar a reserva de um cliente"; `configurar` é "administrar o módulo"
+> (tabela de preços, status, banimentos, calendário). A migration
+> `54fb7d898c6d` concede `configurar` a toda role que já tinha `reservas.edit`
+> global, então nenhum perfil existente perde acesso no deploy.
+
+### `GET /reservas/admin/config/`
+
+Índice das telas de configuração do módulo.
+
+**Response:** `200 text/html` — `reservas/admin/config_hub.html`
+
+---
+
+### `GET /reservas/admin/config/ajustes-preco/calendar/api`
+
+Feed do calendário da tela de Ajustes de Preço.
+
+**Query params:** `source_id` (int, obrigatório), `year` (int, padrão: ano atual),
+`month` (int 1–12, padrão: mês atual)
+
+**⚠️ Breaking change.** A resposta deixou de ser um array plano de descontos e passou a
+ser um envelope com as duas camadas do calendário. Consumidor único é o JS inline de
+`reservas/admin/ajustes_preco.html`.
+
+```jsonc
+{
+  "discounts": [                       // formato anterior, inalterado
+    {
+      "id": 12, "date": "2027-11-26", "label": "Black Friday",
+      "is_active": true, "category_id": null, "category_name": null,
+      "tiers": [{"id": 5, "min_days_in_advance": 30, "min_stay_days": 3, "pct": 25.0}]
+    }
+  ],
+  "eventos": [                         // datas especiais do Calendário Global
+    {
+      "id": 7,
+      "titulo": "Alta Temporada Julho",
+      "data_inicio": "2027-07-01",
+      "data_fim": "2027-07-31",        // = data_inicio quando é evento de um dia
+      "tipo": "HIGH_SEASON",           // NATIONAL_HOLIDAY | LOCAL_HOLIDAY | MAINTENANCE | HIGH_SEASON
+      "origem": "reservas",            // "reservas" | "global"
+      "afeta_precificacao": true,
+      "afeta_folha": false,
+      "recorrente_anual": false,
+      "editavel": true                 // política aplicada no servidor (ver abaixo)
+    }
+  ]
+}
+```
+
+**Erros:** `400` `{"erro": "source_id obrigatório"}` · `400` `{"erro": "month deve estar entre 1 e 12"}`
+
+---
+
+### `POST /reservas/admin/config/ajustes-preco/calendar/evento/criar`
+### `POST /reservas/admin/config/ajustes-preco/calendar/evento/<event_id>/editar`
+### `POST /reservas/admin/config/ajustes-preco/calendar/evento/<event_id>/deletar`
+
+CRUD de **data especial** (feriado / alta temporada) pelo módulo de Reservas.
+Gravam em `sistur_global_events` — a mesma tabela do Calendário Global, conforme o
+mandato de fonte única do CLAUDE.md. Não existe tabela de feriado por módulo.
+
+**Form fields** (criar/editar):
+
+| Campo | Tipo | Obrigatório | Descrição |
+|---|---|---|---|
+| `titulo` | str (≤150) | ✅ | Nome do evento |
+| `data_evento` | `YYYY-MM-DD` | ✅ | Primeiro dia |
+| `data_fim` | `YYYY-MM-DD` | ❌ | Último dia (inclusive). Vazio = evento de um dia |
+| `tipo` | enum | ✅ | `NATIONAL_HOLIDAY`, `LOCAL_HOLIDAY` ou `HIGH_SEASON` |
+| `recorrente_anual` | `"1"` | ❌ | Repete todo ano (mês+dia) |
+| `cal_source`, `open_year`, `open_month` | — | ❌ | Só para reabrir o calendário no mesmo ponto |
+
+`MAINTENANCE` **não** é aceito aqui — é evento operacional, exclusivo do Calendário Global.
+
+**Response:** `302` → `GET /reservas/admin/config/ajustes-preco` com flash.
+
+#### Política de fronteira entre os dois calendários
+
+Na criação a rota **força** os valores, ignorando o que vier no formulário:
+
+```
+afeta_precificacao = True
+afeta_folha        = False
+origem             = "reservas"
+```
+
+Na edição e na remoção vale `CalendarService.editavel_por_reservas(evento)`:
+
+```
+editável ⟺ origem == "reservas"  E  afeta_folha == False
+```
+
+Ou seja, o módulo mantém o que ele mesmo criou **enquanto o evento for só de preço**.
+Quando o super admin marca "Afeta folha/ponto" em `/admin/configuracoes/`, o evento é
+promovido a feriado do sistema e fica somente-leitura no módulo — continua visível no
+calendário, em cinza. Tentativas de editar/remover fora da política não alteram nada e
+retornam `302` com flash de erro.
+
+---
+
+### `POST /reservas/admin/config/ajustes-preco/config/<source_id>`
+
+Salva taxa de serviço e desconto linear de uma fonte (`ReservaConfig`).
+
+**Form fields:** `service_fee_percent` (0–100), `flat_discount_percent` (0–100).
+Aceitam vírgula decimal. **Campo vazio remove o override da fonte**, que volta a herdar
+a configuração global (`source_id IS NULL`).
+
+**Response:** `302` → `GET /reservas/admin/config/ajustes-preco` com flash.
+**Erros (via flash):** percentual não numérico, fora de 0–100, ou fonte inexistente.
