@@ -5,6 +5,7 @@ Testes para o ReservaService.
 """
 
 from datetime import date, datetime, time, timedelta, timezone
+from decimal import Decimal
 
 import pytest
 
@@ -1214,3 +1215,110 @@ class TestTimelineMensal:
             assert "quantity" in r
             assert "days" in r
             assert isinstance(r["days"], dict)
+
+
+class TestDescontoEfetivoPct:
+    """Cobertura de regressão para o bug da reserva #3397: editar uma reserva
+    (mesmo que só trocando o status) zerava qualquer desconto que não estivesse
+    gravado em desconto_percentual_manual — caso de reservas cujo desconto veio
+    embutido no price_override da criação (ex.: cupom do plugin WordPress).
+    """
+
+    def _reserva_base(self, item, **overrides):
+        import uuid
+        defaults = dict(
+            group_id=str(uuid.uuid4()),
+            version=1,
+            source_id=item.category.source_id,
+            category_id=item.category_id,
+            customer_name="Cliente Teste",
+            origin="WEB",
+            status=ReservaStatus.PENDING,
+            check_in_date=datetime.now(timezone.utc) + timedelta(days=5),
+            check_out_date=datetime.now(timezone.utc) + timedelta(days=6),
+            subtotal_amount=Decimal("100.00"),
+            discount_amount=Decimal("0.00"),
+            service_fee_amount=Decimal("0.00"),
+            total_amount=Decimal("100.00"),
+            desconto_percentual_manual=None,
+        )
+        defaults.update(overrides)
+        reserva = Reserva(**defaults)
+        _db.session.add(reserva)
+        _db.session.commit()
+        return reserva
+
+    def test_usa_percentual_manual_quando_gravado(self, db, reserva_item):
+        """Se desconto_percentual_manual está gravado, ele é a fonte da verdade."""
+        reserva = self._reserva_base(
+            reserva_item,
+            subtotal_amount=Decimal("100.00"),
+            discount_amount=Decimal("30.00"),
+            total_amount=Decimal("70.00"),
+            desconto_percentual_manual=Decimal("30.00"),
+        )
+        assert ReservaService.desconto_efetivo_pct(reserva) == 30.00
+
+    def test_deriva_percentual_quando_manual_ausente(self, db, reserva_item):
+        """Reserva sem desconto_percentual_manual mas com discount_amount > 0
+        (ex.: origem wordpress_plugin) deve ter o percentual reconstruído a
+        partir da razão discount_amount/subtotal_amount — é exatamente o
+        caso da reserva #3397 antes do fix."""
+        reserva = self._reserva_base(
+            reserva_item,
+            subtotal_amount=Decimal("305.00"),
+            discount_amount=Decimal("152.50"),
+            total_amount=Decimal("152.50"),
+            desconto_percentual_manual=None,
+        )
+        assert ReservaService.desconto_efetivo_pct(reserva) == 50.00
+
+    def test_zero_quando_nao_ha_desconto(self, db, reserva_item):
+        reserva = self._reserva_base(
+            reserva_item,
+            subtotal_amount=Decimal("100.00"),
+            discount_amount=Decimal("0.00"),
+            total_amount=Decimal("100.00"),
+            desconto_percentual_manual=None,
+        )
+        assert ReservaService.desconto_efetivo_pct(reserva) == 0.0
+
+    def test_atualizar_preserva_desconto_derivado_em_edicao_de_status(self, db, reserva_item):
+        """Regressão direta do bug: atualizar() com manual_discount_percent
+        resolvido explicitamente (como a rota corrigida agora faz) preserva o
+        desconto numa edição que só troca o status — sem essa resolução
+        explícita, o desconto se perdia porque não havia nada para herdar."""
+        reserva = self._reserva_base(
+            reserva_item,
+            subtotal_amount=Decimal("305.00"),
+            discount_amount=Decimal("152.50"),
+            total_amount=Decimal("152.50"),
+            desconto_percentual_manual=None,
+        )
+        link = ReservaItemLink(
+            reserva_id=reserva.id,
+            item_id=reserva_item.id,
+            quantity=1,
+            locked_price=Decimal("152.50"),
+        )
+        _db.session.add(link)
+        _db.session.commit()
+
+        pct_efetivo = ReservaService.desconto_efetivo_pct(reserva)
+        assert pct_efetivo == 50.00
+
+        nova = ReservaService.atualizar(
+            reserva.id,
+            items_payload=[{
+                "item_id": reserva_item.id,
+                "quantity": 1,
+                "price_override": float(reserva_item.price),
+            }],
+            status="PAID",
+            manual_discount_percent=pct_efetivo,
+            ator_id=None,
+        )
+
+        assert nova.discount_amount > 0
+        assert nova.desconto_percentual_manual == Decimal("50.00")
+        assert nova.total_amount < nova.subtotal_amount
