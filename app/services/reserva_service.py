@@ -786,6 +786,30 @@ class ReservaService(BaseService):
 
         return reserva
 
+    @staticmethod
+    def desconto_efetivo_pct(reserva: Reserva) -> float:
+        """Percentual de desconto efetivamente aplicado a uma reserva.
+
+        Usa desconto_percentual_manual quando gravado. Caso contrário, deriva
+        da razão discount_amount/subtotal_amount — cobre reservas cujo desconto
+        veio embutido nos price_override enviados na criação (ex.: cupom do
+        plugin WordPress) e nunca foi capturado como percentual reutilizável.
+        Sem essa derivação, uma edição subsequente (mesmo que só troque o
+        status) recalcula os itens do zero e o desconto desaparece
+        silenciosamente, porque atualizar() só sabe herdar o campo percentual.
+
+        Args:
+            reserva: Instância de Reserva a inspecionar.
+
+        Returns:
+            Percentual de 0 a 100, arredondado a 2 casas. 0.0 se não há desconto.
+        """
+        if reserva.desconto_percentual_manual is not None:
+            return float(reserva.desconto_percentual_manual)
+        if reserva.subtotal_amount and reserva.discount_amount and reserva.subtotal_amount > 0:
+            return round(float(reserva.discount_amount / reserva.subtotal_amount * 100), 2)
+        return 0.0
+
     @classmethod
     def historico_versoes(cls, reserva_id: int) -> list[Reserva]:
         """Retorna todas as versões de uma reserva ordenadas da mais antiga para a mais recente.

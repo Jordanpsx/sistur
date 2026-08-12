@@ -1730,6 +1730,7 @@ def admin_editar_reserva_form(reserva_id: int):
         open_group_ids=open_group_ids,
         telefone_atual=telefone_atual,
         status_configs=status_configs,
+        desconto_efetivo_pct=ReservaService.desconto_efetivo_pct(reserva),
     )
 
 
@@ -1741,10 +1742,13 @@ def admin_editar_reserva_submit(reserva_id: int):
 
     Fluxo:
     1. Valida dados do formulário (cliente, datas, itens)
-    2. Calcula preços server-side via ReservaPricingService
-    3. Passa preços calculados como price_override para ReservaService.atualizar()
+    2. Resolve o desconto manual efetivo (submetido ou herdado via
+       ReservaService.desconto_efetivo_pct — nunca deixado para o atualizar()
+       herdar sozinho, ver comentário no bloco 3b)
+    3. Calcula preços server-side via ReservaPricingService
+    4. Passa preços calculados como price_override para ReservaService.atualizar()
        (garante que a validação anti-fraude passe com divergência zero)
-    4. Redireciona para detalhe da nova versão em caso de sucesso
+    5. Redireciona para detalhe da nova versão em caso de sucesso
 
     Form fields:
         customer_name: str — nome do cliente
@@ -1753,6 +1757,8 @@ def admin_editar_reserva_submit(reserva_id: int):
         check_in_date: str — data ISO YYYY-MM-DD
         check_out_date: str — data ISO YYYY-MM-DD (opcional)
         items_<item_id>: int — quantidade para cada item (0 = remover)
+        manual_discount_percent: str — desconto manual em % (opcional; vazio =
+            mantém o desconto efetivo atual da reserva, ver desconto_efetivo_pct)
 
     Returns:
         Redirect para detalhe da reserva atualizada em caso de sucesso.
@@ -1817,6 +1823,25 @@ def admin_editar_reserva_submit(reserva_id: int):
     if not itens_form:
         return _render_edit_form_error(reserva, "A reserva deve conter ao menos um item com quantidade > 0.")
 
+    # 3b. Desconto manual — percentual informado pelo operador (ex: "10" = 10%).
+    # Sempre resolvido explicitamente aqui (nunca deixado para o atualizar() herdar
+    # sozinho): reservas cujo desconto original veio embutido no price_override da
+    # criação (ex.: cupom do plugin WordPress) nunca tiveram desconto_percentual_manual
+    # gravado, então a herança automática do service não tem o que herdar e o desconto
+    # desaparecia silenciosamente a cada edição — mesmo uma que só trocasse o status.
+    discount_raw = request.form.get("manual_discount_percent")
+    if discount_raw is None or not discount_raw.strip():
+        manual_discount_percent = ReservaService.desconto_efetivo_pct(reserva)
+    else:
+        try:
+            manual_discount_percent = float(discount_raw.strip().replace(",", "."))
+            if manual_discount_percent < 0:
+                return _render_edit_form_error(reserva, "Desconto manual não pode ser negativo.")
+            if manual_discount_percent > 100:
+                return _render_edit_form_error(reserva, "Desconto manual não pode ser maior que 100%.")
+        except (ValueError, TypeError):
+            return _render_edit_form_error(reserva, "Desconto manual deve ser um número.")
+
     # 4. Calcular preços server-side (nunca confiar no cliente)
     source_id = reserva.source_id
     if not source_id:
@@ -1866,6 +1891,7 @@ def admin_editar_reserva_submit(reserva_id: int):
             check_in_date=check_in,
             check_out_date=check_out,
             status=novo_status,
+            manual_discount_percent=manual_discount_percent,
             ator_id=_get_ator_id(),
         )
     except ValueError as exc:
@@ -4361,6 +4387,7 @@ def _render_edit_form_error(reserva: "Reserva", error: str):
         qtd_atual=qtd_atual,
         telefone_atual=telefone_atual,
         status_configs=status_configs,
+        desconto_efetivo_pct=ReservaService.desconto_efetivo_pct(reserva),
         error=error,
     ), 400
 
