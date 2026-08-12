@@ -988,9 +988,14 @@ class BotContextService(BaseService):
     def _avisos_ativos_texto(source_id: int | None) -> str:
         """Retorna bloco de texto com avisos de recurso ativos/futuros (próx. 180 dias).
 
-        Usado para que o bot exiba o aviso ao cliente e recuse reservas em
-        períodos com ``blocks_source``/``blocks_items`` ativo — a mesma
-        validação que ``ReservaService.criar`` aplica no servidor.
+        Puramente informativo — a validação real de bloqueio continua sendo feita
+        no servidor por ``ReservaService.criar``/``ResourceNoticeService``. O texto
+        deliberadamente NÃO instrui o bot a recusar reservas sozinho a partir da
+        leitura desta lista: LLMs erram comparação de datas próximas (confundiram
+        16/08 com um aviso de 19/08 em produção), então o bot é instruído a sempre
+        tentar CotarRascunhoReserva/CriarReservaDoRascunho com a data exata do
+        cliente e relatar o erro real que o servidor retornar, em vez de julgar a
+        sobreposição de cabeça.
 
         Args:
             source_id: ID do source (venue) a consultar. None retorna avisos globais.
@@ -1015,9 +1020,13 @@ class BotContextService(BaseService):
                 texto = ResourceNoticeService.formatar_texto(notice)
                 if notice.blocks_source:
                     linhas.append(
-                        f"- {texto}: RESERVAS BLOQUEADAS NESTE PERÍODO. "
-                        f"NÃO crie nem cote reservas para essas datas — informe o "
-                        f"cliente sobre o bloqueio usando o texto acima."
+                        f"- {texto}: pode haver bloqueio de reservas neste período. "
+                        f"NUNCA decida sozinho, de cabeça, se a data que o cliente informou "
+                        f"cai dentro deste período — comparação manual de datas é propensa a erro. "
+                        f"Sempre tente CotarRascunhoReserva ou CriarReservaDoRascunho normalmente "
+                        f"com a data exata informada pelo cliente; o servidor valida o bloqueio "
+                        f"automaticamente. Relate ao cliente apenas o erro que o servidor retornar, "
+                        f"sem generalizar para datas próximas que não foram bloqueadas."
                     )
                 elif notice.blocks_items:
                     linhas.append(

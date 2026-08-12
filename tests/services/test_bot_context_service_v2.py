@@ -472,3 +472,63 @@ class TestRenderGlobalRules:
         invalido = "[não é json válido"
         resultado = BotContextService._render_global_rules(invalido)
         assert resultado == invalido
+
+
+# ---------------------------------------------------------------------------
+# _avisos_ativos_texto — regressão do bug de produção (conversa Chatwoot #3433)
+# ---------------------------------------------------------------------------
+
+class TestAvisosAtivosTexto:
+    """O bot confundiu a data do cliente (16/08/2026) com um aviso de
+    manutenção de piscinas cadastrado para 19/08/2026 e recusou uma reserva
+    de camping que não tinha nenhum bloqueio real. A causa não era um bug de
+    dado — o aviso certo estava no prompt — o LLM que comparou as datas
+    incorretamente. A correção retira do bot a autoridade de julgar
+    sobreposição de datas sozinho: ele deve sempre tentar
+    CotarRascunhoReserva/CriarReservaDoRascunho e relatar o erro real do
+    servidor, nunca deduzir um bloqueio da leitura da lista.
+    """
+
+    def _criar_aviso_bloqueio(self, db, source_id: int, data):
+        from app.models.reservas import ResourceNotice
+        aviso = ResourceNotice(
+            source_id=source_id,
+            event_name="Manutenção de piscinas",
+            start_date=data,
+            end_date=data,
+            blocks_source=True,
+        )
+        db.session.add(aviso)
+        db.session.commit()
+        return aviso
+
+    def test_instrucao_nao_manda_bot_recusar_sozinho(self, db):
+        """O texto não pode mais instruir o bot a recusar/negar a reserva por
+        conta própria — essa era a instrução que o levou a bloquear uma data
+        (16/08) que não tinha nenhum aviso, só por estar perto de uma que tinha
+        (19/08)."""
+        source = _obter_ou_criar_source(db)
+        self._criar_aviso_bloqueio(db, source.id, datetime(2026, 8, 19).date())
+
+        texto = BotContextService._avisos_ativos_texto(source.id)
+
+        assert "19/08/2026" in texto
+        assert "NÃO crie nem cote reservas" not in texto
+        assert "informe o cliente sobre o bloqueio usando o texto acima" not in texto
+
+    def test_instrucao_manda_bot_tentar_ferramenta_e_repassar_erro_real(self, db):
+        """A instrução correta defere ao servidor: sempre tentar a ferramenta
+        com a data exata do cliente e relatar o erro real, em vez de comparar
+        datas de cabeça."""
+        source = _obter_ou_criar_source(db)
+        self._criar_aviso_bloqueio(db, source.id, datetime(2026, 8, 19).date())
+
+        texto = BotContextService._avisos_ativos_texto(source.id)
+
+        assert "CotarRascunhoReserva" in texto
+        assert "CriarReservaDoRascunho" in texto
+        assert "NUNCA decida sozinho" in texto
+
+    def test_sem_avisos_retorna_string_vazia(self, db):
+        source = _obter_ou_criar_source(db)
+        assert BotContextService._avisos_ativos_texto(source.id) == ""
