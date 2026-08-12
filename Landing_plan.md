@@ -64,7 +64,7 @@ the WordPress runtime can be **deleted**, while Sistur stays exactly what it alr
 
 ### 1.3 Non-Goals (explicitly out of scope)
 
-- **The ERP admin UI is not migrated.** `admin.cachoeiradogirassol.com.br` (RH, ponto, escala, estoque, PDV, tarefas, relatórios) stays Jinja2. Migrating it is a separate multi-quarter project and is not justified by SEO or load-time arguments.
+- **The ERP admin UI is not migrated.** `administrativo.cachoeiradogirassol.com.br` (RH, ponto, escala, estoque, PDV, tarefas, relatórios) stays Jinja2. Migrating it is a separate multi-quarter project and is not justified by SEO or load-time arguments.
 - **The employee portal (`/portal`, CPF login) is not migrated.** Different audience, different auth, no public exposure.
 - **The n8n / WhatsApp bot pipeline is untouched.** It talks to `sistur-flask:5000` over the Docker network and is unaffected by anything here.
 
@@ -115,8 +115,8 @@ the WordPress runtime can be **deleted**, while Sistur stays exactly what it alr
 | Networks | `rede_integrada_ia` (to reach `sistur-flask:5000`) + `proxy` network for NPM |
 | Port | `3001` internal (3000 is taken by `chatwoot-rails-1`) |
 | TLS / routing | Nginx Proxy Manager (`proxy-app-1`), same as every other service |
-| Domains | **`cachoeiradogirassol.com.br` — apex, no `www`** · `next.cachoeiradogirassol.com.br` (staging) |
-| ⚠️ Apex, not www | The original draft said `www.`. WordPress `home` and `siteurl` are both `https://cachoeiradogirassol.com.br` (**no www**). Launching on `www.` would stack a *domain* migration on top of a URL migration for zero benefit — the single most avoidable risk in this plan, and it was written into it. |
+| Domains | **`cachoeiradogirassol.com.br` — the apex is canonical** · `next.cachoeiradogirassol.com.br` (staging) |
+| Apex vs `www` | Use the apex: WordPress `home` and `siteurl` are both `https://cachoeiradogirassol.com.br`, so it is what Google has indexed. *(Correction: an earlier revision called `www.` a serious risk. It is not — Nginx Proxy Manager already serves `cachoeiradogirassol.com.br` **and** `www.cachoeiradogirassol.com.br` on the same proxy host, so `www` resolves today. Preferring the apex is about keeping one canonical host, not about avoiding breakage.)* |
 | `trailingSlash` | **`true`** in `next.config.ts`. WP permalinks end in `/`; Next defaults to no trailing slash. Without this every legacy URL 404s. |
 | CI/CD | GitHub Actions → `docker compose up -d --build`, mirroring the `sistur-teste` develop-branch flow |
 | **Restart policy** | `restart: unless-stopped` — **mandatory**. Existing Sistur containers lack this and do not come back after a host reboot; do not repeat that mistake here. |
@@ -570,7 +570,7 @@ Three options were considered:
 
 | Option | Verdict |
 |---|---|
-| Reuse the Flask session cookie cross-origin | **Rejected.** `SESSION_COOKIE_SAMESITE = "Lax"` and the cookie is scoped to `admin.cachoeiradogirassol.com.br`. Making it work cross-site means `SameSite=None`, which weakens the *ERP's* session — an unacceptable blast radius for a marketing site. |
+| Reuse the Flask session cookie cross-origin | **Rejected.** `SESSION_COOKIE_SAMESITE = "Lax"` and the cookie is scoped to `administrativo.cachoeiradogirassol.com.br`. Making it work cross-site means `SameSite=None`, which weakens the *ERP's* session — an unacceptable blast radius for a marketing site. |
 | JWT in `localStorage`, called directly from the browser | **Rejected.** Any XSS in a marketing page with third-party pixels exfiltrates a token that reads reservations and personal documents. Also forces permissive CORS on Sistur. |
 | **BFF: Next.js holds the token, browser holds an opaque cookie** | **Chosen.** The browser never sees a Sistur credential. Sistur's CORS allowlist does not need to grow. Works identically for RSC and client components. |
 
@@ -816,8 +816,9 @@ metadata investment at risk, because none was ever made.
 
 **Revised assessment: this is a checklist, not a project.** Three concrete items, all cheap:
 
-1. **Apex, not `www`** — the one genuine risk, and it was *introduced by this plan*. `home` and
-   `siteurl` are `https://cachoeiradogirassol.com.br`. Fixed in §2.2.
+1. **Apex, not `www`** — `home` and `siteurl` are `https://cachoeiradogirassol.com.br`, so that is
+   the indexed host. Fixed in §2.2. *(Downgraded: NPM already serves both, so `www` is an alias,
+   not a break. Choosing the apex is canonicalisation hygiene, not risk avoidance.)*
 2. **`trailingSlash: true`** — every WP URL ends in `/`; Next defaults otherwise. Miss this and all
    ~8 URLs 404 at once. Cheap to do, catastrophic to forget.
 3. **301 map for ~8 URLs** plus `<link rel="canonical">` (already emitted by `generateMetadata`,
@@ -1002,16 +1003,86 @@ The three questions it must still answer:
 
 1. **The 528 `orcamento` records.** Migrate to Sistur, export as a dead archive, or discard? They are
    the only customer data that exists solely in WordPress. Deleting the runtime deletes them.
-2. **`class-c6bank-pix.php`.** Confirm it is genuinely dormant before removing the plugin — an
-   unnoticed live payment path would be the worst possible thing to delete.
+2. **The Mercado Pago `notification_url`** — see D.4. This replaces `class-c6bank-pix.php` as the
+   top deletion risk; an earlier revision of this appendix named the wrong artefact.
 3. **Payment parity.** Sistur's Mercado Pago flow must cover everything the forms do today
    (PIX generation, status polling) before WordPress goes away.
+4. **Scope.** The forms are **three** wizards (day-use, camping, **evento**) plus seasonal variants
+   (`reveillon-2026`, `namorados`, `vinhedo`) — ~9,400 lines of jQuery over a shared 917-line wizard
+   base, backed by **33 public (`nopriv`) AJAX handlers**. Appendix A's one-line "port camping +
+   day-use forms" is the largest under-estimate in this document. Several handlers are visibly
+   duplicated (`enviar_orcamento` / `rcg_enviar_orcamento`, two PIX-preview variants, three price
+   calculators), so the live surface is smaller — but it needs triage before anyone estimates.
+
+> ⚠️ `rcg_buscar_cpf` is a **`nopriv`** handler that looks up by CPF. If it returns customer data,
+> that is an enumeration vector — Brazilian CPFs are check-digit-verifiable and widely leaked.
+> Review before reproducing it in any new frontend.
 
 **This is now the highest-risk phase in the plan** — it touches the revenue path — and it is the
 least specified. The scrutiny §6.7 was absorbing belongs here.
 
-### D.4 Deletion checklist (Phase 2 exit)
+### D.4 Payment and status synchronisation — WordPress is **not** in the loop
 
+*Audited 2026-08-04. This is the part of the system most likely to be broken by accident during
+Phase 2, and the part least visible from reading the repository.*
+
+The reservation status changes **by itself** while the customer pays. The mechanism is a
+server-to-server webhook that does not involve WordPress at all:
+
+```
+CHANNEL 1 — AUTHORITATIVE (changes the status)
+  Mercado Pago ──POST──▶ administrativo.cachoeiradogirassol.com.br
+                          /api/v1/payments/webhook            ← WordPress absent
+
+CHANNEL 2 — COSMETIC (only so the open tab notices)
+  Browser ──poll──▶ WP admin-ajax ──▶ Sistur /api/v1/payments/status/<id>
+```
+
+**Creation.** The Brick submits to WP `admin-ajax?action=rcg_process_mercadopago`, which relays to
+Sistur `/api/v1/payments/process` with the Bearer token — **the token never reaches the browser**.
+Sistur creates a `PaymentTransaction`, flushes to obtain `txn.id`, and sends it to Mercado Pago as
+**`external_reference`**. PIX gets a 12-minute expiry. The returned `qr_code_base64` / `ticket_url`
+are persisted to `Reserva.pix_data` and passed back up to the browser.
+
+**Confirmation.** Mercado Pago calls Sistur's webhook. Sistur **re-queries the Mercado Pago API for
+the real status rather than trusting the notification payload**, resolves the transaction by
+`external_reference` (with a legacy fallback via `Reserva.payment_id`), and calls
+`_recalcular_saldo_reserva()` — which is what moves the reservation `PENDING → PAID`. The customer
+can close the tab mid-payment and the reservation still confirms.
+
+Design points worth preserving in any rewrite:
+
+- Never trusts the webhook payload — always re-queries. Guards against forged notifications.
+- `external_reference` is the **transaction** UUID, not the reservation id, so redelivery and
+  concurrent paths stay idempotent per transaction.
+- Returns HTTP 200 even when nothing was done, because Mercado Pago retries otherwise.
+- Missing `MP_ACCESS_TOKEN` writes an `IntegrationLog` (`SISTUR_SYNC` / `WEBHOOK_CONFIG_ERROR`)
+  whose message states outright that the customer paid and the reservation will never leave
+  `PENDING`. The silent-failure mode was anticipated.
+
+#### ⚠️ The `notification_url` is configured outside the codebase
+
+**Sistur never sets `notification_url`** — the string does not appear anywhere in `app/`. It relies
+on the URL configured in the **Mercado Pago dashboard**. WordPress, by contrast, *does* set it per
+payment, to `https://cachoeiradogirassol.com.br/wp-json/rcg/v1/mp-webhook` — a handler that operates
+on the frozen `orcamento` post type and is therefore inert.
+
+Per the system operator (2026-08-04, **recollection — confirm in the dashboard before Phase 2**):
+Mercado Pago notifies Sistur directly at `administrativo.cachoeiradogirassol.com.br`, and a second
+URL is configured for the test environment. Verified independently: that endpoint is publicly
+reachable and returns `400` to an empty payload — the expected branch.
+
+If that recollection is wrong and the dashboard points at anything WordPress serves, deleting the
+runtime produces the worst available failure: **the customer pays, Mercado Pago cannot deliver the
+notification, and the reservation stays `PENDING` for ever.** Silent on both sides.
+
+**Implication for Next.js:** none. WordPress is not in the authoritative path, so replacing it swaps
+only the polling relay. The webhook remains Mercado Pago → Sistur, provided the dashboard URL is
+left alone.
+
+### D.5 Deletion checklist (Phase 2 exit)
+
+- [ ] **Confirm the Mercado Pago dashboard `notification_url` points at Sistur, not WordPress** (D.4)
 - [ ] Confirm C6 PIX is dormant
 - [ ] Decide and execute the `orcamento` archive
 - [ ] Verify payment parity in staging
