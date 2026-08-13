@@ -930,10 +930,11 @@ surface — they are proven in production.
 | `migrations/versions/b937ac8c5a82_*.py` | **Hand-written** — autogenerate output was unusable (§4.7 item 4) |
 | `Landing_plan.md` | This document |
 
-### Frontend (`/root/apps/sistur-web/`) — ❌ not committed, by decision
+### Frontend — ✅ published to `github.com/Jordanpsx/Sistur-web` (separate repository)
 
-Source only, on the host filesystem. It will become a separate project; there is no repository,
-no `package.json`, no `Dockerfile` and no compose service, and it is not deployed.
+Version-controlled as of 2026-08-04 (`6860e21`, branch `main`). Still **source only**: no
+`package.json`, no `tsconfig.json`, no `Dockerfile`, no CI, and **the TypeScript has never been
+compiled or run**. Not deployed.
 
 | File | Role |
 |---|---|
@@ -943,9 +944,10 @@ no `package.json`, no `Dockerfile` and no compose service, and it is not deploye
 | `src/components/blocks/index.tsx` | Block → component registry |
 | `src/app/api/revalidate/route.ts` | HMAC-verified webhook receiver |
 
-> ⚠️ **These five files have no version control and no backup.** The contract test
-> `tests/test_landing_block_contract.py` also skips silently when `sistur-web` is absent, so a
-> loss would be quiet. Accepted deliberately while the project is short-lived scaffolding.
+> ⚠️ **The contract now spans two repositories.** `tests/test_landing_block_contract.py` lives here
+> but reads `../sistur-web`, and **skips silently when that directory is absent**. A green test run
+> is therefore not proof the Python ≡ Zod ≡ React contract holds — it may mean the checkout is
+> simply missing. CI must clone both repositories side by side, or the guard is decorative.
 
 ### Known gaps in 1a
 
