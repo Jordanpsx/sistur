@@ -855,8 +855,302 @@ exist to serve one landing page and two forms.
 **Therefore the honest verdict is no longer "proceed with conditions" but "proceed when convenient."**
 There is no fire. The one thing that *was* urgent — production containers that would not survive a
 reboot — had nothing to do with this migration and is already fixed. The remaining risk concentrates
-in Phase 2 (porting the two revenue-generating forms), which is now the least-specified part of the
-plan and deserves the scrutiny §6.7 was absorbing (Appendix D).
+in Phase 2 — recreating the revenue-generating forms. **Sections 7–9 now specify it**: the form
+architecture (§7), the regression net that makes the rewrite safe (§8), and the funnel analytics
+the new frontend must carry (§9). Appendix D records what the current WordPress actually does.
+
+---
+
+---
+
+## 7. Booking Forms — the recreation
+
+*Added 2026-08-04. §6.8 named Phase 2 as the least-specified part of this plan. Sections 7–9
+close that gap.*
+
+### 7.1 This is a recreation, not a port
+
+The WordPress forms accumulated in layers: a standalone system that did everything itself, then
+internal rewrites, then dismantling when the headless split arrived. What survives is ~4,000 lines
+of real code (the 9,400 figure quoted earlier counts blanks, comments and 273 stray `console.log`
+lines in the event form alone) carrying dead paths from every era.
+
+**The specification is not in that jQuery. It is Sistur's API contract.** Sistur already owns
+catalog, pricing, availability and persistence, so the old form is one encrusted client of a
+contract that is documented, versioned and tested. Recreating means writing a new client.
+
+The fear raised earlier — that undocumented business rules hide in the jQuery — was largely
+unfounded. The concepts that looked client-only are modelled server-side:
+
+| Concept | Where it lives in Sistur |
+|---|---|
+| churrasqueira, zona, mesa | 4 / 2 / 1 model & service files, served by `/api/recursos/disponibilidade` |
+| `PhysicalAsset`, `SecurityDeposit` | modelled |
+| `ResourceNotice` (`blocks_source`, `blocks_items`) | 4 files |
+| `ReservaTemplate` (predefinições) | modelled |
+
+**Use the old form as a UX reference — the order of steps, the wording, what a user expects to
+see — and never as a specification of rules.**
+
+### 7.2 Two forms, not three
+
+Comparing the wizard panes in the existing templates:
+
+| Form | Panes | Shape |
+|---|---|---|
+| day-use | 6 | Dados Pessoais → Dados da Reserva → Pagamento → Confirmação → resultado |
+| orcamento | 6 | *identical to day-use — a legacy duplicate, candidate for deletion* |
+| camping | 9 | same skeleton, one extra confirmation step, four result screens |
+| evento | 9 | Dados do responsável → **Pessoas da reserva** → **Camping - Opções de Estadia** → Confirmação → **Montar refeição** |
+
+day-use and camping are the **same form parameterised**. Single date vs range is already modelled
+by `billing_type` (`FIXED` vs `PER_DAY`).
+
+The event form is genuinely different, and for domain reasons rather than styling: it collects data
+**per person** rather than per quantity, composes a meal from selectable items, and nests a camping
+stay inside the event. That is a **configurator**, not a booking form with extra fields — which is
+precisely why the seasonal campaigns became parallel implementations. They did not fit.
+
+```
+Reservation form  →  day-use, camping        (parameterised by category)
+Event form        →  evento + réveillon + namorados + vinhedo   (seasonal ones become configuration)
+```
+
+**Decided 2026-08-04:** the seasonal variants will be absorbed by a generic event form. The ~1,624
+lines of `evento-reveillon-2026.js`, plus `namorados` and `vinhedo`, therefore leave the porting
+scope entirely.
+
+### 7.3 The step model, derived from the contract
+
+| # | Step | Endpoint | Auth |
+|---|---|---|---|
+| 1 | Category / what | `GET /reservas/api/public/catalogo` | 🟢 public |
+| 2 | Dates | `GET /reservas/api/disponibilidade` + notices | 🔴 proxy |
+| 3 | Items & quantities | `POST /reservas/api/public/simular` (live) | 🟢 public |
+| 4 | **Resource** (churrasqueira, mesa) | `GET /reservas/api/recursos/disponibilidade` | 🔴 proxy — **conditional** |
+| 5 | Customer data | local | — |
+| 6 | Review + notice acceptance | → `agreed_notices_json` | — |
+| 7 | Creation | `POST /api/internal/reservas/ingest` | 🔴 internal token |
+| 8 | Payment | MP Brick (client) + `/api/v1/payments/*` | 🔴 proxy |
+| 9 | Result | webhook confirms; poll `/payments/status/<id>` | — |
+
+Step 4 being conditional is what lets one form serve both categories.
+
+Availability endpoints are **authenticated**, so a public form cannot call them directly. Either
+add `/api/public/` variants or proxy server-side — WordPress proxies today, and Next.js would do
+the same through a Route Handler.
+
+### 7.4 Two rules that are structural, not stylistic
+
+**Rule 1 — the form never computes money.** Every displayed number comes from `simular`. No
+derivation, no client-side arithmetic, not even for a subtotal preview. This is already true today
+and is what made the "duplicated pricing logic" fear false; it must survive the rewrite.
+
+**Rule 2 — a quote is bound to a fingerprint of the inputs that produced it.**
+
+`ingest` recalculates server-side and rejects when the submitted `price_override` diverges by more
+than 0.01. So stale form state does not produce a wrong charge — it produces a **rejected booking**,
+which is exactly the `lastCalculatedTotal` bug class from the current wizard.
+
+> Carry a hash of (category, dates, items, quantities, resource) alongside the quote. If any input
+> changes, the quote is invalidated and submission is blocked until re-quoted.
+
+This makes staleness **structurally impossible** rather than a bug to avoid by discipline — the
+same principle as enqueueing invalidations from a database trigger instead of the service layer.
+
+### 7.5 Where state lives
+
+| State | Location | Why |
+|---|---|---|
+| Category, dates, items, quantities | **URL** (`searchParams`) | Shareable cart, survives refresh, back button works, server-renderable |
+| Name, CPF, phone, e-mail | **Memory only** | **PII must never enter a URL** — it leaks into browser history, `Referer` headers and proxy logs |
+| Returned quote | Memory, bound to the fingerprint above | Rule 2 |
+
+### 7.6 Open decision
+
+**Which customer fields does the form collect?** `Reserva` has `customer_name`,
+`customer_document` and `metadata_info` (JSON). E-mail and phone presumably live in the JSON, but
+that is convention rather than contract. This is the one genuine specification gap found — it must
+be decided, not discovered.
+
+---
+
+## 8. Regression Testing Architecture
+
+### 8.1 The reframe: the backend is already covered
+
+Sistur has ~121 tests over the money logic, inside a suite of 1,645:
+
+| Suite | Tests |
+|---|---|
+| `tests/services/test_reserva_service.py` | 47 |
+| `tests/services/test_reserva_pricing_service.py` | 35 |
+| `tests/services/test_pricing_discounts_calculate.py` | 13 |
+| `tests/services/test_reserva_config_service.py` | 14 |
+| `tests/services/test_desconto_percentual_reserva.py` | 12 |
+| `tests/services/test_payment_service.py`, `tests/blueprints/test_payment_failure_logging.py` | — |
+
+**The pricing engine is not the risk.** Combined with Rule 1 of §7.4 — the form never computes
+money — the form reduces to a pure function of *inputs → request*. That is testable without a
+browser, a database or Mercado Pago.
+
+The question is not "will the price be right?" (Sistur guarantees that, and proves it). It is
+**"will the form send the right request?"**
+
+### 8.2 The layers
+
+| Layer | Covers | Status |
+|---|---|---|
+| **L1 — Contract** | Python ≡ Zod ≡ React | 🟡 exists for CMS blocks; **broken in CI** — see 8.4 |
+| **L2 — Golden payloads** | inputs → expected `simular` and `ingest` requests | 🔲 **where the value is** |
+| **L3 — Pricing engine** | discounts, fees, holidays, tiers | ✅ ~121 tests. **Do not duplicate** |
+| **L4 — End-to-end** | the funnel through a real browser | 🔲 Playwright against staging |
+| **L5 — Payment** | Brick, PIX, webhook | 🔲 Mercado Pago sandbox; real money cannot be E2E'd |
+
+### 8.3 L2 — golden payloads, captured rather than invented
+
+The old and new forms hit **the same Sistur endpoints**. So the regression net can be built from
+real traffic instead of imagined scenarios:
+
+```
+WordPress form (today)  ──┐
+                          ├──▶  same simular / ingest payload?
+React form (new)        ──┘
+```
+
+Capture requests the current forms produce, freeze them as fixtures, and assert the new form
+reproduces them for the same inputs. Scenarios worth covering: holiday pricing, advance discount,
+multiple items, a resource selection (churrasqueira), and a date range spanning a season boundary.
+
+Two properties make this the right layer to invest in:
+
+- It can be built **before a single line of React exists**, because it only needs the old form.
+- It answers the objection that there is no test coverage on the current JS. There is none — but
+  the comparison happens at the API boundary, so none is needed.
+
+**Open decision:** capture against production (faithful, but touches real customer data) or
+generate in staging with synthetic data (safer, less faithful). Production capture would require
+stripping PII before anything is committed as a fixture.
+
+### 8.4 ⚠️ L1 is currently decorative in CI
+
+`tests/test_landing_block_contract.py` lives in this repository but reads `../sistur-web`, and
+**skips silently when that directory is absent**. Since `sistur-web` is now a separate repository
+(`github.com/Jordanpsx/Sistur-web`), a CI job that clones only this repo runs those tests green
+while verifying nothing.
+
+**A green run is not evidence the contract holds.** CI must clone both repositories side by side,
+or the skip must be turned into a hard failure when an environment variable marks CI. Fix this
+before relying on L1 for anything.
+
+### 8.5 Order of work
+
+1. **Capture L2 fixtures** from the current forms — day-use and camping.
+2. **Fix L1 in CI** (8.4). A test that passes without checking is worse than no test, because it
+   buys false confidence.
+3. Only then write the React.
+
+---
+
+## 9. Funnel Analytics — visits, form opens, conversion
+
+### 9.1 This extends an existing funnel upward
+
+Sistur already measures the bottom of the funnel. `AnalyticsService.conversao_por_origem()`
+deduplicates intents by CPF + check-in date and reports conversion per channel (WEB / BALCÃO /
+BOT), alongside `resumo_periodo`, `por_origem`, `por_categoria`, `itens_mais_vendidos`,
+`antecedencia_stats` and `serie_temporal`.
+
+```
+visitor on page  →  opens the form  →  reservation created  →  paid
+     ❌ missing        ❌ missing            ✅ exists            ✅ exists
+                                            └── AnalyticsService
+```
+
+This is **not a new analytics module**. It adds the two missing top-of-funnel stages and one query
+method in the existing service, following the established log-table pattern (`integration_log`,
+`ia_usage_log`, `bot_transcription_log`).
+
+### 9.2 The constraint that dictates the design
+
+§3.1 forbids the `(public)` route group from reading cookies. The same applies to `headers()`:
+either one opts the route into dynamic rendering and destroys the ISR argument that justifies this
+entire project (G1, G2).
+
+**Therefore page-view counting cannot happen in a Server Component.**
+
+| Where | Pros | Cons |
+|---|---|---|
+| **Client beacon** ✅ chosen | Does not touch ISR; naturally filters crawlers, which do not run JS | Misses visitors with JS disabled |
+| Nginx Proxy Manager logs | No JS at all | Counts bots, no funnel events, no correlation possible |
+
+### 9.3 Events
+
+One endpoint, fired from a `'use client'` component:
+
+| Event | Fires when | Scope |
+|---|---|---|
+| `page_view` | Any page mounts | **All pages** |
+| `form_open` | **User interacts with the first field** | Funnel |
+| `form_step` | Step advances (`{step: n}`) | Funnel |
+| `quote_requested` | `simular` is called | Funnel |
+| `submit_attempt` | Immediately before `ingest` | Funnel |
+
+**Decided 2026-08-04 (b):** `form_open` fires on **first field interaction**, not on render. Someone
+who scrolls past the form did not open it; this keeps the conversion denominator honest.
+
+### 9.4 Correlation — how conversion is computed
+
+```
+sessionStorage: visit_id = uuid()      ← not a cookie; per-tab, dies when the tab closes
+      │
+      ├─ sent with every event
+      └─ sent with ingest → Reserva.metadata_info.visit_id
+```
+
+`metadata_info` is an existing JSON column on `Reserva`, so **no change to the reservation schema**.
+
+Conversion becomes a join: distinct `visit_id` with a `form_open` event as denominator, reservations
+carrying a matching `visit_id` as numerator.
+
+**Decided 2026-08-04 (c):** only `ReservaOrigin.WEB` counts toward the numerator. A booking taken at
+the counter or by the bot must never appear as a conversion of someone who opened the website.
+
+**Decided 2026-08-04 (a):** count **visits per page** only — X views on the hero page, Y on the
+restaurant page. **Not unique visitors.** Uniqueness requires a persistent identity, which means a
+cookie, which means a consent banner. The cost is not worth the metric.
+
+### 9.5 LGPD
+
+Three choices that keep this defensible under Brazilian data-protection law:
+
+1. **No cookie.** `sessionStorage` is per-tab and cleared on close. It is not a cookie, so **no
+   consent banner is required**. A cookie would demand one.
+2. **Do not store the IP address.** An IP is personal data under the LGPD. Anonymous aggregate
+   counting rests on legitimate interest; tracking an individual does not.
+3. **`visit_id` identifies nobody.** It is a random per-tab value with no link to a person until it
+   becomes a reservation — at which point the personal data exists for an independent, lawful reason.
+
+### 9.6 Storage and request path
+
+New table `sistur_web_events`, matching the existing log-table convention.
+
+The beacon posts to a **Next.js Route Handler**, which forwards to Sistur with the Bearer token —
+**not** to a public Sistur endpoint. Sistur has no rate limiting anywhere (§6.6), and an unauthenticated
+public write endpoint is an invitation to inflate metrics or fill a table.
+
+### 9.7 Scope, stated honestly
+
+This is a **funnel, not an analytics product**. It answers exactly three questions: how many visits
+per page, how many opened a form, and what fraction of those booked.
+
+If richer web analytics is wanted later — referrers, geography, cohorts, time on page, session
+replay — that is a different product, and the answer is **self-hosted Umami** (cookieless,
+LGPD-friendly, runs on the Postgres already present) alongside this, not an extension of it.
+
+The funnel must stay first-party for one specific reason: **no off-the-shelf tool can join against
+the reservations table**, which is the only way to know whether someone who opened the form
+actually booked.
 
 ---
 
@@ -867,7 +1161,7 @@ plan and deserves the scrutiny §6.7 was absorbing (Appendix D).
 | **0** | Host capacity ✅ · restart policy ✅ · URL inventory ✅ · CDN decision ✅ · secrets audit ✅ *(found shared prod↔staging secrets — rotation still pending, §6.6)* | 🟡 **effectively closed.** OpenAPI spec moved to Phase 2 — see note | — |
 | **1a** | Landing CMS schema + trigger, `LandingPageService`, `/api/public/pages`, revalidation worker, block registry, `[[...slug]]`, contract tests | ✅ **committed** (`8d34ff8`) and **applied to staging** (`b937ac8c5a82`). Not pushed. | — |
 | **1b** | `sistur-web` container + Dockerfile + compose, design tokens, `trailingSlash`, apex domain, sitemap, 301 map (~8 URLs), Redis cacheHandler (F4), admin UI + `PUT` endpoint for JSONB | 🔲 not started | — |
-| **2** | Port camping + day-use forms to React, MP integration, **WordPress runtime deletion** | 🔲 **now the highest-risk phase** — see Appendix D | Phase 1b |
+| **2** | **Recreate** the reservation form (§7) + funnel analytics (§9), guarded by the golden-payload net (§8); then the event form absorbing the seasonal variants; then **WordPress runtime deletion** | 🔲 **highest-risk phase** — specified in §7–9, current state in Appendix D | Phase 1b |
 | **3** | `Cliente` model + portal auth API in Sistur; then `(client-area)` | 🔲 | Phase 2, and backend capacity |
 
 > **OpenAPI moved out of Phase 0.** It was listed there because §6.4 flags that the Zod schemas
