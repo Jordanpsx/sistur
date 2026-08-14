@@ -1380,9 +1380,104 @@ left alone.
 
 - [ ] **Confirm the Mercado Pago dashboard `notification_url` points at Sistur, not WordPress** (D.4)
 - [ ] Confirm C6 PIX is dormant
-- [ ] Decide and execute the `orcamento` archive
+- [ ] Decide and execute the `orcamento` archive — **472 CPFs, 472 e-mails, 520 phones**, with no
+      active purpose since 2026-03-22. Retaining them is already an Art. 15/16 matter (Appendix E)
+- [ ] Close the unauthenticated `buscar-cpf` REST route (Appendix E.4) — one line, breaks nothing
 - [ ] Verify payment parity in staging
 - [ ] Repoint DNS: apex → `sistur-web`, with `trailingSlash: true` and the ~8 301s live
 - [ ] Watch Search Console for one full crawl cycle
 - [ ] **Then** stop and remove `cachoeira-wordpress-prod`, `cachoeira-db-prod`,
       `cachoeira-wordpress-test`, `cachoeira-db-test` → **frees ≈ 2.0 GiB**
+
+---
+
+## Appendix E — LGPD findings (audited 2026-08-04, **deferred by decision**)
+
+> **Decision, 2026-08-04:** this is deferred. Most of it will be resolved by the WordPress →
+> Next.js transition, and how the data is handled afterwards will be decided post-transition.
+> Recorded here so the findings are not lost, not as a work item for now.
+>
+> **One exception is called out below** because it differs in kind rather than degree.
+
+### E.1 Why storage alone is already an infraction
+
+LGPD is not a breach-notification law. Art. 5, X defines *tratamento* to include "coleta, …
+**armazenamento**, … eliminação" — holding data **is** processing. So two independent families of
+infraction exist:
+
+| Exists from storage alone | Triggered by exposure |
+|---|---|
+| Art. 7 / Art. 11 — a legal basis is required for every operation | Art. 46 — security measures |
+| Art. 6, I and III — purpose and necessity | Art. 48 — duty to notify ANPD and subjects |
+| **Art. 15/16 — elimination once the purpose ends** | |
+| Art. 9 — the subject must have been informed | |
+
+Two consequences that are easy to get wrong:
+
+- **Harm is not required** for an administrative infraction (Art. 52). Harm belongs to civil
+  liability (Art. 42), a separate track. "Nothing leaked, so nothing happened" does not hold.
+- **Exposure does not create the infraction — it multiplies the sanction.** Art. 52 §1 weighs
+  gravity, repetition, cooperation and *whether mitigating measures were adopted*.
+
+### E.2 Personal data held
+
+| Location | Fields |
+|---|---|
+| `Reserva` | `customer_name`, `customer_document` (CPF) |
+| `Reserva.metadata_info` (JSON) | `telefone`, `customer_phone`, `whatsapp_contato`, `booking_name`, `observacoes`, `conversation_id` |
+| `BlacklistEntry` | name, CPF, phone, e-mail |
+| `IntegrationLog` | `customer_name`, `ip_address` |
+| `Funcionario` | name, CPF, e-mail, phone, `foto` |
+| `TransacaoEstoque`, `PerdaEstoque` | `ip_address` |
+| Ponto | employee GPS at punch time |
+| WordPress `orcamento` | **472 CPFs · 472 e-mails · 520 phones** |
+
+**Sensitive data (Art. 5, II):** `TipoAusencia.ATESTADO` is health-related — it records that an
+employee had a medical event. It needs an Art. 11 basis rather than Art. 7; labour-law obligation
+(Art. 11, II, "a") supplies one, but sensitive data also implies stricter security and likely a
+DPIA (Art. 38).
+
+**Not sensitive:** `Funcionario.foto` is commented in the source as a profile photo URL. It is not
+biometric. It would become so the day it is used to identify someone.
+
+### E.3 Findings
+
+| # | Finding | Evidence | Article |
+|---|---|---|---|
+| 1 | ⚠️ **WordPress `/wp-json/rcg/v1/buscar-cpf` is unauthenticated** and returns name, e-mail, phone, birth date, address and booking history for any CPF | `'permission_callback' => '__return_true'`; endpoint tested live, responds; 472 CPFs reachable | Art. 46, Art. 6 VII/VIII |
+| 2 | Nothing is ever eliminated | No purge/anonymisation routine anywhere; `deleted_at` is soft-delete; 5 scheduled jobs, none for retention | Art. 15/16, Art. 6 III |
+| 3 | No read auditing | `AuditAction.view` exists in the enum, emitted **0 times**; `export` emitted once | Art. 37, Art. 6 X |
+| 4 | `SECRET_KEY` and `QR_SERVICE_TOKEN` identical prod↔staging | Same hash on both; staging is on a public domain | Art. 46 |
+| 5 | PII accumulating inside `metadata_info` JSON | Undeclared personal fields escape schema-level control — any future anonymisation must handle the blob, or it will clear the CPF and leave the phone beside it | Art. 6 III |
+
+**Verified as correct**, and worth stating because these are usually the severe ones: no card data
+is stored (`PaymentTransaction` holds `mp_payment_id`, `qr_code`, `status`, `amount` — no PAN, no
+CVV); the Sistur token never reaches the browser; and Sistur has **no** exposure route equivalent to
+the WordPress one — all 23 routes without an auth decorator were checked individually and are either
+public by design with no PII, or guarded in-body.
+
+### E.4 The one item that is different in kind
+
+Findings 2–5 are governance debt: the risk accrues slowly and predictably, and deferring them to the
+transition is a defensible call.
+
+**Finding 1 is not accruing risk — it is an open door.** Brazilian CPFs circulate in bulk leaks, so
+it is practically exploitable without guessing. The fix is one line and **breaks nothing**: no
+JavaScript in the plugin references `wp-json`, `rcg/v1` or `buscar-cpf`, so the REST route is orphaned
+— the form uses the `admin-ajax` path, which at least checks a nonce.
+
+```php
+// includes/class-rcg-rest-api.php
+'permission_callback' => '__return_true',   →   '__return_false',
+```
+
+Deferring this one is a different bet from deferring the others, because the downside is
+discontinuous rather than gradual, and Art. 52 §1 weighs whether mitigating measures were adopted.
+
+### E.5 Not assessable from the code
+
+Organisational obligations, unknown: published privacy policy (Art. 9), designated and publicly
+identified DPO (Art. 41), a channel for data-subject rights (Art. 18), the formal register of
+processing operations (Art. 37), and a DPIA (Art. 38) — likely required given the health data.
+
+*None of the above is legal advice. It records what the code does and which article it touches.*
