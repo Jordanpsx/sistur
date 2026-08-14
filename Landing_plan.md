@@ -975,6 +975,109 @@ be decided, not discovered.
 
 ---
 
+### 7.7 Form configurability — decided 2026-08-04
+
+**Decision: level 3.5 — a closed catalogue defined in code, freely assembled from the admin.**
+Developers declare which steps and which fields exist; an administrator chooses which appear on
+which category, in what order, and whether they are required. A genuinely new field still requires
+a developer.
+
+#### Why not level 4 (admin-defined arbitrary fields)
+
+Measured against the 2,370 reservations in staging, `metadata_info` holds 29 distinct keys. Classified:
+
+| Category | Keys | Volume |
+|---|---|---|
+| PII that should be a column | `telefone` (1,983), `email` (1,862), `observacoes` (1,685), `booking_name` (13) | high |
+| Plumbing that should be a column | `origem`, `forma_pagamento`, `hora`, `plugin_version`, `editado_por_admin`, `is_balcao_mode`, `pdv_*`, `provider` | high |
+| **Genuine business fields** | `trazer_pet` (1,685) · `evento`, `tipo_experiencia`, `pedido_prato`, `pedido_casal`, `pedido_vinho` — **4 rows each** | negligible |
+
+Two conclusions follow, and both cut against level 4:
+
+- **`metadata_info` was never used as a custom-field mechanism.** Six business fields appeared in the
+  system's entire history, five of them in a single campaign that never repeated. The one with real
+  volume, `trazer_pet`, is a permanent field that should simply have been a column. The bulk of the
+  blob is `telefone` and `email` on ~80% of rows — a **schema gap**, not flexibility.
+- **Level 4 aims at the wrong problem.** The strongest argument for it was that it would have
+  prevented the seasonal forks. It would not: the fields from that campaign appear four times, while
+  `evento-reveillon-2026.js` is 1,624 lines. That fork was about **flow** — per-person data, meal
+  composition, a camping stay nested inside the event — not about fields.
+
+What level 4 would additionally have cost: the golden-payload net of §8 depends on *same inputs →
+same request*; with admin-defined fields the payload shape becomes **data rather than code**, and a
+fixture cannot be written for a form that does not yet exist. Renames orphan historical values with
+no Alembic to help. `AnalyticsService` aggregates over known columns, and EAV storage does not
+aggregate well. And field catalogues accumulate: nobody deletes, and each dead definition may hold
+personal data.
+
+#### The design
+
+Two registries in code, mirroring `LandingPageService.BLOCK_SCHEMAS`:
+
+```python
+class FormConfigService(BaseService):
+    STEP_SCHEMAS  = {"datas", "itens", "recurso", "cliente", "revisao"}   # + declared props
+    FIELD_CATALOG = {
+        "customer_name":     {"tipo": "text",     "pii": True,  "core": True},
+        "customer_document": {"tipo": "cpf",      "pii": True,  "core": True},
+        "telefone":          {"tipo": "phone",    "pii": True},
+        "email":             {"tipo": "email",    "pii": True},
+        "observacoes":       {"tipo": "textarea", "pii": True},   # free text ⇒ always PII
+        "trazer_pet":        {"tipo": "bool",     "pii": False},
+        "hora":              {"tipo": "time",     "pii": False},
+    }
+```
+
+Two flags carry the weight:
+
+- **`core: True`** — the administrator may reorder or relabel it but never remove it. This is the
+  `ReservaStatusConfig.is_system_reserved` pattern, which already protects the statuses the system
+  depends on.
+- **`pii: True`** — declared by whoever adds the field, in a pull request, and reviewable there.
+  **Free text is always `pii: True` by rule**, because nothing can be assumed about its contents.
+
+Storage, per `(source_id, category_id)` — the axis the form actually varies on, which is why
+`ReservaConfig` (keyed by source alone, and currently holding **zero rows**) is not the right home:
+
+```
+sistur_reserva_form_config
+  source_id, category_id        -- unique together
+  steps_jsonb                   -- ordered, validated against STEP_SCHEMAS
+  campos_jsonb                  -- [{chave, obrigatorio, ordem}], validated against FIELD_CATALOG
+```
+
+Validation follows `LandingPageService.validar_conteudo()`: unknown step or field → **rejected, not
+ignored**, because a silently dropped field renders a form that collects less than the operator
+believes it does.
+
+#### What this buys for LGPD
+
+Values continue to live in `metadata_info` — **no EAV table is needed**, because the catalogue makes
+the blob legible. `anonimizar()` stops guessing and iterates `FIELD_CATALOG` where `pii is True`.
+
+This is the direct answer to E.3.1, where clearing `customer_document` alone would have left a name
+on 100% of rows and a phone on 84%. The catalogue also doubles as the inventory of personal data the
+system collects, which is most of what Art. 37 asks for.
+
+**One migration is required first:** the legacy keys already in `metadata_info` predate the
+catalogue and must be classified — `plugin_version` and `is_balcao_mode` are not personal data,
+`telefone` and `observacoes` plainly are. Until they are classified, anonymisation cannot be
+complete no matter how good the catalogue is.
+
+#### Held open
+
+The **event form stays structurally fixed** in the first round. It is a configurator — per-person
+data, meal composition, a nested stay — and configuring a configurator is where this class of
+system usually collapses.
+
+#### Related but separate
+
+Promoting `telefone`, `email`, `observacoes`, `trazer_pet`, `hora` and `forma_pagamento` to real
+columns is a **schema-gap fix**, not part of this design. It stands on its own merits and would
+reduce the surface this catalogue has to describe.
+
+---
+
 ## 8. Regression Testing Architecture
 
 ### 8.1 The reframe: the backend is already covered
@@ -1001,7 +1104,7 @@ The question is not "will the price be right?" (Sistur guarantees that, and prov
 
 | Layer | Covers | Status |
 |---|---|---|
-| **L1 — Contract** | Python ≡ Zod ≡ React | 🟡 exists for CMS blocks; **broken in CI** — see 8.4 |
+| **L1 — Contract** | Python ≡ Zod ≡ React, for CMS blocks **and** `FIELD_CATALOG` / `STEP_SCHEMAS` (§7.7) | 🟡 exists for blocks; **broken in CI** — see 8.4 |
 | **L2 — Golden payloads** | inputs → expected `simular` and `ingest` requests | 🔲 **where the value is** |
 | **L3 — Pricing engine** | discounts, fees, holidays, tiers | ✅ ~121 tests. **Do not duplicate** |
 | **L4 — End-to-end** | the funnel through a real browser | 🔲 Playwright against staging |
