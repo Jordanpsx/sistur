@@ -1448,7 +1448,44 @@ biometric. It would become so the day it is used to identify someone.
 | 2 | Nothing is ever eliminated | No purge/anonymisation routine anywhere; `deleted_at` is soft-delete; 5 scheduled jobs, none for retention | Art. 15/16, Art. 6 III |
 | 3 | No read auditing | `AuditAction.view` exists in the enum, emitted **0 times**; `export` emitted once | Art. 37, Art. 6 X |
 | 4 | `SECRET_KEY` and `QR_SERVICE_TOKEN` identical prod↔staging | Same hash on both; staging is on a public domain | Art. 46 |
-| 5 | PII accumulating inside `metadata_info` JSON | Undeclared personal fields escape schema-level control — any future anonymisation must handle the blob, or it will clear the CPF and leave the phone beside it | Art. 6 III |
+| 5 | PII accumulating inside `metadata_info` JSON | See E.3.1 — measured, not asserted | Art. 6 III |
+
+#### E.3.1 Clearing the CPF alone would anonymise nothing
+
+LGPD protects *information relating to an identifiable person* (Art. 5, I), not a list of field
+types. Name and phone sit in the same tier as CPF — and **none of the three is sensitive data**;
+Art. 5, II is exhaustive and lists health, biometric, racial, religious, political, union, sexual
+life and genetic. CPF is a direct identifier, not sensitive data. The only sensitive data held is
+`TipoAusencia.ATESTADO`.
+
+Measured against the 2,370 reservations in staging, if anonymisation cleared only
+`customer_document`:
+
+| Would survive | Rows | % |
+|---|---|---|
+| `customer_name` | **2,370** | **100%** |
+| `metadata_info.telefone` | **1,983** | **84%** |
+| `metadata_info.observacoes` (free text) | 1,685 | 71% |
+| `metadata_info.conversation_id` | 52 | — |
+| `booking_name` | 13 | — |
+| `whatsapp_contato` / `customer_phone` | 7 | — |
+
+Three traps this exposes:
+
+- **`conversation_id` is a pointer back to the identity.** It resolves to a Chatwoot conversation
+  keyed by phone number. Art. 5, I covers the *identifiable*, not only the identified — clearing
+  the phone from the reservation while leaving the pointer does not break the link.
+- **`observacoes` is free text in 1,685 rows.** Nobody knows what is in there: a companion's name,
+  a plate number, a health remark. Free text cannot be anonymised by rule — either the field goes
+  entirely, or the risk is accepted knowingly.
+- **Art. 12 §1** treats data as anonymised only when reversal is impossible by reasonable means. A
+  row with the CPF cleared and the phone intact is trivially reversible, so it remains personal
+  data and stays under the whole of the law.
+
+Practical harm differs even though the legal tier does not: CPF enables fraud and credit in
+someone's name, phone enables phishing and SIM swap, name plus address enables physical targeting
+— and the **combination** is what carries resale value. This is why finding 1 is worse than "472
+CPFs": it returns a complete profile in a single response.
 
 **Verified as correct**, and worth stating because these are usually the severe ones: no card data
 is stored (`PaymentTransaction` holds `mp_payment_id`, `qr_code`, `status`, `amount` — no PAN, no
