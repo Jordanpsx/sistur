@@ -112,7 +112,8 @@ the WordPress runtime can be **deleted**, while Sistur stays exactly what it alr
 | Item | Decision |
 |---|---|
 | Container | New service `sistur-web` in `/root/apps/sistur-web/docker-compose.yml` |
-| Networks | `rede_integrada_ia` (to reach `sistur-flask:5000`) + `proxy` network for NPM |
+| Networks | **`sistur-web` → `sisturPROD_shared_net`** · **`sistur-web-teste` → `sistur_shared_net`** (+ the NPM `proxy` network). Decided 2026-08-04. |
+| ⚠️ Never resolve `sistur-flask` | **That alias is registered by both projects on `rede_integrada_ia` and resolves to two addresses** — `172.21.0.9` (production) and `172.21.0.8` (staging). Always use the container-specific host: `sistur-python-sistur-flask-1:5000` from production, `sistur-teste-sistur-flask-1:5000` from staging. See the note below §2.3. |
 | Port | `3001` internal (3000 is taken by `chatwoot-rails-1`) |
 | TLS / routing | Nginx Proxy Manager (`proxy-app-1`), same as every other service |
 | Domains | **`cachoeiradogirassol.com.br` — the apex is canonical** · `next.cachoeiradogirassol.com.br` (staging) |
@@ -126,7 +127,12 @@ the WordPress runtime can be **deleted**, while Sistur stays exactly what it alr
 
 ```bash
 # Server-only — never prefixed NEXT_PUBLIC_
-SISTUR_API_URL=http://sistur-flask:5000       # internal Docker DNS, no TLS hop
+#
+# ⚠️ Use the CONTAINER-SPECIFIC host, never the `sistur-flask` alias — see the note below.
+#   sistur-web       (prod, on sisturPROD_shared_net):
+SISTUR_API_URL=http://sistur-python-sistur-flask-1:5000
+#   sistur-web-teste (staging, on sistur_shared_net):
+# SISTUR_API_URL=http://sistur-teste-sistur-flask-1:5000
 SISTUR_PUBLIC_TOKEN=<token>                   # Authorization: Bearer — see note below
 SISTUR_INTERNAL_TOKEN=<QR_SERVICE_TOKEN>      # Bearer, for /api/internal writes
 REVALIDATE_SECRET=<hmac-shared-secret>        # verifies Sistur → Next webhooks
@@ -157,6 +163,36 @@ REVALIDATE_MAX_ATTEMPTS=12                    # then the row is left for alertin
 
 ⚠️ `REVALIDATE_SECRET` and `SESSION_COOKIE_SECRET` must never inherit the pattern of Sistur's
 `SECRET_KEY`, which defaults to the literal `"change-me-in-production"` (§6.6).
+
+> #### ⚠️ `sistur-flask` is an ambiguous hostname — never use it
+>
+> Both compose projects register the alias `sistur-flask`, and both attach to `rede_integrada_ia`.
+> Inside that network the name resolves to **two** A records — verified by `nslookup`:
+>
+> ```
+> sistur-flask → 172.21.0.9   (sistur-python-sistur-flask-1  — PRODUCTION)
+> sistur-flask → 172.21.0.8   (sistur-teste-sistur-flask-1   — staging)
+> ```
+>
+> A client gets whichever the resolver hands back. `sistur-pg` does **not** have this problem: each
+> project aliases it only inside its own default network, and those are disjoint. The collision is
+> specific to `sistur-flask`.
+>
+> **This is why §2.2 assigns each frontend to its environment's shared network.** `sistur_shared_net`
+> holds staging only and `sisturPROD_shared_net` holds production only — verified, with zero
+> cross-membership — so the two frontends are physically unable to reach the wrong backend. The
+> topology also mirrors what WordPress already does: `cachoeira-wordpress-test` sits on the former
+> and `cachoeira-wordpress-prod` on the latter, so `sistur-web` slots into the position WordPress
+> vacates.
+>
+> **Pre-existing issue, unrelated to this project but found while wiring it:** n8n defines both
+> `SISTUR_TESTE_API_URL=http://sistur-teste-sistur-flask-1:5000` (unambiguous) and
+> `SISTUR_API_URL=http://sistur-flask:5000` (ambiguous). The **active** workflow
+> *Sistur Bot flow PROD* has **8 nodes** resolving the ambiguous name. All are `GET`, so nothing is
+> being written to the wrong environment — but the production bot may be reading context, inventory
+> and business rules from **staging**. Worth pointing `SISTUR_API_URL` at
+> `sistur-python-sistur-flask-1:5000`. *(Verified: two A records, 8 GET nodes on the active
+> workflow. Not measured: which address requests actually land on.)*
 
 ---
 
