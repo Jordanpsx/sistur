@@ -101,7 +101,29 @@ class LandingPageService(BaseService):
                 "max": 30,
             },
         },
+        # Tabela de preços — NUNCA guarda valor. Guarda apenas a referência ao
+        # item (internal_slug) e qual faixa de dia exibir; o número vem do
+        # Sistur em tempo de render.
+        #
+        # Existe porque a home do WordPress trazia preços digitados à mão em
+        # campos ACF, e eles divergiram: o site anunciava R$ 35,00 para fim de
+        # semana enquanto o motor cobrava R$ 40,00. Pelo CDC Art. 30 a
+        # publicidade obriga o fornecedor. Preço em CMS é preço que desatualiza.
+        "price_table": {
+            "req": {"rows": list},
+            "opt": {"title": str, "nota": str},
+            "items": {
+                "field": "rows",
+                "req": {"slug": str, "label": str, "dia": str},
+                "opt": {"prefixo": str},
+                "enum": {"dia": ("semana", "fds", "feriado")},
+                "max": 20,
+            },
+        },
     }
+
+    # Faixas de dia aceitas em price_table.rows[].dia
+    DIAS_VALIDOS = {"semana", "fds", "feriado"}
 
     MAX_BLOCKS = 40
 
@@ -276,6 +298,13 @@ class LandingPageService(BaseService):
                     raise BlockValidationError(
                         f"{onde}.{chave} precisa começar com http://, https:// ou /."
                     )
+
+            enums: dict = schema.get("enum", {})
+            if chave in enums and valor not in enums[chave]:
+                aceitos = ", ".join(sorted(enums[chave]))
+                raise BlockValidationError(
+                    f"{onde}.{chave}={valor!r} é inválido. Aceitos: {aceitos}."
+                )
 
             limpos[chave] = valor
 
