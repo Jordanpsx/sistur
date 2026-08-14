@@ -155,7 +155,7 @@ NEXT_PUBLIC_MP_PUBLIC_KEY=<mercadopago-public-key>
 
 ```bash
 DATABASE_URL=postgresql+psycopg://…@sistur-pg:5432/sistur_db
-REVALIDATE_URL=https://cachoeiradogirassol.com.br/api/revalidate
+REVALIDATE_URL=https://cachoeiradogirassol.com.br/api/revalidate/   # ⚠️ trailing slash
 REVALIDATE_SECRET=<same shared secret as above>
 REVALIDATE_POLL_INTERVAL=15                   # safety poll for lost NOTIFYs
 REVALIDATE_MAX_ATTEMPTS=12                    # then the row is left for alerting
@@ -574,9 +574,43 @@ afterwards. The staging schema was never touched (confirmed: 0 landing tables in
 
 Test data removed afterwards — staging holds 0 pages and 0 outbox rows.
 
-**Not verified:** the Node side of the HMAC. There is no Node runtime on the VPS and `sistur-web`
-is not built yet. Both sides compute HMAC-SHA256 hex over the raw body and the route never
-re-serialises before verifying, but this needs one live cross-check before Phase 1 ships.
+**✅ Now verified (2026-08-04, later):** the Node side of the HMAC. `sistur-web-teste` was built and
+run, and a payload signed with the **Python worker's exact construction** (`json.dumps` with
+`separators=(",",":")`, `sort_keys=True`, HMAC-SHA256 hex over the raw bytes) was accepted with
+`200 {"ok":true,...}`, while a forged signature was rejected with `401`. The last unverified link in
+this section is closed. See §4.7c.
+
+### 4.7c First real run of the frontend (2026-08-04)
+
+`sistur-web-teste` was scaffolded, built and started on `sistur_shared_net`. Three findings, each of
+which would otherwise have surfaced only in production:
+
+**1. ⚠️ `trailingSlash: true` also applies to API routes.** `POST /api/revalidate` answers **308**
+redirecting to `/api/revalidate/`. The worker's `REVALIDATE_URL` must therefore carry the trailing
+slash (§2.3, corrected). Relying on the redirect is fragile: whether method and body survive a 308
+depends on the client, and a webhook that silently stops delivering is exactly the failure mode the
+outbox exists to prevent.
+
+**2. The build must not require Sistur to be reachable.** `generateStaticParams` called
+`getPublishedSlugs()` unconditionally, and the Docker builder — which runs on an isolated network —
+failed with `ENOTFOUND sistur-teste-sistur-flask-1`. Beyond Docker, a backend outage must never
+block deploying the frontend. It now degrades: on failure it pre-renders nothing, logs a warning,
+and lets `dynamicParams` render each page on first request. Little is lost, because this content is
+invalidated by webhook rather than by rebuild.
+
+**3. The root layout's title template double-counted the CMS title.** A page whose `seo_title` is
+"Cachoeira do Girassol" rendered as `Cachoeira do Girassol · Cachoeira do Girassol`. The CMS title
+is authoritative and complete, so `generateMetadata` now returns `title: { absolute: … }`.
+
+**Verified working end to end:** network isolation (the staging frontend reaches
+`sistur-teste-sistur-flask-1` and **cannot resolve** `sistur-python-sistur-flask-1`), all three block
+types rendering from JSONB, SEO title/description/canonical, Tailwind v4 compiling, `404` on an
+unknown slug, the container reporting `healthy`, and a stale ISR entry cleared by a signed webhook —
+a `/` that was serving `404` from cache returned `200` immediately after revalidation.
+
+*Note: the `[--c-*]` Tailwind shorthand in the block components was rewritten to the explicit
+`[var(--c-*)]` form, which is stable across Tailwind 3 and 4; the bare shorthand changed syntax
+between majors.*
 
 ---
 
