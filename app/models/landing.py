@@ -15,6 +15,7 @@ from __future__ import annotations
 import enum
 from datetime import datetime, timezone
 
+from sqlalchemy import CheckConstraint, Index, text
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB, UUID
 
 from app.extensions import db
@@ -52,6 +53,45 @@ class LandingPage(db.Model):
 
     __tablename__ = "sistur_landing_pages"
 
+    # Declarados aqui para que o autogenerate NÃO os proponha como removidos.
+    # `.ddl_if(dialect='postgresql')` é obrigatório: a sintaxe é específica do
+    # Postgres (::text, !~*, \y, jsonb_typeof) e o create_all() da suíte roda em
+    # SQLite, que não a parseia — sem a guarda, a suíte INTEIRA quebra.
+    # Foram criados por DDL manual na migration b937ac8c5a82; enquanto não
+    # estavam no modelo, todo `flask db migrate` gerava um drop silencioso de
+    # cada guarda — ver o cabeçalho de 85b78ec217a6.
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('draft', 'published', 'archived')",
+            name="ck_landing_status",
+        ).ddl_if(dialect="postgresql"),
+        CheckConstraint(
+            r"slug = '' OR slug ~ '^[a-z0-9]+(?:[-a-z0-9]+)*(?:/[a-z0-9]+(?:[-a-z0-9]+)*)*$'",
+            name="ck_landing_slug_shape",
+        ).ddl_if(dialect="postgresql"),
+        CheckConstraint(
+            "jsonb_typeof(content_jsonb) = 'object' "
+            "AND jsonb_typeof(content_jsonb -> 'blocks') = 'array'",
+            name="ck_landing_content_shape",
+        ).ddl_if(dialect="postgresql"),
+        CheckConstraint(
+            r"content_jsonb::text !~* '<\s*/?\s*(script|iframe|object|embed|style|link|svg)\y'",
+            name="ck_landing_no_markup",
+        ).ddl_if(dialect="postgresql"),
+        Index(
+            "uq_landing_slug_locale_live", "slug", "locale",
+            unique=True, postgresql_where=text("deleted_at IS NULL"),
+        ).ddl_if(dialect="postgresql"),
+        Index(
+            "ix_landing_published", "slug", "locale",
+            postgresql_where=text("deleted_at IS NULL AND status = 'published'"),
+        ).ddl_if(dialect="postgresql"),
+        Index(
+            "ix_landing_content_gin", "content_jsonb",
+            postgresql_using="gin", postgresql_ops={"content_jsonb": "jsonb_path_ops"},
+        ).ddl_if(dialect="postgresql"),
+    )
+
     id = db.Column(db.BigInteger, primary_key=True)
     slug = db.Column(db.Text, nullable=False)
     locale = db.Column(db.Text, nullable=False, default="pt-BR")
@@ -75,6 +115,15 @@ class LandingPage(db.Model):
         default=lambda: {"blocks": []},
     )
     content_version = db.Column(db.Integer, nullable=False, default=1)
+
+    # Navegação. Uma página entra no menu declarando um rótulo; sem rótulo, ela
+    # existe e é indexável mas não aparece na navegação.
+    #
+    # Fica aqui e não no content_jsonb porque navegação é propriedade da página
+    # perante o site, não conteúdo dela — e porque o menu precisa ser montado
+    # lendo o índice, sem carregar o corpo de cada página.
+    nav_label = db.Column(db.Text, nullable=True)
+    nav_order = db.Column(db.Integer, nullable=False, default=0)
 
     published_at = db.Column(db.DateTime(timezone=True), nullable=True)
     criado_em = db.Column(
@@ -128,6 +177,20 @@ class RevalidationOutbox(db.Model):
     """
 
     __tablename__ = "sistur_revalidation_outbox"
+
+    __table_args__ = (
+        CheckConstraint(
+            "cardinality(tags) > 0", name="ck_outbox_tags_nonempty"
+        ).ddl_if(dialect="postgresql"),
+        Index(
+            "ix_outbox_pending", "next_attempt_at", "id",
+            postgresql_where=text("delivered_at IS NULL"),
+        ).ddl_if(dialect="postgresql"),
+        Index(
+            "ix_outbox_stuck", "criado_em",
+            postgresql_where=text("delivered_at IS NULL"),
+        ).ddl_if(dialect="postgresql"),
+    )
 
     id = db.Column(db.BigInteger, primary_key=True)
     event_id = db.Column(_UUID, nullable=False)

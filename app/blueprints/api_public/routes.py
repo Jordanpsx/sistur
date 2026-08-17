@@ -60,11 +60,12 @@ def catalogo():
                 "name": i.name,
                 "internal_slug": i.internal_slug,
                 "price": float(i.price),
-                # Tier de data especial. O motor usa esta coluna quando o dia
-                # tem um GlobalEvent com afeta_precificacao (ver CalendarService).
-                # Exposto para que a landing page mostre a faixa de feriado sem
-                # precisar simular uma data — os demais dias vão por /simular,
-                # porque fim de semana não é coluna, é regra de calendário.
+                # Overrides por tipo de dia. São as MESMAS colunas editadas em
+                # "Tarifas por tipo de dia" no admin; vazio = usa o preço base.
+                # A landing page lê estas colunas em vez de simular uma data,
+                # porque é exatamente o número que o operador digitou na tela.
+                "price_weekday": float(i.price_weekday) if i.price_weekday is not None else None,
+                "price_weekend": float(i.price_weekend) if i.price_weekend is not None else None,
                 "price_holiday": float(i.price_holiday) if i.price_holiday is not None else None,
                 "billing_type": i.billing_type.value,
                 "stock_quantity": None,  # Resources are now decoupled

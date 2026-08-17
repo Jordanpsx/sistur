@@ -73,7 +73,8 @@ class LandingPageService(BaseService):
             "items": {
                 "field": "items",
                 "req": {"title": str},
-                "opt": {"description": str, "icon": str},
+                "opt": {"description": str, "icon": str, "image": str},
+                "url": ["image"],
                 "max": 12,
             },
         },
@@ -161,13 +162,16 @@ class LandingPageService(BaseService):
                 LandingPage.slug,
                 LandingPage.atualizado_em,
                 LandingPage.noindex,
+                LandingPage.nav_label,
+                LandingPage.nav_order,
+                LandingPage.seo_title,
             )
             .filter(
                 LandingPage.locale == locale,
                 LandingPage.status == LandingStatus.published.value,
                 LandingPage.deleted_at.is_(None),
             )
-            .order_by(LandingPage.slug)
+            .order_by(LandingPage.nav_order, LandingPage.slug)
             .all()
         )
         return [
@@ -175,6 +179,10 @@ class LandingPageService(BaseService):
                 "slug": r.slug,
                 "updated_at": r.atualizado_em.isoformat() if r.atualizado_em else None,
                 "noindex": r.noindex,
+                "title": r.seo_title,
+                # Sem nav_label a página existe mas não aparece no menu.
+                "nav_label": r.nav_label,
+                "nav_order": r.nav_order,
             }
             for r in rows
         ]
