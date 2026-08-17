@@ -8,13 +8,14 @@ from __future__ import annotations
 
 import logging
 import os
-from datetime import date as _date
+from datetime import date as _date, datetime, timezone
 from functools import wraps
 from typing import Any
 
 from flask import jsonify, request
 
 from app.blueprints.api_public import bp
+from app.extensions import db
 from app.models.funcionario import validar_cpf
 from app.models.reservas import ReservaOrigin
 from app.services.landing_page_service import LandingPageService
@@ -273,6 +274,66 @@ def criar_reserva_web():
         "total": float(reserva.total_amount or 0),
         "expires_at": reserva.expires_at.isoformat() if reserva.expires_at else None,
     }), 201
+
+
+@bp.route("/reservas/<string:group_id>/pagamento", methods=["GET"])
+@_require_web_api_key
+def dados_de_pagamento(group_id: str):
+    """Dados que a tela de pagamento do site precisa, para uma reserva.
+
+    Protegido pela chave de serviço mesmo sendo leitura. O ``group_id`` viaja na
+    URL da tela de pagamento, então sem a chave qualquer pessoa com o link
+    consultaria nome e CPF direto na API — que é exatamente a exposição que a
+    migração do WordPress existe para encerrar.
+
+    Quem chama é o **servidor** do Next.js. Ele usa ``payer`` para montar a
+    chamada ao Mercado Pago e nunca o entrega ao navegador; o cliente só vê o
+    valor e a situação da reserva.
+
+    Args:
+        group_id: UUID que agrupa as versões da reserva.
+
+    Returns:
+        200 com ``reserva_id``, ``total``, ``status``, ``expires_at``,
+        ``expirada`` e ``payer``; 404 se não existir.
+    """
+    from app.models.reservas import Reserva, ReservaStatus
+
+    reserva = (
+        db.session.query(Reserva)
+        .filter(
+            Reserva.group_id == group_id,
+            Reserva.deleted_at.is_(None),
+            Reserva.status != ReservaStatus.ARCHIVED_VERSION,
+        )
+        .order_by(Reserva.version.desc())
+        .first()
+    )
+    if reserva is None:
+        return jsonify({"erro": "Reserva não encontrada."}), 404
+
+    meta = reserva.metadata_info or {}
+    partes = (reserva.customer_name or "").split()
+
+    agora = datetime.now(timezone.utc).replace(tzinfo=None)
+    expirada = reserva.expires_at is not None and reserva.expires_at <= agora
+
+    return jsonify({
+        "reserva_id": reserva.id,
+        "status": reserva.status.value if hasattr(reserva.status, "value") else str(reserva.status),
+        "total": float(reserva.total_amount or 0),
+        "expires_at": reserva.expires_at.isoformat() if reserva.expires_at else None,
+        # Calculado aqui e não no cliente: o servidor do Next roda UTC, o
+        # navegador roda no fuso de quem acessa, e o relógio do visitante pode
+        # estar errado.
+        "expirada": expirada,
+        "payer": {
+            "email": meta.get("email"),
+            "first_name": partes[0] if partes else "",
+            "last_name": " ".join(partes[1:]) if len(partes) > 1 else "",
+            "identification": {"type": "CPF", "number": reserva.customer_document},
+        },
+    }), 200
 
 
 # ---------------------------------------------------------------------------
