@@ -102,6 +102,16 @@ class LandingPageService(BaseService):
                 "max": 30,
             },
         },
+        # Seletor de experiência — a ponte entre a landing page e o funil.
+        #
+        # NÃO declara quais experiências existem: elas vêm do catálogo do Sistur,
+        # filtradas por ter internal_slug. Listar as opções aqui significaria que
+        # criar uma categoria nova exigiria editar conteúdo, e que desativar uma
+        # deixaria um botão apontando para uma rota morta.
+        "experience_selector": {
+            "req": {},
+            "opt": {"title": str, "subtitle": str},
+        },
         # Tabela de preços — NUNCA guarda valor. Guarda apenas a referência ao
         # item (internal_slug) e qual faixa de dia exibir; o número vem do
         # Sistur em tempo de render.
