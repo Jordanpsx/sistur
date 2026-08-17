@@ -459,6 +459,12 @@ class ReservaCategory(db.Model):
         index=True,
     )
     name = db.Column(db.String(100), nullable=False)
+    # Referência estável para URLs e integrações. Mesma razão do
+    # ReservaItem.internal_slug: renomear a categoria não pode quebrar o link
+    # que o cliente salvou nem a rota do formulário.
+    internal_slug = db.Column(db.String(80), nullable=True, index=True)
+    # Texto curto exibido no seletor de experiência do formulário público.
+    descricao_curta = db.Column(db.Text, nullable=True)
     single_day_only = db.Column(db.Boolean, nullable=False, default=False)
     # Horário limite (fuso do sistema) para aceitar reserva com check-in no mesmo dia,
     # via WEB/BOT. NULL = sem limite (comportamento padrão). Balcão nunca é bloqueado —

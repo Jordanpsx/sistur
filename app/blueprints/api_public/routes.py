@@ -47,6 +47,18 @@ def catalogo():
                     {
                         "id": c.id,
                         "name": c.name,
+                        # Referência estável para a rota do formulário — renomear
+                        # a categoria não pode quebrar o link salvo pelo cliente.
+                        "slug": c.internal_slug,
+                        "description": c.descricao_curta,
+                        # Parametriza o formulário: data única (day use) versus
+                        # intervalo com pernoite (camping).
+                        "single_day_only": c.single_day_only,
+                        "same_day_cutoff_time": (
+                            c.same_day_cutoff_time.strftime("%H:%M")
+                            if c.same_day_cutoff_time
+                            else None
+                        ),
                     }
                     for c in s.categories
                     if c.deleted_at is None
