@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<!--
+  Copyright (c) 2026 Jordan Barbosa Machado — All Rights Reserved
+  Landing CMS — blocos, SEO e publicação de uma página
+-->
+<html lang="pt-BR">
+
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>{{ company_name }} | Editar página</title>
+  {% include '_design_system.html' %}
+  <style>
+    * { box-sizing: border-box; }
+    body { font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+           background: var(--c-bg); color: var(--c-text); margin: 0; }
+    .wrap { max-width: 880px; margin: 0 auto; padding: 1.5rem 1rem 4rem; }
+    .topbar { background: var(--c-surface); border-bottom: 1px solid var(--c-border); }
+    .topbar-inner { max-width: 880px; margin: 0 auto; padding: 0 1rem; height: 60px;
+                    display: flex; align-items: center; gap: .75rem; }
+    .voltar { min-height: 44px; display: inline-flex; align-items: center;
+              color: var(--c-text-muted); text-decoration: none; font-size: .875rem; }
+    .voltar:hover { color: var(--c-text); }
+    h1 { font-size: 1.125rem; margin: 0; }
+    h2 { font-size: .9375rem; margin: 0 0 .75rem; }
+    .caminho { font-family: ui-monospace, monospace; font-size: .8125rem;
+               color: var(--c-text-muted); }
+    .bloco { display: flex; align-items: center; gap: .5rem; flex-wrap: wrap;
+             padding: .75rem 1rem; border-bottom: 1px solid var(--c-border); }
+    .bloco:last-child { border-bottom: none; }
+    .bloco-info { flex: 1 1 12rem; min-width: 0; }
+    .bloco-tipo { font-weight: 600; font-size: .9375rem; }
+    .bloco-resumo { font-size: .8125rem; color: var(--c-text-muted);
+                    overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .acoes { display: flex; gap: .25rem; align-items: center; }
+    .icone { min-width: 44px; min-height: 44px; display: inline-flex;
+             align-items: center; justify-content: center; border-radius: .5rem;
+             border: 1px solid var(--c-border); background: var(--c-surface);
+             color: var(--c-text-muted); cursor: pointer; font-size: 1rem;
+             text-decoration: none; }
+    .icone:hover { background: var(--c-surface-2); color: var(--c-text); }
+    .campo { margin-bottom: .9rem; }
+    .linha2 { display: grid; grid-template-columns: 1fr; gap: .9rem; }
+    @media (min-width: 640px) { .linha2 { grid-template-columns: 1fr 1fr; } }
+    .rodape { display: flex; gap: .5rem; flex-wrap: wrap; align-items: center; }
+    .barra-pub { position: sticky; bottom: 0; background: var(--c-surface);
+                 border-top: 1px solid var(--c-border); padding: .75rem 1rem;
+                 display: flex; gap: .75rem; align-items: center; flex-wrap: wrap; }
+    .checkbox { display: flex; align-items: center; gap: .5rem; min-height: 44px; }
+  </style>
+</head>
+
+<body>
+  <div class="topbar">
+    <div class="topbar-inner">
+      <a href="{{ url_for('landing.index') }}" class="voltar">← Páginas</a>
+      <h1>{{ page.seo_title or (page.nav_label or ('Home' if not page.slug else page.slug)) }}</h1>
+      <span class="caminho">/{{ page.slug }}{{ '' if not page.slug else '/' }}</span>
+    </div>
+  </div>
+
+  <div class="wrap">
+    {% with mensagens = get_flashed_messages(with_categories=true) %}
+      {% for categoria, texto in mensagens %}
+        <div class="ds-alert {{ 'ds-alert-danger' if categoria == 'erro' else 'ds-alert-success' }}">
+          {{ texto }}
+        </div>
+      {% endfor %}
+    {% endwith %}
+
+    <!-- ── Blocos ─────────────────────────────────────────────────────── -->
+    <h2>Conteúdo</h2>
+    <div class="ds-card" style="padding: 0; overflow: hidden; margin-bottom: 1.5rem;">
+      {% for b in blocos %}
+        <div class="bloco">
+          <div class="bloco-info">
+            <div class="bloco-tipo">{{ b.label }}</div>
+            {% if b.resumo %}<div class="bloco-resumo">{{ b.resumo }}</div>{% endif %}
+          </div>
+          <div class="acoes">
+            {% if pode_editar %}
+              <form method="post" action="{{ url_for('landing.mover_bloco', page_id=page.id, indice=b.indice) }}">
+                <input type="hidden" name="direcao" value="-1">
+                <input type="hidden" name="versao" value="{{ page.content_version }}">
+                <button class="icone" title="Subir" {{ 'disabled' if loop.first }}>↑</button>
+              </form>
+              <form method="post" action="{{ url_for('landing.mover_bloco', page_id=page.id, indice=b.indice) }}">
+                <input type="hidden" name="direcao" value="1">
+                <input type="hidden" name="versao" value="{{ page.content_version }}">
+                <button class="icone" title="Descer" {{ 'disabled' if loop.last }}>↓</button>
+              </form>
+            {% endif %}
+            <a class="icone" href="{{ url_for('landing.bloco', page_id=page.id, indice=b.indice) }}"
+               title="Editar" style="width: auto; padding: 0 .9rem;">Editar</a>
+            {% if pode_editar %}
+              <form method="post" action="{{ url_for('landing.remover_bloco', page_id=page.id, indice=b.indice) }}"
+                    onsubmit="return confirm('Remover este bloco da página?');">
+                <input type="hidden" name="versao" value="{{ page.content_version }}">
+                <button class="icone" title="Remover">✕</button>
+              </form>
+            {% endif %}
+          </div>
+        </div>
+      {% else %}
+        <p style="padding: 2rem 1rem; text-align: center; color: var(--c-text-muted);">
+          Esta página ainda não tem blocos.
+        </p>
+      {% endfor %}
+
+      {% if pode_editar %}
+        <form method="post" action="{{ url_for('landing.novo_bloco', page_id=page.id) }}"
+              class="bloco" style="background: var(--c-surface-2);">
+          <input type="hidden" name="versao" value="{{ page.content_version }}">
+          <select name="tipo" class="ds-select" style="flex: 1 1 12rem;" aria-label="Tipo de bloco">
+            {% for t in tipos_disponiveis %}
+              <option value="{{ t.slug }}">{{ t.label }}</option>
+            {% endfor %}
+          </select>
+          <button class="ds-btn ds-btn-secondary" style="min-height: 44px;">+ Adicionar bloco</button>
+        </form>
+      {% endif %}
+    </div>
+
+    <!-- ── SEO e menu ─────────────────────────────────────────────────── -->
+    <h2>Buscadores e menu</h2>
+    <form method="post" action="{{ url_for('landing.salvar_seo', page_id=page.id) }}"
+          class="ds-card" style="margin-bottom: 1.5rem;">
+      <div class="campo">
+        <label class="ds-label" for="seo_title">Título da página</label>
+        <input class="ds-input" id="seo_title" name="seo_title" value="{{ page.seo_title or '' }}"
+               {{ 'disabled' if not pode_editar }}>
+        <p class="ds-hint">Aparece na aba do navegador e no resultado do Google.</p>
+      </div>
+
+      <div class="campo">
+        <label class="ds-label" for="meta_description">Descrição</label>
+        <textarea class="ds-textarea" id="meta_description" name="meta_description" rows="2"
+                  {{ 'disabled' if not pode_editar }}>{{ page.meta_description or '' }}</textarea>
+        <p class="ds-hint">Resumo de uma ou duas linhas mostrado abaixo do título no Google.</p>
+      </div>
+
+      <div class="linha2">
+        <div class="campo">
+          <label class="ds-label" for="nav_label">Nome no menu</label>
+          <input class="ds-input" id="nav_label" name="nav_label" value="{{ page.nav_label or '' }}"
+                 {{ 'disabled' if not pode_editar }}>
+          <p class="ds-hint">Em branco: a página continua acessível, mas some do menu.</p>
+        </div>
+        <div class="campo">
+          <label class="ds-label" for="nav_order">Posição no menu</label>
+          <input class="ds-input" id="nav_order" name="nav_order" type="number" min="0"
+                 value="{{ page.nav_order or 0 }}" {{ 'disabled' if not pode_editar }}>
+        </div>
+      </div>
+
+      <div class="campo checkbox">
+        <input type="checkbox" id="noindex" name="noindex" {{ 'checked' if page.noindex }}
+               {{ 'disabled' if not pode_editar }} style="width: 20px; height: 20px;">
+        <label for="noindex" style="font-size: .875rem;">Pedir aos buscadores para não indexar</label>
+      </div>
+
+      {% if pode_editar %}
+        <div class="rodape">
+          <button class="ds-btn ds-btn-primary" style="min-height: 44px;">Salvar</button>
+        </div>
+      {% endif %}
+    </form>
+  </div>
+
+  <!-- ── Publicação ───────────────────────────────────────────────────── -->
+  {% if pode_publicar %}
+    <div class="barra-pub">
+      <span style="flex: 1 1 auto; font-size: .875rem;">
+        {% if page.status == 'published' %}
+          <span class="ds-badge ds-badge-success">no ar</span>
+        {% else %}
+          <span class="ds-badge ds-badge-warning">rascunho</span>
+        {% endif %}
+      </span>
+      <form method="post" action="{{ url_for('landing.publicar', page_id=page.id) }}">
+        {% if page.status == 'published' %}
+          <input type="hidden" name="acao" value="despublicar">
+          <button class="ds-btn ds-btn-secondary" style="min-height: 44px;"
+                  onclick="return confirm('Tirar esta página do ar?');">Tirar do ar</button>
+        {% else %}
+          <input type="hidden" name="acao" value="publicar">
+          <button class="ds-btn ds-btn-primary" style="min-height: 44px;">Publicar</button>
+        {% endif %}
+      </form>
+    </div>
+  {% endif %}
+</body>
+</html>

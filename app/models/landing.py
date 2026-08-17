@@ -29,6 +29,11 @@ _JSONB = db.JSON().with_variant(JSONB(), "postgresql")
 _TEXT_ARRAY = db.JSON().with_variant(ARRAY(db.Text), "postgresql")
 _UUID = db.String(36).with_variant(UUID(as_uuid=True), "postgresql")
 
+# SQLite só auto-incrementa uma coluna declarada exatamente INTEGER PRIMARY KEY;
+# um BIGINT PK fica NULL e o INSERT quebra. Produção é Postgres, mas a suíte de
+# testes roda em SQLite in-memory, então a PK precisa da variante.
+_PK = db.BigInteger().with_variant(db.Integer, "sqlite")
+
 
 class LandingStatus(str, enum.Enum):
     """Ciclo de vida de uma landing page."""
@@ -92,7 +97,7 @@ class LandingPage(db.Model):
         ).ddl_if(dialect="postgresql"),
     )
 
-    id = db.Column(db.BigInteger, primary_key=True)
+    id = db.Column(_PK, primary_key=True)
     slug = db.Column(db.Text, nullable=False)
     locale = db.Column(db.Text, nullable=False, default="pt-BR")
     status = db.Column(
@@ -192,7 +197,7 @@ class RevalidationOutbox(db.Model):
         ).ddl_if(dialect="postgresql"),
     )
 
-    id = db.Column(db.BigInteger, primary_key=True)
+    id = db.Column(_PK, primary_key=True)
     event_id = db.Column(_UUID, nullable=False)
 
     tags = db.Column(_TEXT_ARRAY, nullable=False)

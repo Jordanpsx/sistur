@@ -101,6 +101,47 @@ Employee dashboard page.
 
 ---
 
+## Module: Site / Landing CMS (`/admin/site`)
+
+Telas de edição do conteúdo das páginas públicas servidas pelo Next.js.
+Todas gravam via `LandingPageService`, que valida contra `BLOCK_SCHEMAS`.
+
+**Permissões:** `landing.view` (ver), `landing.edit` (gravar rascunho),
+`landing.publish` (colocar no ar / tirar do ar).
+
+As páginas são endereçadas por **id**, não por slug: o slug da home é a string
+vazia e produziria `/admin/site//bloco/0`.
+
+| Rota | Método | Permissão | Descrição |
+|---|---|---|---|
+| `/admin/site/` | GET | `landing.view` | Lista de páginas, incluindo rascunhos |
+| `/admin/site/<id>` | GET | `landing.view` | Blocos da página + SEO + publicação |
+| `/admin/site/<id>/bloco/<i>` | GET | `landing.view` | Formulário de um bloco |
+| `/admin/site/<id>/bloco/<i>` | POST | `landing.edit` | Grava o bloco |
+| `/admin/site/<id>/bloco/<i>/remover` | POST | `landing.edit` | Remove o bloco |
+| `/admin/site/<id>/bloco/<i>/mover` | POST | `landing.edit` | Sobe (`direcao=-1`) ou desce (`direcao=1`) |
+| `/admin/site/<id>/bloco/novo` | POST | `landing.edit` | Cria bloco do tipo em `tipo` |
+| `/admin/site/<id>/seo` | POST | `landing.edit` | Título, descrição, menu, `noindex` |
+| `/admin/site/<id>/publicar` | POST | `landing.publish` | `acao=publicar` / `acao=despublicar` |
+
+**Codificação do formulário.** HTML não envia estrutura aninhada, então listas
+viajam achatadas como `<prop>__<índice>__<campo>` (ex.: `rows__0__slug`).
+`LandingPageService.bloco_de_formulario()` remonta o objeto. Campos em branco
+são descartados em vez de virarem `""`; apagar todos os campos de uma linha a
+remove.
+
+**Travamento otimista.** Todo formulário carrega `versao` = `content_version`.
+Se o valor divergir na hora de gravar, a escrita é recusada — sem isso, duas
+abas abertas na mesma página se sobrescreveriam em silêncio.
+
+**Revalidação.** Nenhuma rota chama o Next.js. O trigger
+`trg_landing_pages_revalidate` enfileira em `sistur_revalidation_outbox` na
+mesma transação, e o worker entrega o webhook. O trigger ignora UPDATE que não
+mude conteúdo, SEO, status ou slug — salvar sem alterar nada não gera
+revalidação.
+
+---
+
 ## Module: IA Interna (`/admin/ia`)
 
 Assistente administrativo nativo do Sistur. Executa dentro do Flask, usando

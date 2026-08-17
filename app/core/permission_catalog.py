@@ -70,6 +70,10 @@ PERMISSOES_DO_SISTEMA: dict[str, list[str]] = {
     # não amplia o que a pessoa enxerga — só muda o canal de consulta.
     # configurar = tabela de preço, modelo e limite de gasto por função.
     "ia": ["usar", "configurar"],
+    # Landing CMS. `edit` mexe no rascunho; `publish` é o que coloca no ar e
+    # dispara a revalidação do site público — separados de propósito, porque
+    # errar um preço na tela é reversível e publicá-lo não é.
+    "landing": ["view", "edit", "publish"],
 }
 
 _LABELS_ACAO: dict[str, str] = {
@@ -114,6 +118,8 @@ _LABELS_ACAO: dict[str, str] = {
 _LABELS_ACAO_POR_MODULO: dict[tuple[str, str], str] = {
     ("ia", "configurar"): "Configurar IA (preço, modelo, limite)",
     ("reservas", "configurar"): "Configurar Módulo (preços, status, calendário)",
+    ("landing", "edit"): "Editar conteúdo (rascunho)",
+    ("landing", "publish"): "Publicar no site",
 }
 
 _LABELS_MODULO: dict[str, str] = {
@@ -139,6 +145,7 @@ _LABELS_MODULO: dict[str, str] = {
     "bot_intelligence": "Bot Intelligence",
     "pdv": "PDV (Balcão)",
     "ia": "Assistente de IA",
+    "landing": "Site / Landing Pages",
 }
 
 
