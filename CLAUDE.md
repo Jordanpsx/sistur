@@ -526,11 +526,18 @@ This keeps the RBAC system in sync with new booking sources without manual inter
 | `POST /reservas/api/` | POST | ✅ | reservas.create | Create new reservation with server-side price validation |
 | `POST /reservas/api/internal/ingest` | POST | ✅ | reservas.create | Internal API for POS/legacy integration (same price validation) |
 
-#### Public Routes (No Authentication Required)
+#### Public Routes
 
 | Route | Method | Auth | Description |
 |---|---|---|---|
-| `POST /reservas/api/public/simular` | POST | ❌ | **[NEW]** Simulate pricing calculation in real-time (for checkout carts) |
+| `GET /api/public/reservas/catalogo` | GET | ❌ | Catálogo completo: venues, categorias e itens |
+| `POST /reservas/api/public/simular` | POST | ❌ | Preço em tempo real. **Envie `category_id`** — sem ele o total vem errado |
+| `POST /api/public/reservas/criar` | POST | `X-Web-Api-Key` | Cria reserva vinda do site público |
+
+> **Integrando um frontend?** `docs/reservas/GUIA_FRONTEND.md` reúne as
+> armadilhas destes endpoints — o `category_id` opcional que muda o preço em
+> 30%, o `price_override` que soma o total e não o subtotal, e o pool de
+> capacidade compartilhado entre Inteira e Meia.
 
 ### Pricing Simulation Endpoint
 

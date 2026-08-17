@@ -8,6 +8,13 @@
 
 ## Overview
 
+> **Integrando de fora do Sistur?** Comece por
+> [`GUIA_FRONTEND.md`](GUIA_FRONTEND.md) — itens, preços e criação de reserva,
+> com as armadilhas que já custaram tempo (o `category_id` opcional do
+> `/simular`, o `price_override` que soma o total e não o subtotal, o pool de
+> capacidade compartilhado). Este documento descreve o modelo; aquele descreve
+> o uso.
+
 Reservas is a **headless API backend** designed to support multiple frontends (legacy WordPress, in-house portal, physical POS counter). The system manages generic bookings across different venues ("sources"), categories, and items with support for:
 
 - **Dynamic Resource Selection:** Pricing tiers (items/tarifas) are decoupled from physical resources. Attendants choose specific resources (rooms, grills, capacity pools) **at booking time**, not in the catalog. This eliminates combinatorial explosion (5 tariffs × 50 resources = 55 records, not 250).
@@ -1133,7 +1140,33 @@ overlapping_ids = (
 )
 ```
 
-The same logic is applied in `_verificar_estoque()` during booking creation to prevent overselling.
+**`_verificar_estoque()` applies the same rule during creation** — but only since
+2026-08-17. Before that it did not, and this document claimed it did.
+
+The bug: `_verificar_estoque` derived its blocking statuses purely from
+`ReservaStatusConfig.blocks_resource`, and `PENDING` is configured `false`. So an
+unpaid booking held nothing. The same stock-1 barbecue pit could be booked any
+number of times, and the customers only found out at the counter. The two
+functions disagreed: `verificar_disponibilidade` reported "sold out" while
+`criar()` accepted the booking.
+
+The fix keeps the two rules distinct, because they are genuinely different:
+
+| Source | Meaning | Bounded by `expires_at`? |
+|---|---|---|
+| `ReservaStatusConfig.blocks_resource` | Permanent hold (`PAID`, `EM_USO`, `DEPOSIT`, `PARTIALLY_PAID`) | **No** |
+| `ReservaService._STATUS_COM_SOFT_LOCK` | Temporary hold (`PENDING`) | **Yes** |
+
+Two traps this arrangement avoids, both verified against production data:
+
+- **Do not fix this by flipping `blocks_resource` to `true` for PENDING.**
+  `_verificar_estoque` would then ignore the deadline, and the 530 abandoned
+  PENDING rows (oldest from March) would block their resources forever.
+- **Do not apply the deadline to the other statuses.** `expires_at` is never
+  cleared on payment, so all 120 `PAID` and 614 `EM_USO` rows carry a deadline
+  in the past. Expiring them would release every paid booking at once.
+
+Regression tests: `tests/services/test_reserva_soft_lock.py`.
 
 ### Use Cases
 

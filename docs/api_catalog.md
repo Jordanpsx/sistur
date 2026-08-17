@@ -1283,7 +1283,41 @@ Simula cálculo de preço de reserva em tempo real. Não requer autenticação.
 **Auth required:** No
 **Permission required:** None
 **Response:** `200 application/json` — breakdown de preços (subtotal, desconto, taxa de serviço, total)
+
+> ⚠️ **`category_id` é opcional e omiti-lo devolve o preço errado.** As regras de
+> desconto ficam presas à categoria; sem ela a requisição responde 200 com um
+> total acima do que será cobrado (medido: 70,00 em vez de 49,00). Sempre envie.
+
+**Guia de integração:** `docs/reservas/GUIA_FRONTEND.md`
 **For full schema, see `docs/reservas/README.md` → `POST /reservas/api/public/simular`.**
+
+---
+
+### `POST /api/public/reservas/criar`
+
+Cria reserva a partir do site público. Chamado pelo **servidor** do Next.js, nunca pelo navegador.
+
+**Auth required:** Sim — header `X-Web-Api-Key` (env `WEB_API_KEY`)
+**Permission required:** None (chave de serviço)
+**Request:** `source_id`, `category_id`, `customer_name`, `customer_document` (CPF, obrigatório),
+`email`, `telefone`, `check_in_date`, `check_out_date`, `items[]`, `observacoes` (opcional)
+**Response:** `201` com `group_id`, `reserva_id`, `total`, `expires_at`
+
+| Código | Quando |
+|---|---|
+| 400 | Validação, divergência de preço, ou sem recurso físico disponível |
+| 401 | Chave ausente ou incorreta |
+| 404 | `source_id`/`category_id` inexistente, ou categoria de outro venue |
+| 503 | `WEB_API_KEY` não configurada no servidor |
+
+> ⚠️ **`price_override` precisa somar o TOTAL final**, não o subtotal que
+> `items_breakdown` reporta. Com qualquer desconto ativo, mandar o subtotal é
+> recusado por divergência. Ver o rateio em `docs/reservas/GUIA_FRONTEND.md` §5.
+
+Resolve fonte e categoria por **ID**, ao contrário de `criar()`, que aceita nomes e
+cria o venue se não achar — comportamento adequado ao balcão e perigoso aqui.
+
+**Guia de integração:** `docs/reservas/GUIA_FRONTEND.md`
 
 ---
 

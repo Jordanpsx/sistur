@@ -2010,6 +2010,12 @@ class ReservaService(BaseService):
 
         return None
 
+    # Status cujo bloqueio de recurso é temporário, limitado por expires_at.
+    # Separado de `ReservaStatusConfig.blocks_resource`, que é um bloqueio
+    # permanente: marcar PENDING lá faria uma reserva abandonada segurar o
+    # recurso indefinidamente.
+    _STATUS_COM_SOFT_LOCK = frozenset({"PENDING"})
+
     @classmethod
     def _verificar_estoque(
         cls,
@@ -2091,8 +2097,39 @@ class ReservaService(BaseService):
         # (ex: "EM_USO", "DEPOSIT") que não existem no enum ReservaStatus.
         status_conditions = []
         for name in blocking_names:
+            if name in cls._STATUS_COM_SOFT_LOCK:
+                # Tratado abaixo, sempre com o prazo. Cair aqui faria uma
+                # PENDING vencida segurar o recurso para sempre.
+                continue
             # Comparação direta de string — funciona para enum e status customizados
             status_conditions.append(Reserva.status == name)
+
+        # Soft lock: uma reserva não paga segura o recurso enquanto expires_at
+        # não vence, e o solta sozinha depois.
+        #
+        # Esta condição é fixa, não vem de `blocks_resource`. PENDING está
+        # configurada com blocks_resource=false, e o efeito era grave: um cliente
+        # concluía o formulário e a churrasqueira continuava livre para quem
+        # chegasse depois — dá para reservar a mesma churrasqueira de estoque 1
+        # quantas vezes quiser, e os dois só descobrem no balcão.
+        #
+        # É também o que `verificar_disponibilidade` já fazia, então as duas
+        # funções discordavam: a tela dizia "esgotado" e a criação aceitava.
+        #
+        # O prazo é o ponto central. Sem ele as 530 PENDING abandonadas (a mais
+        # antiga de março) bloqueariam recursos para sempre. E ele NÃO se aplica
+        # aos demais status: expires_at nunca é limpo no pagamento, então as 120
+        # PAID e 614 EM_USO têm prazo vencido e precisam bloquear assim mesmo.
+        status_conditions.append(
+            and_(
+                Reserva.status == "PENDING",
+                Reserva.expires_at.isnot(None),
+                # Aware UTC de propósito: a sessão do Postgres é Etc/UTC e a
+                # coluna guarda UTC. `datetime.now()` seria hora local e erraria
+                # em três horas.
+                Reserva.expires_at > datetime.now(timezone.utc),
+            )
+        )
 
         if not status_conditions:
             return
