@@ -17,6 +17,7 @@ import uuid
 from calendar import monthrange
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
+from typing import Any
 
 logger = logging.getLogger(__name__)
 
@@ -401,6 +402,30 @@ class ReservaService(BaseService):
                     seen_resource_ids.add(resource_id)
                     extra = resource_consumed_in_payload.get(resource_id, 0)
                     resource_consumed_in_payload[resource_id] = extra + quantity
+                elif cls._pool_compartilhado_ja_atribuido(
+                    source.id, item.group_id, seen_resource_ids
+                ):
+                    # Pool de capacidade compartilhado, já vinculado por outro
+                    # item desta mesma reserva. Segue com resource_id=None em vez
+                    # de recusar.
+                    #
+                    # É o caso de "Capacidade Day Use", o recurso que Inteira e
+                    # Meia-Entrada dividem por projeto (modelo de 3 camadas, ver
+                    # CLAUDE.md). O grupo tem um único recurso: o primeiro item o
+                    # consome e o segundo não encontrava nada, derrubando a
+                    # reserva mais comum que existe — dois adultos e uma criança
+                    # na mesma compra.
+                    #
+                    # Vincular o mesmo recurso duas vezes não é alternativa:
+                    # uq_reserva_resource_link proíbe (reserva_id, resource_id)
+                    # repetido. NULL é o que as reservas antigas já gravam — 48 e
+                    # 49 têm a Inteira com recurso e a Meia sem — e o constraint
+                    # aceita vários NULLs.
+                    #
+                    # Estoque finito não passa por aqui: duas churrasqueiras
+                    # diferentes continuam exigindo recursos distintos, e a falta
+                    # de um segue sendo overbooking de verdade.
+                    resource_id = None
                 else:
                     raise OverbookingError(
                         "Nenhum recurso físico disponível para este item no período.",
@@ -1312,6 +1337,42 @@ class ReservaService(BaseService):
         db.session.commit()
 
     @classmethod
+    def nomes_de_ids(cls, source_id: Any, category_id: Any) -> tuple[str, str]:
+        """Resolve IDs de fonte e categoria para os nomes que ``criar`` espera.
+
+        ``criar`` recebe nomes porque cria a fonte quando ela não existe — um
+        comportamento útil para o balcão e perigoso para o site: um nome
+        digitado errado abriria um venue novo em silêncio. Consumidores externos
+        mandam IDs, e este método falha quando o ID não existe, em vez de
+        inventar.
+
+        Args:
+            source_id: ID da fonte.
+            category_id: ID da categoria, que precisa pertencer à fonte.
+
+        Returns:
+            Tupla ``(nome_da_fonte, nome_da_categoria)``.
+
+        Raises:
+            LookupError: Se a fonte ou a categoria não existir, estiver removida,
+                ou a categoria pertencer a outra fonte.
+        """
+        fonte = db.session.get(ReservaSource, source_id) if source_id else None
+        if fonte is None or fonte.deleted_at is not None:
+            raise LookupError("Local de reserva não encontrado.")
+
+        categoria = db.session.get(ReservaCategory, category_id) if category_id else None
+        if categoria is None or categoria.deleted_at is not None:
+            raise LookupError("Tipo de reserva não encontrado.")
+
+        # Sem esta checagem, um category_id de outro venue passaria e a reserva
+        # nasceria no lugar errado.
+        if categoria.source_id != fonte.id:
+            raise LookupError("Tipo de reserva não pertence a este local.")
+
+        return fonte.name, categoria.name
+
+    @classmethod
     def listar_fontes(cls) -> list[ReservaSource]:
         """Lista todas as fontes (venues) ativas com suas categorias.
 
@@ -1857,6 +1918,38 @@ class ReservaService(BaseService):
             "num_days": last_day,
             "resources": resources_data,
         }
+
+    @classmethod
+    def _pool_compartilhado_ja_atribuido(
+        cls, source_id: int, group_id: int, seen_resource_ids: set[int]
+    ) -> bool:
+        """Diz se o grupo é um pool compartilhado já vinculado neste payload.
+
+        Um recurso com ``stock_quantity`` nulo é capacidade ilimitada — vários
+        itens da mesma reserva podem consumi-lo. Quando ele já foi vinculado por
+        um item anterior, os seguintes não precisam de vínculo próprio.
+
+        Args:
+            source_id: ID da fonte (venue).
+            group_id: Grupo do item que não encontrou recurso livre.
+            seen_resource_ids: Recursos já vinculados neste request.
+
+        Returns:
+            True se o grupo tem um recurso de estoque ilimitado que já está em
+            ``seen_resource_ids``.
+        """
+        return (
+            db.session.query(ReservaResource.id)
+            .filter(
+                ReservaResource.source_id == source_id,
+                ReservaResource.group_id == group_id,
+                ReservaResource.deleted_at.is_(None),
+                ReservaResource.stock_quantity.is_(None),
+                ReservaResource.id.in_(seen_resource_ids or {-1}),
+            )
+            .first()
+            is not None
+        )
 
     @classmethod
     def _auto_selecionar_recurso(

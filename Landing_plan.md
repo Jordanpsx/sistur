@@ -1327,6 +1327,126 @@ actually booked.
 
 ---
 
+## 10. Abandoned reservation retention — 7-day deletion without losing conversion
+
+> **Decision, 2026-08-17:** agreed in principle, **not implemented now.** The
+> immediate goal is a working booking form. This section exists so the design
+> constraint is settled before the funnel starts producing the data it describes.
+
+### 10.1 The rule
+
+A reservation that has sat `PENDING` for **7 days** is abandoned. It must stop
+holding personal data. It must **not** stop counting toward conversion rate.
+
+Those two requirements pull in opposite directions, which is why this is a
+design note and not a `DELETE` statement.
+
+### 10.2 What exists today
+
+Two mechanisms already work and must not be disturbed:
+
+**Capacity is already released.** `verificar_disponibilidade` filters on
+
+```python
+or_(
+    and_(Reserva.status == ReservaStatus.PENDING,
+         Reserva.expires_at > datetime.now(timezone.utc)),
+    Reserva.status == ReservaStatus.PAID,
+)
+```
+
+so an expired `PENDING` stops blocking inventory 15 minutes after creation,
+with no cleanup job. **Retention is not an availability problem** — nothing is
+stuck. This is purely about holding personal data past its purpose.
+
+**Nothing deletes anything.** No scheduled job reads `expires_at`. The rows
+accumulate indefinitely.
+
+Measured 2026-08-17:
+
+| | |
+|---|---|
+| `PENDING` past `expires_at` | 530 |
+| …carrying a CPF | 510 |
+| Oldest | 2026-03-19 (5 months) |
+| Accrual | ~100/month, before the new funnel exists |
+
+### 10.3 Why deletion is the wrong primitive
+
+Conversion rate is `PAID ÷ (PAID + abandoned)`. Hard-deleting abandoned rows
+drives the denominator to the survivors, and the measured rate climbs toward
+100% — the metric improves precisely because the failures were erased. Any
+retention job that deletes rows silently corrupts §9's funnel.
+
+So the operation is **anonymisation in place**, not deletion. LGPD Art. 12 §1:
+anonymised data falls outside the law entirely, provided re-identification would
+require unreasonable effort.
+
+What is cleared: `customer_name`, `customer_document`, and the contact keys
+inside `metadata_info` (`telefone`, `customer_phone`, `whatsapp_contato`,
+`booking_name`, `observacoes`, `conversation_id` — see E.2).
+
+What survives: `status`, `origin`, `check_in_date`, `criado_em`, the item links
+and the price snapshots. Every field §9 counts on.
+
+### 10.4 The part that makes this harder than it looks
+
+**Anonymising the reservation does not anonymise the audit trail.**
+
+`ReservaService._SNAPSHOT_FIELDS` includes `customer_name` and
+`customer_document`, and `AuditService.log()` writes them into
+`previous_state`/`new_state` on every create and every edit.
+
+Measured 2026-08-17: **2,476 audit rows carry `customer_document`.**
+
+Clearing the `Reserva` row leaves every CPF sitting in the audit log. Three ways
+out, none free:
+
+| Approach | Cost |
+|---|---|
+| Anonymise the matching audit rows too | The audit trail stops being immutable, which is the property it exists for |
+| Stop snapshotting the two PII fields | Loses the ability to prove what a customer's name was changed *from* — the reason the snapshot exists |
+| Redact PII from snapshots at write time, keeping a one-way hash | Preserves "did this field change" without keeping the value; loses "changed from what" |
+
+**The third is the recommended direction**, and it is worth noting that it only
+helps rows written *after* the change. The existing 2,476 need a one-off pass
+regardless of which option is chosen.
+
+This choice must be made before the job is written. Building the anonymiser
+first and discovering the audit log afterwards would mean a second migration
+over the same rows.
+
+### 10.5 A second-order effect worth stating
+
+Anonymising at 7 days means **a customer who abandons cannot be contacted after
+day 7** — no recovery e-mail, no "you left something behind" WhatsApp. That is a
+real commercial cost, and it is the direct consequence of the rule, not an
+oversight.
+
+If recovery outreach is wanted, the retention window is the lever: 7 days is a
+choice, and a longer one needs a stated purpose under Art. 6, I to justify it.
+
+### 10.6 Re-identification, honestly
+
+Clearing the name and CPF leaves date, items and total. At ~100 abandonments a
+month, an operator with the till records could plausibly re-identify a specific
+booking by matching a date and an amount.
+
+Art. 12 §1 sets the bar at *reasonable effort*, so this may not qualify as
+anonymised in the strict sense. If it must, the surviving fields need
+coarsening — `criado_em` to a date rather than a timestamp is the usual first
+step. **Flagged, not decided.**
+
+### 10.7 Scope when this is picked up
+
+1. Decide the audit-snapshot question (§10.4) — blocking, do this first
+2. `ReservaService.anonimizar_abandonadas(dias=7)` — service layer, audited, tested
+3. Scheduled job, daily, alongside the existing `finalizar_ausencias` cron
+4. One-off pass over the 530 existing rows and the 2,476 audit rows
+5. Verify §9's conversion query still returns the same numbers before and after
+
+---
+
 ## Appendix A — Phasing
 
 | Phase | Scope | Status | Blocks on |

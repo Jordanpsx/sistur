@@ -6,14 +6,47 @@ Rotas de API pública — catálogo de reservas e Landing CMS.
 
 from __future__ import annotations
 
+import logging
+import os
 from datetime import date as _date
+from functools import wraps
+from typing import Any
 
 from flask import jsonify, request
 
 from app.blueprints.api_public import bp
+from app.models.funcionario import validar_cpf
+from app.models.reservas import ReservaOrigin
 from app.services.landing_page_service import LandingPageService
 from app.services.reserva_service import ReservaService
 from app.services.resource_notice_service import ResourceNoticeService
+
+logger = logging.getLogger(__name__)
+
+# Chave de serviço do site público (Next.js). Segue a mesma convenção do
+# X-Bot-Api-Key: o chamador é um SERVIDOR nosso, nunca o navegador do visitante,
+# então um segredo compartilhado é adequado. Se algum dia o browser precisar
+# chamar isto direto, esta chave deixa de servir e vira captcha + rate limit.
+_WEB_API_KEY: str = os.environ.get("WEB_API_KEY", "")
+
+
+def _require_web_api_key(f):
+    """Valida o header X-Web-Api-Key antes de prosseguir.
+
+    Returns:
+        Wrapper que responde 401 se a chave faltar ou divergir, e 503 se a
+        variável WEB_API_KEY não estiver configurada no servidor.
+    """
+    @wraps(f)
+    def wrapper(*args: Any, **kwargs: Any):
+        if not _WEB_API_KEY:
+            logger.error("WEB_API_KEY não configurada no servidor.")
+            return jsonify({"erro": "Serviço não configurado."}), 503
+        if request.headers.get("X-Web-Api-Key", "") != _WEB_API_KEY:
+            logger.warning("api_public: chave web inválida. IP=%s", request.remote_addr)
+            return jsonify({"erro": "Não autorizado."}), 401
+        return f(*args, **kwargs)
+    return wrapper
 
 
 @bp.route("/reservas/catalogo", methods=["GET"])
@@ -135,6 +168,111 @@ def notices():
 
     notices_data = ResourceNoticeService.avisos_para_api(start_date, end_date, source_id)
     return jsonify({"notices": notices_data}), 200
+
+
+# ---------------------------------------------------------------------------
+# Criação de reserva pelo site público
+# ---------------------------------------------------------------------------
+
+
+@bp.route("/reservas/criar", methods=["POST"])
+@_require_web_api_key
+def criar_reserva_web():
+    """Cria uma reserva PENDING vinda do formulário do site.
+
+    Chamado pelo servidor do Next.js, nunca pelo navegador — os dados pessoais
+    trafegam no corpo de um POST servidor-a-servidor e jamais numa query string.
+
+    A validação de preço é a do ``ReservaService.criar``: cada item traz o total
+    esperado em ``price_override`` e o servidor recalcula. Divergência acima de
+    R$ 0,01 recusa a criação, então uma tabela alterada entre a cotação e o envio
+    é detectada aqui e não vira cobrança errada.
+
+    Request body (JSON):
+        source_id (int): Fonte/venue.
+        category_id (int): Categoria (day use, camping…).
+        customer_name (str): Nome completo.
+        customer_document (str): CPF. Obrigatório para reserva web.
+        email (str): E-mail de contato.
+        telefone (str): Telefone/WhatsApp.
+        check_in_date (str): YYYY-MM-DD.
+        check_out_date (str): YYYY-MM-DD.
+        items (list): [{"item_id", "quantity", "price_override"}].
+        observacoes (str): Texto livre opcional.
+
+    Returns:
+        201 com {"group_id", "reserva_id", "total", "expires_at"};
+        400 quando a validação falha (a mensagem é exibível ao cliente);
+        404 se a fonte ou categoria não existir.
+    """
+    dados = request.get_json(silent=True) or {}
+
+    try:
+        nome = str(dados.get("customer_name", "")).strip()
+        if len(nome.split()) < 2:
+            raise ValueError("Informe o nome completo.")
+
+        # CPF é obrigatório na reserva web: é a chave que o balcão usa no
+        # check-in e a que o cliente informa para consultar a própria reserva.
+        cpf = validar_cpf(str(dados.get("customer_document", "")))
+
+        email = str(dados.get("email", "")).strip()
+        if "@" not in email or "." not in email.split("@")[-1]:
+            raise ValueError("Informe um e-mail válido.")
+
+        telefone_digitos = "".join(c for c in str(dados.get("telefone", "")) if c.isdigit())
+        if not 10 <= len(telefone_digitos) <= 13:
+            raise ValueError("Informe um telefone válido com DDD.")
+
+        try:
+            check_in = _date.fromisoformat(str(dados.get("check_in_date", "")))
+            check_out = _date.fromisoformat(str(dados.get("check_out_date", "")))
+        except ValueError:
+            raise ValueError("Datas inválidas.") from None
+
+        itens = dados.get("items")
+        if not isinstance(itens, list) or not itens:
+            raise ValueError("Selecione ao menos um item.")
+
+        fonte, categoria = ReservaService.nomes_de_ids(
+            dados.get("source_id"), dados.get("category_id")
+        )
+    except ValueError as exc:
+        return jsonify({"erro": str(exc)}), 400
+    except LookupError as exc:
+        return jsonify({"erro": str(exc)}), 404
+
+    try:
+        reserva = ReservaService.criar(
+            source_name=fonte,
+            category_name=categoria,
+            customer_name=nome,
+            customer_document=cpf,
+            origin=ReservaOrigin.WEB,
+            check_in_date=check_in,
+            check_out_date=check_out,
+            items_payload=itens,
+            metadata_info={
+                # Chaves alinhadas com as que o plugin do WordPress já grava,
+                # para os relatórios existentes não precisarem de um segundo caso.
+                "email": email,
+                "telefone": telefone_digitos,
+                "origem_canal": "site",
+                "observacoes": str(dados.get("observacoes", "")).strip() or None,
+            },
+            ator_id=None,
+        )
+    except ValueError as exc:
+        # Inclui a divergência de preço e a falta de disponibilidade. A mensagem
+        # do serviço é em pt-BR e voltada ao usuário final.
+        return jsonify({"erro": str(exc)}), 400
+
+    return jsonify({
+        "group_id": reserva.group_id,
+        "reserva_id": reserva.id,
+        "total": float(reserva.total_amount or 0),
+        "expires_at": reserva.expires_at.isoformat() if reserva.expires_at else None,
+    }), 201
 
 
 # ---------------------------------------------------------------------------
