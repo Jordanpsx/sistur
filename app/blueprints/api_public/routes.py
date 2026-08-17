@@ -37,6 +37,12 @@ def catalogo():
         ReservaItem.deleted_at.is_(None)
     ).all()
 
+    # Mapa categoria -> fonte. O formulário público precisa do source_id para
+    # chamar /simular, e ele não está no item — só na categoria acima dele.
+    fonte_da_categoria = {
+        c.id: s.id for s in sources for c in s.categories if c.deleted_at is None
+    }
+
     return jsonify({
         "sources": [
             {
@@ -71,6 +77,10 @@ def catalogo():
                 "id": i.id,
                 "name": i.name,
                 "internal_slug": i.internal_slug,
+                # Sem isto o frontend recebe 35 itens soltos e não sabe quais
+                # pertencem ao Day use e quais ao Camping.
+                "category_id": i.category_id,
+                "source_id": fonte_da_categoria.get(i.category_id),
                 "price": float(i.price),
                 # Overrides por tipo de dia. São as MESMAS colunas editadas em
                 # "Tarifas por tipo de dia" no admin; vazio = usa o preço base.
