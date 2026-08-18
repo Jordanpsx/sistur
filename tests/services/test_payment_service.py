@@ -872,3 +872,74 @@ class TestGerarLinkPagamentoCartao:
                 payment_method="credit_card",
             ).count()
             assert count == 0
+
+
+# ---------------------------------------------------------------------------
+# notification_url — para qual ambiente o Mercado Pago avisa
+# ---------------------------------------------------------------------------
+
+
+class TestNotificationUrl:
+    """O webhook precisa voltar para o ambiente que criou a cobrança.
+
+    Regressão de uma falha real em 2026-08-18: sem ``notification_url`` no
+    payload, o Mercado Pago usa o webhook cadastrado na conta, que é único e
+    aponta para produção. Uma cobrança criada no staging foi paga de verdade, a
+    notificação chegou em produção, e lá a transação não existia — registrada
+    como ``WEBHOOK_ORPHAN_TRANSACTION`` e descartada. A reserva ficou PENDING
+    até alguém reprocessar na mão, enquanto o cliente olhava um QR já pago.
+    """
+
+    def _capturar_payload(self, db, monkeypatch, url: str | None) -> dict:
+        """Roda um pagamento PIX e devolve o payload enviado ao Mercado Pago."""
+        if url is None:
+            monkeypatch.delenv("MP_NOTIFICATION_URL", raising=False)
+        else:
+            monkeypatch.setenv("MP_NOTIFICATION_URL", url)
+
+        mp_response = {
+            "id": "mp-notif",
+            "status": "pending",
+            "status_detail": "pending_waiting_transfer",
+            "point_of_interaction": {"transaction_data": {"qr_code": "0002"}},
+        }
+        reserva = _make_reserva(db, total_amount=50.00)
+        sdk = _mock_sdk(mp_response)
+
+        with patch.object(MercadoPagoService, "_sdk", return_value=sdk):
+            MercadoPagoService.processar_pagamento(
+                reserva.id,
+                {"payment_method_id": "pix", "payer": {"email": "t@t.com"}},
+            )
+
+        return sdk.payment().create.call_args[0][0]
+
+    def test_envia_notification_url_quando_configurada(self, db, monkeypatch):
+        payload = self._capturar_payload(
+            db, monkeypatch, "https://test-admin.exemplo/api/v1/payments/webhook"
+        )
+        assert payload["notification_url"] == "https://test-admin.exemplo/api/v1/payments/webhook"
+
+    def test_sem_a_variavel_o_payload_nao_muda(self, db, monkeypatch):
+        """Ausente, vale o webhook da conta — o comportamento de antes.
+
+        Importa porque produção ainda não define a variável, e definir uma URL
+        vazia lá redirecionaria as notificações para lugar nenhum.
+        """
+        payload = self._capturar_payload(db, monkeypatch, None)
+        assert "notification_url" not in payload
+
+    def test_variavel_em_branco_e_ignorada(self, db, monkeypatch):
+        payload = self._capturar_payload(db, monkeypatch, "   ")
+        assert "notification_url" not in payload
+
+    def test_external_reference_continua_sendo_a_transacao(self, db, monkeypatch):
+        """O webhook casa a notificação por este campo; a URL não o substitui."""
+        payload = self._capturar_payload(
+            db, monkeypatch, "https://test-admin.exemplo/api/v1/payments/webhook"
+        )
+        assert payload["external_reference"]
+        txn = db.session.query(PaymentTransaction).filter_by(
+            id=payload["external_reference"]
+        ).first()
+        assert txn is not None

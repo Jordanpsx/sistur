@@ -296,6 +296,45 @@ como falha.
 
 ---
 
+## 6b. Webhook — para onde o Mercado Pago avisa
+
+O pagamento não termina na resposta do `/process`. Um PIX volta `pending`, e a
+reserva só vira `PAID` quando o **webhook** do Mercado Pago chega ao Sistur.
+
+### ⚠️ Sem `MP_NOTIFICATION_URL`, a notificação vai para o ambiente errado
+
+O Mercado Pago usa o webhook cadastrado na conta, que é **um só para a conta
+inteira** e aponta para produção. Uma cobrança criada no staging é paga de
+verdade, a notificação chega em produção, e lá a transação não existe:
+
+```
+WEBHOOK_ORPHAN_TRANSACTION
+Pagamento aprovado no Mercado Pago (mp_payment_id=…) referencia a
+transação …, que não existe no Sistur.
+```
+
+A reserva do staging fica `PENDING` até alguém reprocessar na mão, enquanto o
+cliente olha um QR code de algo já pago.
+
+Desde 2026-08-18 o Sistur envia `notification_url` por pagamento, lido de
+`MP_NOTIFICATION_URL`. **Todo ambiente que gera cobrança precisa da variável
+apontando para o próprio webhook.** Ausente, vale o webhook da conta — o
+comportamento antigo.
+
+### Consultar o status
+
+`GET /api/v1/payments/status/<payment_id>` — público, lê o status da **reserva**
+(atualizado pelo webhook), não a API do Mercado Pago.
+
+`404` significa que o webhook ainda não chegou. Trate como *pendente*, nunca como
+erro: dizer "falhou" para quem acabou de pagar é pior do que esperar.
+
+Vale consultar também a reserva por `group_id`, que é a fonte autoritativa: ela
+vira paga por webhook, por reprocessamento manual **ou no balcão**. Depender só
+do `payment_id` deixa o cliente esperando por algo já quitado.
+
+---
+
 ## 7. Erros que já foram cometidos
 
 Lista literal, para ninguém repetir:
@@ -311,6 +350,10 @@ Lista literal, para ninguém repetir:
 7. **Tratar `resource_id: NULL` como dado faltando** → é o desenho do pool
    compartilhado.
 8. **Confiar em `num_days`** → costuma vir `null` mesmo em item por diária.
+9. **Redirecionar ao receber `pending`** → joga fora o QR code do PIX; o cliente
+   fica com uma cobrança válida e sem como pagá-la.
+10. **Esquecer `MP_NOTIFICATION_URL`** → o webhook cai em outro ambiente e a
+    reserva nunca vira paga sozinha.
 
 ---
 
