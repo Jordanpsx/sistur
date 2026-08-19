@@ -151,3 +151,96 @@ class TestAnotacoes:
         html = _pagina(operador, reserva)
         assert "Anotações da Reserva" in html
         assert "Anotações do Operador" not in html
+
+
+class TestMarcadorNaListagem:
+    """O caderninho na fila de reservas.
+
+    Ele só olhava ``notas_operador``, então uma observação escrita pelo cliente
+    passava sem sinal nenhum — quem varre a listagem não tinha como saber que
+    havia algo escrito ali.
+    """
+
+    def _reserva(self, *, cliente=None, operador=None) -> int:
+        r = Reserva(
+            group_id=str(uuid.uuid4()),
+            version=1,
+            status=ReservaStatus.PENDING,
+            origin=ReservaOrigin.WEB,
+            customer_name="Marcador Teste",
+            total_amount=Decimal("50.00"),
+            check_in_date=date.today() + timedelta(days=3),
+            check_out_date=date.today() + timedelta(days=3),
+            metadata_info={"observacoes": cliente} if cliente else None,
+            notas_operador=operador,
+        )
+        _db.session.add(r)
+        _db.session.commit()
+        return r.id
+
+    def test_so_do_cliente_marca(self, app, db):
+        """O caso que faltava."""
+        with app.app_context():
+            r = _db.session.get(Reserva, self._reserva(cliente="Chego às 10h"))
+            assert r.tem_anotacao is True
+
+    def test_so_do_operador_marca(self, app, db):
+        with app.app_context():
+            r = _db.session.get(Reserva, self._reserva(operador="Ligou confirmando"))
+            assert r.tem_anotacao is True
+
+    def test_das_duas_marca(self, app, db):
+        with app.app_context():
+            r = _db.session.get(
+                Reserva, self._reserva(cliente="Chego às 10h", operador="Confirmado")
+            )
+            assert r.tem_anotacao is True
+
+    def test_sem_nenhuma_nao_marca(self, app, db):
+        with app.app_context():
+            r = _db.session.get(Reserva, self._reserva())
+            assert r.tem_anotacao is False
+
+    @pytest.mark.parametrize("vazio", ["", "   ", "\n\t "])
+    def test_texto_em_branco_nao_marca(self, app, db, vazio):
+        """Um textarea salvo em branco não é anotação."""
+        with app.app_context():
+            r = _db.session.get(Reserva, self._reserva(cliente=vazio, operador=vazio))
+            assert r.tem_anotacao is False
+            assert r.observacao_cliente is None
+
+    def test_metadata_com_outras_chaves_nao_marca(self, app, db):
+        with app.app_context():
+            r = Reserva(
+                group_id=str(uuid.uuid4()),
+                version=1,
+                status=ReservaStatus.PENDING,
+                origin=ReservaOrigin.WEB,
+                customer_name="Sem Obs",
+                total_amount=Decimal("50.00"),
+                check_in_date=date.today() + timedelta(days=3),
+                check_out_date=date.today() + timedelta(days=3),
+                metadata_info={"email": "a@b.com", "telefone": "64999"},
+            )
+            _db.session.add(r)
+            _db.session.commit()
+            assert r.tem_anotacao is False
+
+    def test_observacao_nao_textual_e_ignorada(self, app, db):
+        """metadata_info é JSON livre; um número ali não pode quebrar a listagem."""
+        with app.app_context():
+            r = Reserva(
+                group_id=str(uuid.uuid4()),
+                version=1,
+                status=ReservaStatus.PENDING,
+                origin=ReservaOrigin.WEB,
+                customer_name="Tipo Errado",
+                total_amount=Decimal("50.00"),
+                check_in_date=date.today() + timedelta(days=3),
+                check_out_date=date.today() + timedelta(days=3),
+                metadata_info={"observacoes": 42},
+            )
+            _db.session.add(r)
+            _db.session.commit()
+            assert r.observacao_cliente is None
+            assert r.tem_anotacao is False

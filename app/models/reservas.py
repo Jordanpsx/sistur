@@ -889,6 +889,33 @@ class Reserva(db.Model):
     visualizada_em = db.Column(db.DateTime, nullable=True, default=None)
     # Anotações internas do operador (copiadas entre versões)
     notas_operador = db.Column(db.Text, nullable=True)
+
+    @property
+    def observacao_cliente(self) -> str | None:
+        """Observação que o cliente escreveu no formulário do site.
+
+        Mora em ``metadata_info`` por não ter coluna própria — o campo nasceu no
+        plugin do WordPress e o Sistur manteve a chave para os relatórios
+        existentes continuarem lendo.
+
+        Returns:
+            O texto, ou None quando não houver.
+        """
+        texto = (self.metadata_info or {}).get("observacoes")
+        return texto.strip() if isinstance(texto, str) and texto.strip() else None
+
+    @property
+    def tem_anotacao(self) -> bool:
+        """Se há qualquer anotação — do cliente ou do operador.
+
+        Existe para o marcador das listagens: quem olha a fila precisa saber que
+        há algo escrito, e não de quem partiu. Antes o ícone só considerava
+        ``notas_operador``, então uma observação do cliente passava sem sinal.
+
+        Returns:
+            True se houver nota do operador ou observação do cliente.
+        """
+        return bool((self.notas_operador or "").strip()) or self.observacao_cliente is not None
     # Nota visível no relatório diário (copiada entre versões)
     nota_relatorio = db.Column(db.Text, nullable=True)
     agreed_notices_json = db.Column(db.JSON, nullable=True, default=None)
