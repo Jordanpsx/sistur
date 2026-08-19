@@ -370,6 +370,22 @@ Desde 2026-08-18 o Sistur envia `notification_url` por pagamento, lido de
 apontando para o próprio webhook.** Ausente, vale o webhook da conta — o
 comportamento antigo.
 
+### O `payer` é quem paga, não quem entra
+
+`/process` recebe o pagador que o **Brick coletou**, não o titular da reserva.
+São coisas diferentes: o CPF da reserva é de quem vai entrar, e o `payer` do
+Mercado Pago é de quem pagou — uma mãe pagando o day use do filho é o caso
+comum.
+
+Trocar um pelo outro faz o token do cartão nascer com um documento e a cobrança
+sair com outro, porque a tokenização acontece dentro do Brick com o que o
+cliente digitou ali.
+
+O que **nunca** vem do navegador é o `transaction_amount`: ele sai da reserva
+gravada. É esse campo que protege a cobrança, e a razão de um `payer` adulterado
+não gerar prejuízo — significa apenas pagar com o próprio cartão em nome de
+outro.
+
 ### Consultar o status
 
 `GET /api/v1/payments/status/<payment_id>` — público, lê o status da **reserva**
