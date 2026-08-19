@@ -274,6 +274,22 @@
         </p>
       </div>
 
+      <!-- Web visibility -->
+      <div class="mb-4">
+        <label class="r-check-wrap" for="visible_to_web">
+          <input type="checkbox"
+                 id="visible_to_web"
+                 name="visible_to_web"
+                 {% if not item or item.visible_to_web %}checked{% endif %} />
+          <span>Visível no site?</span>
+        </label>
+        <p class="r-hint mt-1 ml-6">
+          Quando marcado, o item aparece no formulário de reserva do site.
+          Independente da visibilidade no bot — um item pode estar em um canal e
+          não no outro.
+        </p>
+      </div>
+
       <!-- Bot description -->
       <div class="mb-6">
         <label class="r-label" for="bot_description">

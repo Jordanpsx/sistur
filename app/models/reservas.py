@@ -634,6 +634,9 @@ class ReservaItem(db.Model):
     is_entry_ticket: Se True, cada unidade vendida deste item representa uma pessoa entrando
                      no local. Usado para calcular contadores de "pessoas esperadas" e
                      "novas entradas" na visão semanal do dashboard sem lógica hardcoded.
+    visible_to_web: Se True, o item aparece no formulário de reserva do site.
+        Eixo separado de `visible_to_bot` — o estacionamento interno sai do site
+        e a Tirolesa sai do bot, e nenhum dos dois implica o outro.
     visible_to_bot: Se True, o item pode ser citado pelo bot de WhatsApp e aparece na
                     ferramenta ConsultarItensReserva. False oculta o item do bot sem
                     removê-lo do catálogo admin (ex: itens internos, estacionamento).
@@ -671,6 +674,11 @@ class ReservaItem(db.Model):
     requires_resource = db.Column(db.Boolean, nullable=False, default=False, server_default="0")
     is_entry_ticket = db.Column(db.Boolean, nullable=False, default=False, server_default="0")
     visible_to_bot = db.Column(db.Boolean, nullable=False, default=True, server_default="1")
+    # Visibilidade no site público, independente do bot. São eixos diferentes:
+    # Tirolesa e Arvorismo estão ocultas para o bot e continuam à venda no site,
+    # enquanto o estacionamento interno é o inverso. Reaproveitar
+    # `visible_to_bot` juntaria duas decisões que o operador toma separadamente.
+    visible_to_web = db.Column(db.Boolean, nullable=False, default=True, server_default="1")
     bot_description = db.Column(db.String(300), nullable=True)
     emoji_label = db.Column(db.String(10), nullable=True)
     deleted_at = db.Column(db.DateTime, nullable=True, default=None)

@@ -5833,6 +5833,7 @@ def admin_criar_item():
     requires_resource = request.form.get("requires_resource") == "on"
     is_entry_ticket = request.form.get("is_entry_ticket") == "on"
     visible_to_bot = request.form.get("visible_to_bot") == "on"
+    visible_to_web = request.form.get("visible_to_web") == "on"
     bot_description = request.form.get("bot_description", "").strip() or None
     emoji_label = request.form.get("emoji_label", "").strip() or None
     internal_slug = request.form.get("internal_slug", "").strip() or None
@@ -5989,6 +5990,7 @@ def admin_criar_item():
         requires_resource=requires_resource,
         is_entry_ticket=is_entry_ticket,
         visible_to_bot=visible_to_bot,
+        visible_to_web=visible_to_web,
         bot_description=bot_description,
         emoji_label=emoji_label,
     )
@@ -6047,6 +6049,7 @@ def admin_editar_item(item_id):
     requires_resource = request.form.get("requires_resource") == "on"
     is_entry_ticket = request.form.get("is_entry_ticket") == "on"
     visible_to_bot = request.form.get("visible_to_bot") == "on"
+    visible_to_web = request.form.get("visible_to_web") == "on"
     bot_description = request.form.get("bot_description", "").strip() or None
     emoji_label = request.form.get("emoji_label", "").strip() or None
     internal_slug = request.form.get("internal_slug", "").strip() or None
@@ -6203,6 +6206,7 @@ def admin_editar_item(item_id):
     item.requires_resource = requires_resource
     item.is_entry_ticket = is_entry_ticket
     item.visible_to_bot = visible_to_bot
+    item.visible_to_web = visible_to_web
     item.bot_description = bot_description
     item.emoji_label = emoji_label
     db.session.commit()

@@ -41,6 +41,13 @@ Campos do item que importam:
 | `price` | **Preço base — quase nunca é o cobrado.** Ver §3 |
 | `price_weekday` / `price_weekend` / `price_holiday` | Tarifas por tipo de dia |
 
+### ⚠️ `visible_to_web` filtra o que o site oferece
+
+O catálogo só devolve itens com `visible_to_web = true`. É eixo **separado** de
+`visible_to_bot`: a Tirolesa está oculta para o bot e à venda no site, o
+estacionamento interno é o inverso. Um não implica o outro, e o operador marca
+os dois no formulário do item.
+
 ### ⚠️ A lista é plana
 
 `items` traz **todos** os itens de **todos** os venues. Filtre por
@@ -350,9 +357,11 @@ Lista literal, para ninguém repetir:
 7. **Tratar `resource_id: NULL` como dado faltando** → é o desenho do pool
    compartilhado.
 8. **Confiar em `num_days`** → costuma vir `null` mesmo em item por diária.
-9. **Redirecionar ao receber `pending`** → joga fora o QR code do PIX; o cliente
+9. **Reaproveitar `visible_to_bot` para esconder algo do site** → são canais
+   diferentes; use `visible_to_web`.
+10. **Redirecionar ao receber `pending`** → joga fora o QR code do PIX; o cliente
    fica com uma cobrança válida e sem como pagá-la.
-10. **Esquecer `MP_NOTIFICATION_URL`** → o webhook cai em outro ambiente e a
+11. **Esquecer `MP_NOTIFICATION_URL`** → o webhook cai em outro ambiente e a
     reserva nunca vira paga sozinha.
 
 ---

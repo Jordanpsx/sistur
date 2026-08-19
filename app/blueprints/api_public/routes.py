@@ -72,8 +72,12 @@ def catalogo():
     )
     from app.extensions import db
 
+    # `visible_to_web` filtra aqui, não no frontend: o que o site oferece é
+    # decisão de operação, e cada consumidor desta API teria de repetir a regra
+    # se ela ficasse do outro lado.
     active_items = db.session.query(ReservaItem).filter(
-        ReservaItem.deleted_at.is_(None)
+        ReservaItem.deleted_at.is_(None),
+        ReservaItem.visible_to_web.is_(True),
     ).all()
 
     # Mapa categoria -> fonte. O formulário público precisa do source_id para
