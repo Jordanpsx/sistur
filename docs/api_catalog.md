@@ -1321,6 +1321,32 @@ cria o venue se não achar — comportamento adequado ao balcão e perigoso aqui
 
 ---
 
+### `POST /api/public/reservas/<group_id>/cancelar`
+
+Desiste de uma reserva do site que ainda não foi paga. Devolve o recurso físico
+ao estoque na hora, em vez de deixar o soft lock segurá-lo por 15 minutos.
+
+**Auth required:** Sim — header `X-Web-Api-Key` (env `WEB_API_KEY`)
+**Permission required:** None (chave de serviço)
+**Request:** sem corpo — o `group_id` vai na URL
+**Response:** `200` com `{"cancelada": true}`
+
+| Código | Quando |
+|---|---|
+| 401 | Chave ausente ou incorreta |
+| 404 | `group_id` inexistente |
+| 409 | Reserva paga, já cancelada, ou de origem `BALCAO` |
+
+Só alcança `PENDING` de origem `WEB`. Reserva paga é caso de reembolso, decidido
+por gente; reserva de balcão não responde à chave do site nem com o `group_id`
+em mãos. Cancelar **versiona** (nova linha `CANCELED`, a anterior vira
+`ARCHIVED_VERSION`) — nada é apagado, e a taxa de conversão sobrevive.
+
+Também é o que permite à suíte de integração do site desfazer as reservas de
+verdade que ela cria para testar o funil.
+
+---
+
 ### `POST /api/internal/reservas/ingest`
 
 Cria reserva via token Bearer (`QR_SERVICE_TOKEN`) — endpoint machine-to-machine para integração com WordPress plugin, PDV e sistemas legados. Suporta item único (Formato 1) e múltiplos itens (Formato 2). Aplica soft lock de 15 min + validação anti-fraude de preço server-side.

@@ -18,7 +18,9 @@ from app.models.reservas import (
     Reserva,
     ReservaCategory,
     ReservaItem,
+    ReservaOrigin,
     ReservaSource,
+    ReservaStatus,
 )
 from app.extensions import db as _db
 
@@ -354,3 +356,80 @@ class TestUmaChurrasqueiraPorReserva:
             ]),
         )
         assert r.status_code == 201
+
+
+class TestCancelamento:
+    """O endpoint que o cliente usa para desistir — e a suíte do site, para se limpar.
+
+    Existe porque os testes de integração do Next.js criam reservas de verdade
+    (é o objetivo deles) e precisavam de um jeito de desfazê-las; sem isso cada
+    rodada deixava meia dúzia de "Regressao ... Silva" pendentes na lista do
+    operador.
+    """
+
+    def _criar(self, client, cenario):
+        r = _post(client, _payload(cenario))
+        assert r.status_code == 201, r.get_json()
+        return r.get_json()["group_id"]
+
+    def _cancelar(self, client, group_id, chave=CHAVE):
+        headers = {"X-Web-Api-Key": chave} if chave is not None else {}
+        return client.post(
+            f"/api/public/reservas/{group_id}/cancelar", headers=headers
+        )
+
+    def test_cancela_pendente(self, app, db, client, cenario):
+        gid = self._criar(client, cenario)
+        assert self._cancelar(client, gid).status_code == 200
+
+        with app.app_context():
+            versoes = (
+                _db.session.query(Reserva)
+                .filter(Reserva.group_id == gid)
+                .order_by(Reserva.version)
+                .all()
+            )
+            # Versionada, não apagada: a reserva original continua no banco como
+            # ARCHIVED_VERSION. É isso que preserva a taxa de conversão.
+            assert len(versoes) == 2
+            assert versoes[-1].status == ReservaStatus.CANCELED
+
+    def test_sem_chave(self, app, db, client, cenario):
+        gid = self._criar(client, cenario)
+        assert self._cancelar(client, gid, chave=None).status_code == 401
+
+    def test_inexistente(self, app, db, client, cenario):
+        assert self._cancelar(client, "nao-existe").status_code == 404
+
+    def test_nao_cancela_duas_vezes(self, app, db, client, cenario):
+        gid = self._criar(client, cenario)
+        assert self._cancelar(client, gid).status_code == 200
+        assert self._cancelar(client, gid).status_code == 409
+
+    def test_nao_cancela_paga(self, app, db, client, cenario):
+        """Reserva paga é caso de reembolso, decidido por gente — não por API."""
+        gid = self._criar(client, cenario)
+        with app.app_context():
+            r = (
+                _db.session.query(Reserva)
+                .filter(Reserva.group_id == gid)
+                .order_by(Reserva.version.desc())
+                .first()
+            )
+            r.status = ReservaStatus.PAID
+            _db.session.commit()
+        assert self._cancelar(client, gid).status_code == 409
+
+    def test_nao_cancela_reserva_de_balcao(self, app, db, client, cenario):
+        """A chave do site não alcança o que o balcão criou, nem com o group_id."""
+        gid = self._criar(client, cenario)
+        with app.app_context():
+            r = (
+                _db.session.query(Reserva)
+                .filter(Reserva.group_id == gid)
+                .order_by(Reserva.version.desc())
+                .first()
+            )
+            r.origin = ReservaOrigin.BALCAO
+            _db.session.commit()
+        assert self._cancelar(client, gid).status_code == 409

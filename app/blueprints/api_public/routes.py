@@ -537,6 +537,63 @@ def dados_de_pagamento(group_id: str):
     }), 200
 
 
+
+@bp.route("/reservas/<string:group_id>/cancelar", methods=["POST"])
+@_require_web_api_key
+def cancelar_reserva_web(group_id: str):
+    """Desiste de uma reserva do site que ainda não foi paga.
+
+    Existe por duas razões que acabam sendo a mesma. A primeira é o cliente que
+    monta a reserva e muda de ideia: sem isto ele não tem como devolver a
+    churrasqueira ao estoque, e o soft lock a segura por 15 minutos à toa. A
+    segunda é a suíte de integração do site, que precisa criar reservas de
+    verdade para testar o funil — e precisa saber desfazer o que criou, em vez
+    de deixar lixo na lista do operador.
+
+    Só cancela ``PENDING`` de origem ``WEB``. Uma reserva paga é caso de
+    reembolso, decidido por gente, não por uma chamada de API; e uma reserva de
+    balcão não pode ser cancelada pela chave do site, mesmo que o ``group_id``
+    vaze. O ``group_id`` é UUID, então não se enumera reservas por tentativa.
+
+    O cancelamento passa pelo ``ReservaService``, que versiona e audita — a
+    reserva não some, ganha uma versão ``CANCELED``. É por isso que a taxa de
+    conversão sobrevive a este endpoint.
+
+    Args:
+        group_id: UUID que agrupa as versões da reserva.
+
+    Returns:
+        200 com ``{"cancelada": true}``; 404 se não existir; 409 se já estiver
+        paga, cancelada ou não tiver vindo do site.
+    """
+    from app.models.reservas import Reserva, ReservaOrigin, ReservaStatus
+    from app.services.reserva_service import ReservaService
+
+    reserva = (
+        db.session.query(Reserva)
+        .filter(
+            Reserva.group_id == group_id,
+            Reserva.deleted_at.is_(None),
+            Reserva.status != ReservaStatus.ARCHIVED_VERSION,
+        )
+        .order_by(Reserva.version.desc())
+        .first()
+    )
+    if reserva is None:
+        return jsonify({"erro": "Reserva não encontrada."}), 404
+
+    if reserva.origin != ReservaOrigin.WEB:
+        return jsonify({"erro": "Esta reserva não foi feita pelo site."}), 409
+    if reserva.status != ReservaStatus.PENDING:
+        return jsonify({"erro": "Só é possível cancelar uma reserva pendente."}), 409
+
+    try:
+        ReservaService.cancelar(reserva.id, motivo="Cancelada pelo site.")
+    except ValueError as exc:
+        return jsonify({"erro": str(exc)}), 409
+
+    return jsonify({"cancelada": True}), 200
+
 # ---------------------------------------------------------------------------
 # Landing CMS — payload estruturado consumido pelo Next.js
 # ---------------------------------------------------------------------------
