@@ -251,6 +251,104 @@ def notices():
     return jsonify({"notices": notices_data}), 200
 
 
+@bp.route("/reservas/disponibilidade", methods=["GET"])
+def disponibilidade_recursos():
+    """Recursos físicos de uma categoria, com disponibilidade e tarifa.
+
+    O formulário do site oferece a **churrasqueira**, não a tarifa. O cliente
+    escolhe "Churrasqueira A4", vê se ela está livre naquela data e olha as
+    fotos daquela churrasqueira — e não de uma representante do grupo.
+
+    O preço vem do grupo: A4 pertence a "Churrasqueiras grandes (A)", cujo item
+    de day use custa R$ 120,00. É o mesmo caminho que a atribuição automática
+    percorre ao contrário, então site e balcão cobram o mesmo.
+
+    Query params:
+        source_id (int): Fonte/venue. Obrigatório.
+        category_id (int): Categoria, que decide qual tarifa vale — o mesmo
+            grupo tem preços diferentes em day use e camping. Obrigatório.
+        check_in (str): YYYY-MM-DD. Obrigatório.
+        check_out (str): YYYY-MM-DD. Obrigatório.
+
+    Returns:
+        200 com ``{"resources": [...]}``. Cada recurso traz id, nome, descrição,
+        todas as fotos, o grupo, a disponibilidade no período e o
+        ``item_id``/``price`` da tarifa que o cobre. Recurso sem tarifa na
+        categoria é omitido: não há como vendê-lo ali.
+    """
+    from app.models.reservas import ReservaItem, ResourceImage
+
+    try:
+        source_id = int(request.args.get("source_id", ""))
+        category_id = int(request.args.get("category_id", ""))
+        check_in = _date.fromisoformat(request.args.get("check_in", ""))
+        check_out = _date.fromisoformat(request.args.get("check_out", ""))
+    except (TypeError, ValueError):
+        return jsonify({"erro": "Parâmetros inválidos."}), 400
+
+    if check_out < check_in:
+        return jsonify({"erro": "check_out não pode ser anterior a check_in."}), 400
+
+    linhas = ReservaService.verificar_disponibilidade_recursos(
+        source_id=source_id, check_in=check_in, check_out=check_out
+    )
+
+    # Tarifa por grupo, dentro da categoria pedida.
+    itens = (
+        db.session.query(ReservaItem)
+        .filter(
+            ReservaItem.category_id == category_id,
+            ReservaItem.deleted_at.is_(None),
+            ReservaItem.visible_to_web.is_(True),
+            ReservaItem.group_id.isnot(None),
+        )
+        .all()
+    )
+    tarifa_do_grupo = {i.group_id: i for i in itens}
+
+    ids = [l["resource_id"] for l in linhas]
+    fotos: dict[int, list[str]] = {}
+    if ids:
+        for f in (
+            db.session.query(ResourceImage)
+            .filter(
+                ResourceImage.resource_id.in_(ids),
+                ResourceImage.deleted_at.is_(None),
+            )
+            .order_by(ResourceImage.sort_order, ResourceImage.id)
+            .all()
+        ):
+            fotos.setdefault(f.resource_id, []).append(f.image_url)
+
+    saida = []
+    for l in linhas:
+        item = tarifa_do_grupo.get(l["group_id"])
+        if item is None:
+            # Grupo sem tarifa nesta categoria — nada a vender aqui.
+            continue
+        if item.is_entry_ticket:
+            # "Capacidade Day Use" é o pool que as entradas consomem, não um
+            # espaço que alguém escolhe. Ele aparece aqui porque é um recurso
+            # como qualquer outro; a tarifa é que diz o que ele representa.
+            continue
+        saida.append({
+            "id": l["resource_id"],
+            "name": l["name"],
+            "description": l["description"],
+            "group_id": l["group_id"],
+            "group_name": l["group_name"],
+            "images": fotos.get(l["resource_id"], []),
+            # `available` é None quando o estoque é infinito.
+            "is_available": l["is_available"],
+            "available": l["available"],
+            "item_id": item.id,
+            "item_name": item.name,
+            "price": float(item.price),
+        })
+
+    return jsonify({"resources": saida}), 200
+
+
 # ---------------------------------------------------------------------------
 # Criação de reserva pelo site público
 # ---------------------------------------------------------------------------

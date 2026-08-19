@@ -1603,7 +1603,7 @@ class ReservaService(BaseService):
         if check_out < check_in:
             raise ValueError("check_out deve ser >= check_in.")
 
-        # Carregar statuses que bloqueiam recursos (exclui PENDING por política)
+        # Statuses de bloqueio permanente, vindos da configuração.
         _blocking_rows = (
             db.session.query(ReservaStatusConfig.internal_name)
             .filter(ReservaStatusConfig.blocks_resource.is_(True))
@@ -1614,7 +1614,28 @@ class ReservaService(BaseService):
         if not _blocking_names:
             _blocking_names = {"PAID"}
 
-        _status_conds = [Reserva.status == name for name in _blocking_names]
+        _status_conds = [
+            Reserva.status == name
+            for name in _blocking_names
+            if name not in cls._STATUS_COM_SOFT_LOCK
+        ]
+
+        # Soft lock: uma reserva não paga ocupa o recurso enquanto expires_at não
+        # vence. A mesma regra de `_verificar_estoque`, e pelo mesmo motivo —
+        # esta função agora responde ao formulário do site, e sem isto mostraria
+        # a Churrasqueira A4 como livre enquanto alguém está pagando por ela. Os
+        # dois clientes chegariam ao fim, e o segundo seria recusado na criação.
+        #
+        # O prazo é essencial nos dois sentidos: sem ele as PENDING abandonadas
+        # travariam recursos para sempre, e aplicá-lo aos demais status soltaria
+        # todas as reservas pagas, já que `expires_at` nunca é limpo no pagamento.
+        _status_conds.append(
+            and_(
+                Reserva.status == "PENDING",
+                Reserva.expires_at.isnot(None),
+                Reserva.expires_at > datetime.now(timezone.utc),
+            )
+        )
 
         # Encontrar reservas com sobreposição de datas nesta fonte
         effective_checkout = func.coalesce(Reserva.check_out_date, Reserva.check_in_date)

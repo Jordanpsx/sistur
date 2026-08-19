@@ -82,6 +82,9 @@ def _ocupar(cenario, status, expires_at):
     r = Reserva(
         group_id=f"g-{status}-{expires_at}",
         version=1,
+        # `verificar_disponibilidade_recursos` filtra por fonte; sem isto a
+        # reserva não entra na conta e o teste passa por engano.
+        source_id=cenario["recurso"].source_id,
         customer_name="Ocupante",
         origin=ReservaOrigin.WEB,
         status=status,
@@ -196,4 +199,57 @@ class TestCoerenciaComDisponibilidade:
 
             assert bool(disponivel) == criou, (
                 "verificar_disponibilidade e criar() precisam concordar"
+            )
+
+
+class TestDisponibilidadeDeRecursos:
+    """A terceira função que precisa concordar com as outras duas.
+
+    ``verificar_disponibilidade_recursos`` alimenta o painel do atendente e,
+    desde a reforma do formulário, também a tela do cliente — é ela que diz se a
+    Churrasqueira A4 está livre. Ela excluía PENDING "por política", então
+    mostraria a A4 disponível enquanto alguém estivesse pagando por ela: os dois
+    clientes chegariam ao fim e o segundo seria recusado só na criação.
+    """
+
+    def _disponivel(self, cenario) -> int | None:
+        linhas = ReservaService.verificar_disponibilidade_recursos(
+            source_id=cenario["recurso"].source_id, check_in=DIA, check_out=DIA
+        )
+        meu = next(l for l in linhas if l["resource_id"] == cenario["recurso"].id)
+        return meu["available"]
+
+    def test_pending_no_prazo_ocupa(self, app, db, cenario):
+        with app.app_context():
+            futuro = datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(minutes=10)
+            _ocupar(cenario, ReservaStatus.PENDING, futuro)
+            assert self._disponivel(cenario) == 0
+
+    def test_pending_vencida_libera(self, app, db, cenario):
+        with app.app_context():
+            passado = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(hours=2)
+            _ocupar(cenario, ReservaStatus.PENDING, passado)
+            assert self._disponivel(cenario) == 1
+
+    def test_paga_ocupa_mesmo_com_prazo_vencido(self, app, db, cenario):
+        with app.app_context():
+            passado = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(days=30)
+            _ocupar(cenario, ReservaStatus.PAID, passado)
+            assert self._disponivel(cenario) == 0
+
+    def test_concorda_com_a_criacao(self, app, db, cenario):
+        """A tela e a criação precisam dar a mesma resposta sobre o recurso."""
+        with app.app_context():
+            futuro = datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(minutes=10)
+            _ocupar(cenario, ReservaStatus.PENDING, futuro)
+
+            livre = (self._disponivel(cenario) or 0) > 0
+            criou = True
+            try:
+                _tentar_reservar(cenario)
+            except ValueError:
+                criou = False
+
+            assert livre == criou, (
+                "verificar_disponibilidade_recursos e criar() precisam concordar"
             )

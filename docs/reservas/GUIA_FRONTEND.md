@@ -303,6 +303,36 @@ como falha.
 
 ---
 
+## 6a. Oferecer o recurso físico, não a tarifa
+
+`GET /api/public/reservas/disponibilidade?source_id=&category_id=&check_in=&check_out=`
+
+O formulário do site oferece **a churrasqueira** — "Churrasqueira A4" — e não a
+tarifa "Churrasqueira Grande (A)". Só assim dá para dizer se **aquela** está
+livre na data e mostrar as fotos **dela**.
+
+Cada recurso volta com `item_id` e `price`: a tarifa do grupo a que ele pertence,
+na categoria pedida. A4 está em "Churrasqueiras grandes (A)", cujo item de day
+use custa R$ 120,00 — o mesmo caminho que a atribuição automática percorre ao
+contrário, então site e balcão cobram igual.
+
+Recursos cuja tarifa é `is_entry_ticket` são omitidos: "Capacidade Day Use" é o
+pool que as entradas consomem, não um espaço que alguém escolhe.
+
+### ⚠️ Ao criar, mande o `resource_id`
+
+`/simular` fala em tarifa e quantidade — duas churrasqueiras do mesmo grupo são
+uma linha de quantidade dois. Mas `/criar` precisa de **uma linha por recurso**:
+
+```json
+{"item_id": 7, "quantity": 1, "resource_id": 6, "price_override": 84.00}
+```
+
+Sem `resource_id` o Sistur escolhe qualquer recurso livre do grupo, e o cliente
+que reservou a A4 recebe a A1. O `uq_reserva_resource_link` é
+`(reserva_id, resource_id)`, então duas linhas com o mesmo `item_id` e recursos
+diferentes convivem — o `(reserva_id, item_id)` citado no CLAUDE.md não existe.
+
 ## 6b. Webhook — para onde o Mercado Pago avisa
 
 O pagamento não termina na resposta do `/process`. Um PIX volta `pending`, e a
@@ -361,7 +391,8 @@ Lista literal, para ninguém repetir:
    diferentes; use `visible_to_web`.
 10. **Redirecionar ao receber `pending`** → joga fora o QR code do PIX; o cliente
    fica com uma cobrança válida e sem como pagá-la.
-11. **Esquecer `MP_NOTIFICATION_URL`** → o webhook cai em outro ambiente e a
+11. **Criar sem `resource_id`** → o cliente reserva a A4 e recebe a A1.
+12. **Esquecer `MP_NOTIFICATION_URL`** → o webhook cai em outro ambiente e a
     reserva nunca vira paga sozinha.
 
 ---
