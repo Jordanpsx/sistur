@@ -333,6 +333,18 @@ que reservou a A4 recebe a A1. O `uq_reserva_resource_link` é
 `(reserva_id, resource_id)`, então duas linhas com o mesmo `item_id` e recursos
 diferentes convivem — o `(reserva_id, item_id)` citado no CLAUDE.md não existe.
 
+### ⚠️ Um espaço físico por reserva
+
+`/criar` recusa mais de um `resource_id` distinto no mesmo pedido:
+
+```
+É permitida apenas uma churrasqueira por reserva.
+```
+
+Ingressos não entram no limite — cinco entradas continuam valendo. A regra é do
+servidor, não do formulário: uma URL com dois `r<id>` chegaria à criação sem
+passar pela tela.
+
 ## 6b. Webhook — para onde o Mercado Pago avisa
 
 O pagamento não termina na resposta do `/process`. Um PIX volta `pending`, e a
@@ -391,8 +403,10 @@ Lista literal, para ninguém repetir:
    diferentes; use `visible_to_web`.
 10. **Redirecionar ao receber `pending`** → joga fora o QR code do PIX; o cliente
    fica com uma cobrança válida e sem como pagá-la.
-11. **Criar sem `resource_id`** → o cliente reserva a A4 e recebe a A1.
-12. **Esquecer `MP_NOTIFICATION_URL`** → o webhook cai em outro ambiente e a
+11. **Carregar `i<id>` entre passos e esquecer `r<id>`** → a churrasqueira some
+    do carrinho e a reserva nasce só com o ingresso.
+12. **Criar sem `resource_id`** → o cliente reserva a A4 e recebe a A1.
+13. **Esquecer `MP_NOTIFICATION_URL`** → o webhook cai em outro ambiente e a
     reserva nunca vira paga sozinha.
 
 ---

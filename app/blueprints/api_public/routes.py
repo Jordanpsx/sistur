@@ -30,6 +30,18 @@ logger = logging.getLogger(__name__)
 # chamar isto direto, esta chave deixa de servir e vira captcha + rate limit.
 _WEB_API_KEY: str = os.environ.get("WEB_API_KEY", "")
 
+# Quantos espaços físicos uma reserva do site pode levar. Regra de negócio da
+# Cachoeira: uma churrasqueira por reserva.
+#
+# Constante e não configuração porque hoje há um venue e uma regra. Quando um
+# segundo precisar de número diferente, isto vira uma chave em ReservaConfig
+# (que existe e está vazia) — a checagem já está no lugar certo para receber o
+# valor de lá.
+#
+# Vive no servidor, não só no formulário: o site limita a seleção a uma, mas uma
+# URL com dois `r<id>` chegaria aqui sem passar pela tela.
+_MAX_RECURSOS_POR_RESERVA = 1
+
 
 def _require_web_api_key(f):
     """Valida o header X-Web-Api-Key antes de prosseguir.
@@ -412,6 +424,17 @@ def criar_reserva_web():
         itens = dados.get("items")
         if not isinstance(itens, list) or not itens:
             raise ValueError("Selecione ao menos um item.")
+
+        com_recurso = {
+            it.get("resource_id")
+            for it in itens
+            if isinstance(it, dict) and it.get("resource_id") is not None
+        }
+        if len(com_recurso) > _MAX_RECURSOS_POR_RESERVA:
+            raise ValueError(
+                "É permitida apenas uma churrasqueira por reserva. "
+                "Faça uma reserva separada para cada espaço."
+            )
 
         fonte, categoria = ReservaService.nomes_de_ids(
             dados.get("source_id"), dados.get("category_id")

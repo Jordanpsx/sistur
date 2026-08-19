@@ -270,3 +270,87 @@ class TestPoolCompartilhado:
             com_recurso = [l for l in links if l.resource_id is not None]
             assert len(com_recurso) == 1
             assert com_recurso[0].resource_id == com_pool["pool_id"]
+
+
+class TestUmaChurrasqueiraPorReserva:
+    """Regra de negócio da Cachoeira: um espaço físico por reserva.
+
+    Vive no servidor e não só no formulário — o site limita a seleção a uma, mas
+    uma URL com dois `r<id>` chegaria aqui sem passar pela tela.
+    """
+
+    @pytest.fixture
+    def com_recursos(self, app, db, cenario):
+        from app.models.reservas import ReservaResource
+
+        with app.app_context():
+            a = ReservaResource(
+                source_id=cenario["source_id"], name="Churrasqueira A",
+                group_id=50, stock_quantity=1,
+            )
+            b = ReservaResource(
+                source_id=cenario["source_id"], name="Churrasqueira B",
+                group_id=50, stock_quantity=1,
+            )
+            _db.session.add_all([a, b])
+            _db.session.flush()
+            item = _db.session.get(ReservaItem, cenario["item_id"])
+            item.requires_resource = True
+            item.group_id = 50
+            _db.session.commit()
+            yield {**cenario, "a": a.id, "b": b.id}
+
+    def test_uma_e_aceita(self, app, db, client, com_recursos):
+        r = _post(
+            client,
+            _payload(
+                com_recursos,
+                items=[{
+                    "item_id": com_recursos["item_id"], "quantity": 1,
+                    "resource_id": com_recursos["a"], "price_override": 100.0,
+                }],
+            ),
+        )
+        assert r.status_code == 201, r.get_data(as_text=True)
+
+    def test_duas_sao_recusadas(self, app, db, client, com_recursos):
+        r = _post(
+            client,
+            _payload(
+                com_recursos,
+                items=[
+                    {"item_id": com_recursos["item_id"], "quantity": 1,
+                     "resource_id": com_recursos["a"], "price_override": 100.0},
+                    {"item_id": com_recursos["item_id"], "quantity": 1,
+                     "resource_id": com_recursos["b"], "price_override": 100.0},
+                ],
+            ),
+        )
+        assert r.status_code == 400
+        assert "uma churrasqueira" in r.get_json()["erro"]
+
+    def test_nada_e_gravado_quando_recusado(self, app, db, client, com_recursos):
+        _post(
+            client,
+            _payload(
+                com_recursos,
+                items=[
+                    {"item_id": com_recursos["item_id"], "quantity": 1,
+                     "resource_id": com_recursos["a"], "price_override": 100.0},
+                    {"item_id": com_recursos["item_id"], "quantity": 1,
+                     "resource_id": com_recursos["b"], "price_override": 100.0},
+                ],
+            ),
+        )
+        with app.app_context():
+            assert db.session.query(Reserva).count() == 0
+
+    def test_itens_sem_recurso_nao_contam_no_limite(self, app, db, client, cenario):
+        """Vários ingressos continuam permitidos — o limite é de espaço físico."""
+        r = _post(
+            client,
+            _payload(cenario, items=[
+                {"item_id": cenario["item_id"], "quantity": 5, "price_override": 500.0},
+            ]),
+        )
+        assert r.status_code == 201
