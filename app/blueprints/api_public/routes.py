@@ -64,7 +64,12 @@ def catalogo():
     # but the frontend needs all items available for booking.
     # We will return the sources with categories, and a general list of active items.
     
-    from app.models.reservas import ReservaItem
+    from app.models.reservas import (
+        ReservaGroup,
+        ReservaItem,
+        ReservaResource,
+        ResourceImage,
+    )
     from app.extensions import db
 
     active_items = db.session.query(ReservaItem).filter(
@@ -77,7 +82,68 @@ def catalogo():
         c.id: s.id for s in sources for c in s.categories if c.deleted_at is None
     }
 
+    # Árvore de grupos + uma foto e uma descrição representativas de cada um.
+    #
+    # Os grupos já existem e são mantidos pelo operador ("ÁREA A – DIVERSÃO
+    # (Permitido som ambiente)" / "ÁREA B – SOSSEGO (Proibido som)"), e essa
+    # distinção é o que mais pesa na escolha de uma churrasqueira. Sem expô-los
+    # o site teria de inventar categorias próprias, que divergiriam do admin na
+    # primeira vez que alguém criasse um grupo novo.
+    #
+    # A foto e a descrição vêm do primeiro recurso do grupo: são iguais entre os
+    # recursos irmãos (todas as "Churrasqueiras grandes (A)" têm a mesma
+    # capacidade), então servem para ilustrar o item que consome aquele grupo.
+    grupos = (
+        db.session.query(ReservaGroup)
+        .filter(ReservaGroup.deleted_at.is_(None))
+        .order_by(ReservaGroup.sort_order, ReservaGroup.id)
+        .all()
+    )
+
+    recursos = (
+        db.session.query(ReservaResource)
+        .filter(
+            ReservaResource.deleted_at.is_(None),
+            ReservaResource.group_id.isnot(None),
+        )
+        .order_by(ReservaResource.name)
+        .all()
+    )
+    amostra_do_grupo: dict[int, ReservaResource] = {}
+    for r in recursos:
+        amostra_do_grupo.setdefault(r.group_id, r)
+
+    fotos = (
+        db.session.query(ResourceImage)
+        .filter(ResourceImage.deleted_at.is_(None))
+        .order_by(ResourceImage.sort_order, ResourceImage.id)
+        .all()
+    )
+    foto_do_recurso: dict[int, str] = {}
+    for f in fotos:
+        foto_do_recurso.setdefault(f.resource_id, f.image_url)
+
     return jsonify({
+        "groups": [
+            {
+                "id": g.id,
+                "name": g.name,
+                # Deixa o site montar a hierarquia sem uma segunda chamada.
+                "parent_id": g.parent_id,
+                "sort_order": g.sort_order,
+                "description": (
+                    amostra_do_grupo[g.id].description
+                    if g.id in amostra_do_grupo
+                    else None
+                ),
+                "image_url": (
+                    foto_do_recurso.get(amostra_do_grupo[g.id].id)
+                    if g.id in amostra_do_grupo
+                    else None
+                ),
+            }
+            for g in grupos
+        ],
         "sources": [
             {
                 "id": s.id,
@@ -115,6 +181,16 @@ def catalogo():
                 # pertencem ao Day use e quais ao Camping.
                 "category_id": i.category_id,
                 "source_id": fonte_da_categoria.get(i.category_id),
+                # Liga o item ao grupo, que carrega o nome de exibição, a foto e
+                # a capacidade.
+                "group_id": i.group_id,
+                # Campo canônico de "isto é uma entrada". Substitui a convenção
+                # de procurar `_entrada_` no internal_slug, que era um remendo
+                # sobre nomenclatura e quebraria num item mal batizado.
+                "is_entry_ticket": i.is_entry_ticket,
+                # Texto curto editável pelo operador. É onde vive a explicação de
+                # quem paga meia e quem não paga.
+                "description": i.bot_description,
                 "price": float(i.price),
                 # Overrides por tipo de dia. São as MESMAS colunas editadas em
                 # "Tarifas por tipo de dia" no admin; vazio = usa o preço base.
