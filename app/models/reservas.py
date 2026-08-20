@@ -459,11 +459,31 @@ class ReservaCategory(db.Model):
         index=True,
     )
     name = db.Column(db.String(100), nullable=False)
+    # Referência estável para URLs e integrações. Mesma razão do
+    # ReservaItem.internal_slug: renomear a categoria não pode quebrar o link
+    # que o cliente salvou nem a rota do formulário.
+    internal_slug = db.Column(db.String(80), nullable=True, index=True)
+    # Texto curto exibido no seletor de experiência do formulário público.
+    descricao_curta = db.Column(db.Text, nullable=True)
     single_day_only = db.Column(db.Boolean, nullable=False, default=False)
     # Horário limite (fuso do sistema) para aceitar reserva com check-in no mesmo dia,
     # via WEB/BOT. NULL = sem limite (comportamento padrão). Balcão nunca é bloqueado —
     # o operador avalia a situação real do local no momento da venda.
     same_day_cutoff_time = db.Column(db.Time, nullable=True, default=None)
+    # Janela de horário da estadia. Só faz sentido onde a hora entra no preço —
+    # hoje, itens DAILY_PRORATED_HOURLY (camping), onde 08:00→17:00 do dia
+    # seguinte custa mais que 24 horas cheias. NULL nas quatro = a categoria não
+    # tem dimensão de horário, que é o caso do Day use.
+    #
+    # Vive aqui, e não no código do site, porque é regra de operação: o camping
+    # abre às 8h porque a portaria abre às 8h. Fixar isso no front repetiria o
+    # erro dos preços digitados à mão no WordPress, que divergiram do que o
+    # sistema cobrava.
+    check_in_from = db.Column(db.Time, nullable=True, default=None)
+    check_in_until = db.Column(db.Time, nullable=True, default=None)
+    check_out_until = db.Column(db.Time, nullable=True, default=None)
+    # Permanência mínima em horas. No camping são 24 — meia diária não existe.
+    min_stay_hours = db.Column(db.Integer, nullable=True, default=None)
     deleted_at = db.Column(db.DateTime, nullable=True, default=None)
     criado_em = db.Column(
         db.DateTime,
@@ -628,6 +648,9 @@ class ReservaItem(db.Model):
     is_entry_ticket: Se True, cada unidade vendida deste item representa uma pessoa entrando
                      no local. Usado para calcular contadores de "pessoas esperadas" e
                      "novas entradas" na visão semanal do dashboard sem lógica hardcoded.
+    visible_to_web: Se True, o item aparece no formulário de reserva do site.
+        Eixo separado de `visible_to_bot` — o estacionamento interno sai do site
+        e a Tirolesa sai do bot, e nenhum dos dois implica o outro.
     visible_to_bot: Se True, o item pode ser citado pelo bot de WhatsApp e aparece na
                     ferramenta ConsultarItensReserva. False oculta o item do bot sem
                     removê-lo do catálogo admin (ex: itens internos, estacionamento).
@@ -665,6 +688,11 @@ class ReservaItem(db.Model):
     requires_resource = db.Column(db.Boolean, nullable=False, default=False, server_default="0")
     is_entry_ticket = db.Column(db.Boolean, nullable=False, default=False, server_default="0")
     visible_to_bot = db.Column(db.Boolean, nullable=False, default=True, server_default="1")
+    # Visibilidade no site público, independente do bot. São eixos diferentes:
+    # Tirolesa e Arvorismo estão ocultas para o bot e continuam à venda no site,
+    # enquanto o estacionamento interno é o inverso. Reaproveitar
+    # `visible_to_bot` juntaria duas decisões que o operador toma separadamente.
+    visible_to_web = db.Column(db.Boolean, nullable=False, default=True, server_default="1")
     bot_description = db.Column(db.String(300), nullable=True)
     emoji_label = db.Column(db.String(10), nullable=True)
     deleted_at = db.Column(db.DateTime, nullable=True, default=None)
@@ -875,6 +903,33 @@ class Reserva(db.Model):
     visualizada_em = db.Column(db.DateTime, nullable=True, default=None)
     # Anotações internas do operador (copiadas entre versões)
     notas_operador = db.Column(db.Text, nullable=True)
+
+    @property
+    def observacao_cliente(self) -> str | None:
+        """Observação que o cliente escreveu no formulário do site.
+
+        Mora em ``metadata_info`` por não ter coluna própria — o campo nasceu no
+        plugin do WordPress e o Sistur manteve a chave para os relatórios
+        existentes continuarem lendo.
+
+        Returns:
+            O texto, ou None quando não houver.
+        """
+        texto = (self.metadata_info or {}).get("observacoes")
+        return texto.strip() if isinstance(texto, str) and texto.strip() else None
+
+    @property
+    def tem_anotacao(self) -> bool:
+        """Se há qualquer anotação — do cliente ou do operador.
+
+        Existe para o marcador das listagens: quem olha a fila precisa saber que
+        há algo escrito, e não de quem partiu. Antes o ícone só considerava
+        ``notas_operador``, então uma observação do cliente passava sem sinal.
+
+        Returns:
+            True se houver nota do operador ou observação do cliente.
+        """
+        return bool((self.notas_operador or "").strip()) or self.observacao_cliente is not None
     # Nota visível no relatório diário (copiada entre versões)
     nota_relatorio = db.Column(db.Text, nullable=True)
     agreed_notices_json = db.Column(db.JSON, nullable=True, default=None)
@@ -1691,6 +1746,14 @@ class ResourceNotice(db.Model):
             - blocked_item_ids = NULL → bloqueia TODOS os itens do source.
             - blocked_item_ids = [1,2,3] → bloqueia apenas os itens listados.
 
+    Recorrência semanal (opcional):
+        recurring_weekday: quando preenchido (0=segunda ... 6=domingo, convenção de
+            date.weekday()), o aviso NÃO cobre o intervalo [start_date, end_date]
+            inteiro — cobre apenas as ocorrências desse dia da semana dentro do
+            intervalo. Ex.: "toda quarta-feira, de 01/09 a 31/12" com um único
+            registro, em vez de uma linha por quarta-feira. NULL = comportamento
+            padrão (intervalo contínuo, sem recorrência).
+
     Quando ambos False, o aviso é apenas informativo e exige aceite (checkbox) do cliente.
     deleted_at: soft-delete — ativo = deleted_at IS NULL.
     """
@@ -1707,6 +1770,7 @@ class ResourceNotice(db.Model):
     event_name = db.Column(db.String(200), nullable=False)
     start_date = db.Column(db.Date, nullable=False, index=True)
     end_date = db.Column(db.Date, nullable=False, index=True)
+    recurring_weekday = db.Column(db.Integer, nullable=True)
     blocks_source = db.Column(db.Boolean, default=False, nullable=False)
     blocks_items = db.Column(db.Boolean, default=False, nullable=False)
     blocked_item_ids = db.Column(db.JSON, nullable=True, default=None)

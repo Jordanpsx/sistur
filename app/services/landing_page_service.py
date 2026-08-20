@@ -35,6 +35,7 @@ _AUDIT_MODULE = "landing_pages"
 _SNAPSHOT_FIELDS = [
     "id", "slug", "locale", "status", "seo_title", "meta_description",
     "og_image_url", "canonical_url", "noindex", "content_version",
+    "nav_label", "nav_order",
 ]
 
 # Qualquer coisa que se pareça com uma tag HTML. Deliberadamente amplo: o campo
@@ -73,7 +74,8 @@ class LandingPageService(BaseService):
             "items": {
                 "field": "items",
                 "req": {"title": str},
-                "opt": {"description": str, "icon": str},
+                "opt": {"description": str, "icon": str, "image": str},
+                "url": ["image"],
                 "max": 12,
             },
         },
@@ -101,7 +103,39 @@ class LandingPageService(BaseService):
                 "max": 30,
             },
         },
+        # Seletor de experiência — a ponte entre a landing page e o funil.
+        #
+        # NÃO declara quais experiências existem: elas vêm do catálogo do Sistur,
+        # filtradas por ter internal_slug. Listar as opções aqui significaria que
+        # criar uma categoria nova exigiria editar conteúdo, e que desativar uma
+        # deixaria um botão apontando para uma rota morta.
+        "experience_selector": {
+            "req": {},
+            "opt": {"title": str, "subtitle": str},
+        },
+        # Tabela de preços — NUNCA guarda valor. Guarda apenas a referência ao
+        # item (internal_slug) e qual faixa de dia exibir; o número vem do
+        # Sistur em tempo de render.
+        #
+        # Existe porque a home do WordPress trazia preços digitados à mão em
+        # campos ACF, e eles divergiram: o site anunciava R$ 35,00 para fim de
+        # semana enquanto o motor cobrava R$ 40,00. Pelo CDC Art. 30 a
+        # publicidade obriga o fornecedor. Preço em CMS é preço que desatualiza.
+        "price_table": {
+            "req": {"rows": list},
+            "opt": {"title": str, "nota": str},
+            "items": {
+                "field": "rows",
+                "req": {"slug": str, "label": str, "dia": str},
+                "opt": {"prefixo": str},
+                "enum": {"dia": ("semana", "fds", "feriado")},
+                "max": 20,
+            },
+        },
     }
+
+    # Faixas de dia aceitas em price_table.rows[].dia
+    DIAS_VALIDOS = {"semana", "fds", "feriado"}
 
     MAX_BLOCKS = 40
 
@@ -139,13 +173,16 @@ class LandingPageService(BaseService):
                 LandingPage.slug,
                 LandingPage.atualizado_em,
                 LandingPage.noindex,
+                LandingPage.nav_label,
+                LandingPage.nav_order,
+                LandingPage.seo_title,
             )
             .filter(
                 LandingPage.locale == locale,
                 LandingPage.status == LandingStatus.published.value,
                 LandingPage.deleted_at.is_(None),
             )
-            .order_by(LandingPage.slug)
+            .order_by(LandingPage.nav_order, LandingPage.slug)
             .all()
         )
         return [
@@ -153,9 +190,60 @@ class LandingPageService(BaseService):
                 "slug": r.slug,
                 "updated_at": r.atualizado_em.isoformat() if r.atualizado_em else None,
                 "noindex": r.noindex,
+                "title": r.seo_title,
+                # Sem nav_label a página existe mas não aparece no menu.
+                "nav_label": r.nav_label,
+                "nav_order": r.nav_order,
             }
             for r in rows
         ]
+
+    @staticmethod
+    def listar_para_admin(locale: str = "pt-BR") -> list[LandingPage]:
+        """Todas as páginas não deletadas, inclusive rascunhos.
+
+        Diferente de ``listar_slugs_publicados``, que só enxerga o que está no ar:
+        a tela de edição precisa mostrar o rascunho que ainda não foi publicado.
+
+        Args:
+            locale: Locale das páginas.
+
+        Returns:
+            Páginas ordenadas por posição no menu e depois por slug.
+        """
+        return (
+            db.session.query(LandingPage)
+            .filter(
+                LandingPage.locale == locale,
+                LandingPage.deleted_at.is_(None),
+            )
+            .order_by(LandingPage.nav_order, LandingPage.slug)
+            .all()
+        )
+
+    @classmethod
+    def obter_para_edicao(cls, slug: str, locale: str = "pt-BR") -> LandingPage | None:
+        """Retorna uma página em qualquer status, para edição.
+
+        Args:
+            slug: Caminho da página (normalizado internamente).
+            locale: Locale da página.
+
+        Returns:
+            LandingPage não deletada, ou None.
+
+        Raises:
+            BlockValidationError: Se o slug for malformado.
+        """
+        return (
+            db.session.query(LandingPage)
+            .filter(
+                LandingPage.slug == cls.validar_slug(slug),
+                LandingPage.locale == locale,
+                LandingPage.deleted_at.is_(None),
+            )
+            .one_or_none()
+        )
 
     # ------------------------------------------------------------------
     # Validação
@@ -277,6 +365,13 @@ class LandingPageService(BaseService):
                         f"{onde}.{chave} precisa começar com http://, https:// ou /."
                     )
 
+            enums: dict = schema.get("enum", {})
+            if chave in enums and valor not in enums[chave]:
+                aceitos = ", ".join(sorted(enums[chave]))
+                raise BlockValidationError(
+                    f"{onde}.{chave}={valor!r} é inválido. Aceitos: {aceitos}."
+                )
+
             limpos[chave] = valor
 
         return limpos
@@ -311,6 +406,7 @@ class LandingPageService(BaseService):
         *,
         locale: str = "pt-BR",
         seo: dict[str, Any] | None = None,
+        nav: dict[str, Any] | None = None,
         publicar: bool | None = None,
         ator_id: int | None = None,
     ) -> LandingPage:
@@ -325,6 +421,8 @@ class LandingPageService(BaseService):
             content: Payload {"blocks": [...]} a ser validado.
             locale: Locale da página.
             seo: Campos de SEO a sobrescrever.
+            nav: ``nav_label`` e ``nav_order``. Sem ``nav_label`` a página
+                existe e é acessível, mas não aparece no menu.
             publicar: True publica, False volta para rascunho, None mantém.
             ator_id: ID do funcionário responsável — obrigatório para auditoria.
 
@@ -361,6 +459,10 @@ class LandingPageService(BaseService):
             if seo and campo in seo:
                 setattr(page, campo, seo[campo])
 
+        for campo in ("nav_label", "nav_order"):
+            if nav and campo in nav:
+                setattr(page, campo, nav[campo])
+
         if publicar is True:
             page.status = LandingStatus.published.value
             page.published_at = page.published_at or datetime.now(timezone.utc)
@@ -381,3 +483,331 @@ class LandingPageService(BaseService):
 
         db.session.commit()
         return page
+
+    # ------------------------------------------------------------------
+    # Edição bloco a bloco — o que a tela do admin usa
+    # ------------------------------------------------------------------
+    #
+    # A tela edita um bloco por vez, mas o banco guarda a página inteira num
+    # JSONB. Estes métodos leem o conteúdo atual, trocam um bloco e regravam
+    # tudo por ``salvar_conteudo``, de modo que a validação continua sendo a
+    # mesma para o formulário e para a API.
+    #
+    # ``versao_esperada`` é o travamento otimista. Sem ele, duas abas abertas na
+    # mesma página se sobrescreveriam em silêncio: a segunda a salvar gravaria
+    # o conteúdo que carregou, apagando o que a primeira acabou de fazer.
+
+    @classmethod
+    def _carregar_blocos(
+        cls, slug: str, locale: str, versao_esperada: int | None
+    ) -> tuple[LandingPage, list[dict[str, Any]]]:
+        """Carrega a página e seus blocos, conferindo a versão.
+
+        Args:
+            slug: Caminho da página.
+            locale: Locale da página.
+            versao_esperada: ``content_version`` que a tela carregou, ou None
+                para pular a checagem.
+
+        Returns:
+            Tupla (página, lista de blocos — cópia rasa, segura para mutar).
+
+        Raises:
+            BlockValidationError: Se a página não existir ou tiver mudado.
+        """
+        page = cls.obter_para_edicao(slug, locale)
+        if page is None:
+            raise BlockValidationError("Página não encontrada.")
+        if versao_esperada is not None and page.content_version != versao_esperada:
+            raise BlockValidationError(
+                "Esta página foi alterada por outra pessoa enquanto você editava. "
+                "Recarregue e refaça a alteração."
+            )
+        return page, list((page.content_jsonb or {}).get("blocks", []))
+
+    @classmethod
+    def salvar_bloco(
+        cls,
+        slug: str,
+        indice: int,
+        campos: dict[str, Any],
+        *,
+        locale: str = "pt-BR",
+        versao_esperada: int | None = None,
+        ator_id: int | None = None,
+    ) -> LandingPage:
+        """Substitui um bloco pela versão enviada do formulário.
+
+        Args:
+            slug: Caminho da página.
+            indice: Posição do bloco (0-based).
+            campos: Bloco já montado, no formato ``{"type": …, "props": {…}}``.
+            locale: Locale da página.
+            versao_esperada: ``content_version`` carregado pela tela.
+            ator_id: Funcionário responsável — obrigatório para auditoria.
+
+        Returns:
+            A LandingPage persistida.
+
+        Raises:
+            BlockValidationError: Se o índice não existir ou o bloco for inválido.
+        """
+        page, blocos = cls._carregar_blocos(slug, locale, versao_esperada)
+        if not 0 <= indice < len(blocos):
+            raise BlockValidationError(f"Bloco {indice} não existe nesta página.")
+        blocos[indice] = campos
+        return cls.salvar_conteudo(
+            slug, {"blocks": blocos}, locale=locale, ator_id=ator_id
+        )
+
+    @classmethod
+    def adicionar_bloco(
+        cls,
+        slug: str,
+        tipo: str,
+        *,
+        locale: str = "pt-BR",
+        versao_esperada: int | None = None,
+        ator_id: int | None = None,
+    ) -> tuple[LandingPage, int]:
+        """Acrescenta um bloco vazio do tipo pedido ao fim da página.
+
+        O bloco nasce com as props obrigatórias preenchidas com um texto
+        provisório: um bloco realmente vazio não passaria na própria validação,
+        e a alternativa — salvar só depois de preencher — deixaria o operador
+        sem ver o bloco na lista enquanto edita.
+
+        Args:
+            slug: Caminho da página.
+            tipo: Tipo de bloco, presente em BLOCK_SCHEMAS.
+            locale: Locale da página.
+            versao_esperada: ``content_version`` carregado pela tela.
+            ator_id: Funcionário responsável.
+
+        Returns:
+            Tupla (página persistida, índice do bloco criado).
+
+        Raises:
+            BlockValidationError: Se o tipo for desconhecido ou o limite estourar.
+        """
+        schema = cls.BLOCK_SCHEMAS.get(tipo)
+        if schema is None:
+            raise BlockValidationError(f"Tipo de bloco desconhecido: {tipo}.")
+
+        page, blocos = cls._carregar_blocos(slug, locale, versao_esperada)
+        if len(blocos) >= cls.MAX_BLOCKS:
+            raise BlockValidationError(
+                f"A página já tem {cls.MAX_BLOCKS} blocos, que é o limite."
+            )
+
+        # Props de URL não aceitam texto livre, então o provisório delas precisa
+        # ser uma URL válida — "A preencher" reprovaria na própria validação.
+        urls = set(schema.get("url", []))
+        props: dict[str, Any] = {}
+        for prop, tipo_py in schema.get("req", {}).items():
+            if tipo_py is list:
+                props[prop] = cls._item_provisorio(schema)
+            elif tipo_py is int:
+                props[prop] = 0
+            elif prop in urls:
+                props[prop] = "/"
+            else:
+                props[prop] = "A preencher"
+
+        blocos.append({"type": tipo, "props": props})
+        page = cls.salvar_conteudo(
+            slug, {"blocks": blocos}, locale=locale, ator_id=ator_id
+        )
+        return page, len(blocos) - 1
+
+    @classmethod
+    def _item_provisorio(cls, schema: dict[str, Any]) -> list[dict[str, Any]]:
+        """Monta a lista inicial de uma prop de lista, com um item preenchido.
+
+        Args:
+            schema: Schema do bloco que contém a declaração ``items``.
+
+        Returns:
+            Lista com um item provisório, ou lista com um texto se a prop for
+            de texto corrido (``rich``).
+        """
+        item_schema = schema.get("items")
+        if item_schema is None:
+            return ["A preencher"]
+        item: dict[str, Any] = {}
+        for prop, tipo_py in item_schema.get("req", {}).items():
+            enum = item_schema.get("enum", {}).get(prop)
+            item[prop] = enum[0] if enum else ("" if tipo_py is str else 0)
+        return [item]
+
+    @classmethod
+    def remover_bloco(
+        cls,
+        slug: str,
+        indice: int,
+        *,
+        locale: str = "pt-BR",
+        versao_esperada: int | None = None,
+        ator_id: int | None = None,
+    ) -> LandingPage:
+        """Remove um bloco da página.
+
+        Args:
+            slug: Caminho da página.
+            indice: Posição do bloco (0-based).
+            locale: Locale da página.
+            versao_esperada: ``content_version`` carregado pela tela.
+            ator_id: Funcionário responsável.
+
+        Returns:
+            A LandingPage persistida.
+
+        Raises:
+            BlockValidationError: Se o índice não existir.
+        """
+        page, blocos = cls._carregar_blocos(slug, locale, versao_esperada)
+        if not 0 <= indice < len(blocos):
+            raise BlockValidationError(f"Bloco {indice} não existe nesta página.")
+        blocos.pop(indice)
+        return cls.salvar_conteudo(
+            slug, {"blocks": blocos}, locale=locale, ator_id=ator_id
+        )
+
+    @classmethod
+    def mover_bloco(
+        cls,
+        slug: str,
+        indice: int,
+        direcao: int,
+        *,
+        locale: str = "pt-BR",
+        versao_esperada: int | None = None,
+        ator_id: int | None = None,
+    ) -> LandingPage:
+        """Troca um bloco de lugar com o vizinho.
+
+        Mover para fora das pontas é ignorado em silêncio, não é erro: o botão
+        "subir" do primeiro bloco simplesmente não faz nada.
+
+        Args:
+            slug: Caminho da página.
+            indice: Posição atual do bloco (0-based).
+            direcao: -1 para subir, +1 para descer.
+            locale: Locale da página.
+            versao_esperada: ``content_version`` carregado pela tela.
+            ator_id: Funcionário responsável.
+
+        Returns:
+            A LandingPage persistida.
+
+        Raises:
+            BlockValidationError: Se o índice não existir.
+        """
+        page, blocos = cls._carregar_blocos(slug, locale, versao_esperada)
+        if not 0 <= indice < len(blocos):
+            raise BlockValidationError(f"Bloco {indice} não existe nesta página.")
+
+        destino = indice + direcao
+        if not 0 <= destino < len(blocos):
+            return page
+
+        blocos[indice], blocos[destino] = blocos[destino], blocos[indice]
+        return cls.salvar_conteudo(
+            slug, {"blocks": blocos}, locale=locale, ator_id=ator_id
+        )
+
+    # ------------------------------------------------------------------
+    # Tradução formulário → bloco
+    # ------------------------------------------------------------------
+
+    @classmethod
+    def bloco_de_formulario(cls, tipo: str, form: dict[str, str]) -> dict[str, Any]:
+        """Monta um bloco a partir dos campos achatados de um formulário HTML.
+
+        HTML não sabe enviar estrutura aninhada, então listas viajam com o nome
+        ``<prop>__<índice>__<campo>`` (ex.: ``rows__0__slug``). Este método
+        remonta o objeto; quem valida continua sendo ``validar_conteudo``.
+
+        Campos vazios são descartados em vez de virarem string vazia — uma prop
+        opcional ausente e uma prop opcional em branco devem produzir a mesma
+        página, e um ``""`` gravado apareceria como parágrafo fantasma.
+
+        Args:
+            tipo: Tipo de bloco, presente em BLOCK_SCHEMAS.
+            form: Campos do formulário já achatados (``request.form.to_dict()``).
+
+        Returns:
+            Bloco no formato ``{"type": ..., "props": {...}}``, pronto para
+            ``salvar_bloco``.
+
+        Raises:
+            BlockValidationError: Se o tipo for desconhecido.
+        """
+        schema = cls.BLOCK_SCHEMAS.get(tipo)
+        if schema is None:
+            raise BlockValidationError(f"Tipo de bloco desconhecido: {tipo}.")
+
+        props: dict[str, Any] = {}
+        listas = set(schema.get("rich", []))
+        item_schema = schema.get("items")
+        campo_itens = item_schema.get("field") if item_schema else None
+
+        for prop, tipo_py in {**schema.get("req", {}), **schema.get("opt", {})}.items():
+            if prop == campo_itens:
+                props[prop] = cls._itens_de_formulario(prop, item_schema, form)
+            elif prop in listas:
+                # Uma linha do textarea = um parágrafo. Linhas em branco somem.
+                bruto = form.get(prop, "")
+                props[prop] = [ln.strip() for ln in bruto.splitlines() if ln.strip()]
+            elif tipo_py is int:
+                valor = form.get(prop, "").strip()
+                if valor:
+                    try:
+                        props[prop] = int(valor)
+                    except ValueError:
+                        raise BlockValidationError(
+                            f"{prop}: informe um número inteiro."
+                        ) from None
+            else:
+                valor = form.get(prop, "").strip()
+                if valor:
+                    props[prop] = valor
+
+        return {"type": tipo, "props": props}
+
+    @staticmethod
+    def _itens_de_formulario(
+        prop: str, item_schema: dict[str, Any], form: dict[str, str]
+    ) -> list[dict[str, Any]]:
+        """Remonta a lista aninhada de um bloco a partir do formulário.
+
+        Args:
+            prop: Nome da prop de lista (ex.: ``rows``).
+            item_schema: Declaração ``items`` do schema do bloco.
+            form: Campos achatados do formulário.
+
+        Returns:
+            Lista de itens, na ordem dos índices do formulário.
+        """
+        campos = list(item_schema.get("req", {})) + list(item_schema.get("opt", {}))
+        prefixo = f"{prop}__"
+
+        indices: set[int] = set()
+        for chave in form:
+            if not chave.startswith(prefixo):
+                continue
+            partes = chave[len(prefixo) :].split("__", 1)
+            if len(partes) == 2 and partes[0].isdigit():
+                indices.add(int(partes[0]))
+
+        itens: list[dict[str, Any]] = []
+        for i in sorted(indices):
+            item = {
+                campo: form.get(f"{prefixo}{i}__{campo}", "").strip()
+                for campo in campos
+                if form.get(f"{prefixo}{i}__{campo}", "").strip()
+            }
+            # Uma linha em que tudo foi apagado é uma remoção, não um item vazio.
+            if item:
+                itens.append(item)
+        return itens

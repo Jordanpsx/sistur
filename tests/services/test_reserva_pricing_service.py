@@ -739,3 +739,82 @@ class TestCalculateDailyProratedHourly:
             assert r["discount_amount"] == pytest.approx(25.00)
             assert r["service_fee"] == pytest.approx(10.00)
             assert r["total"] == pytest.approx(110.00)
+
+
+# ---------------------------------------------------------------------------
+# Separação de calendários — alta temporada passa a valer para o preço
+# ---------------------------------------------------------------------------
+
+class TestAltaTemporadaAfetaPreco:
+
+    def test_high_season_com_flag_aplica_tarifa_especial(self, app, db):
+        """Alta temporada com afeta_precificacao=True usa price_holiday.
+
+        Antes da separação de calendários, _load_holidays filtrava por tipo e
+        HIGH_SEASON não mudava preço nenhum.
+        """
+        with app.app_context():
+            target = date(2027, 7, 15)
+            ev = GlobalEvent(
+                titulo="Alta Temporada Julho",
+                data_evento=date(2027, 7, 1),
+                data_fim=date(2027, 7, 31),
+                tipo=TipoEvento.HIGH_SEASON,
+                afeta_precificacao=True,
+                afeta_folha=False,
+                recorrente_anual=False,
+                origem=GlobalEvent.ORIGEM_RESERVAS,
+            )
+            db.session.add(ev)
+            db.session.commit()
+
+            item = _criar_item(db, price=100.0, price_weekday=90.0,
+                               price_weekend=120.0, price_holiday=150.0)
+            especiais = ReservaPricingService._load_holidays(
+                target, target + timedelta(days=1))
+
+            assert target in especiais
+            assert ReservaPricingService._price_for_day(
+                target, item, especiais) == Decimal("150.00")
+
+    def test_high_season_sem_flag_nao_muda_preco(self, app, db):
+        """Sem afeta_precificacao, a alta temporada é só rótulo no calendário."""
+        with app.app_context():
+            target = date(2027, 7, 15)
+            ev = GlobalEvent(
+                titulo="Alta Temporada Julho",
+                data_evento=date(2027, 7, 1),
+                data_fim=date(2027, 7, 31),
+                tipo=TipoEvento.HIGH_SEASON,
+                afeta_precificacao=False,
+                afeta_folha=False,
+                recorrente_anual=False,
+            )
+            db.session.add(ev)
+            db.session.commit()
+
+            assert ReservaPricingService._load_holidays(
+                target, target + timedelta(days=1)) == set()
+
+    def test_evento_de_periodo_encarece_todas_as_diarias(self, app, db):
+        """Um evento de 5 dias cobre as 5 diárias, não só a de check-in."""
+        with app.app_context():
+            ev = GlobalEvent(
+                titulo="Semana Santa",
+                data_evento=date(2027, 3, 22),
+                data_fim=date(2027, 3, 26),
+                tipo=TipoEvento.NATIONAL_HOLIDAY,
+                afeta_precificacao=True,
+                afeta_folha=True,
+                recorrente_anual=False,
+            )
+            db.session.add(ev)
+            db.session.commit()
+
+            especiais = ReservaPricingService._load_holidays(
+                date(2027, 3, 22), date(2027, 3, 27))
+
+            assert especiais == {
+                date(2027, 3, 22), date(2027, 3, 23), date(2027, 3, 24),
+                date(2027, 3, 25), date(2027, 3, 26),
+            }

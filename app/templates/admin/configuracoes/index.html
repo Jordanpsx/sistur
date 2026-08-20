@@ -122,6 +122,12 @@
     .badge-local    { background: color-mix(in srgb, #7c3aed 12%, var(--c-surface)); color: color-mix(in srgb, #7c3aed 90%, var(--c-text)); padding: .15rem .6rem; border-radius: 6px; font-size: .78rem; font-weight: 600; }
     .badge-season   { background: color-mix(in srgb, #d97706 12%, var(--c-surface)); color: color-mix(in srgb, #d97706 90%, var(--c-text)); padding: .15rem .6rem; border-radius: 6px; font-size: .78rem; font-weight: 600; }
     .badge-maint    { background: var(--c-surface-2); color: var(--c-text-muted); padding: .15rem .6rem; border-radius: 6px; font-size: .78rem; font-weight: 600; }
+    /* Intervalo de datas (alta temporada), abaixo da data inicial no mobile */
+    .cal-range { display: block; font-size: .78rem; color: var(--c-text-muted); }
+    /* Procedência do cadastro: "Reservas" sinaliza evento nascido no módulo,
+       afetando só preço até um super admin promovê-lo a evento de folha. */
+    .badge-origem-reservas { background: color-mix(in srgb, var(--c-primary) 14%, var(--c-surface)); color: color-mix(in srgb, var(--c-primary) 92%, var(--c-text)); padding: .15rem .6rem; border-radius: 6px; font-size: .78rem; font-weight: 600; }
+    .badge-origem-global   { background: var(--c-surface-2); color: var(--c-text-muted); padding: .15rem .6rem; border-radius: 6px; font-size: .78rem; font-weight: 600; }
     .btn-edit-inline { background: none; border: none; color: var(--c-primary); font-weight: 600; cursor: pointer; font-size: .85rem; padding: .3rem .5rem; min-height: 44px; }
     .btn-del-inline  { background: none; border: none; color: var(--c-danger-fg); font-weight: 600; cursor: pointer; font-size: .85rem; padding: .3rem .5rem; min-height: 44px; }
     .cal-empty { text-align: center; color: var(--c-text-muted); padding: 2rem 0; font-size: .95rem; }
@@ -503,9 +509,17 @@
     <div id="tab-calendario" class="tab-panel" role="tabpanel">
       <div class="section-card">
         <p class="section-title" style="margin:0 0 .3rem;">Calendário Global & Feriados</p>
-        <p class="section-desc" style="margin:0 0 1.5rem;">
+        <p class="section-desc" style="margin:0 0 1rem;">
           Gerencie feriados nacionais, locais, datas de alta temporada e manutenções.
           Todos os módulos consultam esta base — não hardcode datas.
+        </p>
+        <p class="section-desc" style="margin:0 0 1.5rem;">
+          <strong>Afeta precificação</strong> aplica a tarifa de data especial das reservas,
+          independentemente do tipo — feriado e alta temporada valem igual.
+          <strong>Afeta folha/ponto</strong> só vale para feriado nacional ou local.
+          Eventos com origem <em>Reservas</em> foram criados pelo admin do módulo e afetam
+          apenas preço; marcar “afeta folha/ponto” aqui os promove a feriado do sistema
+          e passa a gestão deles para esta tela.
         </p>
 
         {% if eventos_calendario %}
@@ -513,7 +527,7 @@
           <table class="cal-table">
             <thead>
               <tr>
-                <th>Data</th><th>Título</th><th>Tipo</th>
+                <th>Data</th><th>Título</th><th>Tipo</th><th>Origem</th>
                 <th style="text-align:center;">Precificação</th>
                 <th style="text-align:center;">Folha</th>
                 <th style="text-align:center;">Recorrente</th>
@@ -523,7 +537,11 @@
             <tbody>
               {% for ev in eventos_calendario %}
               <tr>
-                <td class="td-date">{{ ev.data_evento.strftime('%d/%m/%Y') }}</td>
+                <td class="td-date">
+                  {{ ev.data_evento.strftime('%d/%m/%Y') }}{% if ev.data_fim %}
+                  <span class="cal-range">até {{ ev.data_fim.strftime('%d/%m/%Y') }}</span>
+                  {% endif %}
+                </td>
                 <td style="font-weight:500;">{{ ev.titulo }}</td>
                 <td>
                   {% if ev.tipo.value == 'NATIONAL_HOLIDAY' %}<span class="badge-national">Nacional</span>
@@ -532,12 +550,19 @@
                   {% elif ev.tipo.value == 'MAINTENANCE' %}<span class="badge-maint">Manutenção</span>
                   {% endif %}
                 </td>
+                <td>
+                  {% if ev.origem == 'reservas' %}
+                    <span class="badge-origem-reservas" title="Cadastrado no calendário do módulo de Reservas">Reservas</span>
+                  {% else %}
+                    <span class="badge-origem-global">Global</span>
+                  {% endif %}
+                </td>
                 <td style="text-align:center;">{{ '✓' if ev.afeta_precificacao else '—' }}</td>
                 <td style="text-align:center;">{{ '✓' if ev.afeta_folha else '—' }}</td>
                 <td style="text-align:center;">{{ '✓' if ev.recorrente_anual else '—' }}</td>
                 <td style="text-align:right;white-space:nowrap;">
                   <button type="button" class="btn-edit-inline"
-                    onclick="abrirModalEditarEvento({{ ev.id }}, '{{ ev.titulo }}', '{{ ev.data_evento.isoformat() }}', '{{ ev.tipo.value }}', {{ 'true' if ev.afeta_precificacao else 'false' }}, {{ 'true' if ev.afeta_folha else 'false' }}, {{ 'true' if ev.recorrente_anual else 'false' }})">
+                    onclick="abrirModalEditarEvento({{ ev.id }}, '{{ ev.titulo }}', '{{ ev.data_evento.isoformat() }}', '{{ ev.data_fim.isoformat() if ev.data_fim else '' }}', '{{ ev.tipo.value }}', {{ 'true' if ev.afeta_precificacao else 'false' }}, {{ 'true' if ev.afeta_folha else 'false' }}, {{ 'true' if ev.recorrente_anual else 'false' }})">
                     Editar
                   </button>
                   <form method="POST" action="{{ url_for('configuracoes.calendario_deletar', event_id=ev.id) }}"
@@ -564,9 +589,14 @@
                   placeholder="Ex: Natal, Carnaval, Alta Temporada Verão" maxlength="150" required />
               </div>
               <div class="form-group" style="margin-bottom:0;">
-                <label class="form-label" for="cal_data">Data</label>
+                <label class="form-label" for="cal_data">Data inicial</label>
                 <input class="form-input" type="date" id="cal_data" name="data_evento" required />
               </div>
+            </div>
+            <div class="form-group" style="margin-top:1rem;">
+              <label class="form-label" for="cal_data_fim">Data final (opcional)</label>
+              <input class="form-input" type="date" id="cal_data_fim" name="data_fim" />
+              <p class="form-hint">Deixe vazio para um evento de um dia só. Use para períodos como alta temporada.</p>
             </div>
             <div class="form-group" style="margin-top:1rem;">
               <label class="form-label" for="cal_tipo">Tipo do Evento</label>
@@ -758,8 +788,13 @@
           <input class="form-input" type="text" name="titulo" id="edit_ev_titulo" maxlength="150" required />
         </div>
         <div class="form-group">
-          <label class="form-label">Data</label>
+          <label class="form-label">Data inicial</label>
           <input class="form-input" type="date" name="data_evento" id="edit_ev_data" required />
+        </div>
+        <div class="form-group">
+          <label class="form-label">Data final (opcional)</label>
+          <input class="form-input" type="date" name="data_fim" id="edit_ev_data_fim" />
+          <p class="form-hint">Vazio = evento de um dia só.</p>
         </div>
         <div class="form-group">
           <label class="form-label">Tipo</label>
@@ -956,14 +991,19 @@
     const modalEvento = document.getElementById('modal-editar-evento');
     const formEvento  = document.getElementById('form-editar-evento');
 
-    function abrirModalEditarEvento(id, titulo, data, tipo, precificacao, folha, recorrente) {
+    // 0 é placeholder trocado pelo id real — a URL vem do url_for, não de
+    // string montada à mão (que quebra se o prefixo do blueprint mudar).
+    const EVENTO_EDIT_URL = "{{ url_for('configuracoes.calendario_editar', event_id=0) }}";
+
+    function abrirModalEditarEvento(id, titulo, data, dataFim, tipo, precificacao, folha, recorrente) {
       document.getElementById('edit_ev_titulo').value      = titulo;
       document.getElementById('edit_ev_data').value        = data;
+      document.getElementById('edit_ev_data_fim').value    = dataFim || '';
       document.getElementById('edit_ev_tipo').value        = tipo;
       document.getElementById('edit_ev_prec').checked      = precificacao;
       document.getElementById('edit_ev_folha').checked     = folha;
       document.getElementById('edit_ev_recorrente').checked = recorrente;
-      formEvento.action = `/admin/configuracoes/calendario/${id}/editar`;
+      formEvento.action = EVENTO_EDIT_URL.replace('/calendario/0/', `/calendario/${id}/`);
       modalEvento.classList.add('open');
     }
 

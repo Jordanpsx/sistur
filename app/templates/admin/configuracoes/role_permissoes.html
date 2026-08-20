@@ -419,7 +419,7 @@
           {% set is_checked = (modulo, acao) in perms_atuais %}
           <div class="perm-row">
             <div>
-              <p class="perm-label">{{ labels_acao.get(acao, acao) }}</p>
+              <p class="perm-label">{{ labels_acao.get(modulo, {}).get(acao, acao) }}</p>
               <p class="perm-key">{{ modulo }}.{{ acao }}</p>
             </div>
             <label class="switch {% if role.is_super_admin %}super-mode{% endif %}"
@@ -465,7 +465,7 @@
               {% set is_global = ("reservas", acao) in perms_atuais %}
               <tr>
                 <td>
-                  <p class="perm-label">{{ labels_acao.get(acao, acao) }}</p>
+                  <p class="perm-label">{{ labels_acao.get("reservas", {}).get(acao, acao) }}</p>
                   <p class="perm-key">reservas.{{ acao }}</p>
                 </td>
                 {% for source in reserva_sources %}
@@ -479,7 +479,7 @@
                       name="scoped_reservas_{{ acao }}_{{ source.id }}"
                       value="on"
                       {% if (acao, source.id) in scoped_perms_atuais %}checked{% endif %}
-                      aria-label="{{ labels_acao.get(acao, acao) }} em {{ source.display_name or source.name }}"
+                      aria-label="{{ labels_acao.get("reservas", {}).get(acao, acao) }} em {{ source.display_name or source.name }}"
                     />
                   {% else %}
                     <span class="scope-muted">Sem acesso</span>

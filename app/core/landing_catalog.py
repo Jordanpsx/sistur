@@ -1,0 +1,178 @@
+# Copyright (c) 2026 Jordan Barbosa Machado — All Rights Reserved
+
+"""Catálogo de apresentação do Landing CMS — rótulos e widgets dos blocos.
+
+`LandingPageService.BLOCK_SCHEMAS` diz o que é **válido**. Este módulo diz como
+aquilo se **mostra** a quem edita: o nome do campo em português, que tipo de
+controle usar e o texto de ajuda.
+
+Separado do serviço de propósito. O schema é contrato — mexer nele exige mexer
+no Zod e no `switch` do React (ver `tests/test_landing_block_contract.py`).
+Rótulo é texto de tela, muda sozinho. Misturar os dois faria toda correção de
+vírgula parecer uma mudança de contrato.
+
+O formulário é gerado a partir do schema, não escrito à mão. Um bloco novo
+ganha tela assim que entra em BLOCK_SCHEMAS; sem rótulo aqui, aparece com o
+nome técnico da prop — feio, mas funcional. Uma tela escrita à mão por tipo
+simplesmente não existiria até alguém lembrar de criá-la.
+"""
+
+from __future__ import annotations
+
+# Nome de cada tipo de bloco na tela, e para que serve.
+BLOCOS: dict[str, dict[str, str]] = {
+    "hero": {
+        "label": "Destaque principal",
+        "ajuda": "Faixa do topo, com título grande e botão. Use uma vez por página.",
+    },
+    "feature_grid": {
+        "label": "Cartões",
+        "ajuda": "Grade de cartões. Com imagem vira mosaico; sem imagem, lista de texto.",
+    },
+    "gallery": {
+        "label": "Galeria de fotos",
+        "ajuda": "Fotos vindas de um recurso do Sistur.",
+    },
+    "rich_text": {
+        "label": "Texto corrido",
+        "ajuda": "Um ou mais parágrafos. Uma linha em branco separa parágrafos.",
+    },
+    "cta_banner": {
+        "label": "Faixa de chamada",
+        "ajuda": "Faixa colorida com um botão. Boa para fechar a página.",
+    },
+    "faq": {
+        "label": "Perguntas frequentes",
+        "ajuda": "Lista de pergunta e resposta.",
+    },
+    "experience_selector": {
+        "label": "Seletor de experiência",
+        "ajuda": (
+            "Mostra as experiências disponíveis e leva ao formulário de reserva. "
+            "As opções vêm das categorias do Reservas que têm slug — não se "
+            "cadastram aqui."
+        ),
+    },
+    "price_table": {
+        "label": "Tabela de valores",
+        "ajuda": (
+            "Os valores NÃO são digitados aqui: você escolhe o item e a faixa de "
+            "dia, e o preço vem do Reservas na hora de exibir. Assim o site nunca "
+            "anuncia um valor diferente do que o sistema cobra."
+        ),
+    },
+}
+
+# Rótulo de cada prop. Chaves iguais em blocos diferentes significam a mesma
+# coisa, então uma tabela só é suficiente.
+PROPS: dict[str, str] = {
+    "title": "Título",
+    "subtitle": "Subtítulo",
+    "description": "Descrição",
+    "image": "Imagem (URL)",
+    "icon": "Ícone",
+    "cta_label": "Texto do botão",
+    "cta_href": "Link do botão",
+    "paragraphs": "Parágrafos",
+    "items": "Itens",
+    "rows": "Linhas",
+    "question": "Pergunta",
+    "answer": "Resposta",
+    "resource_id": "Recurso de fotos",
+    "slug": "Item do Reservas",
+    "label": "Rótulo exibido",
+    "dia": "Faixa de dia",
+    "prefixo": "Prefixo",
+    "nota": "Observação",
+}
+
+# Controle a usar quando o tipo Python sozinho não basta.
+#   texto    — <input type=text> (padrão para str)
+#   area     — <textarea> para textos longos
+#   linhas   — <textarea> em que cada linha vira um item da lista
+#   url      — <input type=url>, validado como protocolo pelo serviço
+#   numero   — <input type=number>
+#   item     — <select> de itens do catálogo de Reservas
+#   dia      — <select> das faixas semana/fds/feriado
+WIDGETS: dict[str, str] = {
+    "description": "area",
+    "answer": "area",
+    "subtitle": "area",
+    "nota": "area",
+    "paragraphs": "linhas",
+    "image": "url",
+    "cta_href": "url",
+    "resource_id": "numero",
+    "slug": "item",
+    "dia": "dia",
+}
+
+# Texto de ajuda por prop, onde a escolha não é óbvia.
+AJUDA_PROP: dict[str, str] = {
+    "cta_href": "Caminho interno (/reservar/) ou endereço completo (https://…).",
+    "image": "Endereço completo da imagem. Sem javascript: ou data:.",
+    "slug": "Identificador do item no Reservas. O preço vem dele.",
+    "dia": "Qual tarifa mostrar: dia de semana, fim de semana ou data especial.",
+    "prefixo": 'Texto antes do valor, por exemplo "a partir de".',
+    "paragraphs": "Um parágrafo por linha.",
+}
+
+FAIXAS_DIA: list[tuple[str, str]] = [
+    ("semana", "Dia de semana"),
+    ("fds", "Fim de semana"),
+    ("feriado", "Data especial / feriado"),
+]
+
+
+def label_bloco(tipo: str) -> str:
+    """Retorna o nome de exibição de um tipo de bloco.
+
+    Args:
+        tipo: Slug do bloco (ex.: ``price_table``).
+
+    Returns:
+        Rótulo legível; fallback para o próprio slug.
+    """
+    return BLOCOS.get(tipo, {}).get("label", tipo)
+
+
+def ajuda_bloco(tipo: str) -> str:
+    """Retorna o texto explicativo de um tipo de bloco.
+
+    Args:
+        tipo: Slug do bloco.
+
+    Returns:
+        Texto de ajuda, ou string vazia se não houver.
+    """
+    return BLOCOS.get(tipo, {}).get("ajuda", "")
+
+
+def label_prop(prop: str) -> str:
+    """Retorna o rótulo de um campo de bloco.
+
+    Args:
+        prop: Nome da prop (ex.: ``cta_href``).
+
+    Returns:
+        Rótulo legível; fallback para o próprio nome da prop.
+    """
+    return PROPS.get(prop, prop)
+
+
+def widget_prop(prop: str, tipo_py: type) -> str:
+    """Decide qual controle de formulário renderiza uma prop.
+
+    Args:
+        prop: Nome da prop.
+        tipo_py: Tipo Python declarado no schema do bloco.
+
+    Returns:
+        Slug do widget (``texto``, ``area``, ``linhas``, ``url``, ``numero``,
+        ``item``, ``dia``).
+    """
+    if prop in WIDGETS:
+        return WIDGETS[prop]
+    if tipo_py is int:
+        return "numero"
+    return "texto"

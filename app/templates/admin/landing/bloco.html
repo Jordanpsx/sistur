@@ -1,0 +1,260 @@
+<!DOCTYPE html>
+<!--
+  Copyright (c) 2026 Jordan Barbosa Machado — All Rights Reserved
+  Landing CMS — formulário de um bloco.
+
+  Os campos são gerados a partir de BLOCK_SCHEMAS, não escritos à mão: um bloco
+  novo ganha tela junto com o contrato, sem depender de alguém criar o HTML.
+-->
+<html lang="pt-BR">
+
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>{{ company_name }} | {{ label }}</title>
+  {% include '_design_system.html' %}
+  <style>
+    * { box-sizing: border-box; }
+    body { font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+           background: var(--c-bg); color: var(--c-text); margin: 0; }
+    .wrap { max-width: 760px; margin: 0 auto; padding: 1.5rem 1rem 4rem; }
+    .topbar { background: var(--c-surface); border-bottom: 1px solid var(--c-border); }
+    .topbar-inner { max-width: 760px; margin: 0 auto; padding: 0 1rem; height: 60px;
+                    display: flex; align-items: center; gap: .75rem; }
+    .voltar { min-height: 44px; display: inline-flex; align-items: center;
+              color: var(--c-text-muted); text-decoration: none; font-size: .875rem; }
+    .voltar:hover { color: var(--c-text); }
+    h1 { font-size: 1.125rem; margin: 0; }
+    .campo { margin-bottom: 1.1rem; }
+    .obrig { color: var(--c-danger-fg); }
+    .linha { border: 1px solid var(--c-border); border-radius: .5rem;
+             padding: .9rem; margin-bottom: .75rem; background: var(--c-surface-2); }
+    .linha-topo { display: flex; align-items: center; justify-content: space-between;
+                  margin-bottom: .6rem; }
+    .linha-num { font-size: .75rem; text-transform: uppercase; letter-spacing: .04em;
+                 color: var(--c-text-muted); }
+    .remover { min-height: 44px; min-width: 44px; border: none; background: none;
+               color: var(--c-text-muted); cursor: pointer; border-radius: .5rem; }
+    .remover:hover { background: var(--c-danger-bg); color: var(--c-danger-fg); }
+    .rodape { display: flex; gap: .75rem; align-items: center; flex-wrap: wrap;
+              margin-top: 1.5rem; }
+  </style>
+</head>
+
+<body>
+  <div class="topbar">
+    <div class="topbar-inner">
+      <a href="{{ url_for('landing.editar', page_id=page.id) }}" class="voltar">← Voltar</a>
+      <h1>{{ label }}</h1>
+    </div>
+  </div>
+
+  <div class="wrap">
+    {% with mensagens = get_flashed_messages(with_categories=true) %}
+      {% for categoria, texto in mensagens %}
+        <div class="ds-alert {{ 'ds-alert-danger' if categoria == 'erro' else 'ds-alert-success' }}">
+          {{ texto }}
+        </div>
+      {% endfor %}
+    {% endwith %}
+
+    {% if ajuda %}
+      <div class="ds-alert ds-alert-info" style="background: var(--c-info-bg);
+           color: var(--c-info-fg); border-color: var(--c-info-bd);">{{ ajuda }}</div>
+    {% endif %}
+
+    <form method="post" action="{{ url_for('landing.salvar_bloco', page_id=page.id, indice=indice) }}">
+      <input type="hidden" name="tipo" value="{{ tipo }}">
+      <input type="hidden" name="versao" value="{{ page.content_version }}">
+
+      {# ── Props diretas ─────────────────────────────────────────────── #}
+      {% for c in campos.simples %}
+        <div class="campo">
+          <label class="ds-label" for="c_{{ c.nome }}">
+            {{ c.label }}{% if c.obrigatorio %} <span class="obrig">*</span>{% endif %}
+          </label>
+
+          {% if c.widget == 'area' %}
+            <textarea class="ds-textarea" id="c_{{ c.nome }}" name="{{ c.nome }}" rows="3"
+                      {{ 'required' if c.obrigatorio }}
+                      {{ 'disabled' if not pode_editar }}>{{ valores.get(c.nome, '') }}</textarea>
+          {% elif c.widget == 'linhas' %}
+            <textarea class="ds-textarea" id="c_{{ c.nome }}" name="{{ c.nome }}" rows="6"
+                      {{ 'required' if c.obrigatorio }}
+                      {{ 'disabled' if not pode_editar }}>{{ (valores.get(c.nome) or []) | join('\n') }}</textarea>
+          {% elif c.widget == 'numero' %}
+            <input class="ds-input" id="c_{{ c.nome }}" name="{{ c.nome }}" type="number"
+                   value="{{ valores.get(c.nome, '') }}" {{ 'required' if c.obrigatorio }}
+                   {{ 'disabled' if not pode_editar }}>
+          {% elif c.widget == 'url' %}
+            <input class="ds-input" id="c_{{ c.nome }}" name="{{ c.nome }}" type="text"
+                   value="{{ valores.get(c.nome, '') }}" {{ 'required' if c.obrigatorio }}
+                   {{ 'disabled' if not pode_editar }} placeholder="/reservar/ ou https://…">
+          {% else %}
+            <input class="ds-input" id="c_{{ c.nome }}" name="{{ c.nome }}" type="text"
+                   value="{{ valores.get(c.nome, '') }}" {{ 'required' if c.obrigatorio }}
+                   {{ 'disabled' if not pode_editar }}>
+          {% endif %}
+
+          {% if c.ajuda %}<p class="ds-hint">{{ c.ajuda }}</p>{% endif %}
+        </div>
+      {% endfor %}
+
+      {# ── Prop de lista ─────────────────────────────────────────────── #}
+      {% if campos.lista %}
+        {% set L = campos.lista %}
+        <div class="campo">
+          <label class="ds-label">{{ L.label }}</label>
+          <div id="linhas" data-campo="{{ L.campo }}">
+            {% for item in (valores.get(L.campo) or []) %}
+              {# loop.index0 do laço de colunas sombrearia este; fixar aqui. #}
+              {% set idx = loop.index0 %}
+              <div class="linha">
+                <div class="linha-topo">
+                  <span class="linha-num">Item {{ loop.index }}</span>
+                  {% if pode_editar %}
+                    <button type="button" class="remover" data-remover title="Remover item">✕</button>
+                  {% endif %}
+                </div>
+                {% for col in L.colunas %}
+                  <div class="campo" style="margin-bottom: .6rem;">
+                    <label class="ds-label">
+                      {{ col.label }}{% if col.obrigatorio %} <span class="obrig">*</span>{% endif %}
+                    </label>
+                    {% if col.widget == 'item' %}
+                      <select class="ds-select" name="{{ L.campo }}__{{ idx }}__{{ col.nome }}"
+                              {{ 'disabled' if not pode_editar }}>
+                        {% for it in itens_catalogo %}
+                          <option value="{{ it.slug }}" {{ 'selected' if item.get(col.nome) == it.slug }}>
+                            {{ it.nome }}
+                          </option>
+                        {% endfor %}
+                      </select>
+                    {% elif col.widget == 'dia' %}
+                      <select class="ds-select" name="{{ L.campo }}__{{ idx }}__{{ col.nome }}"
+                              {{ 'disabled' if not pode_editar }}>
+                        {% for valor, rotulo in faixas_dia %}
+                          <option value="{{ valor }}" {{ 'selected' if item.get(col.nome) == valor }}>
+                            {{ rotulo }}
+                          </option>
+                        {% endfor %}
+                      </select>
+                    {% elif col.widget == 'area' %}
+                      <textarea class="ds-textarea" rows="2"
+                                name="{{ L.campo }}__{{ idx }}__{{ col.nome }}"
+                                {{ 'disabled' if not pode_editar }}>{{ item.get(col.nome, '') }}</textarea>
+                    {% else %}
+                      <input class="ds-input" type="text"
+                             name="{{ L.campo }}__{{ idx }}__{{ col.nome }}"
+                             value="{{ item.get(col.nome, '') }}" {{ 'disabled' if not pode_editar }}>
+                    {% endif %}
+                    {% if col.ajuda %}<p class="ds-hint">{{ col.ajuda }}</p>{% endif %}
+                  </div>
+                {% endfor %}
+              </div>
+            {% endfor %}
+          </div>
+
+          {% if pode_editar %}
+            <button type="button" id="add-linha" class="ds-btn ds-btn-secondary"
+                    style="min-height: 44px;">+ Adicionar item</button>
+            <p class="ds-hint">Máximo de {{ L.max }} itens. Apagar todos os campos de um
+              item também o remove.</p>
+          {% endif %}
+        </div>
+
+        {# Modelo clonado pelo JS. Fora do <div id="linhas"> para não ser enviado. #}
+        <template id="modelo-linha">
+          <div class="linha">
+            <div class="linha-topo">
+              <span class="linha-num">Novo item</span>
+              <button type="button" class="remover" data-remover title="Remover item">✕</button>
+            </div>
+            {% for col in L.colunas %}
+              <div class="campo" style="margin-bottom: .6rem;">
+                <label class="ds-label">
+                  {{ col.label }}{% if col.obrigatorio %} <span class="obrig">*</span>{% endif %}
+                </label>
+                {% if col.widget == 'item' %}
+                  <select class="ds-select" data-prop="{{ col.nome }}">
+                    {% for it in itens_catalogo %}
+                      <option value="{{ it.slug }}">{{ it.nome }}</option>
+                    {% endfor %}
+                  </select>
+                {% elif col.widget == 'dia' %}
+                  <select class="ds-select" data-prop="{{ col.nome }}">
+                    {% for valor, rotulo in faixas_dia %}
+                      <option value="{{ valor }}">{{ rotulo }}</option>
+                    {% endfor %}
+                  </select>
+                {% elif col.widget == 'area' %}
+                  <textarea class="ds-textarea" rows="2" data-prop="{{ col.nome }}"></textarea>
+                {% else %}
+                  <input class="ds-input" type="text" data-prop="{{ col.nome }}">
+                {% endif %}
+                {% if col.ajuda %}<p class="ds-hint">{{ col.ajuda }}</p>{% endif %}
+              </div>
+            {% endfor %}
+          </div>
+        </template>
+      {% endif %}
+
+      {% if pode_editar %}
+        <div class="rodape">
+          <button class="ds-btn ds-btn-primary" style="min-height: 44px;">Salvar bloco</button>
+          <a class="ds-btn ds-btn-quiet" style="min-height: 44px;"
+             href="{{ url_for('landing.editar', page_id=page.id) }}">Cancelar</a>
+        </div>
+      {% endif %}
+    </form>
+  </div>
+
+  {% if campos.lista and pode_editar %}
+    <script>
+      // O modelo é clonado como DOM, não montado por string: as classes de tema
+      // já vêm do <template>, então nada de cor entra por innerHTML.
+      (function () {
+        var caixa = document.getElementById('linhas');
+        var modelo = document.getElementById('modelo-linha');
+        var campo = caixa.dataset.campo;
+        var max = {{ campos.lista.max or 20 }};
+
+        function renumerar() {
+          var linhas = caixa.querySelectorAll('.linha');
+          linhas.forEach(function (linha, i) {
+            var rotulo = linha.querySelector('.linha-num');
+            if (rotulo) rotulo.textContent = 'Item ' + (i + 1);
+            linha.querySelectorAll('[name], [data-prop]').forEach(function (el) {
+              var prop = el.dataset.prop;
+              if (!prop && el.name) {
+                var partes = el.name.split('__');
+                prop = partes[partes.length - 1];
+              }
+              if (prop) {
+                el.name = campo + '__' + i + '__' + prop;
+                delete el.dataset.prop;
+              }
+            });
+          });
+        }
+
+        document.getElementById('add-linha').addEventListener('click', function () {
+          if (caixa.querySelectorAll('.linha').length >= max) {
+            alert('Máximo de ' + max + ' itens.');
+            return;
+          }
+          caixa.appendChild(modelo.content.cloneNode(true));
+          renumerar();
+        });
+
+        caixa.addEventListener('click', function (ev) {
+          var botao = ev.target.closest('[data-remover]');
+          if (!botao) return;
+          botao.closest('.linha').remove();
+          renumerar();
+        });
+      })();
+    </script>
+  {% endif %}
+</body>
+</html>

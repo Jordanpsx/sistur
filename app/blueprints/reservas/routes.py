@@ -55,6 +55,7 @@ from app.blueprints.portal.routes import login_required
 from app.core.access_policy import ActorContext, ReservaAccessPolicy
 from app.core.permissions import require_permission
 from app.extensions import db
+from app.models.calendario import TipoEvento
 from app.models.funcionario import Funcionario
 from app.models.reservas import (
     AdvanceDiscountRule,
@@ -79,6 +80,8 @@ from app.models.reservas import (
 from app.services.resource_notice_service import ResourceNoticeService
 from app.services.analytics_service import AnalyticsService
 from app.services.blacklist_service import BlacklistService, ClientBlacklistedError
+from app.services.calendar_service import CalendarService
+from app.services.reserva_config_service import ReservaConfigService
 from app.services.configuracao_service import ConfiguracaoService
 from app.services.pdv_service import PdvService
 from app.services.reserva_pricing_service import ReservaPricingService
@@ -163,6 +166,39 @@ def _permissoes_reservas(
         "view_contact_source_ids": contact_source_ids,
         "view_financial_source_ids": financial_source_ids,
         "view_payments_source_ids": payments_source_ids,
+    }
+
+
+def _janela_de_estadia(form) -> dict:
+    """Lê a janela de horário da estadia vinda do formulário de categoria.
+
+    Campo vazio vira ``None``: em branco significa "esta categoria não tem
+    dimensão de horário", que é o Day Use. Só o Camping preenche, porque lá a
+    diária é pró-rata por hora e o site precisa pedir a hora ao cliente.
+
+    Args:
+        form: ``request.form`` da tela de categoria.
+
+    Returns:
+        Dict pronto para atribuir ao modelo.
+
+    Raises:
+        ValueError: Se um horário não for HH:MM ou as horas não forem inteiro > 0.
+    """
+    def _hora(campo: str):
+        bruto = form.get(campo, "").strip()
+        return time.fromisoformat(bruto) if bruto else None
+
+    horas_bruto = form.get("min_stay_hours", "").strip()
+    horas = int(horas_bruto) if horas_bruto else None
+    if horas is not None and horas < 1:
+        raise ValueError("Permanência mínima deve ser ao menos 1 hora.")
+
+    return {
+        "check_in_from": _hora("check_in_from"),
+        "check_in_until": _hora("check_in_until"),
+        "check_out_until": _hora("check_out_until"),
+        "min_stay_hours": horas,
     }
 
 
@@ -1727,6 +1763,7 @@ def admin_editar_reserva_form(reserva_id: int):
         open_group_ids=open_group_ids,
         telefone_atual=telefone_atual,
         status_configs=status_configs,
+        desconto_efetivo_pct=ReservaService.desconto_efetivo_pct(reserva),
     )
 
 
@@ -1738,10 +1775,13 @@ def admin_editar_reserva_submit(reserva_id: int):
 
     Fluxo:
     1. Valida dados do formulário (cliente, datas, itens)
-    2. Calcula preços server-side via ReservaPricingService
-    3. Passa preços calculados como price_override para ReservaService.atualizar()
+    2. Resolve o desconto manual efetivo (submetido ou herdado via
+       ReservaService.desconto_efetivo_pct — nunca deixado para o atualizar()
+       herdar sozinho, ver comentário no bloco 3b)
+    3. Calcula preços server-side via ReservaPricingService
+    4. Passa preços calculados como price_override para ReservaService.atualizar()
        (garante que a validação anti-fraude passe com divergência zero)
-    4. Redireciona para detalhe da nova versão em caso de sucesso
+    5. Redireciona para detalhe da nova versão em caso de sucesso
 
     Form fields:
         customer_name: str — nome do cliente
@@ -1750,6 +1790,8 @@ def admin_editar_reserva_submit(reserva_id: int):
         check_in_date: str — data ISO YYYY-MM-DD
         check_out_date: str — data ISO YYYY-MM-DD (opcional)
         items_<item_id>: int — quantidade para cada item (0 = remover)
+        manual_discount_percent: str — desconto manual em % (opcional; vazio =
+            mantém o desconto efetivo atual da reserva, ver desconto_efetivo_pct)
 
     Returns:
         Redirect para detalhe da reserva atualizada em caso de sucesso.
@@ -1814,6 +1856,25 @@ def admin_editar_reserva_submit(reserva_id: int):
     if not itens_form:
         return _render_edit_form_error(reserva, "A reserva deve conter ao menos um item com quantidade > 0.")
 
+    # 3b. Desconto manual — percentual informado pelo operador (ex: "10" = 10%).
+    # Sempre resolvido explicitamente aqui (nunca deixado para o atualizar() herdar
+    # sozinho): reservas cujo desconto original veio embutido no price_override da
+    # criação (ex.: cupom do plugin WordPress) nunca tiveram desconto_percentual_manual
+    # gravado, então a herança automática do service não tem o que herdar e o desconto
+    # desaparecia silenciosamente a cada edição — mesmo uma que só trocasse o status.
+    discount_raw = request.form.get("manual_discount_percent")
+    if discount_raw is None or not discount_raw.strip():
+        manual_discount_percent = ReservaService.desconto_efetivo_pct(reserva)
+    else:
+        try:
+            manual_discount_percent = float(discount_raw.strip().replace(",", "."))
+            if manual_discount_percent < 0:
+                return _render_edit_form_error(reserva, "Desconto manual não pode ser negativo.")
+            if manual_discount_percent > 100:
+                return _render_edit_form_error(reserva, "Desconto manual não pode ser maior que 100%.")
+        except (ValueError, TypeError):
+            return _render_edit_form_error(reserva, "Desconto manual deve ser um número.")
+
     # 4. Calcular preços server-side (nunca confiar no cliente)
     source_id = reserva.source_id
     if not source_id:
@@ -1863,6 +1924,7 @@ def admin_editar_reserva_submit(reserva_id: int):
             check_in_date=check_in,
             check_out_date=check_out,
             status=novo_status,
+            manual_discount_percent=manual_discount_percent,
             ator_id=_get_ator_id(),
         )
     except ValueError as exc:
@@ -2815,7 +2877,7 @@ def admin_verificar_pagamentos_em_massa():
 
 @bp.route("/admin/config/status", methods=["GET"])
 @login_required
-@require_permission("reservas", "edit")
+@require_permission("reservas", "configurar")
 def admin_status_config():
     """Exibe o painel de configuração dinâmica de status de reserva.
 
@@ -2836,7 +2898,7 @@ def admin_status_config():
 
 @bp.route("/admin/config/status/<int:config_id>/editar", methods=["POST"])
 @login_required
-@require_permission("reservas", "edit")
+@require_permission("reservas", "configurar")
 def admin_status_config_editar(config_id: int):
     """Salva alterações em uma entrada de configuração de status.
 
@@ -2880,7 +2942,7 @@ def admin_status_config_editar(config_id: int):
 
 @bp.route("/admin/config/status/<int:config_id>/deletar", methods=["POST"])
 @login_required
-@require_permission("reservas", "edit")
+@require_permission("reservas", "configurar")
 def admin_status_config_deletar(config_id: int):
     """Remove uma entrada de configuração de status não reservada pelo sistema.
 
@@ -2911,7 +2973,7 @@ def admin_status_config_deletar(config_id: int):
 
 @bp.route("/admin/config/status/novo", methods=["POST"])
 @login_required
-@require_permission("reservas", "edit")
+@require_permission("reservas", "configurar")
 def admin_status_config_novo():
     """Cria uma nova entrada de configuração de status personalizada.
 
@@ -2966,7 +3028,7 @@ def admin_status_config_novo():
 
 @bp.route("/admin/config/lista-negra", methods=["GET"], endpoint="admin_lista_negra_legacy")
 @login_required
-@require_permission("reservas", "edit")
+@require_permission("reservas", "configurar")
 def admin_lista_negra_legacy():
     """Redireciona o endereço antigo de banimentos para a URL atual.
 
@@ -2978,7 +3040,7 @@ def admin_lista_negra_legacy():
 
 @bp.route("/admin/config/banimentos", methods=["GET"])
 @login_required
-@require_permission("reservas", "edit")
+@require_permission("reservas", "configurar")
 def admin_lista_negra():
     """Exibe o painel administrativo de banimentos.
 
@@ -2997,7 +3059,7 @@ def admin_lista_negra():
 
 @bp.route("/admin/config/banimentos/<int:entry_id>/editar", methods=["GET"])
 @login_required
-@require_permission("reservas", "edit")
+@require_permission("reservas", "configurar")
 def admin_lista_negra_editar(entry_id: int):
     """Exibe o formulário de edição de um banimento.
 
@@ -3023,7 +3085,7 @@ def admin_lista_negra_editar(entry_id: int):
 
 @bp.route("/admin/config/banimentos/criar", methods=["POST"])
 @login_required
-@require_permission("reservas", "edit")
+@require_permission("reservas", "configurar")
 def admin_lista_negra_criar():
     """Cria um banimento a partir do formulário.
 
@@ -3059,7 +3121,7 @@ def admin_lista_negra_criar():
 
 @bp.route("/admin/config/banimentos/<int:entry_id>/editar", methods=["POST"])
 @login_required
-@require_permission("reservas", "edit")
+@require_permission("reservas", "configurar")
 def admin_lista_negra_atualizar(entry_id: int):
     """Atualiza um banimento a partir do formulário.
 
@@ -3091,7 +3153,7 @@ def admin_lista_negra_atualizar(entry_id: int):
 
 @bp.route("/admin/config/banimentos/<int:entry_id>/deletar", methods=["POST"])
 @login_required
-@require_permission("reservas", "edit")
+@require_permission("reservas", "configurar")
 def admin_lista_negra_deletar(entry_id: int):
     """Remove logicamente um banimento.
 
@@ -3114,9 +3176,79 @@ def admin_lista_negra_deletar(entry_id: int):
 # ---------------------------------------------------------------------------
 
 
+@bp.route("/admin/config/", methods=["GET"])
+@login_required
+@require_permission("reservas", "configurar")
+def admin_config_hub():
+    """Índice das telas de configuração do módulo de Reservas.
+
+    Reúne num só lugar o que antes eram cinco links soltos na sidebar. Os
+    ícones são SVG inline (o projeto não carrega icon font) e o `| safe` do
+    template é seguro porque a string vem daqui, não de dados do usuário.
+
+    Returns:
+        Renderização de reservas/admin/config_hub.html.
+    """
+    cards = [
+        {
+            "titulo": "Ajustes de Preços",
+            "descricao": (
+                "Taxa de serviço, Early Bird, descontos por data e o calendário "
+                "de feriados e alta temporada."
+            ),
+            "url": url_for("reservas.admin_ajustes_preco"),
+            "icone": (
+                '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" '
+                'stroke="currentColor" stroke-width="2" stroke-linecap="round" '
+                'stroke-linejoin="round" aria-hidden="true">'
+                '<line x1="12" y1="1" x2="12" y2="23"/>'
+                '<path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg>'
+            ),
+        },
+        {
+            "titulo": "Status de Reservas",
+            "descricao": "Nomes, cores e comportamento de cada status do fluxo.",
+            "url": url_for("reservas.admin_status_config"),
+            "icone": (
+                '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" '
+                'stroke="currentColor" stroke-width="2" stroke-linecap="round" '
+                'stroke-linejoin="round" aria-hidden="true">'
+                '<path d="M12 2.69l5.66 5.66a8 8 0 1 1-11.31 0z"/></svg>'
+            ),
+        },
+        {
+            "titulo": "Banimentos",
+            "descricao": "Clientes bloqueados de criar novas reservas.",
+            "url": url_for("reservas.admin_lista_negra"),
+            "icone": (
+                '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" '
+                'stroke="currentColor" stroke-width="2" stroke-linecap="round" '
+                'stroke-linejoin="round" aria-hidden="true">'
+                '<circle cx="12" cy="12" r="10"/>'
+                '<line x1="4.93" y1="4.93" x2="19.07" y2="19.07"/></svg>'
+            ),
+        },
+        {
+            "titulo": "Avisos de Recursos",
+            "descricao": "Mensagens exibidas ao operador ao reservar um recurso.",
+            "url": url_for("reservas.admin_avisos_lista"),
+            "icone": (
+                '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" '
+                'stroke="currentColor" stroke-width="2" stroke-linecap="round" '
+                'stroke-linejoin="round" aria-hidden="true">'
+                '<path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 '
+                '1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/>'
+                '<line x1="12" y1="9" x2="12" y2="13"/>'
+                '<line x1="12" y1="17" x2="12.01" y2="17"/></svg>'
+            ),
+        },
+    ]
+    return render_template("reservas/admin/config_hub.html", cards=cards)
+
+
 @bp.route("/admin/config/ajustes-preco", methods=["GET"])
 @login_required
-@require_permission("reservas", "edit")
+@require_permission("reservas", "configurar")
 def admin_ajustes_preco():
     """Exibe o painel de ajustes de preço (Early Bird e futuros tipos).
 
@@ -3153,6 +3285,11 @@ def admin_ajustes_preco():
     cal_source = request.args.get("cal_source", type=int)
     cal_year = request.args.get("cal_year", type=int)
     cal_month = request.args.get("cal_month", type=int)
+
+    pricing_config = {
+        s.id: ReservaConfigService.obter_pricing_config(s.id) for s in sources
+    }
+
     return render_template(
         "reservas/admin/ajustes_preco.html",
         regras=regras,
@@ -3162,12 +3299,42 @@ def admin_ajustes_preco():
         cal_source=cal_source,
         cal_year=cal_year,
         cal_month=cal_month,
+        pricing_config=pricing_config,
     )
+
+
+@bp.route("/admin/config/ajustes-preco/config/<int:source_id>", methods=["POST"])
+@login_required
+@require_permission("reservas", "configurar")
+def admin_ajustes_preco_config_salvar(source_id: int):
+    """Salva taxa de serviço e desconto linear de uma fonte.
+
+    Campo vazio remove o override da fonte, voltando a herdar o valor global.
+
+    Args:
+        source_id: PK da ReservaSource.
+
+    Form fields:
+        service_fee_percent (str): Percentual da taxa de serviço (0–100).
+        flat_discount_percent (str): Percentual de desconto linear (0–100).
+    """
+    try:
+        ReservaConfigService.salvar_pricing_config(
+            source_id=source_id,
+            service_fee_percent=request.form.get("service_fee_percent"),
+            flat_discount_percent=request.form.get("flat_discount_percent"),
+            ator_id=session.get("funcionario_id"),
+        )
+        flash("Configurações de preço da fonte atualizadas.", "sucesso")
+    except ValueError as exc:
+        flash(str(exc), "erro")
+
+    return redirect(url_for("reservas.admin_ajustes_preco"))
 
 
 @bp.route("/admin/config/ajustes-preco/criar", methods=["POST"])
 @login_required
-@require_permission("reservas", "edit")
+@require_permission("reservas", "configurar")
 def admin_ajustes_preco_criar():
     """Cria uma nova regra de desconto por antecedência (Early Bird).
 
@@ -3249,7 +3416,7 @@ def admin_ajustes_preco_criar():
 
 @bp.route("/admin/config/ajustes-preco/<int:rule_id>/editar", methods=["POST"])
 @login_required
-@require_permission("reservas", "edit")
+@require_permission("reservas", "configurar")
 def admin_ajustes_preco_editar(rule_id: int):
     """Atualiza uma regra de desconto por antecedência existente.
 
@@ -3311,7 +3478,7 @@ def admin_ajustes_preco_editar(rule_id: int):
 
 @bp.route("/admin/config/ajustes-preco/<int:rule_id>/deletar", methods=["POST"])
 @login_required
-@require_permission("reservas", "edit")
+@require_permission("reservas", "configurar")
 def admin_ajustes_preco_deletar(rule_id: int):
     """Remove permanentemente uma regra de desconto por antecedência.
 
@@ -3349,7 +3516,7 @@ def admin_ajustes_preco_deletar(rule_id: int):
 
 @bp.route("/admin/config/ajustes-preco/<int:rule_id>/tiers/criar", methods=["POST"])
 @login_required
-@require_permission("reservas", "edit")
+@require_permission("reservas", "configurar")
 def admin_ajustes_preco_tier_criar(rule_id: int):
     """Cria um novo tier de desconto por dias de estadia para uma AdvanceDiscountRule.
 
@@ -3422,7 +3589,7 @@ def admin_ajustes_preco_tier_criar(rule_id: int):
     methods=["POST"],
 )
 @login_required
-@require_permission("reservas", "edit")
+@require_permission("reservas", "configurar")
 def admin_ajustes_preco_tier_deletar(rule_id: int, tier_id: int):
     """Remove permanentemente um tier de desconto por estadia.
 
@@ -3463,7 +3630,7 @@ def admin_ajustes_preco_tier_deletar(rule_id: int, tier_id: int):
 
 @bp.route("/admin/config/ajustes-preco/calendar/api", methods=["GET"])
 @login_required
-@require_permission("reservas", "edit")
+@require_permission("reservas", "configurar")
 def admin_calendar_discount_api():
     """Retorna JSON com descontos de calendário de um source para um mês específico.
 
@@ -3473,8 +3640,12 @@ def admin_calendar_discount_api():
         month (int): Mês a consultar (1–12). Padrão: mês corrente.
 
     Returns:
-        JSON: lista de descontos com id, date (YYYY-MM-DD), pct, label,
-              is_active, category_id, tiers.
+        JSON: envelope com duas camadas do calendário —
+              `discounts` (CalendarDiscount da fonte, com tiers) e
+              `eventos` (datas especiais do Calendário Global que tocam o mês).
+              Cada evento traz `editavel`, calculado pela política do
+              CalendarService: o módulo só mantém o que ele mesmo criou e que
+              ainda não virou evento de folha.
     """
     from datetime import date as date_cls
     import calendar as cal_mod
@@ -3525,12 +3696,28 @@ def admin_calendar_discount_api():
             ],
         })
 
-    return jsonify(result)
+    eventos = [
+        {
+            "id": ev.id,
+            "titulo": ev.titulo,
+            "data_inicio": ev.data_evento.isoformat(),
+            "data_fim": (ev.data_fim or ev.data_evento).isoformat(),
+            "tipo": ev.tipo.value,
+            "origem": ev.origem,
+            "afeta_precificacao": ev.afeta_precificacao,
+            "afeta_folha": ev.afeta_folha,
+            "recorrente_anual": ev.recorrente_anual,
+            "editavel": CalendarService.editavel_por_reservas(ev),
+        }
+        for ev in CalendarService.obter_eventos_mes(year, month)
+    ]
+
+    return jsonify({"discounts": result, "eventos": eventos})
 
 
 @bp.route("/admin/config/ajustes-preco/calendar/criar", methods=["POST"])
 @login_required
-@require_permission("reservas", "edit")
+@require_permission("reservas", "configurar")
 def admin_calendar_discount_criar():
     """Cria um novo CalendarDiscount para uma data específica de check-in.
 
@@ -3628,7 +3815,7 @@ def admin_calendar_discount_criar():
 
 @bp.route("/admin/config/ajustes-preco/calendar/<int:cd_id>/editar", methods=["POST"])
 @login_required
-@require_permission("reservas", "edit")
+@require_permission("reservas", "configurar")
 def admin_calendar_discount_editar(cd_id: int):
     """Atualiza label e status de um CalendarDiscount existente.
 
@@ -3686,7 +3873,7 @@ def admin_calendar_discount_editar(cd_id: int):
 
 @bp.route("/admin/config/ajustes-preco/calendar/<int:cd_id>/deletar", methods=["POST"])
 @login_required
-@require_permission("reservas", "edit")
+@require_permission("reservas", "configurar")
 def admin_calendar_discount_deletar(cd_id: int):
     """Remove permanentemente um CalendarDiscount e seus stay tiers (CASCADE).
 
@@ -3730,7 +3917,7 @@ def admin_calendar_discount_deletar(cd_id: int):
 
 @bp.route("/admin/config/ajustes-preco/calendar/<int:cd_id>/tiers/criar", methods=["POST"])
 @login_required
-@require_permission("reservas", "edit")
+@require_permission("reservas", "configurar")
 def admin_calendar_discount_tier_criar(cd_id: int):
     """Cria um tier 2D (antecedência + estadia opcional) para um CalendarDiscount.
 
@@ -3850,7 +4037,7 @@ def admin_calendar_discount_tier_criar(cd_id: int):
     methods=["POST"],
 )
 @login_required
-@require_permission("reservas", "edit")
+@require_permission("reservas", "configurar")
 def admin_calendar_discount_tier_deletar(cd_id: int, tier_id: int):
     """Remove um tier de antecedência de um CalendarDiscount.
 
@@ -3906,7 +4093,7 @@ def admin_calendar_discount_tier_deletar(cd_id: int, tier_id: int):
     methods=["POST"],
 )
 @login_required
-@require_permission("reservas", "edit")
+@require_permission("reservas", "configurar")
 def admin_calendar_discount_replicar(cd_id: int):
     """Replica os tiers de um CalendarDiscount para uma ou mais datas destino.
 
@@ -4028,6 +4215,170 @@ def admin_calendar_discount_replicar(cd_id: int):
     return jsonify({"ok": True, "criados": criados, "substituidos": substituidos, "pulados": pulados}), 200
 
 
+# ══════════════════════════════════════════════════════════════════════════════
+# Datas especiais (Calendário Global) geridas pelo módulo de Reservas
+#
+# A tabela é a mesma do Calendário Global (`sistur_global_events`) — o mandato do
+# CLAUDE.md proíbe tabela de feriado por módulo. O que separa os dois lados é a
+# POLÍTICA: aqui só se cria evento de preço (`afeta_precificacao=True`,
+# `afeta_folha=False`, `origem='reservas'`), e só se altera o que continua sendo
+# só de preço. Assim que o super admin promove o evento a evento de folha, ele
+# passa a ser exclusivo das Configurações Globais.
+# ══════════════════════════════════════════════════════════════════════════════
+
+# Só converte string → enum. Quais tipos o módulo pode cadastrar é política, e
+# mora no CalendarService — assim a mensagem de recusa é a dele, específica.
+_TIPO_EVENTO_RESERVAS = {tipo.value: tipo for tipo in TipoEvento}
+
+
+def _evento_redirect():
+    """Monta o redirect de volta ao calendário no mês/fonte em que o usuário estava.
+
+    Returns:
+        Response de redirecionamento para `admin_ajustes_preco`.
+    """
+    return redirect(url_for(
+        "reservas.admin_ajustes_preco",
+        cal_source=request.form.get("cal_source") or None,
+        cal_year=request.form.get("open_year") or None,
+        cal_month=request.form.get("open_month") or None,
+    ))
+
+
+def _parse_evento_form():
+    """Lê e valida os campos de data especial vindos do formulário.
+
+    Form fields:
+        titulo (str): Nome do evento. Obrigatório.
+        data_evento (str): Primeiro dia, ISO (YYYY-MM-DD). Obrigatório.
+        data_fim (str): Último dia, ISO. Opcional — vazio = evento de um dia.
+        tipo (str): NATIONAL_HOLIDAY | LOCAL_HOLIDAY | HIGH_SEASON.
+        recorrente_anual (str): "1" para repetir todo ano.
+
+    Returns:
+        Tupla (titulo, data_evento, data_fim, tipo, recorrente_anual).
+
+    Raises:
+        ValueError: Se algum campo obrigatório faltar ou a data for inválida.
+    """
+    titulo = (request.form.get("titulo") or "").strip()
+    if not titulo:
+        raise ValueError("Informe o título do evento.")
+
+    try:
+        data_evento = date.fromisoformat(request.form["data_evento"])
+    except (KeyError, ValueError):
+        raise ValueError("Data inicial inválida.")
+
+    data_fim_raw = (request.form.get("data_fim") or "").strip()
+    data_fim = None
+    if data_fim_raw:
+        try:
+            data_fim = date.fromisoformat(data_fim_raw)
+        except ValueError:
+            raise ValueError("Data final inválida.")
+
+    tipo = _TIPO_EVENTO_RESERVAS.get(request.form.get("tipo", ""))
+    if tipo is None:
+        raise ValueError("Tipo de evento inválido.")
+
+    return (
+        titulo,
+        data_evento,
+        data_fim,
+        tipo,
+        request.form.get("recorrente_anual") == "1",
+    )
+
+
+@bp.route("/admin/config/ajustes-preco/calendar/evento/criar", methods=["POST"])
+@login_required
+@require_permission("reservas", "configurar")
+def admin_calendar_evento_criar():
+    """Cria uma data especial (feriado ou alta temporada) pelo módulo de Reservas.
+
+    O evento nasce afetando apenas precificação — promovê-lo a evento de folha
+    é prerrogativa do super admin, em `/admin/configuracoes/`.
+
+    Form fields: ver `_parse_evento_form`, mais `cal_source`, `open_year` e
+    `open_month` para reabrir o calendário no mesmo ponto.
+    """
+    ator_id = session.get("funcionario_id")
+    try:
+        titulo, data_evento, data_fim, tipo, recorrente = _parse_evento_form()
+        CalendarService.criar_por_reservas(
+            titulo=titulo,
+            data_evento=data_evento,
+            data_fim=data_fim,
+            tipo=tipo,
+            recorrente_anual=recorrente,
+            ator_id=ator_id,
+        )
+        flash(f"Data especial '{titulo}' criada.", "sucesso")
+    except ValueError as exc:
+        flash(str(exc), "erro")
+
+    return _evento_redirect()
+
+
+@bp.route(
+    "/admin/config/ajustes-preco/calendar/evento/<int:event_id>/editar",
+    methods=["POST"],
+)
+@login_required
+@require_permission("reservas", "configurar")
+def admin_calendar_evento_editar(event_id: int):
+    """Edita uma data especial criada pelo módulo de Reservas.
+
+    Bloqueia eventos de origem global e eventos já promovidos a folha.
+
+    Args:
+        event_id: PK do GlobalEvent a editar.
+    """
+    ator_id = session.get("funcionario_id")
+    try:
+        titulo, data_evento, data_fim, tipo, recorrente = _parse_evento_form()
+        CalendarService.atualizar_por_reservas(
+            event_id=event_id,
+            titulo=titulo,
+            data_evento=data_evento,
+            data_fim=data_fim,
+            tipo=tipo,
+            recorrente_anual=recorrente,
+            ator_id=ator_id,
+        )
+        flash(f"Data especial '{titulo}' atualizada.", "sucesso")
+    except ValueError as exc:
+        flash(str(exc), "erro")
+
+    return _evento_redirect()
+
+
+@bp.route(
+    "/admin/config/ajustes-preco/calendar/evento/<int:event_id>/deletar",
+    methods=["POST"],
+)
+@login_required
+@require_permission("reservas", "configurar")
+def admin_calendar_evento_deletar(event_id: int):
+    """Remove uma data especial criada pelo módulo de Reservas.
+
+    Bloqueia eventos de origem global e eventos já promovidos a folha.
+
+    Args:
+        event_id: PK do GlobalEvent a remover.
+    """
+    ator_id = session.get("funcionario_id")
+    try:
+        titulo = CalendarService.deletar_por_reservas(
+            event_id=event_id, ator_id=ator_id)
+        flash(f"Data especial '{titulo}' removida.", "sucesso")
+    except ValueError as exc:
+        flash(str(exc), "erro")
+
+    return _evento_redirect()
+
+
 def _render_edit_form_error(reserva: "Reserva", error: str):
     """Recarrega o formulário de edição com mensagem de erro preservando contexto.
 
@@ -4069,6 +4420,7 @@ def _render_edit_form_error(reserva: "Reserva", error: str):
         qtd_atual=qtd_atual,
         telefone_atual=telefone_atual,
         status_configs=status_configs,
+        desconto_efetivo_pct=ReservaService.desconto_efetivo_pct(reserva),
         error=error,
     ), 400
 
@@ -4348,6 +4700,16 @@ def admin_criar_categoria():
                     error="Horário limite para reserva no mesmo dia inválido."
                 ), 400
 
+        try:
+            janela = _janela_de_estadia(request.form)
+        except ValueError as exc:
+            return render_template(
+                "reservas/admin/category_form.html",
+                category=None,
+                sources=sources,
+                error=f"Janela de horário inválida. {exc}".strip()
+            ), 400
+
         # Verify source exists
         source = db.session.get(ReservaSource, source_id)
         if not source or source.deleted_at is not None:
@@ -4379,6 +4741,7 @@ def admin_criar_categoria():
             name=name,
             single_day_only=single_day_only,
             same_day_cutoff_time=same_day_cutoff_time,
+            **janela,
         )
         db.session.add(category)
         db.session.commit()
@@ -4455,6 +4818,16 @@ def admin_editar_categoria(category_id):
                     error="Horário limite para reserva no mesmo dia inválido."
                 ), 400
 
+        try:
+            janela = _janela_de_estadia(request.form)
+        except ValueError as exc:
+            return render_template(
+                "reservas/admin/category_form.html",
+                category=category,
+                sources=sources,
+                error=f"Janela de horário inválida. {exc}".strip()
+            ), 400
+
         # Verify source exists
         source = db.session.get(ReservaSource, source_id)
         if not source or source.deleted_at is not None:
@@ -4485,6 +4858,8 @@ def admin_editar_categoria(category_id):
         category.name = name
         category.single_day_only = single_day_only
         category.same_day_cutoff_time = same_day_cutoff_time
+        for campo, valor in janela.items():
+            setattr(category, campo, valor)
         db.session.commit()
 
     
@@ -5514,6 +5889,7 @@ def admin_criar_item():
     requires_resource = request.form.get("requires_resource") == "on"
     is_entry_ticket = request.form.get("is_entry_ticket") == "on"
     visible_to_bot = request.form.get("visible_to_bot") == "on"
+    visible_to_web = request.form.get("visible_to_web") == "on"
     bot_description = request.form.get("bot_description", "").strip() or None
     emoji_label = request.form.get("emoji_label", "").strip() or None
     internal_slug = request.form.get("internal_slug", "").strip() or None
@@ -5670,6 +6046,7 @@ def admin_criar_item():
         requires_resource=requires_resource,
         is_entry_ticket=is_entry_ticket,
         visible_to_bot=visible_to_bot,
+        visible_to_web=visible_to_web,
         bot_description=bot_description,
         emoji_label=emoji_label,
     )
@@ -5728,6 +6105,7 @@ def admin_editar_item(item_id):
     requires_resource = request.form.get("requires_resource") == "on"
     is_entry_ticket = request.form.get("is_entry_ticket") == "on"
     visible_to_bot = request.form.get("visible_to_bot") == "on"
+    visible_to_web = request.form.get("visible_to_web") == "on"
     bot_description = request.form.get("bot_description", "").strip() or None
     emoji_label = request.form.get("emoji_label", "").strip() or None
     internal_slug = request.form.get("internal_slug", "").strip() or None
@@ -5884,6 +6262,7 @@ def admin_editar_item(item_id):
     item.requires_resource = requires_resource
     item.is_entry_ticket = is_entry_ticket
     item.visible_to_bot = visible_to_bot
+    item.visible_to_web = visible_to_web
     item.bot_description = bot_description
     item.emoji_label = emoji_label
     db.session.commit()
@@ -6688,7 +7067,7 @@ def api_public_catalogo_alias():
 
 @bp.route("/admin/config/avisos", methods=["GET"])
 @login_required
-@require_permission("reservas", "edit")
+@require_permission("reservas", "configurar")
 def admin_avisos_lista():
     """Exibe a lista de avisos de recursos e o formulário de criação.
 
@@ -6729,7 +7108,7 @@ def admin_avisos_lista():
 
 @bp.route("/admin/config/avisos/criar", methods=["POST"])
 @login_required
-@require_permission("reservas", "edit")
+@require_permission("reservas", "configurar")
 def admin_avisos_criar():
     """Cria um novo aviso de recurso.
 
@@ -6741,6 +7120,8 @@ def admin_avisos_criar():
         blocks_source (checkbox): Se presente, bloqueia reservas do source.
         blocks_items (checkbox): Se presente, bloqueia itens no picker.
         blocked_item_ids (list[int]): IDs de itens a bloquear. Vazio = bloqueia todos.
+        recurring_weekday (int|''): 0=segunda ... 6=domingo. Vazio = intervalo
+            contínuo (sem recorrência).
 
     Returns:
         Redirect para admin_avisos_lista com flash de resultado.
@@ -6751,6 +7132,7 @@ def admin_avisos_criar():
     source_id_str = request.form.get("source_id", "").strip()
     blocks_source = request.form.get("blocks_source") == "1"
     blocks_items = request.form.get("blocks_items") == "1"
+    recurring_weekday_str = request.form.get("recurring_weekday", "").strip()
 
     raw_ids = request.form.getlist("blocked_item_ids")
     blocked_item_ids: list[int] | None = (
@@ -6765,6 +7147,7 @@ def admin_avisos_criar():
         return redirect(url_for("reservas.admin_avisos_lista"))
 
     source_id = int(source_id_str) if source_id_str else None
+    recurring_weekday = int(recurring_weekday_str) if recurring_weekday_str.isdigit() else None
 
     try:
         ResourceNoticeService.criar(
@@ -6775,6 +7158,7 @@ def admin_avisos_criar():
             blocks_items=blocks_items,
             blocked_item_ids=blocked_item_ids,
             source_id=source_id,
+            recurring_weekday=recurring_weekday,
             ator_id=_get_ator_id(),
         )
         flash(f"Aviso '{event_name}' criado com sucesso.", "sucesso")
@@ -6786,7 +7170,7 @@ def admin_avisos_criar():
 
 @bp.route("/admin/config/avisos/<int:notice_id>/editar", methods=["POST"])
 @login_required
-@require_permission("reservas", "edit")
+@require_permission("reservas", "configurar")
 def admin_avisos_editar(notice_id: int):
     """Atualiza um aviso de recurso existente.
 
@@ -6795,7 +7179,7 @@ def admin_avisos_editar(notice_id: int):
 
     Form fields:
         event_name, start_date, end_date, source_id, blocks_source,
-        blocks_items, blocked_item_ids (list).
+        blocks_items, blocked_item_ids (list), recurring_weekday.
 
     Returns:
         Redirect para admin_avisos_lista com flash de resultado.
@@ -6806,6 +7190,7 @@ def admin_avisos_editar(notice_id: int):
     source_id_str = request.form.get("source_id", "").strip()
     blocks_source = request.form.get("blocks_source") == "1"
     blocks_items = request.form.get("blocks_items") == "1"
+    recurring_weekday_str = request.form.get("recurring_weekday", "").strip()
 
     raw_ids = request.form.getlist("blocked_item_ids")
     blocked_item_ids: list[int] | None = (
@@ -6822,6 +7207,8 @@ def admin_avisos_editar(notice_id: int):
 
     source_id = int(source_id_str) if source_id_str else None
     clear_source = not bool(source_id_str)
+    recurring_weekday = int(recurring_weekday_str) if recurring_weekday_str.isdigit() else None
+    clear_recurring_weekday = not recurring_weekday_str
 
     try:
         ResourceNoticeService.atualizar(
@@ -6835,6 +7222,8 @@ def admin_avisos_editar(notice_id: int):
             clear_blocked_items=clear_blocked_items,
             source_id=source_id,
             clear_source=clear_source,
+            recurring_weekday=recurring_weekday,
+            clear_recurring_weekday=clear_recurring_weekday,
             ator_id=_get_ator_id(),
         )
         flash("Aviso atualizado com sucesso.", "sucesso")
@@ -6846,7 +7235,7 @@ def admin_avisos_editar(notice_id: int):
 
 @bp.route("/admin/config/avisos/<int:notice_id>/deletar", methods=["POST"])
 @login_required
-@require_permission("reservas", "edit")
+@require_permission("reservas", "configurar")
 def admin_avisos_deletar(notice_id: int):
     """Remove um aviso de recurso via soft-delete.
 

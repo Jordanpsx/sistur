@@ -64,7 +64,7 @@ the WordPress runtime can be **deleted**, while Sistur stays exactly what it alr
 
 ### 1.3 Non-Goals (explicitly out of scope)
 
-- **The ERP admin UI is not migrated.** `admin.cachoeiradogirassol.com.br` (RH, ponto, escala, estoque, PDV, tarefas, relatórios) stays Jinja2. Migrating it is a separate multi-quarter project and is not justified by SEO or load-time arguments.
+- **The ERP admin UI is not migrated.** `administrativo.cachoeiradogirassol.com.br` (RH, ponto, escala, estoque, PDV, tarefas, relatórios) stays Jinja2. Migrating it is a separate multi-quarter project and is not justified by SEO or load-time arguments.
 - **The employee portal (`/portal`, CPF login) is not migrated.** Different audience, different auth, no public exposure.
 - **The n8n / WhatsApp bot pipeline is untouched.** It talks to `sistur-flask:5000` over the Docker network and is unaffected by anything here.
 
@@ -112,11 +112,12 @@ the WordPress runtime can be **deleted**, while Sistur stays exactly what it alr
 | Item | Decision |
 |---|---|
 | Container | New service `sistur-web` in `/root/apps/sistur-web/docker-compose.yml` |
-| Networks | `rede_integrada_ia` (to reach `sistur-flask:5000`) + `proxy` network for NPM |
+| Networks | **`sistur-web` → `sisturPROD_shared_net`** · **`sistur-web-teste` → `sistur_shared_net`** (+ the NPM `proxy` network). Decided 2026-08-04. |
+| ⚠️ Never resolve `sistur-flask` | **That alias is registered by both projects on `rede_integrada_ia` and resolves to two addresses** — `172.21.0.9` (production) and `172.21.0.8` (staging). Always use the container-specific host: `sistur-python-sistur-flask-1:5000` from production, `sistur-teste-sistur-flask-1:5000` from staging. See the note below §2.3. |
 | Port | `3001` internal (3000 is taken by `chatwoot-rails-1`) |
 | TLS / routing | Nginx Proxy Manager (`proxy-app-1`), same as every other service |
-| Domains | **`cachoeiradogirassol.com.br` — apex, no `www`** · `next.cachoeiradogirassol.com.br` (staging) |
-| ⚠️ Apex, not www | The original draft said `www.`. WordPress `home` and `siteurl` are both `https://cachoeiradogirassol.com.br` (**no www**). Launching on `www.` would stack a *domain* migration on top of a URL migration for zero benefit — the single most avoidable risk in this plan, and it was written into it. |
+| Domains | **`cachoeiradogirassol.com.br` — the apex is canonical** · `next.cachoeiradogirassol.com.br` (staging) |
+| Apex vs `www` | Use the apex: WordPress `home` and `siteurl` are both `https://cachoeiradogirassol.com.br`, so it is what Google has indexed. *(Correction: an earlier revision called `www.` a serious risk. It is not — Nginx Proxy Manager already serves `cachoeiradogirassol.com.br` **and** `www.cachoeiradogirassol.com.br` on the same proxy host, so `www` resolves today. Preferring the apex is about keeping one canonical host, not about avoiding breakage.)* |
 | `trailingSlash` | **`true`** in `next.config.ts`. WP permalinks end in `/`; Next defaults to no trailing slash. Without this every legacy URL 404s. |
 | CI/CD | GitHub Actions → `docker compose up -d --build`, mirroring the `sistur-teste` develop-branch flow |
 | **Restart policy** | `restart: unless-stopped` — **mandatory**. Existing Sistur containers lack this and do not come back after a host reboot; do not repeat that mistake here. |
@@ -126,7 +127,12 @@ the WordPress runtime can be **deleted**, while Sistur stays exactly what it alr
 
 ```bash
 # Server-only — never prefixed NEXT_PUBLIC_
-SISTUR_API_URL=http://sistur-flask:5000       # internal Docker DNS, no TLS hop
+#
+# ⚠️ Use the CONTAINER-SPECIFIC host, never the `sistur-flask` alias — see the note below.
+#   sistur-web       (prod, on sisturPROD_shared_net):
+SISTUR_API_URL=http://sistur-python-sistur-flask-1:5000
+#   sistur-web-teste (staging, on sistur_shared_net):
+# SISTUR_API_URL=http://sistur-teste-sistur-flask-1:5000
 SISTUR_PUBLIC_TOKEN=<token>                   # Authorization: Bearer — see note below
 SISTUR_INTERNAL_TOKEN=<QR_SERVICE_TOKEN>      # Bearer, for /api/internal writes
 REVALIDATE_SECRET=<hmac-shared-secret>        # verifies Sistur → Next webhooks
@@ -149,7 +155,7 @@ NEXT_PUBLIC_MP_PUBLIC_KEY=<mercadopago-public-key>
 
 ```bash
 DATABASE_URL=postgresql+psycopg://…@sistur-pg:5432/sistur_db
-REVALIDATE_URL=https://cachoeiradogirassol.com.br/api/revalidate
+REVALIDATE_URL=https://cachoeiradogirassol.com.br/api/revalidate/   # ⚠️ trailing slash
 REVALIDATE_SECRET=<same shared secret as above>
 REVALIDATE_POLL_INTERVAL=15                   # safety poll for lost NOTIFYs
 REVALIDATE_MAX_ATTEMPTS=12                    # then the row is left for alerting
@@ -157,6 +163,36 @@ REVALIDATE_MAX_ATTEMPTS=12                    # then the row is left for alertin
 
 ⚠️ `REVALIDATE_SECRET` and `SESSION_COOKIE_SECRET` must never inherit the pattern of Sistur's
 `SECRET_KEY`, which defaults to the literal `"change-me-in-production"` (§6.6).
+
+> #### ⚠️ `sistur-flask` is an ambiguous hostname — never use it
+>
+> Both compose projects register the alias `sistur-flask`, and both attach to `rede_integrada_ia`.
+> Inside that network the name resolves to **two** A records — verified by `nslookup`:
+>
+> ```
+> sistur-flask → 172.21.0.9   (sistur-python-sistur-flask-1  — PRODUCTION)
+> sistur-flask → 172.21.0.8   (sistur-teste-sistur-flask-1   — staging)
+> ```
+>
+> A client gets whichever the resolver hands back. `sistur-pg` does **not** have this problem: each
+> project aliases it only inside its own default network, and those are disjoint. The collision is
+> specific to `sistur-flask`.
+>
+> **This is why §2.2 assigns each frontend to its environment's shared network.** `sistur_shared_net`
+> holds staging only and `sisturPROD_shared_net` holds production only — verified, with zero
+> cross-membership — so the two frontends are physically unable to reach the wrong backend. The
+> topology also mirrors what WordPress already does: `cachoeira-wordpress-test` sits on the former
+> and `cachoeira-wordpress-prod` on the latter, so `sistur-web` slots into the position WordPress
+> vacates.
+>
+> **Pre-existing issue, unrelated to this project but found while wiring it:** n8n defines both
+> `SISTUR_TESTE_API_URL=http://sistur-teste-sistur-flask-1:5000` (unambiguous) and
+> `SISTUR_API_URL=http://sistur-flask:5000` (ambiguous). The **active** workflow
+> *Sistur Bot flow PROD* has **8 nodes** resolving the ambiguous name. All are `GET`, so nothing is
+> being written to the wrong environment — but the production bot may be reading context, inventory
+> and business rules from **staging**. Worth pointing `SISTUR_API_URL` at
+> `sistur-python-sistur-flask-1:5000`. *(Verified: two A records, 8 GET nodes on the active
+> workflow. Not measured: which address requests actually land on.)*
 
 ---
 
@@ -538,9 +574,43 @@ afterwards. The staging schema was never touched (confirmed: 0 landing tables in
 
 Test data removed afterwards — staging holds 0 pages and 0 outbox rows.
 
-**Not verified:** the Node side of the HMAC. There is no Node runtime on the VPS and `sistur-web`
-is not built yet. Both sides compute HMAC-SHA256 hex over the raw body and the route never
-re-serialises before verifying, but this needs one live cross-check before Phase 1 ships.
+**✅ Now verified (2026-08-04, later):** the Node side of the HMAC. `sistur-web-teste` was built and
+run, and a payload signed with the **Python worker's exact construction** (`json.dumps` with
+`separators=(",",":")`, `sort_keys=True`, HMAC-SHA256 hex over the raw bytes) was accepted with
+`200 {"ok":true,...}`, while a forged signature was rejected with `401`. The last unverified link in
+this section is closed. See §4.7c.
+
+### 4.7c First real run of the frontend (2026-08-04)
+
+`sistur-web-teste` was scaffolded, built and started on `sistur_shared_net`. Three findings, each of
+which would otherwise have surfaced only in production:
+
+**1. ⚠️ `trailingSlash: true` also applies to API routes.** `POST /api/revalidate` answers **308**
+redirecting to `/api/revalidate/`. The worker's `REVALIDATE_URL` must therefore carry the trailing
+slash (§2.3, corrected). Relying on the redirect is fragile: whether method and body survive a 308
+depends on the client, and a webhook that silently stops delivering is exactly the failure mode the
+outbox exists to prevent.
+
+**2. The build must not require Sistur to be reachable.** `generateStaticParams` called
+`getPublishedSlugs()` unconditionally, and the Docker builder — which runs on an isolated network —
+failed with `ENOTFOUND sistur-teste-sistur-flask-1`. Beyond Docker, a backend outage must never
+block deploying the frontend. It now degrades: on failure it pre-renders nothing, logs a warning,
+and lets `dynamicParams` render each page on first request. Little is lost, because this content is
+invalidated by webhook rather than by rebuild.
+
+**3. The root layout's title template double-counted the CMS title.** A page whose `seo_title` is
+"Cachoeira do Girassol" rendered as `Cachoeira do Girassol · Cachoeira do Girassol`. The CMS title
+is authoritative and complete, so `generateMetadata` now returns `title: { absolute: … }`.
+
+**Verified working end to end:** network isolation (the staging frontend reaches
+`sistur-teste-sistur-flask-1` and **cannot resolve** `sistur-python-sistur-flask-1`), all three block
+types rendering from JSONB, SEO title/description/canonical, Tailwind v4 compiling, `404` on an
+unknown slug, the container reporting `healthy`, and a stale ISR entry cleared by a signed webhook —
+a `/` that was serving `404` from cache returned `200` immediately after revalidation.
+
+*Note: the `[--c-*]` Tailwind shorthand in the block components was rewritten to the explicit
+`[var(--c-*)]` form, which is stable across Tailwind 3 and 4; the bare shorthand changed syntax
+between majors.*
 
 ---
 
@@ -570,7 +640,7 @@ Three options were considered:
 
 | Option | Verdict |
 |---|---|
-| Reuse the Flask session cookie cross-origin | **Rejected.** `SESSION_COOKIE_SAMESITE = "Lax"` and the cookie is scoped to `admin.cachoeiradogirassol.com.br`. Making it work cross-site means `SameSite=None`, which weakens the *ERP's* session — an unacceptable blast radius for a marketing site. |
+| Reuse the Flask session cookie cross-origin | **Rejected.** `SESSION_COOKIE_SAMESITE = "Lax"` and the cookie is scoped to `administrativo.cachoeiradogirassol.com.br`. Making it work cross-site means `SameSite=None`, which weakens the *ERP's* session — an unacceptable blast radius for a marketing site. |
 | JWT in `localStorage`, called directly from the browser | **Rejected.** Any XSS in a marketing page with third-party pixels exfiltrates a token that reads reservations and personal documents. Also forces permissive CORS on Sistur. |
 | **BFF: Next.js holds the token, browser holds an opaque cookie** | **Chosen.** The browser never sees a Sistur credential. Sistur's CORS allowlist does not need to grow. Works identically for RSC and client components. |
 
@@ -816,8 +886,9 @@ metadata investment at risk, because none was ever made.
 
 **Revised assessment: this is a checklist, not a project.** Three concrete items, all cheap:
 
-1. **Apex, not `www`** — the one genuine risk, and it was *introduced by this plan*. `home` and
-   `siteurl` are `https://cachoeiradogirassol.com.br`. Fixed in §2.2.
+1. **Apex, not `www`** — `home` and `siteurl` are `https://cachoeiradogirassol.com.br`, so that is
+   the indexed host. Fixed in §2.2. *(Downgraded: NPM already serves both, so `www` is an alias,
+   not a break. Choosing the apex is canonicalisation hygiene, not risk avoidance.)*
 2. **`trailingSlash: true`** — every WP URL ends in `/`; Next defaults otherwise. Miss this and all
    ~8 URLs 404 at once. Cheap to do, catastrophic to forget.
 3. **301 map for ~8 URLs** plus `<link rel="canonical">` (already emitted by `generateMetadata`,
@@ -854,8 +925,525 @@ exist to serve one landing page and two forms.
 **Therefore the honest verdict is no longer "proceed with conditions" but "proceed when convenient."**
 There is no fire. The one thing that *was* urgent — production containers that would not survive a
 reboot — had nothing to do with this migration and is already fixed. The remaining risk concentrates
-in Phase 2 (porting the two revenue-generating forms), which is now the least-specified part of the
-plan and deserves the scrutiny §6.7 was absorbing (Appendix D).
+in Phase 2 — recreating the revenue-generating forms. **Sections 7–9 now specify it**: the form
+architecture (§7), the regression net that makes the rewrite safe (§8), and the funnel analytics
+the new frontend must carry (§9). Appendix D records what the current WordPress actually does.
+
+---
+
+---
+
+## 7. Booking Forms — the recreation
+
+*Added 2026-08-04. §6.8 named Phase 2 as the least-specified part of this plan. Sections 7–9
+close that gap.*
+
+### 7.1 This is a recreation, not a port
+
+The WordPress forms accumulated in layers: a standalone system that did everything itself, then
+internal rewrites, then dismantling when the headless split arrived. What survives is ~4,000 lines
+of real code (the 9,400 figure quoted earlier counts blanks, comments and 273 stray `console.log`
+lines in the event form alone) carrying dead paths from every era.
+
+**The specification is not in that jQuery. It is Sistur's API contract.** Sistur already owns
+catalog, pricing, availability and persistence, so the old form is one encrusted client of a
+contract that is documented, versioned and tested. Recreating means writing a new client.
+
+The fear raised earlier — that undocumented business rules hide in the jQuery — was largely
+unfounded. The concepts that looked client-only are modelled server-side:
+
+| Concept | Where it lives in Sistur |
+|---|---|
+| churrasqueira, zona, mesa | 4 / 2 / 1 model & service files, served by `/api/recursos/disponibilidade` |
+| `PhysicalAsset`, `SecurityDeposit` | modelled |
+| `ResourceNotice` (`blocks_source`, `blocks_items`) | 4 files |
+| `ReservaTemplate` (predefinições) | modelled |
+
+**Use the old form as a UX reference — the order of steps, the wording, what a user expects to
+see — and never as a specification of rules.**
+
+### 7.2 Two forms, not three
+
+Comparing the wizard panes in the existing templates:
+
+| Form | Panes | Shape |
+|---|---|---|
+| day-use | 6 | Dados Pessoais → Dados da Reserva → Pagamento → Confirmação → resultado |
+| orcamento | 6 | *identical to day-use — a legacy duplicate, candidate for deletion* |
+| camping | 9 | same skeleton, one extra confirmation step, four result screens |
+| evento | 9 | Dados do responsável → **Pessoas da reserva** → **Camping - Opções de Estadia** → Confirmação → **Montar refeição** |
+
+day-use and camping are the **same form parameterised**. Single date vs range is already modelled
+by `billing_type` (`FIXED` vs `PER_DAY`).
+
+The event form is genuinely different, and for domain reasons rather than styling: it collects data
+**per person** rather than per quantity, composes a meal from selectable items, and nests a camping
+stay inside the event. That is a **configurator**, not a booking form with extra fields — which is
+precisely why the seasonal campaigns became parallel implementations. They did not fit.
+
+```
+Reservation form  →  day-use, camping        (parameterised by category)
+Event form        →  evento + réveillon + namorados + vinhedo   (seasonal ones become configuration)
+```
+
+**Decided 2026-08-04:** the seasonal variants will be absorbed by a generic event form. The ~1,624
+lines of `evento-reveillon-2026.js`, plus `namorados` and `vinhedo`, therefore leave the porting
+scope entirely.
+
+### 7.3 The step model, derived from the contract
+
+| # | Step | Endpoint | Auth |
+|---|---|---|---|
+| 1 | Category / what | `GET /reservas/api/public/catalogo` | 🟢 public |
+| 2 | Dates | `GET /reservas/api/disponibilidade` + notices | 🔴 proxy |
+| 3 | Items & quantities | `POST /reservas/api/public/simular` (live) | 🟢 public |
+| 4 | **Resource** (churrasqueira, mesa) | `GET /reservas/api/recursos/disponibilidade` | 🔴 proxy — **conditional** |
+| 5 | Customer data | local | — |
+| 6 | Review + notice acceptance | → `agreed_notices_json` | — |
+| 7 | Creation | `POST /api/internal/reservas/ingest` | 🔴 internal token |
+| 8 | Payment | MP Brick (client) + `/api/v1/payments/*` | 🔴 proxy |
+| 9 | Result | webhook confirms; poll `/payments/status/<id>` | — |
+
+Step 4 being conditional is what lets one form serve both categories.
+
+Availability endpoints are **authenticated**, so a public form cannot call them directly. Either
+add `/api/public/` variants or proxy server-side — WordPress proxies today, and Next.js would do
+the same through a Route Handler.
+
+### 7.4 Two rules that are structural, not stylistic
+
+**Rule 1 — the form never computes money.** Every displayed number comes from `simular`. No
+derivation, no client-side arithmetic, not even for a subtotal preview. This is already true today
+and is what made the "duplicated pricing logic" fear false; it must survive the rewrite.
+
+**Rule 2 — a quote is bound to a fingerprint of the inputs that produced it.**
+
+`ingest` recalculates server-side and rejects when the submitted `price_override` diverges by more
+than 0.01. So stale form state does not produce a wrong charge — it produces a **rejected booking**,
+which is exactly the `lastCalculatedTotal` bug class from the current wizard.
+
+> Carry a hash of (category, dates, items, quantities, resource) alongside the quote. If any input
+> changes, the quote is invalidated and submission is blocked until re-quoted.
+
+This makes staleness **structurally impossible** rather than a bug to avoid by discipline — the
+same principle as enqueueing invalidations from a database trigger instead of the service layer.
+
+### 7.5 Where state lives
+
+| State | Location | Why |
+|---|---|---|
+| Category, dates, items, quantities | **URL** (`searchParams`) | Shareable cart, survives refresh, back button works, server-renderable |
+| Name, CPF, phone, e-mail | **Memory only** | **PII must never enter a URL** — it leaks into browser history, `Referer` headers and proxy logs |
+| Returned quote | Memory, bound to the fingerprint above | Rule 2 |
+
+### 7.6 Open decision
+
+**Which customer fields does the form collect?** `Reserva` has `customer_name`,
+`customer_document` and `metadata_info` (JSON). E-mail and phone presumably live in the JSON, but
+that is convention rather than contract. This is the one genuine specification gap found — it must
+be decided, not discovered.
+
+---
+
+### 7.7 Form configurability — decided 2026-08-04
+
+**Decision: level 3.5 — a closed catalogue defined in code, freely assembled from the admin.**
+Developers declare which steps and which fields exist; an administrator chooses which appear on
+which category, in what order, and whether they are required. A genuinely new field still requires
+a developer.
+
+#### Why not level 4 (admin-defined arbitrary fields)
+
+Measured against the 2,370 reservations in staging, `metadata_info` holds 29 distinct keys. Classified:
+
+| Category | Keys | Volume |
+|---|---|---|
+| PII that should be a column | `telefone` (1,983), `email` (1,862), `observacoes` (1,685), `booking_name` (13) | high |
+| Plumbing that should be a column | `origem`, `forma_pagamento`, `hora`, `plugin_version`, `editado_por_admin`, `is_balcao_mode`, `pdv_*`, `provider` | high |
+| **Genuine business fields** | `trazer_pet` (1,685) · `evento`, `tipo_experiencia`, `pedido_prato`, `pedido_casal`, `pedido_vinho` — **4 rows each** | negligible |
+
+Two conclusions follow, and both cut against level 4:
+
+- **`metadata_info` was never used as a custom-field mechanism.** Six business fields appeared in the
+  system's entire history, five of them in a single campaign that never repeated. The one with real
+  volume, `trazer_pet`, is a permanent field that should simply have been a column. The bulk of the
+  blob is `telefone` and `email` on ~80% of rows — a **schema gap**, not flexibility.
+- **Level 4 aims at the wrong problem.** The strongest argument for it was that it would have
+  prevented the seasonal forks. It would not: the fields from that campaign appear four times, while
+  `evento-reveillon-2026.js` is 1,624 lines. That fork was about **flow** — per-person data, meal
+  composition, a camping stay nested inside the event — not about fields.
+
+What level 4 would additionally have cost: the golden-payload net of §8 depends on *same inputs →
+same request*; with admin-defined fields the payload shape becomes **data rather than code**, and a
+fixture cannot be written for a form that does not yet exist. Renames orphan historical values with
+no Alembic to help. `AnalyticsService` aggregates over known columns, and EAV storage does not
+aggregate well. And field catalogues accumulate: nobody deletes, and each dead definition may hold
+personal data.
+
+#### The design
+
+Two registries in code, mirroring `LandingPageService.BLOCK_SCHEMAS`:
+
+```python
+class FormConfigService(BaseService):
+    STEP_SCHEMAS  = {"datas", "itens", "recurso", "cliente", "revisao"}   # + declared props
+    FIELD_CATALOG = {
+        "customer_name":     {"tipo": "text",     "pii": True,  "core": True},
+        "customer_document": {"tipo": "cpf",      "pii": True,  "core": True},
+        "telefone":          {"tipo": "phone",    "pii": True},
+        "email":             {"tipo": "email",    "pii": True},
+        "observacoes":       {"tipo": "textarea", "pii": True},   # free text ⇒ always PII
+        "trazer_pet":        {"tipo": "bool",     "pii": False},
+        "hora":              {"tipo": "time",     "pii": False},
+    }
+```
+
+Two flags carry the weight:
+
+- **`core: True`** — the administrator may reorder or relabel it but never remove it. This is the
+  `ReservaStatusConfig.is_system_reserved` pattern, which already protects the statuses the system
+  depends on.
+- **`pii: True`** — declared by whoever adds the field, in a pull request, and reviewable there.
+  **Free text is always `pii: True` by rule**, because nothing can be assumed about its contents.
+
+Storage, per `(source_id, category_id)` — the axis the form actually varies on, which is why
+`ReservaConfig` (keyed by source alone, and currently holding **zero rows**) is not the right home:
+
+```
+sistur_reserva_form_config
+  source_id, category_id        -- unique together
+  steps_jsonb                   -- ordered, validated against STEP_SCHEMAS
+  campos_jsonb                  -- [{chave, obrigatorio, ordem}], validated against FIELD_CATALOG
+```
+
+Validation follows `LandingPageService.validar_conteudo()`: unknown step or field → **rejected, not
+ignored**, because a silently dropped field renders a form that collects less than the operator
+believes it does.
+
+#### What this buys for LGPD
+
+Values continue to live in `metadata_info` — **no EAV table is needed**, because the catalogue makes
+the blob legible. `anonimizar()` stops guessing and iterates `FIELD_CATALOG` where `pii is True`.
+
+This is the direct answer to E.3.1, where clearing `customer_document` alone would have left a name
+on 100% of rows and a phone on 84%. The catalogue also doubles as the inventory of personal data the
+system collects, which is most of what Art. 37 asks for.
+
+**One migration is required first:** the legacy keys already in `metadata_info` predate the
+catalogue and must be classified — `plugin_version` and `is_balcao_mode` are not personal data,
+`telefone` and `observacoes` plainly are. Until they are classified, anonymisation cannot be
+complete no matter how good the catalogue is.
+
+#### Held open
+
+The **event form stays structurally fixed** in the first round. It is a configurator — per-person
+data, meal composition, a nested stay — and configuring a configurator is where this class of
+system usually collapses.
+
+#### Related but separate
+
+Promoting `telefone`, `email`, `observacoes`, `trazer_pet`, `hora` and `forma_pagamento` to real
+columns is a **schema-gap fix**, not part of this design. It stands on its own merits and would
+reduce the surface this catalogue has to describe.
+
+---
+
+## 8. Regression Testing Architecture
+
+### 8.1 The reframe: the backend is already covered
+
+Sistur has ~121 tests over the money logic, inside a suite of 1,645:
+
+| Suite | Tests |
+|---|---|
+| `tests/services/test_reserva_service.py` | 47 |
+| `tests/services/test_reserva_pricing_service.py` | 35 |
+| `tests/services/test_pricing_discounts_calculate.py` | 13 |
+| `tests/services/test_reserva_config_service.py` | 14 |
+| `tests/services/test_desconto_percentual_reserva.py` | 12 |
+| `tests/services/test_payment_service.py`, `tests/blueprints/test_payment_failure_logging.py` | — |
+
+**The pricing engine is not the risk.** Combined with Rule 1 of §7.4 — the form never computes
+money — the form reduces to a pure function of *inputs → request*. That is testable without a
+browser, a database or Mercado Pago.
+
+The question is not "will the price be right?" (Sistur guarantees that, and proves it). It is
+**"will the form send the right request?"**
+
+### 8.2 The layers
+
+| Layer | Covers | Status |
+|---|---|---|
+| **L1 — Contract** | Python ≡ Zod ≡ React, for CMS blocks **and** `FIELD_CATALOG` / `STEP_SCHEMAS` (§7.7) | 🟡 exists for blocks; **broken in CI** — see 8.4 |
+| **L2 — Golden payloads** | inputs → expected `simular` and `ingest` requests | 🔲 **where the value is** |
+| **L3 — Pricing engine** | discounts, fees, holidays, tiers | ✅ ~121 tests. **Do not duplicate** |
+| **L4 — End-to-end** | the funnel through a real browser | 🔲 Playwright against staging |
+| **L5 — Payment** | Brick, PIX, webhook | 🔲 Mercado Pago sandbox; real money cannot be E2E'd |
+
+### 8.3 L2 — golden payloads, captured rather than invented
+
+The old and new forms hit **the same Sistur endpoints**. So the regression net can be built from
+real traffic instead of imagined scenarios:
+
+```
+WordPress form (today)  ──┐
+                          ├──▶  same simular / ingest payload?
+React form (new)        ──┘
+```
+
+Capture requests the current forms produce, freeze them as fixtures, and assert the new form
+reproduces them for the same inputs. Scenarios worth covering: holiday pricing, advance discount,
+multiple items, a resource selection (churrasqueira), and a date range spanning a season boundary.
+
+Two properties make this the right layer to invest in:
+
+- It can be built **before a single line of React exists**, because it only needs the old form.
+- It answers the objection that there is no test coverage on the current JS. There is none — but
+  the comparison happens at the API boundary, so none is needed.
+
+**Open decision:** capture against production (faithful, but touches real customer data) or
+generate in staging with synthetic data (safer, less faithful). Production capture would require
+stripping PII before anything is committed as a fixture.
+
+### 8.4 ⚠️ L1 is currently decorative in CI
+
+`tests/test_landing_block_contract.py` lives in this repository but reads `../sistur-web`, and
+**skips silently when that directory is absent**. Since `sistur-web` is now a separate repository
+(`github.com/Jordanpsx/Sistur-web`), a CI job that clones only this repo runs those tests green
+while verifying nothing.
+
+**A green run is not evidence the contract holds.** CI must clone both repositories side by side,
+or the skip must be turned into a hard failure when an environment variable marks CI. Fix this
+before relying on L1 for anything.
+
+### 8.5 Order of work
+
+1. **Capture L2 fixtures** from the current forms — day-use and camping.
+2. **Fix L1 in CI** (8.4). A test that passes without checking is worse than no test, because it
+   buys false confidence.
+3. Only then write the React.
+
+---
+
+## 9. Funnel Analytics — visits, form opens, conversion
+
+### 9.1 This extends an existing funnel upward
+
+Sistur already measures the bottom of the funnel. `AnalyticsService.conversao_por_origem()`
+deduplicates intents by CPF + check-in date and reports conversion per channel (WEB / BALCÃO /
+BOT), alongside `resumo_periodo`, `por_origem`, `por_categoria`, `itens_mais_vendidos`,
+`antecedencia_stats` and `serie_temporal`.
+
+```
+visitor on page  →  opens the form  →  reservation created  →  paid
+     ❌ missing        ❌ missing            ✅ exists            ✅ exists
+                                            └── AnalyticsService
+```
+
+This is **not a new analytics module**. It adds the two missing top-of-funnel stages and one query
+method in the existing service, following the established log-table pattern (`integration_log`,
+`ia_usage_log`, `bot_transcription_log`).
+
+### 9.2 The constraint that dictates the design
+
+§3.1 forbids the `(public)` route group from reading cookies. The same applies to `headers()`:
+either one opts the route into dynamic rendering and destroys the ISR argument that justifies this
+entire project (G1, G2).
+
+**Therefore page-view counting cannot happen in a Server Component.**
+
+| Where | Pros | Cons |
+|---|---|---|
+| **Client beacon** ✅ chosen | Does not touch ISR; naturally filters crawlers, which do not run JS | Misses visitors with JS disabled |
+| Nginx Proxy Manager logs | No JS at all | Counts bots, no funnel events, no correlation possible |
+
+### 9.3 Events
+
+One endpoint, fired from a `'use client'` component:
+
+| Event | Fires when | Scope |
+|---|---|---|
+| `page_view` | Any page mounts | **All pages** |
+| `form_open` | **User interacts with the first field** | Funnel |
+| `form_step` | Step advances (`{step: n}`) | Funnel |
+| `quote_requested` | `simular` is called | Funnel |
+| `submit_attempt` | Immediately before `ingest` | Funnel |
+
+**Decided 2026-08-04 (b):** `form_open` fires on **first field interaction**, not on render. Someone
+who scrolls past the form did not open it; this keeps the conversion denominator honest.
+
+### 9.4 Correlation — how conversion is computed
+
+```
+sessionStorage: visit_id = uuid()      ← not a cookie; per-tab, dies when the tab closes
+      │
+      ├─ sent with every event
+      └─ sent with ingest → Reserva.metadata_info.visit_id
+```
+
+`metadata_info` is an existing JSON column on `Reserva`, so **no change to the reservation schema**.
+
+Conversion becomes a join: distinct `visit_id` with a `form_open` event as denominator, reservations
+carrying a matching `visit_id` as numerator.
+
+**Decided 2026-08-04 (c):** only `ReservaOrigin.WEB` counts toward the numerator. A booking taken at
+the counter or by the bot must never appear as a conversion of someone who opened the website.
+
+**Decided 2026-08-04 (a):** count **visits per page** only — X views on the hero page, Y on the
+restaurant page. **Not unique visitors.** Uniqueness requires a persistent identity, which means a
+cookie, which means a consent banner. The cost is not worth the metric.
+
+### 9.5 LGPD
+
+Three choices that keep this defensible under Brazilian data-protection law:
+
+1. **No cookie.** `sessionStorage` is per-tab and cleared on close. It is not a cookie, so **no
+   consent banner is required**. A cookie would demand one.
+2. **Do not store the IP address.** An IP is personal data under the LGPD. Anonymous aggregate
+   counting rests on legitimate interest; tracking an individual does not.
+3. **`visit_id` identifies nobody.** It is a random per-tab value with no link to a person until it
+   becomes a reservation — at which point the personal data exists for an independent, lawful reason.
+
+### 9.6 Storage and request path
+
+New table `sistur_web_events`, matching the existing log-table convention.
+
+The beacon posts to a **Next.js Route Handler**, which forwards to Sistur with the Bearer token —
+**not** to a public Sistur endpoint. Sistur has no rate limiting anywhere (§6.6), and an unauthenticated
+public write endpoint is an invitation to inflate metrics or fill a table.
+
+### 9.7 Scope, stated honestly
+
+This is a **funnel, not an analytics product**. It answers exactly three questions: how many visits
+per page, how many opened a form, and what fraction of those booked.
+
+If richer web analytics is wanted later — referrers, geography, cohorts, time on page, session
+replay — that is a different product, and the answer is **self-hosted Umami** (cookieless,
+LGPD-friendly, runs on the Postgres already present) alongside this, not an extension of it.
+
+The funnel must stay first-party for one specific reason: **no off-the-shelf tool can join against
+the reservations table**, which is the only way to know whether someone who opened the form
+actually booked.
+
+---
+
+## 10. Abandoned reservation retention — 7-day deletion without losing conversion
+
+> **Decision, 2026-08-17:** agreed in principle, **not implemented now.** The
+> immediate goal is a working booking form. This section exists so the design
+> constraint is settled before the funnel starts producing the data it describes.
+
+### 10.1 The rule
+
+A reservation that has sat `PENDING` for **7 days** is abandoned. It must stop
+holding personal data. It must **not** stop counting toward conversion rate.
+
+Those two requirements pull in opposite directions, which is why this is a
+design note and not a `DELETE` statement.
+
+### 10.2 What exists today
+
+Two mechanisms already work and must not be disturbed:
+
+**Capacity is already released.** `verificar_disponibilidade` filters on
+
+```python
+or_(
+    and_(Reserva.status == ReservaStatus.PENDING,
+         Reserva.expires_at > datetime.now(timezone.utc)),
+    Reserva.status == ReservaStatus.PAID,
+)
+```
+
+so an expired `PENDING` stops blocking inventory 15 minutes after creation,
+with no cleanup job. **Retention is not an availability problem** — nothing is
+stuck. This is purely about holding personal data past its purpose.
+
+**Nothing deletes anything.** No scheduled job reads `expires_at`. The rows
+accumulate indefinitely.
+
+Measured 2026-08-17:
+
+| | |
+|---|---|
+| `PENDING` past `expires_at` | 530 |
+| …carrying a CPF | 510 |
+| Oldest | 2026-03-19 (5 months) |
+| Accrual | ~100/month, before the new funnel exists |
+
+### 10.3 Why deletion is the wrong primitive
+
+Conversion rate is `PAID ÷ (PAID + abandoned)`. Hard-deleting abandoned rows
+drives the denominator to the survivors, and the measured rate climbs toward
+100% — the metric improves precisely because the failures were erased. Any
+retention job that deletes rows silently corrupts §9's funnel.
+
+So the operation is **anonymisation in place**, not deletion. LGPD Art. 12 §1:
+anonymised data falls outside the law entirely, provided re-identification would
+require unreasonable effort.
+
+What is cleared: `customer_name`, `customer_document`, and the contact keys
+inside `metadata_info` (`telefone`, `customer_phone`, `whatsapp_contato`,
+`booking_name`, `observacoes`, `conversation_id` — see E.2).
+
+What survives: `status`, `origin`, `check_in_date`, `criado_em`, the item links
+and the price snapshots. Every field §9 counts on.
+
+### 10.4 The part that makes this harder than it looks
+
+**Anonymising the reservation does not anonymise the audit trail.**
+
+`ReservaService._SNAPSHOT_FIELDS` includes `customer_name` and
+`customer_document`, and `AuditService.log()` writes them into
+`previous_state`/`new_state` on every create and every edit.
+
+Measured 2026-08-17: **2,476 audit rows carry `customer_document`.**
+
+Clearing the `Reserva` row leaves every CPF sitting in the audit log. Three ways
+out, none free:
+
+| Approach | Cost |
+|---|---|
+| Anonymise the matching audit rows too | The audit trail stops being immutable, which is the property it exists for |
+| Stop snapshotting the two PII fields | Loses the ability to prove what a customer's name was changed *from* — the reason the snapshot exists |
+| Redact PII from snapshots at write time, keeping a one-way hash | Preserves "did this field change" without keeping the value; loses "changed from what" |
+
+**The third is the recommended direction**, and it is worth noting that it only
+helps rows written *after* the change. The existing 2,476 need a one-off pass
+regardless of which option is chosen.
+
+This choice must be made before the job is written. Building the anonymiser
+first and discovering the audit log afterwards would mean a second migration
+over the same rows.
+
+### 10.5 A second-order effect worth stating
+
+Anonymising at 7 days means **a customer who abandons cannot be contacted after
+day 7** — no recovery e-mail, no "you left something behind" WhatsApp. That is a
+real commercial cost, and it is the direct consequence of the rule, not an
+oversight.
+
+If recovery outreach is wanted, the retention window is the lever: 7 days is a
+choice, and a longer one needs a stated purpose under Art. 6, I to justify it.
+
+### 10.6 Re-identification, honestly
+
+Clearing the name and CPF leaves date, items and total. At ~100 abandonments a
+month, an operator with the till records could plausibly re-identify a specific
+booking by matching a date and an amount.
+
+Art. 12 §1 sets the bar at *reasonable effort*, so this may not qualify as
+anonymised in the strict sense. If it must, the surviving fields need
+coarsening — `criado_em` to a date rather than a timestamp is the usual first
+step. **Flagged, not decided.**
+
+### 10.7 Scope when this is picked up
+
+1. Decide the audit-snapshot question (§10.4) — blocking, do this first
+2. `ReservaService.anonimizar_abandonadas(dias=7)` — service layer, audited, tested
+3. Scheduled job, daily, alongside the existing `finalizar_ausencias` cron
+4. One-off pass over the 530 existing rows and the 2,476 audit rows
+5. Verify §9's conversion query still returns the same numbers before and after
 
 ---
 
@@ -866,7 +1454,7 @@ plan and deserves the scrutiny §6.7 was absorbing (Appendix D).
 | **0** | Host capacity ✅ · restart policy ✅ · URL inventory ✅ · CDN decision ✅ · secrets audit ✅ *(found shared prod↔staging secrets — rotation still pending, §6.6)* | 🟡 **effectively closed.** OpenAPI spec moved to Phase 2 — see note | — |
 | **1a** | Landing CMS schema + trigger, `LandingPageService`, `/api/public/pages`, revalidation worker, block registry, `[[...slug]]`, contract tests | ✅ **committed** (`8d34ff8`) and **applied to staging** (`b937ac8c5a82`). Not pushed. | — |
 | **1b** | `sistur-web` container + Dockerfile + compose, design tokens, `trailingSlash`, apex domain, sitemap, 301 map (~8 URLs), Redis cacheHandler (F4), admin UI + `PUT` endpoint for JSONB | 🔲 not started | — |
-| **2** | Port camping + day-use forms to React, MP integration, **WordPress runtime deletion** | 🔲 **now the highest-risk phase** — see Appendix D | Phase 1b |
+| **2** | **Recreate** the reservation form (§7) + funnel analytics (§9), guarded by the golden-payload net (§8); then the event form absorbing the seasonal variants; then **WordPress runtime deletion** | 🔲 **highest-risk phase** — specified in §7–9, current state in Appendix D | Phase 1b |
 | **3** | `Cliente` model + portal auth API in Sistur; then `(client-area)` | 🔲 | Phase 2, and backend capacity |
 
 > **OpenAPI moved out of Phase 0.** It was listed there because §6.4 flags that the Zod schemas
@@ -929,10 +1517,11 @@ surface — they are proven in production.
 | `migrations/versions/b937ac8c5a82_*.py` | **Hand-written** — autogenerate output was unusable (§4.7 item 4) |
 | `Landing_plan.md` | This document |
 
-### Frontend (`/root/apps/sistur-web/`) — ❌ not committed, by decision
+### Frontend — ✅ published to `github.com/Jordanpsx/Sistur-web` (separate repository)
 
-Source only, on the host filesystem. It will become a separate project; there is no repository,
-no `package.json`, no `Dockerfile` and no compose service, and it is not deployed.
+Version-controlled as of 2026-08-04 (`6860e21`, branch `main`). Still **source only**: no
+`package.json`, no `tsconfig.json`, no `Dockerfile`, no CI, and **the TypeScript has never been
+compiled or run**. Not deployed.
 
 | File | Role |
 |---|---|
@@ -942,9 +1531,10 @@ no `package.json`, no `Dockerfile` and no compose service, and it is not deploye
 | `src/components/blocks/index.tsx` | Block → component registry |
 | `src/app/api/revalidate/route.ts` | HMAC-verified webhook receiver |
 
-> ⚠️ **These five files have no version control and no backup.** The contract test
-> `tests/test_landing_block_contract.py` also skips silently when `sistur-web` is absent, so a
-> loss would be quiet. Accepted deliberately while the project is short-lived scaffolding.
+> ⚠️ **The contract now spans two repositories.** `tests/test_landing_block_contract.py` lives here
+> but reads `../sistur-web`, and **skips silently when that directory is absent**. A green test run
+> is therefore not proof the Python ≡ Zod ≡ React contract holds — it may mean the checkout is
+> simply missing. CI must clone both repositories side by side, or the guard is decorative.
 
 ### Known gaps in 1a
 
@@ -1002,20 +1592,222 @@ The three questions it must still answer:
 
 1. **The 528 `orcamento` records.** Migrate to Sistur, export as a dead archive, or discard? They are
    the only customer data that exists solely in WordPress. Deleting the runtime deletes them.
-2. **`class-c6bank-pix.php`.** Confirm it is genuinely dormant before removing the plugin — an
-   unnoticed live payment path would be the worst possible thing to delete.
+2. **The Mercado Pago `notification_url`** — see D.4. This replaces `class-c6bank-pix.php` as the
+   top deletion risk; an earlier revision of this appendix named the wrong artefact.
 3. **Payment parity.** Sistur's Mercado Pago flow must cover everything the forms do today
    (PIX generation, status polling) before WordPress goes away.
+4. **Scope.** The forms are **three** wizards (day-use, camping, **evento**) plus seasonal variants
+   (`reveillon-2026`, `namorados`, `vinhedo`) — ~9,400 lines of jQuery over a shared 917-line wizard
+   base, backed by **33 public (`nopriv`) AJAX handlers**. Appendix A's one-line "port camping +
+   day-use forms" is the largest under-estimate in this document. Several handlers are visibly
+   duplicated (`enviar_orcamento` / `rcg_enviar_orcamento`, two PIX-preview variants, three price
+   calculators), so the live surface is smaller — but it needs triage before anyone estimates.
+
+> ⚠️ `rcg_buscar_cpf` is a **`nopriv`** handler that looks up by CPF. If it returns customer data,
+> that is an enumeration vector — Brazilian CPFs are check-digit-verifiable and widely leaked.
+> Review before reproducing it in any new frontend.
 
 **This is now the highest-risk phase in the plan** — it touches the revenue path — and it is the
 least specified. The scrutiny §6.7 was absorbing belongs here.
 
-### D.4 Deletion checklist (Phase 2 exit)
+### D.4 Payment and status synchronisation — WordPress is **not** in the loop
 
+*Audited 2026-08-04. This is the part of the system most likely to be broken by accident during
+Phase 2, and the part least visible from reading the repository.*
+
+The reservation status changes **by itself** while the customer pays. The mechanism is a
+server-to-server webhook that does not involve WordPress at all:
+
+```
+CHANNEL 1 — AUTHORITATIVE (changes the status)
+  Mercado Pago ──POST──▶ administrativo.cachoeiradogirassol.com.br
+                          /api/v1/payments/webhook            ← WordPress absent
+
+CHANNEL 2 — COSMETIC (only so the open tab notices)
+  Browser ──poll──▶ WP admin-ajax ──▶ Sistur /api/v1/payments/status/<id>
+```
+
+**Creation.** The Brick submits to WP `admin-ajax?action=rcg_process_mercadopago`, which relays to
+Sistur `/api/v1/payments/process` with the Bearer token — **the token never reaches the browser**.
+Sistur creates a `PaymentTransaction`, flushes to obtain `txn.id`, and sends it to Mercado Pago as
+**`external_reference`**. PIX gets a 12-minute expiry. The returned `qr_code_base64` / `ticket_url`
+are persisted to `Reserva.pix_data` and passed back up to the browser.
+
+**Confirmation.** Mercado Pago calls Sistur's webhook. Sistur **re-queries the Mercado Pago API for
+the real status rather than trusting the notification payload**, resolves the transaction by
+`external_reference` (with a legacy fallback via `Reserva.payment_id`), and calls
+`_recalcular_saldo_reserva()` — which is what moves the reservation `PENDING → PAID`. The customer
+can close the tab mid-payment and the reservation still confirms.
+
+Design points worth preserving in any rewrite:
+
+- Never trusts the webhook payload — always re-queries. Guards against forged notifications.
+- `external_reference` is the **transaction** UUID, not the reservation id, so redelivery and
+  concurrent paths stay idempotent per transaction.
+- Returns HTTP 200 even when nothing was done, because Mercado Pago retries otherwise.
+- Missing `MP_ACCESS_TOKEN` writes an `IntegrationLog` (`SISTUR_SYNC` / `WEBHOOK_CONFIG_ERROR`)
+  whose message states outright that the customer paid and the reservation will never leave
+  `PENDING`. The silent-failure mode was anticipated.
+
+#### ⚠️ The `notification_url` is configured outside the codebase
+
+**Sistur never sets `notification_url`** — the string does not appear anywhere in `app/`. It relies
+on the URL configured in the **Mercado Pago dashboard**. WordPress, by contrast, *does* set it per
+payment, to `https://cachoeiradogirassol.com.br/wp-json/rcg/v1/mp-webhook` — a handler that operates
+on the frozen `orcamento` post type and is therefore inert.
+
+Per the system operator (2026-08-04, **recollection — confirm in the dashboard before Phase 2**):
+Mercado Pago notifies Sistur directly at `administrativo.cachoeiradogirassol.com.br`, and a second
+URL is configured for the test environment. Verified independently: that endpoint is publicly
+reachable and returns `400` to an empty payload — the expected branch.
+
+If that recollection is wrong and the dashboard points at anything WordPress serves, deleting the
+runtime produces the worst available failure: **the customer pays, Mercado Pago cannot deliver the
+notification, and the reservation stays `PENDING` for ever.** Silent on both sides.
+
+**Implication for Next.js:** none. WordPress is not in the authoritative path, so replacing it swaps
+only the polling relay. The webhook remains Mercado Pago → Sistur, provided the dashboard URL is
+left alone.
+
+### D.5 Deletion checklist (Phase 2 exit)
+
+- [ ] **Confirm the Mercado Pago dashboard `notification_url` points at Sistur, not WordPress** (D.4)
 - [ ] Confirm C6 PIX is dormant
-- [ ] Decide and execute the `orcamento` archive
+- [ ] Decide and execute the `orcamento` archive — **472 CPFs, 472 e-mails, 520 phones**, with no
+      active purpose since 2026-03-22. Retaining them is already an Art. 15/16 matter (Appendix E)
+- [ ] Close the unauthenticated `buscar-cpf` REST route (Appendix E.4) — one line, breaks nothing
 - [ ] Verify payment parity in staging
 - [ ] Repoint DNS: apex → `sistur-web`, with `trailingSlash: true` and the ~8 301s live
 - [ ] Watch Search Console for one full crawl cycle
 - [ ] **Then** stop and remove `cachoeira-wordpress-prod`, `cachoeira-db-prod`,
       `cachoeira-wordpress-test`, `cachoeira-db-test` → **frees ≈ 2.0 GiB**
+
+---
+
+## Appendix E — LGPD findings (audited 2026-08-04, **deferred by decision**)
+
+> **Decision, 2026-08-04:** this is deferred. Most of it will be resolved by the WordPress →
+> Next.js transition, and how the data is handled afterwards will be decided post-transition.
+> Recorded here so the findings are not lost, not as a work item for now.
+>
+> **One exception is called out below** because it differs in kind rather than degree.
+
+### E.1 Why storage alone is already an infraction
+
+LGPD is not a breach-notification law. Art. 5, X defines *tratamento* to include "coleta, …
+**armazenamento**, … eliminação" — holding data **is** processing. So two independent families of
+infraction exist:
+
+| Exists from storage alone | Triggered by exposure |
+|---|---|
+| Art. 7 / Art. 11 — a legal basis is required for every operation | Art. 46 — security measures |
+| Art. 6, I and III — purpose and necessity | Art. 48 — duty to notify ANPD and subjects |
+| **Art. 15/16 — elimination once the purpose ends** | |
+| Art. 9 — the subject must have been informed | |
+
+Two consequences that are easy to get wrong:
+
+- **Harm is not required** for an administrative infraction (Art. 52). Harm belongs to civil
+  liability (Art. 42), a separate track. "Nothing leaked, so nothing happened" does not hold.
+- **Exposure does not create the infraction — it multiplies the sanction.** Art. 52 §1 weighs
+  gravity, repetition, cooperation and *whether mitigating measures were adopted*.
+
+### E.2 Personal data held
+
+| Location | Fields |
+|---|---|
+| `Reserva` | `customer_name`, `customer_document` (CPF) |
+| `Reserva.metadata_info` (JSON) | `telefone`, `customer_phone`, `whatsapp_contato`, `booking_name`, `observacoes`, `conversation_id` |
+| `BlacklistEntry` | name, CPF, phone, e-mail |
+| `IntegrationLog` | `customer_name`, `ip_address` |
+| `Funcionario` | name, CPF, e-mail, phone, `foto` |
+| `TransacaoEstoque`, `PerdaEstoque` | `ip_address` |
+| Ponto | employee GPS at punch time |
+| WordPress `orcamento` | **472 CPFs · 472 e-mails · 520 phones** |
+
+**Sensitive data (Art. 5, II):** `TipoAusencia.ATESTADO` is health-related — it records that an
+employee had a medical event. It needs an Art. 11 basis rather than Art. 7; labour-law obligation
+(Art. 11, II, "a") supplies one, but sensitive data also implies stricter security and likely a
+DPIA (Art. 38).
+
+**Not sensitive:** `Funcionario.foto` is commented in the source as a profile photo URL. It is not
+biometric. It would become so the day it is used to identify someone.
+
+### E.3 Findings
+
+| # | Finding | Evidence | Article |
+|---|---|---|---|
+| 1 | ⚠️ **WordPress `/wp-json/rcg/v1/buscar-cpf` is unauthenticated** and returns name, e-mail, phone, birth date, address and booking history for any CPF | `'permission_callback' => '__return_true'`; endpoint tested live, responds; 472 CPFs reachable | Art. 46, Art. 6 VII/VIII |
+| 2 | Nothing is ever eliminated | No purge/anonymisation routine anywhere; `deleted_at` is soft-delete; 5 scheduled jobs, none for retention | Art. 15/16, Art. 6 III |
+| 3 | No read auditing | `AuditAction.view` exists in the enum, emitted **0 times**; `export` emitted once | Art. 37, Art. 6 X |
+| 4 | `SECRET_KEY` and `QR_SERVICE_TOKEN` identical prod↔staging | Same hash on both; staging is on a public domain | Art. 46 |
+| 5 | PII accumulating inside `metadata_info` JSON | See E.3.1 — measured, not asserted | Art. 6 III |
+
+#### E.3.1 Clearing the CPF alone would anonymise nothing
+
+LGPD protects *information relating to an identifiable person* (Art. 5, I), not a list of field
+types. Name and phone sit in the same tier as CPF — and **none of the three is sensitive data**;
+Art. 5, II is exhaustive and lists health, biometric, racial, religious, political, union, sexual
+life and genetic. CPF is a direct identifier, not sensitive data. The only sensitive data held is
+`TipoAusencia.ATESTADO`.
+
+Measured against the 2,370 reservations in staging, if anonymisation cleared only
+`customer_document`:
+
+| Would survive | Rows | % |
+|---|---|---|
+| `customer_name` | **2,370** | **100%** |
+| `metadata_info.telefone` | **1,983** | **84%** |
+| `metadata_info.observacoes` (free text) | 1,685 | 71% |
+| `metadata_info.conversation_id` | 52 | — |
+| `booking_name` | 13 | — |
+| `whatsapp_contato` / `customer_phone` | 7 | — |
+
+Three traps this exposes:
+
+- **`conversation_id` is a pointer back to the identity.** It resolves to a Chatwoot conversation
+  keyed by phone number. Art. 5, I covers the *identifiable*, not only the identified — clearing
+  the phone from the reservation while leaving the pointer does not break the link.
+- **`observacoes` is free text in 1,685 rows.** Nobody knows what is in there: a companion's name,
+  a plate number, a health remark. Free text cannot be anonymised by rule — either the field goes
+  entirely, or the risk is accepted knowingly.
+- **Art. 12 §1** treats data as anonymised only when reversal is impossible by reasonable means. A
+  row with the CPF cleared and the phone intact is trivially reversible, so it remains personal
+  data and stays under the whole of the law.
+
+Practical harm differs even though the legal tier does not: CPF enables fraud and credit in
+someone's name, phone enables phishing and SIM swap, name plus address enables physical targeting
+— and the **combination** is what carries resale value. This is why finding 1 is worse than "472
+CPFs": it returns a complete profile in a single response.
+
+**Verified as correct**, and worth stating because these are usually the severe ones: no card data
+is stored (`PaymentTransaction` holds `mp_payment_id`, `qr_code`, `status`, `amount` — no PAN, no
+CVV); the Sistur token never reaches the browser; and Sistur has **no** exposure route equivalent to
+the WordPress one — all 23 routes without an auth decorator were checked individually and are either
+public by design with no PII, or guarded in-body.
+
+### E.4 The one item that is different in kind
+
+Findings 2–5 are governance debt: the risk accrues slowly and predictably, and deferring them to the
+transition is a defensible call.
+
+**Finding 1 is not accruing risk — it is an open door.** Brazilian CPFs circulate in bulk leaks, so
+it is practically exploitable without guessing. The fix is one line and **breaks nothing**: no
+JavaScript in the plugin references `wp-json`, `rcg/v1` or `buscar-cpf`, so the REST route is orphaned
+— the form uses the `admin-ajax` path, which at least checks a nonce.
+
+```php
+// includes/class-rcg-rest-api.php
+'permission_callback' => '__return_true',   →   '__return_false',
+```
+
+Deferring this one is a different bet from deferring the others, because the downside is
+discontinuous rather than gradual, and Art. 52 §1 weighs whether mitigating measures were adopted.
+
+### E.5 Not assessable from the code
+
+Organisational obligations, unknown: published privacy policy (Art. 9), designated and publicly
+identified DPO (Art. 41), a channel for data-subject rights (Art. 18), the formal register of
+processing operations (Art. 37), and a DPIA (Art. 38) — likely required given the health data.
+
+*None of the above is legal advice. It records what the code does and which article it touches.*

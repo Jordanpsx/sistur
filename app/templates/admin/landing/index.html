@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<!--
+  Copyright (c) 2026 Jordan Barbosa Machado — All Rights Reserved
+  Landing CMS — lista de páginas do site público
+-->
+<html lang="pt-BR">
+
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>{{ company_name }} | Site</title>
+  {% include '_design_system.html' %}
+  <style>
+    * { box-sizing: border-box; }
+    body { font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+           background: var(--c-bg); color: var(--c-text); margin: 0; }
+    .wrap { max-width: 880px; margin: 0 auto; padding: 1.5rem 1rem 4rem; }
+    .topbar { background: var(--c-surface); border-bottom: 1px solid var(--c-border); }
+    .topbar-inner { max-width: 880px; margin: 0 auto; padding: 0 1rem; height: 60px;
+                    display: flex; align-items: center; gap: .75rem; }
+    .voltar { min-height: 44px; display: inline-flex; align-items: center;
+              color: var(--c-text-muted); text-decoration: none; font-size: .875rem; }
+    .voltar:hover { color: var(--c-text); }
+    h1 { font-size: 1.25rem; margin: 0; }
+    .pagina { display: flex; align-items: center; gap: .75rem; flex-wrap: wrap;
+              padding: .9rem 1rem; border-bottom: 1px solid var(--c-border);
+              text-decoration: none; color: inherit; min-height: 44px; }
+    .pagina:last-child { border-bottom: none; }
+    .pagina:hover { background: var(--c-surface-2); }
+    .caminho { font-family: ui-monospace, monospace; font-size: .8125rem;
+               color: var(--c-text-muted); }
+    .nome { font-weight: 600; font-size: .9375rem; }
+    .cresce { flex: 1 1 auto; min-width: 0; }
+  </style>
+</head>
+
+<body>
+  <div class="topbar">
+    <div class="topbar-inner">
+      <a href="/portal/" class="voltar">← Portal</a>
+      <h1>Site</h1>
+    </div>
+  </div>
+
+  <div class="wrap">
+    <p class="ds-hint" style="margin: 0 0 1rem;">
+      Estas são as páginas do site público. O que você editar aqui só aparece
+      depois de publicar.
+    </p>
+
+    <div class="ds-card" style="padding: 0; overflow: hidden;">
+      {% for p in paginas %}
+        <a class="pagina" href="{{ url_for('landing.editar', page_id=p.id) }}">
+          <span class="cresce">
+            <span class="nome">{{ p.seo_title or (p.nav_label or ('Home' if not p.slug else p.slug)) }}</span><br>
+            <span class="caminho">/{{ p.slug }}{{ '' if not p.slug else '/' }}</span>
+          </span>
+          {% if p.noindex %}
+            <span class="ds-badge">não indexada</span>
+          {% endif %}
+          {% if p.status == 'published' %}
+            <span class="ds-badge ds-badge-success">publicada</span>
+          {% elif p.status == 'draft' %}
+            <span class="ds-badge ds-badge-warning">rascunho</span>
+          {% else %}
+            <span class="ds-badge">{{ p.status }}</span>
+          {% endif %}
+        </a>
+      {% else %}
+        <p style="padding: 2rem 1rem; text-align: center; color: var(--c-text-muted);">
+          Nenhuma página cadastrada ainda.
+        </p>
+      {% endfor %}
+    </div>
+  </div>
+</body>
+</html>

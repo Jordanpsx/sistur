@@ -32,7 +32,7 @@ from app.models.reservas import (
     ReservaConfig,
     BillingType,
 )
-from app.models.calendario import GlobalEvent, TipoEvento
+from app.services.calendar_service import CalendarService
 from sqlalchemy import or_
 
 
@@ -429,69 +429,43 @@ class ReservaPricingService:
 
     @staticmethod
     def _load_holidays(check_in: date, check_out: date) -> set[date]:
-        """Retorna conjunto de datas de feriado no intervalo [check_in, check_out).
+        """Retorna as datas especiais (tarifa diferenciada) em [check_in, check_out).
 
-        Consulta a tabela GlobalEvent uma única vez para todo o range, evitando
-        N queries ao banco (uma por dia). Respeita feriados recorrentes anuais.
+        Delega ao `CalendarService`, obedecendo ao mandato do CLAUDE.md: toda
+        consulta de datas especiais passa pelo Calendário Global — nunca por
+        tabelas próprias de feriado por módulo.
 
-        Obedece ao mandato do CLAUDE.md: toda consulta de feriados deve usar
-        CalendarService/GlobalEvent — nunca tabelas próprias de feriado por módulo.
+        O gatilho é o flag `afeta_precificacao`, NÃO o tipo do evento: feriado
+        nacional, feriado local e alta temporada valem igual desde que o flag
+        esteja ligado. Eventos cadastrados só para fins de folha de ponto
+        (`afeta_precificacao=False`) não afetam o cálculo de preços.
 
-        Somente eventos com `afeta_precificacao=True` são incluídos. Feriados
-        cadastrados apenas para fins de folha de ponto (afeta_precificacao=False)
-        não afetam o cálculo de preços.
+        O nome é mantido por compatibilidade com os chamadores existentes
+        (`bot_api`), mas a semântica é "data especial", não só feriado.
 
         Args:
             check_in:  Primeira diária cobrada (inclusive).
             check_out: Último dia do booking (exclusive — checkout não é cobrado).
 
         Returns:
-            Set de `date` que são feriados dentro do intervalo.
+            Set de `date` com tarifa especial dentro do intervalo.
         """
-        _HOLIDAY_TYPES = (TipoEvento.NATIONAL_HOLIDAY, TipoEvento.LOCAL_HOLIDAY)
-
-        rows = (
-            db.session.query(GlobalEvent.data_evento, GlobalEvent.recorrente_anual)
-            .filter(
-                GlobalEvent.tipo.in_(_HOLIDAY_TYPES),
-                GlobalEvent.afeta_precificacao.is_(True),
-                or_(
-                    db.and_(
-                        GlobalEvent.data_evento >= check_in,
-                        GlobalEvent.data_evento < check_out,
-                    ),
-                    GlobalEvent.recorrente_anual.is_(True),
-                ),
-            )
-            .all()
-        )
-
-        holiday_set: set[date] = set()
-        current = check_in
-        while current < check_out:
-            for row_date, recorrente in rows:
-                if recorrente:
-                    if row_date.month == current.month and row_date.day == current.day:
-                        holiday_set.add(current)
-                        break
-                else:
-                    if row_date == current:
-                        holiday_set.add(current)
-                        break
-            current += timedelta(days=1)
-
-        return holiday_set
+        return CalendarService.datas_que_afetam_preco(check_in, check_out)
 
     @staticmethod
     def _price_for_day(day: date, item: ReservaItem, holiday_set: set[date]) -> Decimal:
         """Retorna o preço correto para um dia específico respeitando tiered pricing.
 
         Ordem de prioridade:
-            1. Feriado   → item.price_holiday  (prioridade máxima)
+            1. Data especial → item.price_holiday  (prioridade máxima)
             2. Fim de semana (Sáb=5, Dom=6) → item.price_weekend
             3. Dia de semana (Seg–Sex, weekday 0–4) → item.price_weekday
         Cada nível faz fallback para item.price quando o campo for NULL.
         Sexta-feira (weekday=4) é dia útil — NÃO é fim de semana.
+
+        "Data especial" é qualquer evento do Calendário Global com
+        `afeta_precificacao=True` — feriado nacional/local ou alta temporada.
+        A coluna `price_holiday` mantém o nome por compatibilidade de schema.
 
         Usado por FIXED (check-in como referência), PER_DAY (cada diária),
         e DAILY_PRORATED_HOURLY (check-in como referência da tarifa base).
@@ -499,7 +473,7 @@ class ReservaPricingService:
         Args:
             day:         Data de referência para o lookup de tarifa.
             item:        ReservaItem com os campos de preço opcionais.
-            holiday_set: Conjunto de datas de feriado pré-carregado.
+            holiday_set: Conjunto de datas especiais pré-carregado.
 
         Returns:
             Decimal com o preço aplicável para o dia.

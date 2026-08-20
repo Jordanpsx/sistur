@@ -169,8 +169,11 @@ class TestGerarOcorrencia:
         """D34: papel de pessoa muda demais para ficar congelado na receita."""
         with app.app_context():
             eq = _equipe()
-            m = TarefaMoldeService.criar("Rotina", "SEMANA", equipe_id=eq.id, ator_id=None)
-            t = TarefaMoldeService.gerar_ocorrencia(m.id, referencia=date(2026, 8, 5))
+            inicio = date.today() - timedelta(days=7)
+            m = TarefaMoldeService.criar(
+                "Rotina", "SEMANA", equipe_id=eq.id, data_inicio=inicio, ator_id=None
+            )
+            t = TarefaMoldeService.gerar_ocorrencia(m.id, referencia=inicio)
 
             assert t.equipe_id == eq.id
             assert t.responsaveis == []

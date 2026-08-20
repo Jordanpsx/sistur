@@ -396,6 +396,21 @@ class MercadoPagoService:
             "external_reference": txn.id,
         }
 
+        # Diz ao Mercado Pago QUAL ambiente deve receber a notificação.
+        #
+        # Sem isto o MP usa o webhook cadastrado na conta, que é único para toda
+        # a conta e aponta para produção. Uma cobrança criada no staging era paga
+        # de verdade, a notificação chegava em produção, e lá a transação não
+        # existia — registrada como WEBHOOK_ORPHAN_TRANSACTION e descartada. A
+        # reserva do staging ficava PENDING até alguém reprocessar na mão,
+        # enquanto o cliente olhava um QR code já pago.
+        #
+        # Ausente, o comportamento é o de antes (webhook da conta), então não
+        # quebra nada onde a variável não estiver definida.
+        notification_url = os.environ.get("MP_NOTIFICATION_URL", "").strip()
+        if notification_url:
+            payment_data["notification_url"] = notification_url
+
         if is_pix:
             expiry = datetime.now(timezone.utc) + timedelta(minutes=12)
             payment_data["date_of_expiration"] = expiry.strftime(
@@ -623,6 +638,12 @@ class MercadoPagoService:
             "expires": True,
             "expiration_date_to": expires_at_str,
         }
+
+        # Mesmo motivo do fluxo de pagamento direto: sem isto a notificação deste
+        # link vai para o webhook da conta, que aponta para um único ambiente.
+        _notification_url = os.environ.get("MP_NOTIFICATION_URL", "").strip()
+        if _notification_url:
+            preference_data["notification_url"] = _notification_url
 
         # ── Chama a API do Mercado Pago ──────────────────────────────────────────
         sdk = cls._sdk()

@@ -308,6 +308,36 @@
       font-family: inherit; line-height: 1.5; background: var(--c-surface); color: var(--c-text);
     }
     .form-textarea-alt { background: var(--c-surface-2); }
+
+    /* Anotação do cliente — leitura apenas. Fica visualmente separada do campo
+       do operador para que ninguém confunda o que pode editar. */
+    .nota-cliente {
+      margin: 0 0 1rem;
+      padding: 1rem 1.25rem;
+      border-left: 3px solid var(--c-primary);
+      border-radius: 0 8px 8px 0;
+      background: var(--c-surface-2);
+    }
+    .nota-cliente figcaption {
+      text-align: center;
+      text-transform: uppercase;
+      letter-spacing: .06em;
+      font-size: .75rem;
+      font-weight: 700;
+      color: var(--c-text-muted);
+      margin-bottom: .75rem;
+    }
+    .nota-cliente blockquote {
+      margin: 0;
+      font-size: .9375rem;
+      line-height: 1.6;
+      color: var(--c-text);
+      /* Preserva as quebras de linha que o cliente digitou. */
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+    }
+    .nota-cliente blockquote::before { content: "\201C"; }
+    .nota-cliente blockquote::after  { content: "\201D"; }
     .notes-save-btn      { padding: .4rem 1rem; background: var(--c-primary); color: white; border: none; border-radius: var(--radius-sm); font-size: .8125rem; font-weight: 600; cursor: pointer; min-height: 36px; }
     .notes-save-btn-muted { padding: .4rem 1rem; background: var(--c-text-muted); color: white; border: none; border-radius: var(--radius-sm); font-size: .8125rem; font-weight: 600; cursor: pointer; min-height: 36px; }
 
@@ -942,11 +972,26 @@
     </div>
     {% endif %}
 
-    <!-- Anotações do Operador -->
+    <!-- Anotações da Reserva -->
     <div class="card" style="margin-bottom:1.5rem;">
       <h2 class="section-title">
-        <svg class="r-icon r-icon-note" width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19.5V5a2 2 0 0 1 2-2h12v18H6a2 2 0 0 1-2-1.5Z"/><path d="M8 7h6"/><path d="M8 11h8"/></svg> Anotações do Operador
+        <svg class="r-icon r-icon-note" width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19.5V5a2 2 0 0 1 2-2h12v18H6a2 2 0 0 1-2-1.5Z"/><path d="M8 7h6"/><path d="M8 11h8"/></svg> Anotações da Reserva
       </h2>
+
+      {#
+        O que o cliente escreveu no formulário do site, vindo de
+        metadata_info.observacoes. Renderizado como texto, não como campo: o
+        operador acrescenta a anotação dele no textarea abaixo e não tem como
+        apagar esta — ela nem chega ao formulário que ele envia.
+      #}
+      {% set obs_cliente = (reserva.metadata_info or {}).get('observacoes') %}
+      {% if obs_cliente %}
+      <figure class="nota-cliente">
+        <figcaption>{{ reserva.customer_name or 'Cliente' }}</figcaption>
+        <blockquote>{{ obs_cliente }}</blockquote>
+      </figure>
+      {% endif %}
+
       <textarea id="notas-textarea" rows="4" class="form-textarea"
                 placeholder="Adicione anotações internas sobre esta reserva…">{{ reserva.notas_operador or '' }}</textarea>
       <div style="display:flex;align-items:center;gap:.75rem;margin-top:.5rem;">

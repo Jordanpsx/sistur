@@ -20,7 +20,10 @@
   Avisos <em>locais</em> afetam apenas o local escolhido.<br>
   <strong>Bloqueia reserva</strong> — impede qualquer nova reserva no período.
   <strong>Bloqueia itens</strong> — torna itens indisponíveis no seletor. Selecione itens
-  específicos ou deixe em branco para bloquear todos.
+  específicos ou deixe em branco para bloquear todos.<br>
+  <strong>Repetir todo(a) X</strong> — em vez de um aviso para o intervalo inteiro, bloqueia
+  só as ocorrências desse dia da semana dentro do período (ex.: "toda quarta-feira, de
+  01/09 a 31/12" num único aviso).
 </div>
 
 {# ══════════════════════════════════════════════════════════════════════
@@ -28,6 +31,11 @@
 ══════════════════════════════════════════════════════════════════════ #}
 {% set source_map = {} %}
 {% for s in sources %}{% if source_map.update({s.id: s.name}) %}{% endif %}{% endfor %}
+
+{# Dias da semana na convenção de date.weekday(): 0=segunda ... 6=domingo.
+   Sábado e domingo não levam o sufixo "-feira" em português — nomes completos aqui. #}
+{% set weekday_labels = ['Segunda-feira', 'Terça-feira', 'Quarta-feira', 'Quinta-feira',
+                          'Sexta-feira', 'Sábado', 'Domingo'] %}
 
 {# JSON de itens por source para o JS filtrar o multi-select #}
 {% set items_json = {} %}
@@ -57,6 +65,7 @@
           <th>Evento / Motivo</th>
           <th>Início</th>
           <th>Fim</th>
+          <th>Recorrência</th>
           <th>Local</th>
           <th>Bloqueia reserva</th>
           <th>Bloqueia itens</th>
@@ -70,6 +79,15 @@
           <td><span class="font-semibold text-content">{{ notice.event_name }}</span></td>
           <td><span class="font-mono text-xs text-content-muted">{{ notice.start_date.strftime('%d/%m/%Y') }}</span></td>
           <td><span class="font-mono text-xs text-content-muted">{{ notice.end_date.strftime('%d/%m/%Y') }}</span></td>
+          <td>
+            {% if notice.recurring_weekday is not none %}
+              <span class="inline-block px-2 py-0.5 rounded-full text-xs font-semibold bg-indigo-100 dark:bg-indigo-800/40 text-indigo-700 dark:text-indigo-300">
+                {{ 'Todo' if notice.recurring_weekday >= 5 else 'Toda' }} {{ weekday_labels[notice.recurring_weekday] }}
+              </span>
+            {% else %}
+              <span class="text-content-muted text-xs">—</span>
+            {% endif %}
+          </td>
           <td>
             {% if notice.source_id %}
               <span class="inline-block px-2 py-0.5 rounded-full text-xs font-semibold bg-teal-100 dark:bg-teal-800/40 text-teal-700 dark:text-teal-300">
@@ -111,6 +129,7 @@
                 data-blocks-source="{{ 'true' if notice.blocks_source else 'false' }}"
                 data-blocks-items="{{ 'true' if notice.blocks_items else 'false' }}"
                 data-blocked-ids="{{ notice.blocked_item_ids | tojson if notice.blocked_item_ids else '' }}"
+                data-recurring="{{ notice.recurring_weekday if notice.recurring_weekday is not none else '' }}"
                 onclick="abrirEdicaoBtn(this)">
                 Editar
               </button>
@@ -183,6 +202,20 @@
         <label class="r-label r-label-req" for="new_end_date">Data de fim</label>
         <input type="date" id="new_end_date" name="end_date" required class="r-input">
         <p class="r-hint">Pode ser igual à data de início (aviso de dia único).</p>
+      </div>
+
+      <div>
+        <label class="r-label" for="new_recurring_weekday">Repetir todo(a)</label>
+        <select id="new_recurring_weekday" name="recurring_weekday" class="r-select">
+          <option value="">— Intervalo contínuo (sem recorrência) —</option>
+          {% for label in weekday_labels %}
+            <option value="{{ loop.index0 }}">{{ label }}</option>
+          {% endfor %}
+        </select>
+        <p class="r-hint">
+          Quando marcado, o aviso vale só nesse dia da semana dentro do período —
+          ex.: "toda quarta-feira, de 01/09 a 31/12" num único aviso.
+        </p>
       </div>
 
     </div>
@@ -261,6 +294,16 @@
             <label class="r-label r-label-req" for="edit_end_date">Fim</label>
             <input type="date" id="edit_end_date" name="end_date" required class="r-input">
           </div>
+        </div>
+
+        <div>
+          <label class="r-label" for="edit_recurring_weekday">Repetir todo(a)</label>
+          <select id="edit_recurring_weekday" name="recurring_weekday" class="r-select">
+            <option value="">— Intervalo contínuo (sem recorrência) —</option>
+            {% for label in weekday_labels %}
+              <option value="{{ loop.index0 }}">{{ label }}</option>
+            {% endfor %}
+          </select>
         </div>
 
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -358,17 +401,19 @@
       d.source ? parseInt(d.source) : null,
       d.blocksSource === 'true',
       d.blocksItems === 'true',
-      d.blockedIds ? JSON.parse(d.blockedIds) : null
+      d.blockedIds ? JSON.parse(d.blockedIds) : null,
+      d.recurring !== '' ? d.recurring : null
     );
   }
 
-  function abrirEdicao(id, eventName, startDate, endDate, sourceId, blocksSource, blocksItems, blockedItemIds) {
+  function abrirEdicao(id, eventName, startDate, endDate, sourceId, blocksSource, blocksItems, blockedItemIds, recurringWeekday) {
     const modal = document.getElementById('editModal');
     document.getElementById('editForm').action = `/reservas/admin/config/avisos/${id}/editar`;
     document.getElementById('edit_event_name').value = eventName;
     document.getElementById('edit_start_date').value = startDate;
     document.getElementById('edit_end_date').value = endDate;
     document.getElementById('edit_source_id').value = sourceId !== null ? String(sourceId) : '';
+    document.getElementById('edit_recurring_weekday').value = recurringWeekday !== null ? String(recurringWeekday) : '';
     document.getElementById('edit_blocks_source').checked = blocksSource;
 
     const blocksItemsEl = document.getElementById('edit_blocks_items');

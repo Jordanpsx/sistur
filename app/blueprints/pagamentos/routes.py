@@ -402,7 +402,7 @@ def payment_config():
     public_key = ConfiguracaoService.get(CHAVE_MP_PUBLIC_KEY) or ""
 
     if not public_key:
-        agora = time.monotonic()
+        agora = time.time()
         if agora - _ultimo_log_public_key > _CONFIG_LOG_THROTTLE_SEG:
             _ultimo_log_public_key = agora
             _registrar_log_erro(

@@ -70,6 +70,19 @@
         <svg class="r-icon r-icon-warning" width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg> Se o total aumentar, o status mudará automaticamente para PENDING ao salvar.
         {% endif %}
       </p>
+
+      <label class="r-label mt-4" for="manual_discount_percent">Desconto manual (%)</label>
+      <input type="text"
+             inputmode="decimal"
+             id="manual_discount_percent"
+             name="manual_discount_percent"
+             class="r-input"
+             value="{{ desconto_efetivo_pct if desconto_efetivo_pct else '' }}"
+             placeholder="0" />
+      <p class="r-hint">
+        Aplicado sobre o subtotal ao salvar. Deixe em branco para manter o desconto
+        atual da reserva; use 0 para removê-lo.
+      </p>
     </div>
 
     {# ── Dados do Cliente ── #}
@@ -522,7 +535,15 @@
   // ── Previsão de preço via API simulate ───────────────────────────────────
   const SIMULATE_SOURCE_ID       = {{ reserva.source_id or 'null' }};
   const SIMULATE_CATEGORY_ID     = {{ reserva.category_id or 'null' }};
-  const SIMULATE_MANUAL_DISC_PCT = {{ reserva.desconto_percentual_manual | float if reserva.desconto_percentual_manual else 0 }};
+
+  function currentManualDiscountPct() {
+    var input = document.getElementById('manual_discount_percent');
+    if (!input || !input.value.trim()) return 0;
+    var val = parseFloat(input.value.replace(',', '.'));
+    return isNaN(val) ? 0 : val;
+  }
+
+  document.getElementById('manual_discount_percent')?.addEventListener('input', updatePricePreview);
 
   const itemData = [
     {% for item in itens_disponiveis %}
@@ -606,7 +627,7 @@
         check_in_date:           ciVal,
         check_out_date:          coVal || ciVal,
         items:                   items,
-        manual_discount_percent: SIMULATE_MANUAL_DISC_PCT || undefined,
+        manual_discount_percent: currentManualDiscountPct() || undefined,
       };
       fetch('/reservas/api/public/simular', {
         method:  'POST',

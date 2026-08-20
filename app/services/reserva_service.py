@@ -17,6 +17,7 @@ import uuid
 from calendar import monthrange
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
+from typing import Any
 
 logger = logging.getLogger(__name__)
 
@@ -401,6 +402,30 @@ class ReservaService(BaseService):
                     seen_resource_ids.add(resource_id)
                     extra = resource_consumed_in_payload.get(resource_id, 0)
                     resource_consumed_in_payload[resource_id] = extra + quantity
+                elif cls._pool_compartilhado_ja_atribuido(
+                    source.id, item.group_id, seen_resource_ids
+                ):
+                    # Pool de capacidade compartilhado, já vinculado por outro
+                    # item desta mesma reserva. Segue com resource_id=None em vez
+                    # de recusar.
+                    #
+                    # É o caso de "Capacidade Day Use", o recurso que Inteira e
+                    # Meia-Entrada dividem por projeto (modelo de 3 camadas, ver
+                    # CLAUDE.md). O grupo tem um único recurso: o primeiro item o
+                    # consome e o segundo não encontrava nada, derrubando a
+                    # reserva mais comum que existe — dois adultos e uma criança
+                    # na mesma compra.
+                    #
+                    # Vincular o mesmo recurso duas vezes não é alternativa:
+                    # uq_reserva_resource_link proíbe (reserva_id, resource_id)
+                    # repetido. NULL é o que as reservas antigas já gravam — 48 e
+                    # 49 têm a Inteira com recurso e a Meia sem — e o constraint
+                    # aceita vários NULLs.
+                    #
+                    # Estoque finito não passa por aqui: duas churrasqueiras
+                    # diferentes continuam exigindo recursos distintos, e a falta
+                    # de um segue sendo overbooking de verdade.
+                    resource_id = None
                 else:
                     raise OverbookingError(
                         "Nenhum recurso físico disponível para este item no período.",
@@ -785,6 +810,30 @@ class ReservaService(BaseService):
             raise ValueError("Reserva não encontrada.")
 
         return reserva
+
+    @staticmethod
+    def desconto_efetivo_pct(reserva: Reserva) -> float:
+        """Percentual de desconto efetivamente aplicado a uma reserva.
+
+        Usa desconto_percentual_manual quando gravado. Caso contrário, deriva
+        da razão discount_amount/subtotal_amount — cobre reservas cujo desconto
+        veio embutido nos price_override enviados na criação (ex.: cupom do
+        plugin WordPress) e nunca foi capturado como percentual reutilizável.
+        Sem essa derivação, uma edição subsequente (mesmo que só troque o
+        status) recalcula os itens do zero e o desconto desaparece
+        silenciosamente, porque atualizar() só sabe herdar o campo percentual.
+
+        Args:
+            reserva: Instância de Reserva a inspecionar.
+
+        Returns:
+            Percentual de 0 a 100, arredondado a 2 casas. 0.0 se não há desconto.
+        """
+        if reserva.desconto_percentual_manual is not None:
+            return float(reserva.desconto_percentual_manual)
+        if reserva.subtotal_amount and reserva.discount_amount and reserva.subtotal_amount > 0:
+            return round(float(reserva.discount_amount / reserva.subtotal_amount * 100), 2)
+        return 0.0
 
     @classmethod
     def historico_versoes(cls, reserva_id: int) -> list[Reserva]:
@@ -1288,6 +1337,42 @@ class ReservaService(BaseService):
         db.session.commit()
 
     @classmethod
+    def nomes_de_ids(cls, source_id: Any, category_id: Any) -> tuple[str, str]:
+        """Resolve IDs de fonte e categoria para os nomes que ``criar`` espera.
+
+        ``criar`` recebe nomes porque cria a fonte quando ela não existe — um
+        comportamento útil para o balcão e perigoso para o site: um nome
+        digitado errado abriria um venue novo em silêncio. Consumidores externos
+        mandam IDs, e este método falha quando o ID não existe, em vez de
+        inventar.
+
+        Args:
+            source_id: ID da fonte.
+            category_id: ID da categoria, que precisa pertencer à fonte.
+
+        Returns:
+            Tupla ``(nome_da_fonte, nome_da_categoria)``.
+
+        Raises:
+            LookupError: Se a fonte ou a categoria não existir, estiver removida,
+                ou a categoria pertencer a outra fonte.
+        """
+        fonte = db.session.get(ReservaSource, source_id) if source_id else None
+        if fonte is None or fonte.deleted_at is not None:
+            raise LookupError("Local de reserva não encontrado.")
+
+        categoria = db.session.get(ReservaCategory, category_id) if category_id else None
+        if categoria is None or categoria.deleted_at is not None:
+            raise LookupError("Tipo de reserva não encontrado.")
+
+        # Sem esta checagem, um category_id de outro venue passaria e a reserva
+        # nasceria no lugar errado.
+        if categoria.source_id != fonte.id:
+            raise LookupError("Tipo de reserva não pertence a este local.")
+
+        return fonte.name, categoria.name
+
+    @classmethod
     def listar_fontes(cls) -> list[ReservaSource]:
         """Lista todas as fontes (venues) ativas com suas categorias.
 
@@ -1518,7 +1603,7 @@ class ReservaService(BaseService):
         if check_out < check_in:
             raise ValueError("check_out deve ser >= check_in.")
 
-        # Carregar statuses que bloqueiam recursos (exclui PENDING por política)
+        # Statuses de bloqueio permanente, vindos da configuração.
         _blocking_rows = (
             db.session.query(ReservaStatusConfig.internal_name)
             .filter(ReservaStatusConfig.blocks_resource.is_(True))
@@ -1529,7 +1614,28 @@ class ReservaService(BaseService):
         if not _blocking_names:
             _blocking_names = {"PAID"}
 
-        _status_conds = [Reserva.status == name for name in _blocking_names]
+        _status_conds = [
+            Reserva.status == name
+            for name in _blocking_names
+            if name not in cls._STATUS_COM_SOFT_LOCK
+        ]
+
+        # Soft lock: uma reserva não paga ocupa o recurso enquanto expires_at não
+        # vence. A mesma regra de `_verificar_estoque`, e pelo mesmo motivo —
+        # esta função agora responde ao formulário do site, e sem isto mostraria
+        # a Churrasqueira A4 como livre enquanto alguém está pagando por ela. Os
+        # dois clientes chegariam ao fim, e o segundo seria recusado na criação.
+        #
+        # O prazo é essencial nos dois sentidos: sem ele as PENDING abandonadas
+        # travariam recursos para sempre, e aplicá-lo aos demais status soltaria
+        # todas as reservas pagas, já que `expires_at` nunca é limpo no pagamento.
+        _status_conds.append(
+            and_(
+                Reserva.status == "PENDING",
+                Reserva.expires_at.isnot(None),
+                Reserva.expires_at > datetime.now(timezone.utc),
+            )
+        )
 
         # Encontrar reservas com sobreposição de datas nesta fonte
         effective_checkout = func.coalesce(Reserva.check_out_date, Reserva.check_in_date)
@@ -1835,6 +1941,38 @@ class ReservaService(BaseService):
         }
 
     @classmethod
+    def _pool_compartilhado_ja_atribuido(
+        cls, source_id: int, group_id: int, seen_resource_ids: set[int]
+    ) -> bool:
+        """Diz se o grupo é um pool compartilhado já vinculado neste payload.
+
+        Um recurso com ``stock_quantity`` nulo é capacidade ilimitada — vários
+        itens da mesma reserva podem consumi-lo. Quando ele já foi vinculado por
+        um item anterior, os seguintes não precisam de vínculo próprio.
+
+        Args:
+            source_id: ID da fonte (venue).
+            group_id: Grupo do item que não encontrou recurso livre.
+            seen_resource_ids: Recursos já vinculados neste request.
+
+        Returns:
+            True se o grupo tem um recurso de estoque ilimitado que já está em
+            ``seen_resource_ids``.
+        """
+        return (
+            db.session.query(ReservaResource.id)
+            .filter(
+                ReservaResource.source_id == source_id,
+                ReservaResource.group_id == group_id,
+                ReservaResource.deleted_at.is_(None),
+                ReservaResource.stock_quantity.is_(None),
+                ReservaResource.id.in_(seen_resource_ids or {-1}),
+            )
+            .first()
+            is not None
+        )
+
+    @classmethod
     def _auto_selecionar_recurso(
         cls,
         source_id: int,
@@ -1892,6 +2030,12 @@ class ReservaService(BaseService):
                 continue
 
         return None
+
+    # Status cujo bloqueio de recurso é temporário, limitado por expires_at.
+    # Separado de `ReservaStatusConfig.blocks_resource`, que é um bloqueio
+    # permanente: marcar PENDING lá faria uma reserva abandonada segurar o
+    # recurso indefinidamente.
+    _STATUS_COM_SOFT_LOCK = frozenset({"PENDING"})
 
     @classmethod
     def _verificar_estoque(
@@ -1974,8 +2118,39 @@ class ReservaService(BaseService):
         # (ex: "EM_USO", "DEPOSIT") que não existem no enum ReservaStatus.
         status_conditions = []
         for name in blocking_names:
+            if name in cls._STATUS_COM_SOFT_LOCK:
+                # Tratado abaixo, sempre com o prazo. Cair aqui faria uma
+                # PENDING vencida segurar o recurso para sempre.
+                continue
             # Comparação direta de string — funciona para enum e status customizados
             status_conditions.append(Reserva.status == name)
+
+        # Soft lock: uma reserva não paga segura o recurso enquanto expires_at
+        # não vence, e o solta sozinha depois.
+        #
+        # Esta condição é fixa, não vem de `blocks_resource`. PENDING está
+        # configurada com blocks_resource=false, e o efeito era grave: um cliente
+        # concluía o formulário e a churrasqueira continuava livre para quem
+        # chegasse depois — dá para reservar a mesma churrasqueira de estoque 1
+        # quantas vezes quiser, e os dois só descobrem no balcão.
+        #
+        # É também o que `verificar_disponibilidade` já fazia, então as duas
+        # funções discordavam: a tela dizia "esgotado" e a criação aceitava.
+        #
+        # O prazo é o ponto central. Sem ele as 530 PENDING abandonadas (a mais
+        # antiga de março) bloqueariam recursos para sempre. E ele NÃO se aplica
+        # aos demais status: expires_at nunca é limpo no pagamento, então as 120
+        # PAID e 614 EM_USO têm prazo vencido e precisam bloquear assim mesmo.
+        status_conditions.append(
+            and_(
+                Reserva.status == "PENDING",
+                Reserva.expires_at.isnot(None),
+                # Aware UTC de propósito: a sessão do Postgres é Etc/UTC e a
+                # coluna guarda UTC. `datetime.now()` seria hora local e erraria
+                # em três horas.
+                Reserva.expires_at > datetime.now(timezone.utc),
+            )
+        )
 
         if not status_conditions:
             return

@@ -101,6 +101,47 @@ Employee dashboard page.
 
 ---
 
+## Module: Site / Landing CMS (`/admin/site`)
+
+Telas de edição do conteúdo das páginas públicas servidas pelo Next.js.
+Todas gravam via `LandingPageService`, que valida contra `BLOCK_SCHEMAS`.
+
+**Permissões:** `landing.view` (ver), `landing.edit` (gravar rascunho),
+`landing.publish` (colocar no ar / tirar do ar).
+
+As páginas são endereçadas por **id**, não por slug: o slug da home é a string
+vazia e produziria `/admin/site//bloco/0`.
+
+| Rota | Método | Permissão | Descrição |
+|---|---|---|---|
+| `/admin/site/` | GET | `landing.view` | Lista de páginas, incluindo rascunhos |
+| `/admin/site/<id>` | GET | `landing.view` | Blocos da página + SEO + publicação |
+| `/admin/site/<id>/bloco/<i>` | GET | `landing.view` | Formulário de um bloco |
+| `/admin/site/<id>/bloco/<i>` | POST | `landing.edit` | Grava o bloco |
+| `/admin/site/<id>/bloco/<i>/remover` | POST | `landing.edit` | Remove o bloco |
+| `/admin/site/<id>/bloco/<i>/mover` | POST | `landing.edit` | Sobe (`direcao=-1`) ou desce (`direcao=1`) |
+| `/admin/site/<id>/bloco/novo` | POST | `landing.edit` | Cria bloco do tipo em `tipo` |
+| `/admin/site/<id>/seo` | POST | `landing.edit` | Título, descrição, menu, `noindex` |
+| `/admin/site/<id>/publicar` | POST | `landing.publish` | `acao=publicar` / `acao=despublicar` |
+
+**Codificação do formulário.** HTML não envia estrutura aninhada, então listas
+viajam achatadas como `<prop>__<índice>__<campo>` (ex.: `rows__0__slug`).
+`LandingPageService.bloco_de_formulario()` remonta o objeto. Campos em branco
+são descartados em vez de virarem `""`; apagar todos os campos de uma linha a
+remove.
+
+**Travamento otimista.** Todo formulário carrega `versao` = `content_version`.
+Se o valor divergir na hora de gravar, a escrita é recusada — sem isso, duas
+abas abertas na mesma página se sobrescreveriam em silêncio.
+
+**Revalidação.** Nenhuma rota chama o Next.js. O trigger
+`trg_landing_pages_revalidate` enfileira em `sistur_revalidation_outbox` na
+mesma transação, e o worker entrega o webhook. O trigger ignora UPDATE que não
+mude conteúdo, SEO, status ou slug — salvar sem alterar nada não gera
+revalidação.
+
+---
+
 ## Module: IA Interna (`/admin/ia`)
 
 Assistente administrativo nativo do Sistur. Executa dentro do Flask, usando
@@ -1242,7 +1283,104 @@ Simula cálculo de preço de reserva em tempo real. Não requer autenticação.
 **Auth required:** No
 **Permission required:** None
 **Response:** `200 application/json` — breakdown de preços (subtotal, desconto, taxa de serviço, total)
+
+> ⚠️ **`category_id` é opcional e omiti-lo devolve o preço errado.** As regras de
+> desconto ficam presas à categoria; sem ela a requisição responde 200 com um
+> total acima do que será cobrado (medido: 70,00 em vez de 49,00). Sempre envie.
+
+**Guia de integração:** `docs/reservas/GUIA_FRONTEND.md`
 **For full schema, see `docs/reservas/README.md` → `POST /reservas/api/public/simular`.**
+
+---
+
+### `POST /api/public/reservas/criar`
+
+Cria reserva a partir do site público. Chamado pelo **servidor** do Next.js, nunca pelo navegador.
+
+**Auth required:** Sim — header `X-Web-Api-Key` (env `WEB_API_KEY`)
+**Permission required:** None (chave de serviço)
+**Request:** `source_id`, `category_id`, `customer_name`, `customer_document` (CPF, obrigatório),
+`email`, `telefone`, `check_in_date`, `check_out_date`, `items[]`, `observacoes` (opcional)
+**Response:** `201` com `group_id`, `reserva_id`, `total`, `expires_at`
+
+| Código | Quando |
+|---|---|
+| 400 | Validação, divergência de preço, ou sem recurso físico disponível |
+| 401 | Chave ausente ou incorreta |
+| 404 | `source_id`/`category_id` inexistente, ou categoria de outro venue |
+| 503 | `WEB_API_KEY` não configurada no servidor |
+
+> ⚠️ **`price_override` precisa somar o TOTAL final**, não o subtotal que
+> `items_breakdown` reporta. Com qualquer desconto ativo, mandar o subtotal é
+> recusado por divergência. Ver o rateio em `docs/reservas/GUIA_FRONTEND.md` §5.
+
+Resolve fonte e categoria por **ID**, ao contrário de `criar()`, que aceita nomes e
+cria o venue se não achar — comportamento adequado ao balcão e perigoso aqui.
+
+**Guia de integração:** `docs/reservas/GUIA_FRONTEND.md`
+
+---
+
+### `stock` em `/disponibilidade`
+
+Ao lado de `available` (quantas sobraram), a resposta traz `stock` — a
+capacidade total do recurso. É o campo que diz se o recurso é uma **unidade**
+(`stock` 1, escolhida pelo nome e pela foto: Churrasqueira A4) ou um **pool**
+intercambiável (`stock` > 1: oito barracas pequenas, onde só a quantidade
+importa). `available` não serve para isso: um pool com uma sobrando parece uma
+unidade.
+
+---
+
+### Janela de horário da estadia (camping)
+
+`ReservaCategory` carrega quatro campos opcionais que decidem se a modalidade
+tem dimensão de horário:
+
+| Campo | Significado |
+|---|---|
+| `check_in_from` / `check_in_until` | Janela em que a portaria aceita a entrada |
+| `check_out_until` | Limite da saída |
+| `min_stay_hours` | Permanência mínima |
+
+Nulos (Day use) o site pede só a data. Preenchidos (Camping: 08:00–17:00, saída
+até 17:00, mínimo 24h) o site passa a pedir hora de entrada e de saída, e manda
+`YYYY-MM-DDTHH:MM` para `/simular`, `/disponibilidade` e `criar`.
+
+> ⚠️ **A hora é preço.** Itens `DAILY_PRORATED_HOURLY` cobram a primeira diária
+> cheia mais pró-rata das horas excedentes. Das 08:00 às 17:00 do dia seguinte
+> são **33 horas**, não 24 — R$ 123,75 contra R$ 90,00 nas mesmas duas Inteiras.
+> Mandar só a data faz o site anunciar um preço e a portaria cobrar outro.
+
+Os três endpoints aceitam data pura **ou** data com hora. `/disponibilidade`
+aceita a hora e a descarta (disponibilidade é por dia); `/simular` e `criar` a
+usam. Editável em `/reservas/admin/.../categoria`.
+
+---
+
+### `POST /api/public/reservas/<group_id>/cancelar`
+
+Desiste de uma reserva do site que ainda não foi paga. Devolve o recurso físico
+ao estoque na hora, em vez de deixar o soft lock segurá-lo por 15 minutos.
+
+**Auth required:** Sim — header `X-Web-Api-Key` (env `WEB_API_KEY`)
+**Permission required:** None (chave de serviço)
+**Request:** sem corpo — o `group_id` vai na URL
+**Response:** `200` com `{"cancelada": true}`
+
+| Código | Quando |
+|---|---|
+| 401 | Chave ausente ou incorreta |
+| 404 | `group_id` inexistente |
+| 409 | Reserva paga, já cancelada, ou de origem `BALCAO` |
+
+Só alcança `PENDING` de origem `WEB`. Reserva paga é caso de reembolso, decidido
+por gente; reserva de balcão não responde à chave do site nem com o `group_id`
+em mãos. Cancelar **versiona** (nova linha `CANCELED`, a anterior vira
+`ARCHIVED_VERSION`) — nada é apagado, e a taxa de conversão sobrevive.
+
+Também é o que permite à suíte de integração do site desfazer as reservas de
+verdade que ela cria para testar o funil.
 
 ---
 
@@ -3098,3 +3236,123 @@ guard de escopo de `relatorios.view`/`view_all`. Herda o kill switch
 desligada ou sem chave configurada, o relatório é servido normalmente
 (`200`), só sem a seção, com uma mensagem curta explicando o motivo no lugar
 dela. `pdf` grava `com_analise_ia` (bool) no `new_state` do `AuditAction.export`.
+
+---
+
+## Module: Reservas — Configuração do Módulo (`/reservas/admin/config`)
+
+Todas as rotas exigem `@login_required` + `@require_permission("reservas", "configurar")`.
+
+> **Mudança de permissão.** As telas de `/reservas/admin/config/*` saíram de
+> `reservas.edit` para a ação nova `reservas.configurar`. `reservas.edit` continua
+> significando "editar a reserva de um cliente"; `configurar` é "administrar o módulo"
+> (tabela de preços, status, banimentos, calendário). A migration
+> `54fb7d898c6d` concede `configurar` a toda role que já tinha `reservas.edit`
+> global, então nenhum perfil existente perde acesso no deploy.
+
+### `GET /reservas/admin/config/`
+
+Índice das telas de configuração do módulo.
+
+**Response:** `200 text/html` — `reservas/admin/config_hub.html`
+
+---
+
+### `GET /reservas/admin/config/ajustes-preco/calendar/api`
+
+Feed do calendário da tela de Ajustes de Preço.
+
+**Query params:** `source_id` (int, obrigatório), `year` (int, padrão: ano atual),
+`month` (int 1–12, padrão: mês atual)
+
+**⚠️ Breaking change.** A resposta deixou de ser um array plano de descontos e passou a
+ser um envelope com as duas camadas do calendário. Consumidor único é o JS inline de
+`reservas/admin/ajustes_preco.html`.
+
+```jsonc
+{
+  "discounts": [                       // formato anterior, inalterado
+    {
+      "id": 12, "date": "2027-11-26", "label": "Black Friday",
+      "is_active": true, "category_id": null, "category_name": null,
+      "tiers": [{"id": 5, "min_days_in_advance": 30, "min_stay_days": 3, "pct": 25.0}]
+    }
+  ],
+  "eventos": [                         // datas especiais do Calendário Global
+    {
+      "id": 7,
+      "titulo": "Alta Temporada Julho",
+      "data_inicio": "2027-07-01",
+      "data_fim": "2027-07-31",        // = data_inicio quando é evento de um dia
+      "tipo": "HIGH_SEASON",           // NATIONAL_HOLIDAY | LOCAL_HOLIDAY | MAINTENANCE | HIGH_SEASON
+      "origem": "reservas",            // "reservas" | "global"
+      "afeta_precificacao": true,
+      "afeta_folha": false,
+      "recorrente_anual": false,
+      "editavel": true                 // política aplicada no servidor (ver abaixo)
+    }
+  ]
+}
+```
+
+**Erros:** `400` `{"erro": "source_id obrigatório"}` · `400` `{"erro": "month deve estar entre 1 e 12"}`
+
+---
+
+### `POST /reservas/admin/config/ajustes-preco/calendar/evento/criar`
+### `POST /reservas/admin/config/ajustes-preco/calendar/evento/<event_id>/editar`
+### `POST /reservas/admin/config/ajustes-preco/calendar/evento/<event_id>/deletar`
+
+CRUD de **data especial** (feriado / alta temporada) pelo módulo de Reservas.
+Gravam em `sistur_global_events` — a mesma tabela do Calendário Global, conforme o
+mandato de fonte única do CLAUDE.md. Não existe tabela de feriado por módulo.
+
+**Form fields** (criar/editar):
+
+| Campo | Tipo | Obrigatório | Descrição |
+|---|---|---|---|
+| `titulo` | str (≤150) | ✅ | Nome do evento |
+| `data_evento` | `YYYY-MM-DD` | ✅ | Primeiro dia |
+| `data_fim` | `YYYY-MM-DD` | ❌ | Último dia (inclusive). Vazio = evento de um dia |
+| `tipo` | enum | ✅ | `NATIONAL_HOLIDAY`, `LOCAL_HOLIDAY` ou `HIGH_SEASON` |
+| `recorrente_anual` | `"1"` | ❌ | Repete todo ano (mês+dia) |
+| `cal_source`, `open_year`, `open_month` | — | ❌ | Só para reabrir o calendário no mesmo ponto |
+
+`MAINTENANCE` **não** é aceito aqui — é evento operacional, exclusivo do Calendário Global.
+
+**Response:** `302` → `GET /reservas/admin/config/ajustes-preco` com flash.
+
+#### Política de fronteira entre os dois calendários
+
+Na criação a rota **força** os valores, ignorando o que vier no formulário:
+
+```
+afeta_precificacao = True
+afeta_folha        = False
+origem             = "reservas"
+```
+
+Na edição e na remoção vale `CalendarService.editavel_por_reservas(evento)`:
+
+```
+editável ⟺ origem == "reservas"  E  afeta_folha == False
+```
+
+Ou seja, o módulo mantém o que ele mesmo criou **enquanto o evento for só de preço**.
+Quando o super admin marca "Afeta folha/ponto" em `/admin/configuracoes/`, o evento é
+promovido a feriado do sistema e fica somente-leitura no módulo — continua visível no
+calendário, em cinza. Tentativas de editar/remover fora da política não alteram nada e
+retornam `302` com flash de erro.
+
+---
+
+### `POST /reservas/admin/config/ajustes-preco/config/<source_id>`
+
+Salva taxa de serviço e desconto linear de uma fonte (`ReservaConfig`).
+
+**Form fields:** `service_fee_percent` (0–100), `flat_discount_percent` (0–100).
+Aceitam vírgula decimal. **Campo vazio remove o override da fonte**, que volta a herdar
+a configuração global (`source_id IS NULL`).
+
+**Response:** `302` → `GET /reservas/admin/config/ajustes-preco` com flash.
+**Erros (via flash):** percentual não numérico, fora de 0–100, ou fonte inexistente.
