@@ -474,3 +474,65 @@ class TestCriarEAtualizarRecorrente:
                     end_date=date(2026, 12, 31), recurring_weekday=2)
         ResourceNoticeService.atualizar(notice_id=n.id, clear_recurring_weekday=True)
         assert n.recurring_weekday is None
+
+
+# ---------------------------------------------------------------------------
+# Períodos longos — regressão do relato "não consegui criar aviso de mais
+# de 1 mês" (não reproduzido manualmente, mas sem cobertura automatizada
+# até aqui: nada no arquivo testava período > alguns meses).
+# ---------------------------------------------------------------------------
+
+class TestPeriodosLongos:
+    def test_criar_aviso_continuo_de_mais_de_um_ano(self, db):
+        """criar() não deve ter nenhum limite de duração — aviso de ~14 meses."""
+        n = ResourceNoticeService.criar(
+            event_name="Obra de longa duração",
+            start_date=date(2026, 1, 1),
+            end_date=date(2027, 3, 1),  # 424 dias
+        )
+        assert (n.end_date - n.start_date).days == 424
+
+    def test_criar_aviso_recorrente_de_multiplos_anos(self, db):
+        """recurring_weekday também não deve ter limite de duração do período
+        em que a recorrência vale — 3 anos, toda quarta-feira."""
+        n = ResourceNoticeService.criar(
+            event_name="Manutenção plurianual",
+            start_date=date(2026, 1, 1),
+            end_date=date(2028, 12, 31),  # ~3 anos
+            recurring_weekday=2,
+        )
+        assert (n.end_date - n.start_date).days > 1000
+        assert n.recurring_weekday == 2
+
+    def test_buscar_avisos_periodo_encontra_continuo_perto_do_fim_de_periodo_longo(self, db, source):
+        """Aviso contínuo de 2 anos deve ser encontrado numa consulta que toca
+        só os últimos dias dele, não só o início."""
+        _notice(db, event_name="Longo", start_date=date(2026, 1, 1),
+                end_date=date(2027, 12, 31), source_id=source.id, blocks_source=True)
+        resultado = ResourceNoticeService.buscar_avisos_periodo(
+            date(2027, 12, 28), date(2027, 12, 31), source_id=source.id
+        )
+        assert len(resultado) == 1
+
+    def test_buscar_avisos_periodo_recorrente_encontra_ocorrencia_no_terceiro_ano(self, db, source):
+        """Aviso 'toda quarta-feira' de 3 anos deve ser encontrado numa consulta
+        de poucos dias bem no fim do período — a lógica não pode depender de
+        varrer dia a dia desde o início (custaria caro num período longo)."""
+        _notice(db, event_name="Manutenção plurianual", start_date=date(2026, 1, 1),
+                end_date=date(2028, 12, 31), source_id=source.id,
+                blocks_source=True, recurring_weekday=2)
+        # 27/12/2028 é quarta-feira, quase 3 anos depois do início do aviso.
+        resultado = ResourceNoticeService.buscar_avisos_periodo(
+            date(2028, 12, 26), date(2028, 12, 28), source_id=source.id
+        )
+        assert len(resultado) == 1
+
+    def test_tem_bloqueio_source_recorrente_bloqueia_no_terceiro_ano(self, db, source):
+        """tem_bloqueio_source também precisa continuar funcionando bem longe
+        do início de um aviso recorrente plurianual."""
+        _notice(db, event_name="Manutenção plurianual", start_date=date(2026, 1, 1),
+                end_date=date(2028, 12, 31), source_id=source.id,
+                blocks_source=True, recurring_weekday=2)
+        assert ResourceNoticeService.tem_bloqueio_source(source.id, date(2028, 12, 27)) is True
+        # Quinta-feira na mesma semana, mesmo período longo -> não bloqueia.
+        assert ResourceNoticeService.tem_bloqueio_source(source.id, date(2028, 12, 28)) is False
