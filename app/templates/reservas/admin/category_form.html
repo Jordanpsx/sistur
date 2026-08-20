@@ -89,6 +89,41 @@
         </p>
       </div>
 
+      <!-- Stay time window — só para modalidades onde a hora entra no preço -->
+      <fieldset class="mb-5 border border-line rounded-lg p-4">
+        <legend class="px-1 text-sm font-semibold text-content">Janela de horário da estadia</legend>
+        <p class="r-hint mb-3">
+          Preencha apenas quando a hora fizer parte do preço — é o caso do Camping, cuja diária
+          é pró-rata por hora: das 08:00 às 17:00 do dia seguinte são 33 horas, não 24. Preenchido,
+          o formulário do site passa a pedir hora de entrada e de saída. Deixe tudo em branco
+          (Day Use) para o site pedir só a data.
+        </p>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div>
+            <label class="r-label" for="check_in_from">Entrada a partir de</label>
+            <input type="time" id="check_in_from" name="check_in_from" class="r-input"
+                   value="{{ category.check_in_from.strftime('%H:%M') if category and category.check_in_from else '' }}" />
+          </div>
+          <div>
+            <label class="r-label" for="check_in_until">Entrada até</label>
+            <input type="time" id="check_in_until" name="check_in_until" class="r-input"
+                   value="{{ category.check_in_until.strftime('%H:%M') if category and category.check_in_until else '' }}" />
+          </div>
+          <div>
+            <label class="r-label" for="check_out_until">Saída até</label>
+            <input type="time" id="check_out_until" name="check_out_until" class="r-input"
+                   value="{{ category.check_out_until.strftime('%H:%M') if category and category.check_out_until else '' }}" />
+          </div>
+          <div>
+            <label class="r-label" for="min_stay_hours">Permanência mínima (horas)</label>
+            <input type="number" id="min_stay_hours" name="min_stay_hours" class="r-input"
+                   min="1" max="720" inputmode="numeric"
+                   value="{{ category.min_stay_hours if category and category.min_stay_hours else '' }}" />
+          </div>
+        </div>
+      </fieldset>
+
       <div class="flex items-center gap-3 pt-2">
         <button type="submit"
                 class="inline-flex items-center gap-1.5 px-4 py-2.5 bg-teal-600 hover:bg-teal-700

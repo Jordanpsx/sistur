@@ -148,6 +148,35 @@ Trinta por cento de diferença, sem nenhum erro em lugar nenhum. **Sempre mande
 Não existe `check_out` opcional aqui. Para visita de um dia, mande
 `check_out_date == check_in_date`; itens `FIXED` são cobrados uma vez.
 
+### ⚠️ Camping manda hora, e a hora é preço
+
+Itens `DAILY_PRORATED_HOURLY` cobram a **primeira diária cheia mais pró-rata das
+horas excedentes**. Duas Inteiras de camping:
+
+| Seleção | Horas | Total |
+|---|---|---|
+| 14:00 → 14:00 do dia seguinte | 24 | R$ 90,00 |
+| 08:00 → 17:00 do dia seguinte | 33 | R$ 123,75 |
+
+São a mesma data de entrada e a mesma de saída. Mandar só `YYYY-MM-DD` faz o
+Sistur assumir meia-noite nas duas pontas, devolver 24 horas e você anunciar
+R$ 90,00 numa estadia que a portaria cobra R$ 123,75.
+
+Como saber se a modalidade tem horário: a categoria traz `check_in_from`,
+`check_in_until`, `check_out_until` e `min_stay_hours` no `/catalogo`. Nulos
+(Day use) mande só a data. Preenchidos, peça a hora ao cliente e mande
+`YYYY-MM-DDTHH:MM` em `/simular`, `/disponibilidade` e `criar` — **os três**.
+
+Esquecer um deles não dá erro visível. `/disponibilidade` respondendo sobre outro
+instante devolve as churrasqueiras erradas; `criar` sobre outro instante é
+recusado por divergência de preço, que ao menos falha alto. O caso silencioso é o
+pior: durante esta implementação `/disponibilidade` recusava o `T`, devolvia zero
+recursos, e o site caía sem avisar no modo antigo — oferecendo a tarifa
+"Churrasqueira Grande (A)" em vez da churrasqueira A4 com foto.
+
+Os limites nunca são constante no front. A portaria muda de horário sem ninguém
+editar o site; é dado da categoria, editável na tela de administração.
+
 ### Descobrindo o preço unitário de cada item
 
 Peça **todos** os itens com `quantity: 1` e leia `unit_price` de cada linha do

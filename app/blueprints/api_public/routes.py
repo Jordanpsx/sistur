@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import logging
 import os
-from datetime import date as _date, datetime, timezone
+from datetime import date as _date, datetime, datetime as _datetime, timezone
 from functools import wraps
 from typing import Any
 
@@ -41,6 +41,33 @@ _WEB_API_KEY: str = os.environ.get("WEB_API_KEY", "")
 # Vive no servidor, não só no formulário: o site limita a seleção a uma, mas uma
 # URL com dois `r<id>` chegaria aqui sem passar pela tela.
 _MAX_RECURSOS_POR_RESERVA = 1
+
+
+def _parse_data_ou_hora(s: str):
+    """Aceita "YYYY-MM-DD" ou "YYYY-MM-DDTHH:MM", devolvendo date ou datetime.
+
+    O ``/simular`` já aceitava as duas formas; este endpoint só aceitava data, e
+    a diferença não era cosmética. No camping o preço é pró-rata por hora: uma
+    estadia das 08:00 às 17:00 do dia seguinte são 33 horas, não 24. Truncar a
+    hora aqui fazia a reserva nascer com um total menor que o simulado — ou o
+    cliente veria um preço e a portaria cobraria outro, que é exatamente a
+    divergência que a anti-fraude existe para barrar.
+
+    Args:
+        s: Data ISO, com ou sem hora.
+
+    Returns:
+        ``datetime`` quando vier hora; ``date`` caso contrário.
+
+    Raises:
+        ValueError: Se o formato não for ISO.
+    """
+    return _datetime.fromisoformat(s) if "T" in s else _date.fromisoformat(s)
+
+
+def _hhmm(t) -> str | None:
+    """Formata um ``time`` como "HH:MM", ou None se vazio."""
+    return t.strftime("%H:%M") if t else None
 
 
 def _require_web_api_key(f):
@@ -181,6 +208,15 @@ def catalogo():
                             if c.same_day_cutoff_time
                             else None
                         ),
+                        # Janela de horário da estadia. Vem nulo onde a hora não
+                        # entra no preço (day use); preenchido, o formulário
+                        # passa a pedir hora de entrada e saída, porque no
+                        # camping 08:00→17:00 do dia seguinte custa mais que 24
+                        # horas cheias.
+                        "check_in_from": _hhmm(c.check_in_from),
+                        "check_in_until": _hhmm(c.check_in_until),
+                        "check_out_until": _hhmm(c.check_out_until),
+                        "min_stay_hours": c.min_stay_hours,
                     }
                     for c in s.categories
                     if c.deleted_at is None
@@ -293,8 +329,17 @@ def disponibilidade_recursos():
     try:
         source_id = int(request.args.get("source_id", ""))
         category_id = int(request.args.get("category_id", ""))
-        check_in = _date.fromisoformat(request.args.get("check_in", ""))
-        check_out = _date.fromisoformat(request.args.get("check_out", ""))
+        # Aceita hora e a descarta: disponibilidade é por dia, mas o camping
+        # manda instantes (a hora é preço lá) e o mesmo formulário serve as
+        # duas modalidades. Recusar o "T" aqui devolvia zero churrasqueiras e
+        # o site caía silenciosamente no modo antigo, oferecendo a tarifa em
+        # vez da churrasqueira física.
+        check_in = _parse_data_ou_hora(request.args.get("check_in", ""))
+        check_out = _parse_data_ou_hora(request.args.get("check_out", ""))
+        if isinstance(check_in, _datetime):
+            check_in = check_in.date()
+        if isinstance(check_out, _datetime):
+            check_out = check_out.date()
     except (TypeError, ValueError):
         return jsonify({"erro": "Parâmetros inválidos."}), 400
 
@@ -416,8 +461,8 @@ def criar_reserva_web():
             raise ValueError("Informe um telefone válido com DDD.")
 
         try:
-            check_in = _date.fromisoformat(str(dados.get("check_in_date", "")))
-            check_out = _date.fromisoformat(str(dados.get("check_out_date", "")))
+            check_in = _parse_data_ou_hora(str(dados.get("check_in_date", "")))
+            check_out = _parse_data_ou_hora(str(dados.get("check_out_date", "")))
         except ValueError:
             raise ValueError("Datas inválidas.") from None
 

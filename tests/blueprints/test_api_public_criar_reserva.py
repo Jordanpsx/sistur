@@ -433,3 +433,87 @@ class TestCancelamento:
             r.origin = ReservaOrigin.BALCAO
             _db.session.commit()
         assert self._cancelar(client, gid).status_code == 409
+
+
+class TestJanelaDeHorario:
+    """A hora sobrevive à criação — no camping ela é preço.
+
+    A diária do camping é pró-rata por hora: das 08:00 às 17:00 do dia seguinte
+    são 33 horas, não 24. Truncar a hora fazia a reserva nascer mais barata que
+    o total simulado, ou seja, o cliente veria um preço e a portaria cobraria
+    outro.
+    """
+
+    def test_criar_preserva_a_hora(self, app, db, client, cenario):
+        corpo = _payload(
+            cenario,
+            check_in_date="2027-01-10T08:00",
+            check_out_date="2027-01-11T17:00",
+        )
+        r = _post(client, corpo)
+        assert r.status_code == 201, r.get_json()
+
+        with app.app_context():
+            reserva = (
+                _db.session.query(Reserva)
+                .filter(Reserva.group_id == r.get_json()["group_id"])
+                .first()
+            )
+            assert reserva.check_in_date.hour == 8
+            assert reserva.check_out_date.hour == 17
+
+    def test_data_pura_continua_aceita(self, app, db, client, cenario):
+        """Day use não tem hora, e não pode ser obrigado a inventar uma."""
+        assert _post(client, _payload(cenario)).status_code == 201
+
+    def test_data_malformada_ainda_e_recusada(self, app, db, client, cenario):
+        r = _post(client, _payload(cenario, check_in_date="10/01/2027T08:00"))
+        assert r.status_code == 400
+
+    def test_disponibilidade_aceita_hora(self, app, db, client, cenario):
+        """Recusar o "T" devolvia zero recursos e o site caía no modo antigo,
+        oferecendo a tarifa em vez da churrasqueira física."""
+        base = (
+            f"/api/public/reservas/disponibilidade?source_id={cenario['source_id']}"
+            f"&category_id={cenario['category_id']}"
+        )
+        com_hora = client.get(f"{base}&check_in=2027-01-10T08:00&check_out=2027-01-11T17:00")
+        so_data = client.get(f"{base}&check_in=2027-01-10&check_out=2027-01-11")
+        assert com_hora.status_code == 200
+        assert com_hora.get_json() == so_data.get_json()
+
+
+class TestCatalogoExpoeJanela:
+    def test_categoria_sem_janela_vem_nula(self, app, db, client, cenario):
+        """Sem os quatro campos o site pede só a data — o caso do Day use."""
+        cat = _catalogo(client, cenario)
+        assert cat["check_in_from"] is None
+        assert cat["min_stay_hours"] is None
+
+    def test_categoria_com_janela_chega_ao_site(self, app, db, client, cenario):
+        from datetime import time as _time
+
+        # Sem contexto aninhado: a fixture já cede dentro de um, e abrir outro
+        # dava uma sessão cuja escrita o catálogo não enxergava.
+        c = _db.session.get(ReservaCategory, cenario["category_id"])
+        c.check_in_from = _time(8, 0)
+        c.check_in_until = _time(17, 0)
+        c.check_out_until = _time(17, 0)
+        c.min_stay_hours = 24
+        _db.session.commit()
+
+        cat = _catalogo(client, cenario)
+        assert cat["check_in_from"] == "08:00"
+        assert cat["check_in_until"] == "17:00"
+        assert cat["check_out_until"] == "17:00"
+        assert cat["min_stay_hours"] == 24
+
+
+def _catalogo(client, cenario) -> dict:
+    """A categoria do cenário, como o site a recebe."""
+    dados = client.get("/api/public/reservas/catalogo").get_json()
+    for s in dados["sources"]:
+        for c in s["categories"]:
+            if c["id"] == cenario["category_id"]:
+                return c
+    raise AssertionError("categoria do cenário não veio no catálogo")

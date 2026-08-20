@@ -169,6 +169,39 @@ def _permissoes_reservas(
     }
 
 
+def _janela_de_estadia(form) -> dict:
+    """Lê a janela de horário da estadia vinda do formulário de categoria.
+
+    Campo vazio vira ``None``: em branco significa "esta categoria não tem
+    dimensão de horário", que é o Day Use. Só o Camping preenche, porque lá a
+    diária é pró-rata por hora e o site precisa pedir a hora ao cliente.
+
+    Args:
+        form: ``request.form`` da tela de categoria.
+
+    Returns:
+        Dict pronto para atribuir ao modelo.
+
+    Raises:
+        ValueError: Se um horário não for HH:MM ou as horas não forem inteiro > 0.
+    """
+    def _hora(campo: str):
+        bruto = form.get(campo, "").strip()
+        return time.fromisoformat(bruto) if bruto else None
+
+    horas_bruto = form.get("min_stay_hours", "").strip()
+    horas = int(horas_bruto) if horas_bruto else None
+    if horas is not None and horas < 1:
+        raise ValueError("Permanência mínima deve ser ao menos 1 hora.")
+
+    return {
+        "check_in_from": _hora("check_in_from"),
+        "check_in_until": _hora("check_in_until"),
+        "check_out_until": _hora("check_out_until"),
+        "min_stay_hours": horas,
+    }
+
+
 def _parse_dt(s: str) -> datetime:
     """Converte string YYYY-MM-DD ou YYYY-MM-DDTHH:MM em datetime.
 
@@ -4667,6 +4700,16 @@ def admin_criar_categoria():
                     error="Horário limite para reserva no mesmo dia inválido."
                 ), 400
 
+        try:
+            janela = _janela_de_estadia(request.form)
+        except ValueError as exc:
+            return render_template(
+                "reservas/admin/category_form.html",
+                category=None,
+                sources=sources,
+                error=f"Janela de horário inválida. {exc}".strip()
+            ), 400
+
         # Verify source exists
         source = db.session.get(ReservaSource, source_id)
         if not source or source.deleted_at is not None:
@@ -4698,6 +4741,7 @@ def admin_criar_categoria():
             name=name,
             single_day_only=single_day_only,
             same_day_cutoff_time=same_day_cutoff_time,
+            **janela,
         )
         db.session.add(category)
         db.session.commit()
@@ -4774,6 +4818,16 @@ def admin_editar_categoria(category_id):
                     error="Horário limite para reserva no mesmo dia inválido."
                 ), 400
 
+        try:
+            janela = _janela_de_estadia(request.form)
+        except ValueError as exc:
+            return render_template(
+                "reservas/admin/category_form.html",
+                category=category,
+                sources=sources,
+                error=f"Janela de horário inválida. {exc}".strip()
+            ), 400
+
         # Verify source exists
         source = db.session.get(ReservaSource, source_id)
         if not source or source.deleted_at is not None:
@@ -4804,6 +4858,8 @@ def admin_editar_categoria(category_id):
         category.name = name
         category.single_day_only = single_day_only
         category.same_day_cutoff_time = same_day_cutoff_time
+        for campo, valor in janela.items():
+            setattr(category, campo, valor)
         db.session.commit()
 
     

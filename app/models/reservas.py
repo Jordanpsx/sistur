@@ -470,6 +470,20 @@ class ReservaCategory(db.Model):
     # via WEB/BOT. NULL = sem limite (comportamento padrão). Balcão nunca é bloqueado —
     # o operador avalia a situação real do local no momento da venda.
     same_day_cutoff_time = db.Column(db.Time, nullable=True, default=None)
+    # Janela de horário da estadia. Só faz sentido onde a hora entra no preço —
+    # hoje, itens DAILY_PRORATED_HOURLY (camping), onde 08:00→17:00 do dia
+    # seguinte custa mais que 24 horas cheias. NULL nas quatro = a categoria não
+    # tem dimensão de horário, que é o caso do Day use.
+    #
+    # Vive aqui, e não no código do site, porque é regra de operação: o camping
+    # abre às 8h porque a portaria abre às 8h. Fixar isso no front repetiria o
+    # erro dos preços digitados à mão no WordPress, que divergiram do que o
+    # sistema cobrava.
+    check_in_from = db.Column(db.Time, nullable=True, default=None)
+    check_in_until = db.Column(db.Time, nullable=True, default=None)
+    check_out_until = db.Column(db.Time, nullable=True, default=None)
+    # Permanência mínima em horas. No camping são 24 — meia diária não existe.
+    min_stay_hours = db.Column(db.Integer, nullable=True, default=None)
     deleted_at = db.Column(db.DateTime, nullable=True, default=None)
     criado_em = db.Column(
         db.DateTime,

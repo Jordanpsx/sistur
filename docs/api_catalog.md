@@ -1321,6 +1321,32 @@ cria o venue se não achar — comportamento adequado ao balcão e perigoso aqui
 
 ---
 
+### Janela de horário da estadia (camping)
+
+`ReservaCategory` carrega quatro campos opcionais que decidem se a modalidade
+tem dimensão de horário:
+
+| Campo | Significado |
+|---|---|
+| `check_in_from` / `check_in_until` | Janela em que a portaria aceita a entrada |
+| `check_out_until` | Limite da saída |
+| `min_stay_hours` | Permanência mínima |
+
+Nulos (Day use) o site pede só a data. Preenchidos (Camping: 08:00–17:00, saída
+até 17:00, mínimo 24h) o site passa a pedir hora de entrada e de saída, e manda
+`YYYY-MM-DDTHH:MM` para `/simular`, `/disponibilidade` e `criar`.
+
+> ⚠️ **A hora é preço.** Itens `DAILY_PRORATED_HOURLY` cobram a primeira diária
+> cheia mais pró-rata das horas excedentes. Das 08:00 às 17:00 do dia seguinte
+> são **33 horas**, não 24 — R$ 123,75 contra R$ 90,00 nas mesmas duas Inteiras.
+> Mandar só a data faz o site anunciar um preço e a portaria cobrar outro.
+
+Os três endpoints aceitam data pura **ou** data com hora. `/disponibilidade`
+aceita a hora e a descarta (disponibilidade é por dia); `/simular` e `criar` a
+usam. Editável em `/reservas/admin/.../categoria`.
+
+---
+
 ### `POST /api/public/reservas/<group_id>/cancelar`
 
 Desiste de uma reserva do site que ainda não foi paga. Devolve o recurso físico
