@@ -11,7 +11,7 @@ Cobre os novos métodos:
 """
 
 import json
-from datetime import datetime, timezone, timedelta
+from datetime import date, datetime, timezone, timedelta
 
 import pytest
 
@@ -506,13 +506,15 @@ class TestAvisosAtivosTexto:
         """O texto não pode mais instruir o bot a recusar/negar a reserva por
         conta própria — essa era a instrução que o levou a bloquear uma data
         (16/08) que não tinha nenhum aviso, só por estar perto de uma que tinha
-        (19/08)."""
+        (19/08). Usa uma data futura dinâmica (não fixa) para o aviso não sair
+        da janela de 180 dias de _avisos_ativos_texto conforme o tempo passa."""
         source = _obter_ou_criar_source(db)
-        self._criar_aviso_bloqueio(db, source.id, datetime(2026, 8, 19).date())
+        data_aviso = date.today() + timedelta(days=30)
+        self._criar_aviso_bloqueio(db, source.id, data_aviso)
 
         texto = BotContextService._avisos_ativos_texto(source.id)
 
-        assert "19/08/2026" in texto
+        assert f"{data_aviso:%d/%m/%Y}" in texto
         assert "NÃO crie nem cote reservas" not in texto
         assert "informe o cliente sobre o bloqueio usando o texto acima" not in texto
 
@@ -521,7 +523,7 @@ class TestAvisosAtivosTexto:
         com a data exata do cliente e relatar o erro real, em vez de comparar
         datas de cabeça."""
         source = _obter_ou_criar_source(db)
-        self._criar_aviso_bloqueio(db, source.id, datetime(2026, 8, 19).date())
+        self._criar_aviso_bloqueio(db, source.id, date.today() + timedelta(days=30))
 
         texto = BotContextService._avisos_ativos_texto(source.id)
 
