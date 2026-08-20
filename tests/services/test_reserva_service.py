@@ -19,10 +19,11 @@ from app.models.reservas import (
     ReservaResource,
     ReservaSource,
     ReservaStatus,
+    ResourceNotice,
 )
 from app.extensions import db as _db
 from app.services.blacklist_service import BlacklistService, ClientBlacklistedError
-from app.services.reserva_service import ReservaService
+from app.services.reserva_service import ReservaService, ResourceNoticeBlockedError
 from app.services.resource_notice_service import ResourceNoticeService
 from app.core.audit import AuditLog
 
@@ -1322,3 +1323,125 @@ class TestDescontoEfetivoPct:
         assert nova.discount_amount > 0
         assert nova.desconto_percentual_manual == Decimal("50.00")
         assert nova.total_amount < nova.subtotal_amount
+
+
+# ---------------------------------------------------------------------------
+# force_notice_override — override de aviso de bloqueio no balcão
+# ---------------------------------------------------------------------------
+
+class TestForceNoticeOverride:
+    """Operador do balcão pode forçar a criação de uma reserva mesmo com um
+    ResourceNotice bloqueando o período (ex.: manutenção toda quarta-feira),
+    diferente de clientes via WEB/BOT, que nunca recebem esse override."""
+
+    def _aviso_bloqueio(self, db, source_id, check_in, check_out=None,
+                         blocks_source=True, blocks_items=False, blocked_item_ids=None):
+        n = ResourceNotice(
+            event_name="Manutenção de teste",
+            start_date=check_in,
+            end_date=(check_out or check_in),
+            source_id=source_id,
+            blocks_source=blocks_source,
+            blocks_items=blocks_items,
+            blocked_item_ids=blocked_item_ids,
+        )
+        db.session.add(n)
+        db.session.commit()
+        return n
+
+    def test_sem_override_levanta_resource_notice_blocked_error(self, db, reserva_item):
+        check_in = date.today() + timedelta(days=5)
+        self._aviso_bloqueio(db, reserva_item.category.source_id, check_in)
+
+        with pytest.raises(ResourceNoticeBlockedError) as exc_info:
+            ReservaService.criar(
+                source_name="Cachoeira", category_name="Day Use",
+                customer_name="Cliente Teste", customer_document=None, origin="BALCAO",
+                check_in_date=check_in, check_out_date=check_in + timedelta(days=1),
+                items_payload=[{"item_id": reserva_item.id, "quantity": 1, "price_override": "150.00"}],
+            )
+        assert "Manutenção de teste" in exc_info.value.notice_text
+
+    def test_com_override_cria_normalmente(self, db, reserva_item):
+        check_in = date.today() + timedelta(days=5)
+        self._aviso_bloqueio(db, reserva_item.category.source_id, check_in)
+
+        reserva = ReservaService.criar(
+            source_name="Cachoeira", category_name="Day Use",
+            customer_name="Cliente Teste", customer_document=None, origin="BALCAO",
+            check_in_date=check_in, check_out_date=check_in + timedelta(days=1),
+            items_payload=[{"item_id": reserva_item.id, "quantity": 1, "price_override": "150.00"}],
+            force_notice_override=True,
+        )
+        assert reserva.id is not None
+
+    def test_override_registra_aviso_ignorado_no_metadata(self, db, reserva_item):
+        """O aviso ignorado fica registrado para auditoria — não é um bypass silencioso."""
+        check_in = date.today() + timedelta(days=5)
+        self._aviso_bloqueio(db, reserva_item.category.source_id, check_in)
+
+        reserva = ReservaService.criar(
+            source_name="Cachoeira", category_name="Day Use",
+            customer_name="Cliente Teste", customer_document=None, origin="BALCAO",
+            check_in_date=check_in, check_out_date=check_in + timedelta(days=1),
+            items_payload=[{"item_id": reserva_item.id, "quantity": 1, "price_override": "150.00"}],
+            force_notice_override=True,
+        )
+        ignorados = reserva.metadata_info["avisos_bloqueio_ignorados"]
+        assert len(ignorados) == 1
+        assert ignorados[0]["tipo"] == "blocks_source"
+        assert "Manutenção de teste" in ignorados[0]["texto"]
+
+    def test_override_sem_aviso_ativo_nao_adiciona_metadata_vazio(self, db, reserva_item):
+        """force_notice_override=True sem nenhum aviso bloqueando não deve
+        poluir metadata_info com uma chave vazia."""
+        check_in = date.today() + timedelta(days=5)
+
+        reserva = ReservaService.criar(
+            source_name="Cachoeira", category_name="Day Use",
+            customer_name="Cliente Teste", customer_document=None, origin="BALCAO",
+            check_in_date=check_in, check_out_date=check_in + timedelta(days=1),
+            items_payload=[{"item_id": reserva_item.id, "quantity": 1, "price_override": "150.00"}],
+            force_notice_override=True,
+        )
+        assert not (reserva.metadata_info or {}).get("avisos_bloqueio_ignorados")
+
+    def test_bloqueio_de_item_especifico_tambem_aceita_override(self, db, reserva_item):
+        check_in = date.today() + timedelta(days=5)
+        self._aviso_bloqueio(
+            db, reserva_item.category.source_id, check_in,
+            blocks_source=False, blocks_items=True,
+            blocked_item_ids=[reserva_item.id],
+        )
+
+        with pytest.raises(ResourceNoticeBlockedError):
+            ReservaService.criar(
+                source_name="Cachoeira", category_name="Day Use",
+                customer_name="Cliente Teste", customer_document=None, origin="BALCAO",
+                check_in_date=check_in, check_out_date=check_in + timedelta(days=1),
+                items_payload=[{"item_id": reserva_item.id, "quantity": 1, "price_override": "150.00"}],
+            )
+
+        reserva = ReservaService.criar(
+            source_name="Cachoeira", category_name="Day Use",
+            customer_name="Cliente Teste", customer_document=None, origin="BALCAO",
+            check_in_date=check_in, check_out_date=check_in + timedelta(days=1),
+            items_payload=[{"item_id": reserva_item.id, "quantity": 1, "price_override": "150.00"}],
+            force_notice_override=True,
+        )
+        assert reserva.metadata_info["avisos_bloqueio_ignorados"][0]["tipo"] == "blocks_items"
+
+    def test_sem_force_flag_permanece_bloqueado_por_padrao(self, db, reserva_item):
+        """Regressão: o comportamento padrão (sem passar force_notice_override)
+        continua bloqueando — a nova flag é opt-in, não muda o caminho existente
+        usado por WEB/BOT."""
+        check_in = date.today() + timedelta(days=5)
+        self._aviso_bloqueio(db, reserva_item.category.source_id, check_in)
+
+        with pytest.raises(ResourceNoticeBlockedError):
+            ReservaService.criar(
+                source_name="Cachoeira", category_name="Day Use",
+                customer_name="Cliente WEB", customer_document=None, origin="WEB",
+                check_in_date=check_in, check_out_date=check_in + timedelta(days=1),
+                items_payload=[{"item_id": reserva_item.id, "quantity": 1, "price_override": "150.00"}],
+            )

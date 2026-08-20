@@ -85,7 +85,12 @@ from app.services.reserva_config_service import ReservaConfigService
 from app.services.configuracao_service import ConfiguracaoService
 from app.services.pdv_service import PdvService
 from app.services.reserva_pricing_service import ReservaPricingService
-from app.services.reserva_service import OverbookingError, ReservaService, SecurityDepositService
+from app.services.reserva_service import (
+    OverbookingError,
+    ReservaService,
+    ResourceNoticeBlockedError,
+    SecurityDepositService,
+)
 
 bp = Blueprint("reservas", __name__)
 
@@ -2088,6 +2093,12 @@ def admin_nova_reserva_submit():
         check_in_date: str — data ISO YYYY-MM-DD
         check_out_date: str — data ISO YYYY-MM-DD (opcional)
         items_<item_id>: int — quantidade para cada item (0 = ignorar)
+        force_overbooking: "1" quando o operador confirma criar mesmo com
+            conflito de disponibilidade (campo oculto, setado via JS após a
+            primeira tentativa retornar OverbookingError).
+        force_notice_override: "1" quando o operador confirma criar mesmo com
+            aviso de bloqueio ativo (campo oculto, setado via JS após a
+            primeira tentativa retornar ResourceNoticeBlockedError).
 
     Returns:
         Redirect para detalhe da reserva criada em caso de sucesso.
@@ -2104,6 +2115,7 @@ def admin_nova_reserva_submit():
     check_out_str = request.form.get("check_out_date", "").strip()
     is_balcao_mode = request.form.get("is_balcao_mode", "0").strip() == "1"
     force_overbooking = request.form.get("force_overbooking", "0").strip() == "1"
+    force_notice_override = request.form.get("force_notice_override", "0").strip() == "1"
 
     # Preservar valores do formulário para re-exibição em caso de erro
     form_values = {
@@ -2121,7 +2133,7 @@ def admin_nova_reserva_submit():
 
     _status_configs_submit = db.session.query(ReservaStatusConfig).order_by(ReservaStatusConfig.id).all()
 
-    def _erro(msg: str, conflito: dict | None = None):
+    def _erro(msg: str, conflito: dict | None = None, aviso_bloqueio: dict | None = None):
         cat = ReservaService.catalogo()
         recursos_por_source, grupos_json = _load_recursos_json()
         return render_template(
@@ -2134,6 +2146,7 @@ def admin_nova_reserva_submit():
             error=msg,
             form_values=form_values,
             conflito=conflito,
+            aviso_bloqueio=aviso_bloqueio,
         ), 400
 
     # Validar source e category
@@ -2274,6 +2287,7 @@ def admin_nova_reserva_submit():
             metadata_info=metadata,
             manual_discount_percent=manual_discount_percent,
             force_overbooking=force_overbooking,
+            force_notice_override=force_notice_override,
             ator_id=_get_ator_id(),
         )
     except ClientBlacklistedError:
@@ -2285,6 +2299,11 @@ def admin_nova_reserva_submit():
                 "resource_name": exc.resource_name,
                 "conflitos": exc.conflitos,
             },
+        )
+    except ResourceNoticeBlockedError as exc:
+        return _erro(
+            str(exc),
+            aviso_bloqueio={"notice_text": exc.notice_text},
         )
     except ValueError as exc:
         return _erro(str(exc))
