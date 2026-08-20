@@ -1321,6 +1321,17 @@ cria o venue se não achar — comportamento adequado ao balcão e perigoso aqui
 
 ---
 
+### `stock` em `/disponibilidade`
+
+Ao lado de `available` (quantas sobraram), a resposta traz `stock` — a
+capacidade total do recurso. É o campo que diz se o recurso é uma **unidade**
+(`stock` 1, escolhida pelo nome e pela foto: Churrasqueira A4) ou um **pool**
+intercambiável (`stock` > 1: oito barracas pequenas, onde só a quantidade
+importa). `available` não serve para isso: um pool com uma sobrando parece uma
+unidade.
+
+---
+
 ### Janela de horário da estadia (camping)
 
 `ReservaCategory` carrega quatro campos opcionais que decidem se a modalidade

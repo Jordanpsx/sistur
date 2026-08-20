@@ -398,6 +398,13 @@ def disponibilidade_recursos():
             # `available` é None quando o estoque é infinito.
             "is_available": l["is_available"],
             "available": l["available"],
+            # Capacidade total, que é coisa diferente de quantas sobraram — e a
+            # diferença decide como o site oferece o recurso. Estoque 1 é uma
+            # unidade que a pessoa escolhe pelo nome ("Churrasqueira A4", com a
+            # foto dela); estoque maior é um pool intercambiável, e ali ninguém
+            # quer escolher QUAL barraca pequena, só QUANTAS. Usar `available`
+            # para isso confundiria um pool com uma sobrando com uma unidade.
+            "stock": l["stock_quantity"],
             "item_id": item.id,
             "item_name": item.name,
             "price": float(item.price),

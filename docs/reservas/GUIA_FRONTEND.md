@@ -148,6 +148,26 @@ Trinta por cento de diferença, sem nenhum erro em lugar nenhum. **Sempre mande
 Não existe `check_out` opcional aqui. Para visita de um dia, mande
 `check_out_date == check_in_date`; itens `FIXED` são cobrados uma vez.
 
+### Estoque decide como oferecer o recurso
+
+`/disponibilidade` traz `stock` (capacidade total) além de `available` (quantas
+sobraram). Os dois não são a mesma pergunta:
+
+| `stock` | O que é | Como oferecer |
+|---|---|---|
+| 1 | Uma unidade identificável | Card com a foto dela — "Churrasqueira A4" |
+| > 1 | Pool intercambiável | Contador de quantidade — "3 colchões de casal" |
+
+Ninguém quer escolher **qual** das oito barracas pequenas; escolhe quantas. Mas
+a A4 e a A1 não são a mesma churrasqueira, e a foto é de uma delas.
+
+Decida por **seção inteira**, não tarifa a tarifa: "Itens para Camping" tem
+Barraca Pequena com estoque 8 e Barraca Grande com estoque 1, e resolvendo uma a
+uma a seção sai com cinco contadores e um card "Selecionar" perdido no meio.
+
+Não use `available` para isso — um pool com uma unidade sobrando é
+indistinguível de uma unidade.
+
 ### ⚠️ Camping manda hora, e a hora é preço
 
 Itens `DAILY_PRORATED_HOURLY` cobram a **primeira diária cheia mais pró-rata das
