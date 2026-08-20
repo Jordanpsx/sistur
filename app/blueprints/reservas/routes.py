@@ -7120,6 +7120,8 @@ def admin_avisos_criar():
         blocks_source (checkbox): Se presente, bloqueia reservas do source.
         blocks_items (checkbox): Se presente, bloqueia itens no picker.
         blocked_item_ids (list[int]): IDs de itens a bloquear. Vazio = bloqueia todos.
+        recurring_weekday (int|''): 0=segunda ... 6=domingo. Vazio = intervalo
+            contínuo (sem recorrência).
 
     Returns:
         Redirect para admin_avisos_lista com flash de resultado.
@@ -7130,6 +7132,7 @@ def admin_avisos_criar():
     source_id_str = request.form.get("source_id", "").strip()
     blocks_source = request.form.get("blocks_source") == "1"
     blocks_items = request.form.get("blocks_items") == "1"
+    recurring_weekday_str = request.form.get("recurring_weekday", "").strip()
 
     raw_ids = request.form.getlist("blocked_item_ids")
     blocked_item_ids: list[int] | None = (
@@ -7144,6 +7147,7 @@ def admin_avisos_criar():
         return redirect(url_for("reservas.admin_avisos_lista"))
 
     source_id = int(source_id_str) if source_id_str else None
+    recurring_weekday = int(recurring_weekday_str) if recurring_weekday_str.isdigit() else None
 
     try:
         ResourceNoticeService.criar(
@@ -7154,6 +7158,7 @@ def admin_avisos_criar():
             blocks_items=blocks_items,
             blocked_item_ids=blocked_item_ids,
             source_id=source_id,
+            recurring_weekday=recurring_weekday,
             ator_id=_get_ator_id(),
         )
         flash(f"Aviso '{event_name}' criado com sucesso.", "sucesso")
@@ -7174,7 +7179,7 @@ def admin_avisos_editar(notice_id: int):
 
     Form fields:
         event_name, start_date, end_date, source_id, blocks_source,
-        blocks_items, blocked_item_ids (list).
+        blocks_items, blocked_item_ids (list), recurring_weekday.
 
     Returns:
         Redirect para admin_avisos_lista com flash de resultado.
@@ -7185,6 +7190,7 @@ def admin_avisos_editar(notice_id: int):
     source_id_str = request.form.get("source_id", "").strip()
     blocks_source = request.form.get("blocks_source") == "1"
     blocks_items = request.form.get("blocks_items") == "1"
+    recurring_weekday_str = request.form.get("recurring_weekday", "").strip()
 
     raw_ids = request.form.getlist("blocked_item_ids")
     blocked_item_ids: list[int] | None = (
@@ -7201,6 +7207,8 @@ def admin_avisos_editar(notice_id: int):
 
     source_id = int(source_id_str) if source_id_str else None
     clear_source = not bool(source_id_str)
+    recurring_weekday = int(recurring_weekday_str) if recurring_weekday_str.isdigit() else None
+    clear_recurring_weekday = not recurring_weekday_str
 
     try:
         ResourceNoticeService.atualizar(
@@ -7214,6 +7222,8 @@ def admin_avisos_editar(notice_id: int):
             clear_blocked_items=clear_blocked_items,
             source_id=source_id,
             clear_source=clear_source,
+            recurring_weekday=recurring_weekday,
+            clear_recurring_weekday=clear_recurring_weekday,
             ator_id=_get_ator_id(),
         )
         flash("Aviso atualizado com sucesso.", "sucesso")

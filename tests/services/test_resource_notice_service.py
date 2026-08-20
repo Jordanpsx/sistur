@@ -45,7 +45,8 @@ def outro_source(db):
 
 
 def _notice(db, *, event_name, start_date, end_date, source_id=None,
-            blocks_source=False, blocks_items=False, deleted=False):
+            blocks_source=False, blocks_items=False, deleted=False,
+            recurring_weekday=None):
     """Helper: cria e persiste um ResourceNotice."""
     n = ResourceNotice(
         event_name=event_name,
@@ -54,6 +55,7 @@ def _notice(db, *, event_name, start_date, end_date, source_id=None,
         source_id=source_id,
         blocks_source=blocks_source,
         blocks_items=blocks_items,
+        recurring_weekday=recurring_weekday,
         deleted_at=datetime.now(timezone.utc) if deleted else None,
         criado_em=datetime.now(timezone.utc),
     )
@@ -360,3 +362,115 @@ class TestTemBloqueioItems:
         _notice(db, event_name="Só source", start_date=date(2026, 6, 10),
                 end_date=date(2026, 6, 20), source_id=source.id, blocks_source=True)
         assert ResourceNoticeService.tem_bloqueio_items(source.id, date(2026, 6, 15)) is False
+
+
+# ---------------------------------------------------------------------------
+# Recorrência semanal (recurring_weekday) — "toda quarta-feira"
+# ---------------------------------------------------------------------------
+
+class TestFormatarTextoRecorrente:
+    def test_texto_com_dia_de_semana(self, db):
+        """quarta-feira usa 'toda' (dia com sufixo -feira, gênero feminino)."""
+        n = _notice(db, event_name="Manutenção da piscina",
+                    start_date=date(2026, 9, 1), end_date=date(2026, 12, 31),
+                    recurring_weekday=2)
+        texto = ResourceNoticeService.formatar_texto(n)
+        assert texto == "Manutenção da piscina toda quarta-feira, de 01/09/2026 a 31/12/2026"
+
+    def test_texto_sabado_usa_todo(self, db):
+        """sábado/domingo usam 'todo' (masculino, sem sufixo -feira)."""
+        n = _notice(db, event_name="Limpeza", start_date=date(2026, 9, 1),
+                    end_date=date(2026, 12, 31), recurring_weekday=5)
+        texto = ResourceNoticeService.formatar_texto(n)
+        assert texto == "Limpeza todo sábado, de 01/09/2026 a 31/12/2026"
+
+
+class TestBuscarAvisosPeriodoRecorrente:
+    def test_encontra_quando_janela_contem_o_dia_da_semana(self, db, source):
+        """Aviso 'toda quarta-feira' aparece numa consulta que inclui uma quarta."""
+        _notice(db, event_name="Manutenção", start_date=date(2026, 9, 1),
+                end_date=date(2026, 12, 31), source_id=source.id,
+                blocks_source=True, recurring_weekday=2)
+        # 01/09 (terça) a 03/09 (quinta) inclui a quarta 02/09.
+        resultado = ResourceNoticeService.buscar_avisos_periodo(
+            date(2026, 9, 1), date(2026, 9, 3), source_id=source.id
+        )
+        assert len(resultado) == 1
+
+    def test_nao_encontra_quando_janela_nao_contem_o_dia_da_semana(self, db, source):
+        """Reserva de segunda a terça não deve acionar aviso 'toda quarta-feira',
+        mesmo que os intervalos brutos se sobreponham — regressão do tipo de bug
+        já visto essa semana (bloqueio superagressivo por overlap ingênuo)."""
+        _notice(db, event_name="Manutenção", start_date=date(2026, 9, 1),
+                end_date=date(2026, 12, 31), source_id=source.id,
+                blocks_source=True, recurring_weekday=2)
+        # 07/09 (segunda) a 08/09 (terça) — nenhuma quarta no meio.
+        resultado = ResourceNoticeService.buscar_avisos_periodo(
+            date(2026, 9, 7), date(2026, 9, 8), source_id=source.id
+        )
+        assert resultado == []
+
+    def test_encontra_segunda_ocorrencia_fora_da_primeira_semana(self, db, source):
+        """Consulta que só toca a segunda quarta-feira do intervalo do aviso
+        ainda deve encontrar o aviso (a lógica não trava na 1ª ocorrência)."""
+        _notice(db, event_name="Manutenção", start_date=date(2026, 9, 1),
+                end_date=date(2026, 12, 31), source_id=source.id,
+                blocks_source=True, recurring_weekday=2)
+        resultado = ResourceNoticeService.buscar_avisos_periodo(
+            date(2026, 9, 8), date(2026, 9, 9), source_id=source.id
+        )
+        assert len(resultado) == 1
+
+
+class TestTemBloqueioSourceRecorrente:
+    def test_bloqueia_no_dia_da_semana_certo(self, db, source):
+        _notice(db, event_name="Manutenção", start_date=date(2026, 9, 1),
+                end_date=date(2026, 12, 31), source_id=source.id,
+                blocks_source=True, recurring_weekday=2)
+        assert ResourceNoticeService.tem_bloqueio_source(source.id, date(2026, 9, 2)) is True
+
+    def test_nao_bloqueia_em_outro_dia_da_semana(self, db, source):
+        """Mesmo dentro do período do aviso, uma quinta-feira não deve ser
+        bloqueada por um aviso 'toda quarta-feira'."""
+        _notice(db, event_name="Manutenção", start_date=date(2026, 9, 1),
+                end_date=date(2026, 12, 31), source_id=source.id,
+                blocks_source=True, recurring_weekday=2)
+        assert ResourceNoticeService.tem_bloqueio_source(source.id, date(2026, 9, 3)) is False
+
+    def test_nao_bloqueia_fora_do_periodo_mesmo_no_dia_certo(self, db, source):
+        """Uma quarta-feira fora de [start_date, end_date] não é bloqueada."""
+        _notice(db, event_name="Manutenção", start_date=date(2026, 9, 1),
+                end_date=date(2026, 9, 30), source_id=source.id,
+                blocks_source=True, recurring_weekday=2)
+        # 07/10/2026 é quarta-feira, mas fora do período do aviso (só setembro).
+        assert ResourceNoticeService.tem_bloqueio_source(source.id, date(2026, 10, 7)) is False
+
+
+class TestCriarEAtualizarRecorrente:
+    def test_criar_com_recurring_weekday(self, db):
+        n = ResourceNoticeService.criar(
+            event_name="Manutenção", start_date=date(2026, 9, 1),
+            end_date=date(2026, 12, 31), blocks_source=True, recurring_weekday=2,
+        )
+        assert n.recurring_weekday == 2
+
+    def test_criar_recurring_weekday_invalido_falha(self, db):
+        with pytest.raises(ValueError, match="0.*6|recurring_weekday"):
+            ResourceNoticeService.criar(
+                event_name="Manutenção", start_date=date(2026, 9, 1),
+                end_date=date(2026, 12, 31), recurring_weekday=7,
+            )
+
+    def test_atualizar_define_recurring_weekday(self, db):
+        n = _notice(db, event_name="Manutenção", start_date=date(2026, 9, 1),
+                    end_date=date(2026, 12, 31))
+        assert n.recurring_weekday is None
+        ResourceNoticeService.atualizar(notice_id=n.id, recurring_weekday=3)
+        assert n.recurring_weekday == 3
+
+    def test_atualizar_com_clear_remove_recorrencia(self, db):
+        """clear_recurring_weekday=True volta o aviso a intervalo contínuo."""
+        n = _notice(db, event_name="Manutenção", start_date=date(2026, 9, 1),
+                    end_date=date(2026, 12, 31), recurring_weekday=2)
+        ResourceNoticeService.atualizar(notice_id=n.id, clear_recurring_weekday=True)
+        assert n.recurring_weekday is None

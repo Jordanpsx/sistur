@@ -1746,6 +1746,14 @@ class ResourceNotice(db.Model):
             - blocked_item_ids = NULL → bloqueia TODOS os itens do source.
             - blocked_item_ids = [1,2,3] → bloqueia apenas os itens listados.
 
+    Recorrência semanal (opcional):
+        recurring_weekday: quando preenchido (0=segunda ... 6=domingo, convenção de
+            date.weekday()), o aviso NÃO cobre o intervalo [start_date, end_date]
+            inteiro — cobre apenas as ocorrências desse dia da semana dentro do
+            intervalo. Ex.: "toda quarta-feira, de 01/09 a 31/12" com um único
+            registro, em vez de uma linha por quarta-feira. NULL = comportamento
+            padrão (intervalo contínuo, sem recorrência).
+
     Quando ambos False, o aviso é apenas informativo e exige aceite (checkbox) do cliente.
     deleted_at: soft-delete — ativo = deleted_at IS NULL.
     """
@@ -1762,6 +1770,7 @@ class ResourceNotice(db.Model):
     event_name = db.Column(db.String(200), nullable=False)
     start_date = db.Column(db.Date, nullable=False, index=True)
     end_date = db.Column(db.Date, nullable=False, index=True)
+    recurring_weekday = db.Column(db.Integer, nullable=True)
     blocks_source = db.Column(db.Boolean, default=False, nullable=False)
     blocks_items = db.Column(db.Boolean, default=False, nullable=False)
     blocked_item_ids = db.Column(db.JSON, nullable=True, default=None)
