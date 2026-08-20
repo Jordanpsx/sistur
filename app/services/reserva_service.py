@@ -40,6 +40,25 @@ class OverbookingError(ValueError):
         self.conflitos = conflitos
 
 
+class ResourceNoticeBlockedError(ValueError):
+    """Lançada quando um ResourceNotice (aviso de recurso) bloqueia a reserva.
+
+    Diferente de OverbookingError — ali há um conflito real de disponibilidade
+    física; aqui é uma restrição operacional (manutenção, feriado fechado etc.)
+    que um funcionário do balcão pode decidir ignorar conscientemente via
+    force_notice_override. Clientes (WEB/BOT) nunca recebem esse override —
+    só o formulário de balcão o expõe.
+
+    Attributes:
+        notice_text: Texto formatado do aviso que bloqueou, ex.: "Manutenção
+            de piscinas toda quarta-feira, de 01/09/2026 a 31/12/2026".
+    """
+
+    def __init__(self, message: str, notice_text: str) -> None:
+        super().__init__(message)
+        self.notice_text = notice_text
+
+
 from sqlalchemy import and_, func, or_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import contains_eager, selectinload
@@ -141,6 +160,7 @@ class ReservaService(BaseService):
         template_id: int | None = None,
         manual_discount_percent: float = 0.0,
         force_overbooking: bool = False,
+        force_notice_override: bool = False,
         *,
         ator_id: int | None = None,
     ) -> Reserva:
@@ -178,6 +198,12 @@ class ReservaService(BaseService):
             force_overbooking: Quando True, ignora conflitos de disponibilidade e
                 permite a criação mesmo com recursos já reservados. Exclusivo para
                 operadores autorizados (balcão).
+            force_notice_override: Quando True, ignora ResourceNotice com
+                blocks_source/blocks_items ativo (ex.: manutenção recorrente
+                toda quarta-feira) e cria a reserva mesmo assim. Exclusivo para
+                operadores autorizados (balcão) — nunca deve ser aceito de
+                origin WEB/BOT. O aviso ignorado fica registrado em
+                metadata_info["avisos_bloqueio_ignorados"] para auditoria.
             template_id: ID do ReservaTemplate que gerou esta reserva (opcional).
                 Quando fornecido, o `expires_at` é calculado como
                 `criado_em + timedelta(hours=template.timeout_hours)`.
@@ -190,6 +216,9 @@ class ReservaService(BaseService):
 
         Raises:
             ValueError: Se validação falhar (campos obrigatórios, datas, itens, ou divergência de preço)
+            OverbookingError: Se um recurso físico já está ocupado no período e force_overbooking=False.
+            ResourceNoticeBlockedError: Se um aviso de recurso bloqueia o período e
+                force_notice_override=False.
         """
         # 1. Validações básicas
         cls._require(source_name, "source_name")
@@ -445,24 +474,41 @@ class ReservaService(BaseService):
 
         # 7b. Validar avisos de bloqueio de recurso (ResourceNotice)
         _notice_end = (check_out_date or check_in_date).date()
+        _avisos_ignorados: list[dict] = []
         for _notice in ResourceNoticeService.buscar_avisos_periodo(
             check_in_date.date(), _notice_end, source.id
         ):
+            _notice_texto = ResourceNoticeService.formatar_texto(_notice)
             if _notice.blocks_source:
-                raise ValueError(
-                    f"Reservas bloqueadas para este local no período selecionado "
-                    f"({ResourceNoticeService.formatar_texto(_notice)})."
-                )
+                if not force_notice_override:
+                    raise ResourceNoticeBlockedError(
+                        f"Reservas bloqueadas para este local no período selecionado "
+                        f"({_notice_texto}).",
+                        notice_text=_notice_texto,
+                    )
+                _avisos_ignorados.append({
+                    "id": _notice.id, "texto": _notice_texto, "tipo": "blocks_source",
+                })
             if _notice.blocks_items:
                 for entry in validated_items:
                     if (
                         _notice.blocked_item_ids is None
                         or entry["item"].id in _notice.blocked_item_ids
                     ):
-                        raise ValueError(
-                            f"Item '{entry['item'].name}' está bloqueado no período "
-                            f"selecionado ({ResourceNoticeService.formatar_texto(_notice)})."
-                        )
+                        if not force_notice_override:
+                            raise ResourceNoticeBlockedError(
+                                f"Item '{entry['item'].name}' está bloqueado no período "
+                                f"selecionado ({_notice_texto}).",
+                                notice_text=_notice_texto,
+                            )
+                        _avisos_ignorados.append({
+                            "id": _notice.id, "texto": _notice_texto, "tipo": "blocks_items",
+                            "item": entry["item"].name,
+                        })
+
+        if _avisos_ignorados:
+            metadata_info = dict(metadata_info or {})
+            metadata_info["avisos_bloqueio_ignorados"] = _avisos_ignorados
 
         # 8. Server-side pricing validation (Anti-Fraud)
         # Call ReservaPricingService to calculate the correct total
