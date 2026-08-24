@@ -100,6 +100,35 @@ class PdvPaymentMethod(str, enum.Enum):
     COMANDA = "COMANDA"
 
 
+class TipoMovimentacaoCaixa(str, enum.Enum):
+    """Natureza de uma movimentação manual de caixa (fora do fluxo de vendas).
+
+    A distinção que importa aqui é a mesma do PdvPaymentMethod: **fluxo de
+    caixa físico é sempre separado de P&L**. Retirar dinheiro da gaveta para
+    pagar uma despesa administrativa tira dinheiro físico do caixa, mas essa
+    despesa pertence ao centro de custo que a originou (Administrativo,
+    Manutenção…) — nunca ao PDV de onde o dinheiro fisicamente saiu. O PDV é
+    só o "banco" físico; PAGAMENTO_DESPESA é a prova de que aquele dinheiro
+    saiu da gaveta e foi carimbado para outro centro de custo no mesmo
+    lançamento, sem passar pela margem do PDV.
+
+    TRANSFERENCIA_INTERNA: dinheiro sai desta gaveta para outra gaveta física
+        ou para uma conta virtual (ex.: sistema externo). Exige conta_destino_id.
+    RECOLHIMENTO_COFRE: dinheiro sai da gaveta e vai para o cofre do
+        estabelecimento — reduz o físico sem gerar despesa nem transferência
+        rastreável a outra gaveta.
+    PAGAMENTO_DESPESA: dinheiro sai da gaveta para pagar algo que pertence a
+        outro centro de custo. Exige centro_de_custo_id.
+    SUPRIMENTO: dinheiro entra na gaveta (reforço de troco vindo do cofre,
+        de outra gaveta etc.) — o único tipo que soma no saldo esperado.
+    """
+
+    TRANSFERENCIA_INTERNA = "TRANSFERENCIA_INTERNA"
+    RECOLHIMENTO_COFRE = "RECOLHIMENTO_COFRE"
+    PAGAMENTO_DESPESA = "PAGAMENTO_DESPESA"
+    SUPRIMENTO = "SUPRIMENTO"
+
+
 class PdvSyncOutcome(str, enum.Enum):
     """Resultado do processamento de uma venda vinda da fila offline."""
 
@@ -284,4 +313,78 @@ class PdvOfflineSyncLog(db.Model):
         return (
             f"<PdvOfflineSyncLog id={self.id} uuid={self.client_sale_uuid[:8]}… "
             f"outcome={self.outcome.value}>"
+        )
+
+
+class PdvMovimentacaoCaixa(db.Model):
+    """Movimentação manual de caixa — sangria, suprimento, ou lançamento
+    equivalente que não nasce de uma venda (PdvSale).
+
+    Separação estrita entre fluxo físico e P&L: esta tabela só registra o
+    que aconteceu com o *dinheiro físico* de um turno. O impacto contábil
+    (a quem a despesa pertence) mora em `centro_de_custo_id`, nunca no
+    `caixa_turno_id` de onde o dinheiro saiu — retirar dinheiro da gaveta da
+    "Portaria" para pagar uma conta de manutenção deduz o físico da
+    Portaria, mas a despesa é lançada no centro de custo de Manutenção, não
+    reduz a margem da Portaria.
+
+    `conta_destino_id` é deliberadamente uma referência solta (sem FK rígida
+    no banco), não `sistur_pdv_shifts.id`: quando `tipo_movimentacao` é
+    TRANSFERENCIA_INTERNA, o destino pode ser outra gaveta física (aí sim um
+    PdvShift.id) OU uma conta virtual de um sistema externo, que não tem
+    linha nesta base. Uma FK rígida quebraria esse segundo caso.
+    """
+
+    __tablename__ = "sistur_pdv_movimentacoes_caixa"
+
+    id = db.Column(db.Integer, primary_key=True)
+    caixa_turno_id = db.Column(
+        db.Integer,
+        db.ForeignKey("sistur_pdv_shifts.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    tipo_movimentacao = db.Column(
+        db.Enum(TipoMovimentacaoCaixa, native_enum=False),
+        nullable=False,
+        index=True,
+    )
+    valor = db.Column(db.Numeric(10, 2), nullable=False)
+    # Referência solta — ver docstring da classe. Nunca populado para
+    # RECOLHIMENTO_COFRE/PAGAMENTO_DESPESA/SUPRIMENTO, só TRANSFERENCIA_INTERNA.
+    conta_destino_id = db.Column(db.Integer, nullable=True)
+    centro_de_custo_id = db.Column(
+        db.Integer,
+        db.ForeignKey("sistur_areas.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    funcionario_id = db.Column(
+        db.Integer,
+        db.ForeignKey("sistur_funcionarios.id", ondelete="RESTRICT"),
+        nullable=False,
+        index=True,
+    )
+    # RESTRICT (não CASCADE) de propósito: é um registro financeiro de
+    # auditoria — desligar/remover um funcionário não pode apagar em
+    # cascata o rastro de para onde o dinheiro foi.
+    autorizado_por_id = db.Column(
+        db.Integer,
+        db.ForeignKey("sistur_funcionarios.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    descricao = db.Column(db.Text, nullable=False)
+    data_hora = db.Column(db.DateTime(timezone=True), nullable=False, default=_utcnow)
+    deleted_at = db.Column(db.DateTime(timezone=True), nullable=True)
+
+    caixa_turno = db.relationship("PdvShift", foreign_keys=[caixa_turno_id])
+    centro_de_custo = db.relationship("Area", foreign_keys=[centro_de_custo_id])
+    funcionario = db.relationship("Funcionario", foreign_keys=[funcionario_id])
+    autorizado_por = db.relationship("Funcionario", foreign_keys=[autorizado_por_id])
+
+    def __repr__(self) -> str:
+        """Representação textual para debug."""
+        return (
+            f"<PdvMovimentacaoCaixa id={self.id} turno={self.caixa_turno_id} "
+            f"tipo={self.tipo_movimentacao.value} valor={self.valor}>"
         )
