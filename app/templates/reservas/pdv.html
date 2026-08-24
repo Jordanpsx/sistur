@@ -413,6 +413,7 @@
       <span id="st-queue-meta" class="hidden pdv-muted"></span>
       <button id="btn-sync-now" class="hidden pdv-sync-btn" type="button">Sincronizar agora</button>
       <span class="flex-1"></span>
+      <button id="btn-movimentacao-caixa" class="underline underline-offset-2" style="min-height:32px;color:inherit">Movimentar caixa</button>
       <button id="btn-close-shift" class="underline underline-offset-2" style="min-height:32px;color:inherit">Fechar turno</button>
     </div>
   </div>
@@ -453,6 +454,7 @@ const IDB_VERSION = 2;
 // disputavam o cache (página gravava pdv-shell-v1, SW novo purgava v1),
 // deixando shells obsoletos vivos indefinidamente.
 const CART_TTL_MS = 4 * 60 * 60 * 1000;   // 4h — um turno
+const LIMITE_AUTORIZACAO = 500;   // R$ — espelha MovimentacaoCaixaService.LIMITE_EXIGE_AUTORIZACAO
 
 /* ── Estado global ─────────────────────────────────────────────── */
 const S = {
@@ -1430,6 +1432,175 @@ function openCloseShiftModal() {
   });
 }
 
+/* ── Movimentação de caixa (sangria/suprimento) ───────────────────
+   Requer conexão — ao contrário da venda, não há fila offline aqui:
+   sangria/suprimento é um evento raro e presencial (gerente ao lado do
+   operador), sem o caso de uso "registrei sem rede e sincronizo depois". */
+let mcAreasCache = null;
+
+async function loadAreasParaMovimentacao() {
+  if (mcAreasCache) return mcAreasCache;
+  const res = await api("/areas");
+  mcAreasCache = res.ok ? (res.body?.areas || []) : [];
+  return mcAreasCache;
+}
+
+function mcTipoLabel(tipo) {
+  return {
+    RECOLHIMENTO_COFRE: "Recolhimento ao cofre",
+    PAGAMENTO_DESPESA: "Pagamento de despesa",
+    TRANSFERENCIA_INTERNA: "Transferência interna",
+    SUPRIMENTO: "Suprimento",
+  }[tipo] || tipo;
+}
+
+function openMovimentacaoCaixaModal() {
+  openModal(`
+    <div class="px-5 py-4 border-b pdv-divide font-bold pdv-title text-sm">Movimentar caixa — turno #${S.shift.shift_id}</div>
+    <div class="p-4 space-y-3 overflow-y-auto" style="max-height:calc(80vh - 56px)">
+      <label class="block text-xs font-semibold pdv-muted uppercase tracking-wide">Tipo</label>
+      <select id="mc-tipo" class="pdv-input" style="min-height:44px">
+        <option value="RECOLHIMENTO_COFRE">Sangria — Recolhimento ao cofre</option>
+        <option value="PAGAMENTO_DESPESA">Sangria — Pagamento de despesa</option>
+        <option value="TRANSFERENCIA_INTERNA">Sangria — Transferência para outro caixa</option>
+        <option value="SUPRIMENTO">Suprimento — Reforço de troco</option>
+      </select>
+
+      <label class="block text-xs font-semibold pdv-muted uppercase tracking-wide">Valor (R$)</label>
+      <input id="mc-valor" type="number" min="0.01" step="0.01" class="pdv-input" style="min-height:48px;text-align:right;font-size:18px;font-weight:700" />
+
+      <div id="mc-extra"></div>
+
+      <label class="block text-xs font-semibold pdv-muted uppercase tracking-wide">Descrição</label>
+      <textarea id="mc-descricao" class="pdv-input" rows="2" placeholder="Motivo da movimentação" style="resize:vertical;min-height:64px;padding:12px"></textarea>
+
+      <div id="mc-override" class="hidden space-y-2">
+        <div class="pdv-warn">Valor ≥ ${fmt(LIMITE_AUTORIZACAO * 100)} exige autorização gerencial.</div>
+        <label class="block text-xs font-semibold pdv-muted uppercase tracking-wide">CPF do gerente</label>
+        <input id="mc-mgr-cpf" type="text" inputmode="numeric" class="pdv-input" style="min-height:44px" placeholder="Somente números" />
+        <label class="block text-xs font-semibold pdv-muted uppercase tracking-wide">Senha do gerente</label>
+        <input id="mc-mgr-senha" type="password" class="pdv-input" style="min-height:44px" />
+        <label class="block text-xs font-semibold pdv-muted uppercase tracking-wide">Motivo da autorização</label>
+        <input id="mc-mgr-reason" type="text" class="pdv-input" style="min-height:44px" placeholder="Mín. 10 caracteres" />
+      </div>
+
+      <div id="mc-error" class="hidden pdv-err"></div>
+      <button id="mc-confirm" class="pdv-checkout" style="min-height:50px;font-size:15px">Registrar movimentação</button>
+
+      <div id="mc-list" class="pt-2 border-t pdv-divide"></div>
+    </div>`);
+
+  function setError(msg) { $("mc-error").textContent = msg; $("mc-error").classList.remove("hidden"); }
+  function clearError() { $("mc-error").classList.add("hidden"); $("mc-error").textContent = ""; }
+
+  async function renderExtra() {
+    const tipo = $("mc-tipo").value;
+    const extra = $("mc-extra");
+    if (tipo === "PAGAMENTO_DESPESA") {
+      const areas = await loadAreasParaMovimentacao();
+      extra.innerHTML = `
+        <label class="block text-xs font-semibold pdv-muted uppercase tracking-wide">Centro de custo</label>
+        <select id="mc-centro-custo" class="pdv-input" style="min-height:44px">
+          <option value="">Selecione...</option>
+          ${areas.map((a) => `<option value="${a.id}">${esc(a.name)}</option>`).join("")}
+        </select>`;
+    } else if (tipo === "TRANSFERENCIA_INTERNA") {
+      extra.innerHTML = `
+        <label class="block text-xs font-semibold pdv-muted uppercase tracking-wide">Turno de destino (nº)</label>
+        <input id="mc-conta-destino" type="number" min="1" class="pdv-input" style="min-height:44px" placeholder="ID do turno que recebe" />`;
+    } else {
+      extra.innerHTML = "";
+    }
+  }
+
+  function toggleOverride() {
+    const valor = Number($("mc-valor").value || 0);
+    $("mc-override").classList.toggle("hidden", valor < LIMITE_AUTORIZACAO);
+  }
+
+  async function refreshList() {
+    const res = await api(`/movimentacao-caixa?shift_id=${S.shift.shift_id}`);
+    if (!res.ok) return;
+    const movs = res.body?.movimentacoes || [];
+    $("mc-list").innerHTML = movs.length ? `
+      <div class="text-xs font-semibold pdv-muted uppercase tracking-wide mb-2">Movimentações deste turno</div>
+      ${movs.map((m) => `
+        <div class="pdv-modal-row flex items-center justify-between gap-2 px-2 py-1.5 text-xs">
+          <span class="pdv-title">${esc(mcTipoLabel(m.tipo_movimentacao))}${m.centro_de_custo_nome ? " · " + esc(m.centro_de_custo_nome) : ""}</span>
+          <span class="font-bold" style="color:var(--c-text)">${m.tipo_movimentacao === "SUPRIMENTO" ? "+" : "−"} ${fmt(Math.round(m.valor * 100))}</span>
+        </div>`).join("")}
+    ` : `<div class="text-xs pdv-muted text-center py-2">Nenhuma movimentação neste turno ainda.</div>`;
+  }
+
+  $("mc-tipo").addEventListener("change", renderExtra);
+  $("mc-valor").addEventListener("input", () => { toggleOverride(); clearError(); });
+  renderExtra();
+  refreshList();
+
+  $("mc-confirm").addEventListener("click", async () => {
+    clearError();
+    const tipo = $("mc-tipo").value;
+    const valorRaw = $("mc-valor").value.trim();
+    const descricao = $("mc-descricao").value.trim();
+    if (!valorRaw || Number(valorRaw) <= 0) { setError("Informe um valor válido."); return; }
+    if (descricao.length < 3) { setError("Descreva o motivo da movimentação."); return; }
+
+    const valor = Number(valorRaw);
+    const body = { caixa_turno_id: S.shift.shift_id, valor, descricao };
+    if (tipo !== "SUPRIMENTO") body.tipo_movimentacao = tipo;
+
+    if (tipo === "PAGAMENTO_DESPESA") {
+      const centro = $("mc-centro-custo")?.value;
+      if (!centro) { setError("Selecione o centro de custo."); return; }
+      body.centro_de_custo_id = Number(centro);
+    }
+    if (tipo === "TRANSFERENCIA_INTERNA") {
+      const destino = $("mc-conta-destino")?.value;
+      if (!destino) { setError("Informe o turno de destino."); return; }
+      body.conta_destino_id = Number(destino);
+    }
+
+    if (valor >= LIMITE_AUTORIZACAO) {
+      const cpf = $("mc-mgr-cpf").value.trim();
+      const senha = $("mc-mgr-senha").value;
+      const reason = $("mc-mgr-reason").value.trim();
+      if (!cpf || !senha || reason.length < 10) {
+        setError("Valor alto exige CPF, senha do gerente e motivo com pelo menos 10 caracteres.");
+        return;
+      }
+      const authRes = await api("/manager-override/authorize", {
+        method: "POST",
+        body: JSON.stringify({ cpf, senha, reason }),
+      });
+      if (!authRes.ok) { setError(authRes.body?.erro || "Credenciais de gerente inválidas."); return; }
+      body.manager_override = authRes.body.manager_override;
+    }
+
+    const btn = $("mc-confirm");
+    btn.disabled = true;
+    btn.textContent = "Registrando...";
+    const path = tipo === "SUPRIMENTO" ? "/movimentacao-caixa/suprimento" : "/movimentacao-caixa/sangria";
+    let res;
+    try {
+      res = await api(path, { method: "POST", body: JSON.stringify(body) });
+    } catch {
+      btn.disabled = false;
+      btn.textContent = "Registrar movimentação";
+      setError("Sem conexão — não foi possível registrar.");
+      return;
+    }
+    btn.disabled = false;
+    btn.textContent = "Registrar movimentação";
+    if (!res.ok) { setError(res.body?.erro || "Erro ao registrar movimentação."); return; }
+
+    toast(`${mcTipoLabel(tipo)} registrada.`);
+    $("mc-valor").value = "";
+    $("mc-descricao").value = "";
+    $("mc-override").classList.add("hidden");
+    refreshList();
+  });
+}
+
 /* ── Modais genéricos ──────────────────────────────────────────── */
 function openModal(html) { $("modal-box").innerHTML = html; $("modal-overlay").classList.remove("hidden"); }
 function closeModal() { $("modal-overlay").classList.add("hidden"); $("modal-box").innerHTML = ""; }
@@ -1558,6 +1729,7 @@ document.addEventListener("click", (e) => {
 
 $("btn-open-shift").addEventListener("click", openShift);
 $("btn-close-shift").addEventListener("click", openCloseShiftModal);
+$("btn-movimentacao-caixa").addEventListener("click", openMovimentacaoCaixaModal);
 $("btn-sync-now").addEventListener("click", () => drainQueue(true));
 $("btn-confirm").addEventListener("click", confirmSale);
 $("pay-tendered").addEventListener("input", updateChange);

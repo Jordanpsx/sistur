@@ -3109,6 +3109,22 @@ SPA do caixa (Fase 2) — página única com turno, busca 0ms, carrinho anti-F5,
 Tela gerencial de triagem dos syncs offline aceitos/rejeitados, com filtro por outcome.
 **Auth:** `pdv.view_reports`. 200.
 
+### `POST /api/v1/pdv/movimentacao-caixa/sangria`
+Retirada de dinheiro físico da gaveta (sangria). `tipo_movimentacao`: `TRANSFERENCIA_INTERNA` (exige `conta_destino_id`) | `RECOLHIMENTO_COFRE` | `PAGAMENTO_DESPESA` (exige `centro_de_custo_id` — despesa fica no centro de custo, nunca na margem do PDV). Valor ≥ R$ 500 exige `manager_override` (mesmo mecanismo de `/manager-override/authorize`).
+**Auth:** `pdv.manage_shift`. 201 · 400.
+
+### `POST /api/v1/pdv/movimentacao-caixa/suprimento`
+Reforço de dinheiro físico na gaveta. Mesma regra de `manager_override` acima de R$ 500.
+**Auth:** `pdv.manage_shift`. 201 · 400.
+
+### `GET /api/v1/pdv/movimentacao-caixa?shift_id=`
+Lista movimentações de caixa de um turno, mais recente primeiro (inclui turno já fechado).
+**Auth:** `pdv.manage_shift`. 200 · 400.
+
+### `GET /api/v1/pdv/areas`
+Áreas ativas para o seletor de centro de custo em `PAGAMENTO_DESPESA`.
+**Auth:** `pdv.manage_shift`. 200.
+
 ### `POST /admin/configuracoes/modulos/nomes`
 
 Salva os nomes de exibição dos módulos (white-label interno, 2.12). A chave

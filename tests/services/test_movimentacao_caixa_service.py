@@ -8,8 +8,9 @@ happy path, AuditLog criado, input inválido, entidade não encontrada,
 mais os invariantes específicos: separação sangria/suprimento por tipo,
 centro_de_custo_id obrigatório em PAGAMENTO_DESPESA, conta_destino_id
 obrigatório em TRANSFERENCIA_INTERNA, exigência de autorizado_por_id acima
-do limite, turno precisa estar OPEN para registrar movimentação, e a
-integração de calcular_saldo_esperado_gaveta com PdvService._esperados_fechamento.
+do limite (via autorizado_por_id direto OU manager_override), turno precisa
+estar OPEN para registrar movimentação, e a integração de
+PdvService._esperados_fechamento/fechar_turno com sangria/suprimento.
 """
 
 from decimal import Decimal
@@ -84,6 +85,28 @@ def area_administrativo(db):
     db.session.add(area)
     db.session.commit()
     return area
+
+
+def _gerente_pdv(db, *, cpf="12345678909", senha="senha-segura"):
+    """Funcionário com permissão pdv.manage_shift e senha — para manager_override."""
+    from werkzeug.security import generate_password_hash
+
+    from app.models.role import Role, RolePermission
+
+    role = Role(nome=f"Gerente PDV {cpf}", is_super_admin=False, ativo=True)
+    db.session.add(role)
+    db.session.flush()
+    db.session.add(RolePermission(role_id=role.id, modulo="pdv", acao="manage_shift"))
+    gerente = Funcionario(
+        nome="Gerente PDV",
+        cpf=cpf,
+        ativo=True,
+        role_id=role.id,
+        senha_hash=generate_password_hash(senha),
+    )
+    db.session.add(gerente)
+    db.session.commit()
+    return gerente, senha
 
 
 def _venda_cash(catalogo_pdv, turno, valor=30.0, quantity=1):
@@ -267,6 +290,44 @@ class TestRegistrarSangria:
         )
         assert mov.autorizado_por_id == gerente.id
 
+    def test_valor_alto_com_manager_override_funciona(self, db, turno, operador):
+        gerente, senha = _gerente_pdv(db, cpf="12345678909")
+        override = PdvService.autorizar_manager_override(
+            cpf=gerente.cpf, senha=senha, reason="Confirmado presencialmente",
+        )
+        mov = MovimentacaoCaixaService.registrar_sangria(
+            caixa_turno_id=turno.id,
+            tipo_movimentacao=TipoMovimentacaoCaixa.RECOLHIMENTO_COFRE,
+            valor=LIMITE_EXIGE_AUTORIZACAO,
+            funcionario_id=operador.id,
+            descricao="Valor alto via override do gerente",
+            manager_override=override,
+            ator_id=operador.id,
+        )
+        assert mov.autorizado_por_id == gerente.id
+
+    def test_manager_override_sem_permissao_gerencial_falha(self, db, turno, operador):
+        from app.models.role import Role
+
+        role = Role(nome="Sem permissão PDV", is_super_admin=False, ativo=True)
+        db.session.add(role)
+        db.session.flush()
+        sem_permissao = Funcionario(
+            nome="Sem Permissão", cpf="12345678909", ativo=True, role_id=role.id,
+        )
+        db.session.add(sem_permissao)
+        db.session.commit()
+        with pytest.raises(ValueError, match="permissão gerencial"):
+            MovimentacaoCaixaService.registrar_sangria(
+                caixa_turno_id=turno.id,
+                tipo_movimentacao=TipoMovimentacaoCaixa.RECOLHIMENTO_COFRE,
+                valor=LIMITE_EXIGE_AUTORIZACAO,
+                funcionario_id=operador.id,
+                descricao="Override inválido",
+                manager_override={"manager_id": sem_permissao.id, "reason": "Motivo qualquer aqui"},
+                ator_id=operador.id,
+            )
+
 
 class TestRegistrarSuprimento:
     def test_happy_path(self, db, turno, operador):
@@ -375,9 +436,12 @@ class TestCalcularSaldoEsperadoGaveta:
             descricao="Recolhimento antes de fechar",
             ator_id=operador.id,
         )
+        # Fechamento já contabiliza a sangria no esperado (80, não 100) —
+        # é exatamente a integração que faz fechar_turno() não acusar quebra
+        # de caixa por uma sangria legítima.
         PdvService.fechar_turno(
             shift_id=turno.id,
-            closing_counted_amount=100.0,
+            closing_counted_amount=80.0,
             closing_counted_pix=0.0,
             ator_id=1,
         )
@@ -387,3 +451,86 @@ class TestCalcularSaldoEsperadoGaveta:
     def test_turno_nao_encontrado(self, db):
         with pytest.raises(ValueError, match="não encontrado"):
             MovimentacaoCaixaService.calcular_saldo_esperado_gaveta(9999)
+
+
+class TestFecharTurnoComMovimentacoes:
+    """PdvService.fechar_turno() precisa refletir sangria/suprimento no
+    esperado — integração pedida explicitamente (não é só um cálculo
+    paralelo que a UI consulta à parte)."""
+
+    def test_sangria_sem_contar_ela_acusa_quebra(self, db, turno, operador):
+        MovimentacaoCaixaService.registrar_sangria(
+            caixa_turno_id=turno.id,
+            tipo_movimentacao=TipoMovimentacaoCaixa.RECOLHIMENTO_COFRE,
+            valor=Decimal("20.00"),
+            funcionario_id=operador.id,
+            descricao="Recolhimento",
+            ator_id=operador.id,
+        )
+        with pytest.raises(Exception) as exc_info:
+            PdvService.fechar_turno(
+                shift_id=turno.id,
+                closing_counted_amount=100.0,  # ignora a sangria — devia ser 80
+                closing_counted_pix=0.0,
+                ator_id=1,
+            )
+        assert "Quebra de caixa" in str(exc_info.value)
+
+    def test_suprimento_soma_no_esperado_do_fechamento(self, db, turno, operador):
+        MovimentacaoCaixaService.registrar_suprimento(
+            caixa_turno_id=turno.id,
+            valor=Decimal("30.00"),
+            funcionario_id=operador.id,
+            descricao="Reforço",
+            ator_id=operador.id,
+        )
+        fechado = PdvService.fechar_turno(
+            shift_id=turno.id,
+            closing_counted_amount=130.0,  # 100 fundo + 30 suprimento
+            closing_counted_pix=0.0,
+            ator_id=1,
+        )
+        assert float(fechado.closing_expected_amount) == 130.0
+
+    def test_venda_e_sangria_combinadas_fecham_certo(self, db, catalogo_pdv, turno, operador, area_administrativo):
+        _venda_cash(catalogo_pdv, turno, valor=30.0, quantity=1)  # +30
+        MovimentacaoCaixaService.registrar_sangria(
+            caixa_turno_id=turno.id,
+            tipo_movimentacao=TipoMovimentacaoCaixa.PAGAMENTO_DESPESA,
+            valor=Decimal("50.00"),
+            funcionario_id=operador.id,
+            descricao="Despesa administrativa",
+            centro_de_custo_id=area_administrativo.id,
+            ator_id=operador.id,
+        )  # -50
+        fechado = PdvService.fechar_turno(
+            shift_id=turno.id,
+            closing_counted_amount=80.0,  # 100 + 30 - 50
+            closing_counted_pix=0.0,
+            ator_id=1,
+        )
+        assert float(fechado.closing_expected_amount) == 80.0
+
+
+class TestListarPorTurno:
+    def test_lista_ordenado_mais_recente_primeiro(self, db, turno, operador):
+        primeira = MovimentacaoCaixaService.registrar_sangria(
+            caixa_turno_id=turno.id,
+            tipo_movimentacao=TipoMovimentacaoCaixa.RECOLHIMENTO_COFRE,
+            valor=Decimal("10.00"),
+            funcionario_id=operador.id,
+            descricao="Primeira",
+            ator_id=operador.id,
+        )
+        segunda = MovimentacaoCaixaService.registrar_suprimento(
+            caixa_turno_id=turno.id,
+            valor=Decimal("5.00"),
+            funcionario_id=operador.id,
+            descricao="Segunda",
+            ator_id=operador.id,
+        )
+        resultado = MovimentacaoCaixaService.listar_por_turno(turno.id)
+        assert [m.id for m in resultado] == [segunda.id, primeira.id]
+
+    def test_turno_sem_movimentacoes_retorna_vazio(self, db, turno):
+        assert MovimentacaoCaixaService.listar_por_turno(turno.id) == []

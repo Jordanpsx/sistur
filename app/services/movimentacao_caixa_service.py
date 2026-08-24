@@ -88,6 +88,7 @@ class MovimentacaoCaixaService(BaseService):
         conta_destino_id: int | None = None,
         centro_de_custo_id: int | None = None,
         autorizado_por_id: int | None = None,
+        manager_override: dict | None = None,
         *,
         ator_id: int | None = None,
     ) -> PdvMovimentacaoCaixa:
@@ -117,7 +118,15 @@ class MovimentacaoCaixaService(BaseService):
                 margem do PDV de origem.
             autorizado_por_id: PK do gestor que autorizou. Recomendado
                 sempre; passa a ser **obrigatório** quando
-                valor >= LIMITE_EXIGE_AUTORIZACAO (R$ 500,00).
+                valor >= LIMITE_EXIGE_AUTORIZACAO (R$ 500,00). Ignorado se
+                manager_override também for informado.
+            manager_override: Resultado de
+                PdvService.autorizar_manager_override() (dict com
+                manager_id/reason) — validado via
+                PdvService._validar_manager_override() e, se válido,
+                substitui autorizado_por_id. É o caminho usado pela SPA:
+                o operador entra CPF+senha do gestor na hora, sem precisar
+                do cadastro prévio de um autorizado_por_id.
             ator_id: ID do funcionário executando a ação, para auditoria
                 (pode ser igual a funcionario_id — auditoria registra quem
                 mexeu no sistema, não necessariamente quem autorizou).
@@ -167,6 +176,7 @@ class MovimentacaoCaixaService(BaseService):
             conta_destino_id=conta_destino_id,
             centro_de_custo_id=centro_de_custo_id,
             autorizado_por_id=autorizado_por_id,
+            manager_override=manager_override,
             ator_id=ator_id,
         )
 
@@ -178,6 +188,7 @@ class MovimentacaoCaixaService(BaseService):
         funcionario_id: int,
         descricao: str,
         autorizado_por_id: int | None = None,
+        manager_override: dict | None = None,
         *,
         ator_id: int | None = None,
     ) -> PdvMovimentacaoCaixa:
@@ -196,6 +207,7 @@ class MovimentacaoCaixaService(BaseService):
             descricao: Motivo do reforço.
             autorizado_por_id: PK do gestor que autorizou (obrigatório
                 acima de LIMITE_EXIGE_AUTORIZACAO, igual à sangria).
+            manager_override: Ver registrar_sangria() — mesmo mecanismo.
             ator_id: ID do funcionário executando a ação, para auditoria.
 
         Returns:
@@ -215,6 +227,7 @@ class MovimentacaoCaixaService(BaseService):
             conta_destino_id=None,
             centro_de_custo_id=None,
             autorizado_por_id=autorizado_por_id,
+            manager_override=manager_override,
             ator_id=ator_id,
         )
 
@@ -230,6 +243,7 @@ class MovimentacaoCaixaService(BaseService):
         conta_destino_id: int | None,
         centro_de_custo_id: int | None,
         autorizado_por_id: int | None,
+        manager_override: dict | None = None,
         ator_id: int | None,
     ) -> PdvMovimentacaoCaixa:
         """Validações e persistência compartilhadas por sangria e suprimento."""
@@ -244,6 +258,10 @@ class MovimentacaoCaixaService(BaseService):
         funcionario = db.session.get(Funcionario, funcionario_id)
         if not funcionario:
             raise ValueError(f"Funcionário {funcionario_id} não encontrado.")
+
+        override = PdvService._validar_manager_override(manager_override, required=False)
+        if override:
+            autorizado_por_id = override["manager_id"]
 
         if valor_decimal >= LIMITE_EXIGE_AUTORIZACAO and not autorizado_por_id:
             raise ValueError(
@@ -278,15 +296,12 @@ class MovimentacaoCaixaService(BaseService):
     def calcular_saldo_esperado_gaveta(cls, caixa_turno_id: int) -> Decimal:
         """Calcula o dinheiro físico esperado na gaveta neste momento.
 
-        Fórmula: fundo de troco inicial + vendas em dinheiro do turno
-        - sangrias (TRANSFERENCIA_INTERNA + RECOLHIMENTO_COFRE + PAGAMENTO_DESPESA)
-        + suprimentos.
-
-        A parcela "fundo + vendas em dinheiro" reaproveita
-        PdvService._esperados_fechamento() — a mesma conta que o fechamento
-        de turno já usa para conferência — em vez de recalcular por conta
-        própria. Só considera o lado físico (gaveta); ignora o fundo PIX de
-        troco, que não é afetado por sangria/suprimento neste desenho.
+        Delega inteiramente a PdvService._esperados_fechamento(), que já
+        soma fundo inicial + vendas em dinheiro e aplica sangrias/suprimentos
+        na parcela física — é a mesma conta usada no fechamento de turno
+        (`PdvService.fechar_turno`), então as duas nunca podem divergir por
+        acidente. Só o lado físico (gaveta) importa aqui; ignora o fundo PIX
+        de troco, que não é afetado por sangria/suprimento neste desenho.
 
         Diferente de _registrar(), não exige que o turno esteja OPEN: este
         método também precisa funcionar para conferência histórica de um
@@ -308,19 +323,23 @@ class MovimentacaoCaixaService(BaseService):
         if not shift:
             raise ValueError("Turno não encontrado.")
 
-        saldo_vendas, _saldo_pix_ignorado = PdvService._esperados_fechamento(shift)
+        esperado_cash, _esperado_pix = PdvService._esperados_fechamento(shift)
+        return esperado_cash
 
-        movimentacoes = db.session.query(PdvMovimentacaoCaixa).filter(
+    @classmethod
+    def listar_por_turno(cls, caixa_turno_id: int) -> list[PdvMovimentacaoCaixa]:
+        """Lista as movimentações de caixa de um turno, mais recente primeiro.
+
+        Leitura pura — sem AuditService, sem exigência de turno OPEN (útil
+        também para conferência de turno já fechado).
+
+        Args:
+            caixa_turno_id: PK do PdvShift a listar.
+
+        Returns:
+            Lista de PdvMovimentacaoCaixa, ordenada por data_hora decrescente.
+        """
+        return db.session.query(PdvMovimentacaoCaixa).filter(
             PdvMovimentacaoCaixa.caixa_turno_id == caixa_turno_id,
             PdvMovimentacaoCaixa.deleted_at.is_(None),
-        ).all()
-
-        saldo = saldo_vendas
-        for mov in movimentacoes:
-            valor = _to_decimal(mov.valor)
-            if mov.tipo_movimentacao in _TIPOS_SAIDA:
-                saldo -= valor
-            else:  # SUPRIMENTO
-                saldo += valor
-
-        return saldo
+        ).order_by(PdvMovimentacaoCaixa.data_hora.desc()).all()
