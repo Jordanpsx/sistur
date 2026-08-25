@@ -1397,6 +1397,20 @@ Cria reserva via token Bearer (`QR_SERVICE_TOKEN`) — endpoint machine-to-machi
 
 ---
 
+### `POST /api/internal/ponto/importar-lote`
+
+Importa em lote as batidas do relógio de ponto externo — endpoint machine-to-machine consumido por `externo/importador_ponto.py`, que lê o relatório `.xls` do aparelho e resolve o vínculo com o funcionário antes de enviar.
+
+**Auth required:** `Authorization: Bearer {QR_SERVICE_TOKEN}` (não usa sessão)
+**Permission required:** None (autenticação por token de serviço)
+**Body:** `{batidas: [{funcionario_id, punch_time}], timezone, dispositivo, periodo_inicio, periodo_fim}` — `punch_time` é hora local do relógio em ISO 8601, sem offset; `timezone` declara o fuso e a conversão para UTC é feita no servidor.
+**Response:** `200 application/json` — `{importadas, duplicadas, dias_ignorados, batidas_ignoradas, dias_em_revisao, inconsistencias}`
+**Errors:** `401` (token inválido), `400` (payload inválido, fuso desconhecido, ou funcionário inexistente/inativo — nada é gravado), `500` (erro inesperado)
+**Regras:** batida já existente é pulada (dedup por `funcionario_id` + `punch_time`, ignorando `punch_type`); dia que passaria de 4 batidas é descartado inteiro e gera `Aviso` para quem tem `folha_ponto.edit`; um único `AuditLog` por importação.
+**For full schema, see `docs/ponto/README.md` → "Rota de importação em lote".**
+
+---
+
 ### `GET /reservas/admin/config/banimentos`
 
 Painel administrativo de Banimentos para cadastrar, editar e remover bloqueios por cliente scoped por local (`ReservaSource`).

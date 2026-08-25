@@ -38,11 +38,18 @@ class PunchType(str, enum.Enum):
 
 
 class PunchSource(str, enum.Enum):
-    """Origem do registro de ponto."""
+    """Origem do registro de ponto.
+
+    `IMPORT` identifica batidas vindas do relógio de ponto externo, carregadas em
+    lote por `externo/importador_ponto.py`. Manter essa origem separada de `admin`
+    é o que permite responder, numa auditoria trabalhista, se a batida veio do
+    aparelho da portaria ou foi digitada por alguém.
+    """
     employee = "employee"   # colaborador pelo portal
     admin    = "admin"      # edição administrativa
     KIOSK    = "KIOSK"      # totem físico
     QR       = "QR"         # scanner de QR code (ponto.py legado)
+    IMPORT   = "IMPORT"     # importação em lote do relógio externo
 
 
 class ProcessingStatus(str, enum.Enum):

@@ -236,3 +236,166 @@ pytest --tb=short
 | `TestEditarBatidaAdmin` | edição admin — 4 casos |
 | `TestHistoricoRoute` | GET /ponto/ — 3 casos |
 | `TestRegistrarRoute` | POST /ponto/registrar — 3 casos |
+
+---
+
+## Importação do relógio de ponto externo
+
+O aparelho instalado na portaria exporta um relatório `.xls` (Excel 97-2003 / BIFF).
+Quem lê esse arquivo é o **programa externo** `externo/importador_ponto.py`, que roda
+na máquina que administra o relógio. O SISTUR nunca vê o `.xls`: ele recebe as batidas
+já resolvidas, em lote, por uma rota interna.
+
+```
+relógio  ──.xls──>  externo/importador_ponto.py  ──HTTP──>  SISTUR
+                            │
+                    funcionarios.csv
+                (vínculo preenchido à mão)
+```
+
+Guia de uso do lado externo: `externo/README_IMPORTADOR.md`.
+
+### Por que a leitura mora fora do SISTUR
+
+O relatório identifica a pessoa apenas por um ID local do aparelho e um nome digitado
+à mão. Resolver esse vínculo automaticamente exigiria comparar com a lista de
+funcionários do SISTUR — e qualquer arquivo gerado com esse resultado carregaria nome
+e ID do cadastro para fora do sistema, por e-mail e pendrive.
+
+Com a leitura no programa externo, ele **não tem como** consultar o cadastro: o
+vínculo é declarado à mão por quem já tem acesso legítimo ao SISTUR, e o CSV que fica
+na máquina do relógio contém apenas dados que já vieram do próprio relógio.
+
+O casamento automático também erraria: `"DOUGLAS PEREIRA"` casa parcialmente tanto com
+*Douglas Rodrigues Santos* quanto com *Silvano Pereira Alves*.
+
+### Rota de importação em lote
+
+```
+POST /api/internal/ponto/importar-lote
+Authorization: Bearer <QR_SERVICE_TOKEN>
+```
+
+```json
+{
+  "dispositivo": "REP-01",
+  "periodo_inicio": "2026-08-01",
+  "periodo_fim": "2026-08-16",
+  "timezone": "America/Sao_Paulo",
+  "batidas": [
+    {"funcionario_id": 17, "punch_time": "2026-08-01T08:00:00"}
+  ]
+}
+```
+
+`punch_time` é **hora local do relógio**, sem fuso embutido; `timezone` declara qual é.
+A conversão para UTC acontece no servidor — é ele quem manda no relógio do sistema, e
+a máquina do aparelho não precisa carregar base de fusos.
+
+| Status | Quando |
+|---|---|
+| `200` | Lote processado (mesmo que tudo tenha sido pulado por duplicidade) |
+| `400` | Payload inválido, fuso desconhecido, ou funcionário inexistente/inativo — **nada é gravado** |
+| `401` | Token de serviço inválido |
+
+Resposta:
+
+```json
+{
+  "importadas": 38,
+  "duplicadas": 0,
+  "dias_ignorados": 1,
+  "batidas_ignoradas": 5,
+  "dias_em_revisao": 6,
+  "inconsistencias": [
+    {"funcionario_id": 17, "funcionario_nome": "Silvano Pereira Alves",
+     "shift_date": "2026-08-08", "batidas_no_dia": 5, "ja_existiam": 0}
+  ]
+}
+```
+
+### Regras de negócio da importação
+
+Implementadas em `PontoImportService.importar_lote()` (`app/services/ponto_import_service.py`).
+
+#### 1. Deduplicação por `(funcionario_id, punch_time)`
+
+Batida que já existe é pulada em silêncio. Reimportar o mesmo período é seguro, e é o
+caminho normal depois de corrigir um vínculo no arquivo de importação.
+
+> A `UniqueConstraint(funcionario_id, punch_time, punch_type)` **não** serve para isso:
+> `punch_type` é inferido pela contagem de batidas do dia, então numa reimportação as
+> repetidas entrariam como `extra`, não colidiriam com as originais, e a jornada de todo
+> mundo dobraria sem nenhum erro na tela. `tests/services/test_ponto_import_service.py`
+> tem uma guarda de regressão para isso (`test_dedup_ignora_o_punch_type`).
+
+#### 2. Dia que passaria de 4 batidas é pulado inteiro
+
+A jornada CLT tem 4 batidas. Um dia que terminaria com mais que isso é dado
+inconsistente — leitura dupla no aparelho, vínculo trocado, arquivo do período errado.
+**Nenhuma batida daquele dia é gravada**, nem as quatro primeiras, e um `Aviso` do tipo
+`SISTEMA` vai para quem tem `folha_ponto.edit` e para os super admins.
+
+Detalhes que importam:
+
+- As batidas **já gravadas** contam para o limite. Três no banco mais duas novas dá
+  cinco: o dia é pulado.
+- A regra só é avaliada quando há batidas novas a gravar. Um dia que já estava com 5
+  batidas antes da importação não gera aviso — não é obra dela.
+- Um dia inconsistente não contamina os outros dias do mesmo lote.
+- É **um aviso por destinatário, por importação**, listando os dias. Um relatório com
+  vinte dias inconsistentes geraria sessenta notificações e ninguém leria nenhuma.
+
+Isto é uma regra mais estrita que a Rule #5: paridade só pega contagem ímpar, e um dia
+com 6 batidas passaria batido por ela.
+
+#### 3. Funcionário inválido rejeita o lote inteiro
+
+O `funcionario_id` vem digitado à mão num CSV, fora do sistema. Um ID inexistente ou
+inativo significa vínculo errado — gravar o resto enquanto se descarta um funcionário em
+silêncio é pior do que parar. A mensagem de erro lista todos os IDs problemáticos de uma
+vez, para o operador corrigir numa passada só. Como a deduplicação torna a reimportação
+segura, corrigir e rodar de novo não custa nada.
+
+#### 4. Um único `AuditLog` por importação
+
+No padrão de `PontoService.reprocess_interval()`. O `new_state` guarda dispositivo,
+fuso, período, funcionários envolvidos, contagens e o detalhe das inconsistências.
+
+#### Desempenho
+
+A gravação acontece numa transação e `processar_dia()` roda **uma vez por par
+(funcionário, dia)** afetado. `PontoService.registrar_batida()` não é usada aqui: ela faz
+`commit()` e `processar_dia()` a cada batida, o que num lote típico de 296 batidas
+significaria 296 commits e 296 recálculos. Sua janela anti-duplicata também não serve —
+são 5 *segundos*, desenhados para o totem, não para lote histórico.
+
+#### Origem da batida
+
+As batidas entram com `source=PunchSource.IMPORT`. Achatar em `admin` apagaria a
+distinção entre "o RH digitou" e "veio do relógio da portaria", que é justamente o que
+uma auditoria trabalhista quer saber.
+
+> **Sem migration.** A coluna `source` é `VARCHAR(8)` sem `CHECK` constraint
+> (`native_enum=False` não cria constraint no SQLAlchemy 2.x), e `IMPORT` tem 6
+> caracteres. Verificado com `INSERT` real no Postgres de staging.
+
+### Inferência do tipo de batida
+
+O tipo sai da posição cronológica da batida dentro do dia inteiro, contando as que já
+estavam gravadas — 0→`clock_in`, 1→`lunch_start`, 2→`lunch_end`, 3→`clock_out`. As
+entradas existentes não são reescritas.
+
+### O que o relatório do relógio não traz
+
+| Fato | Consequência |
+|---|---|
+| Horários sem segundos (`hh:mm`) | Toda batida importada tem `:00` nos segundos |
+| Tipo da batida | Inferido pela ordem, via `PontoService._inferir_tipo_batida()` |
+| CPF ou matrícula | Daí o arquivo de vínculo preenchido à mão |
+| Célula vazia = sem batida | Não distingue falta de folga — isso é território de `AusenciaJustificada` |
+
+Dias com número ímpar de batidas caem na Rule #5: `needs_review=True` e saldo congelado
+em zero. No relatório real de 01–16/08/2026 isso atinge **38 de 105 dias-funcionário
+(36%)** — é o dado real do aparelho, não um defeito da leitura. O comando `conferir`
+do programa externo conta quantos são antes do envio.

@@ -13,9 +13,10 @@ import hmac
 
 import os
 import logging
+from datetime import date
 from functools import wraps
 from flask import Blueprint, abort, current_app, jsonify, request
-from app.extensions import socketio
+from app.extensions import db, socketio
 
 bp = Blueprint("api_internal", __name__)
 
@@ -142,6 +143,71 @@ def qr_scan():
             "data_completa": data_completa,
         },
     }), 201
+
+
+@bp.route("/ponto/importar-lote", methods=["POST"])
+@require_internal_token
+def importar_lote_ponto():
+    """Importa em lote as batidas do relógio de ponto externo.
+
+    Consumido por `externo/importador_ponto.py`, que lê o relatório .xls do
+    aparelho e resolve o vínculo com o funcionário antes de enviar.
+
+    JSON body:
+        batidas (list):        Obrigatório. Itens {funcionario_id (int),
+                               punch_time (str ISO 8601)}. `punch_time` é a hora
+                               local do relógio, sem offset.
+        timezone (str):        Fuso do relógio. Default "America/Sao_Paulo".
+        dispositivo (str):     Identificador do relógio. Default "REP-01".
+        periodo_inicio (str):  Início do período do relatório (AAAA-MM-DD), opcional.
+        periodo_fim (str):     Fim do período do relatório (AAAA-MM-DD), opcional.
+
+    Returns:
+        200: Lote processado. Corpo com importadas, duplicadas, dias_ignorados,
+             batidas_ignoradas, dias_em_revisao e o detalhe das inconsistências.
+        400: Payload inválido, ou funcionário inexistente/inativo — nada é gravado.
+        401: Token de serviço inválido.
+    """
+    dados = request.get_json(silent=True) or {}
+    batidas = dados.get("batidas")
+
+    if not isinstance(batidas, list) or not batidas:
+        return jsonify({"erro": "Campo 'batidas' é obrigatório e deve ser uma lista não vazia."}), 400
+
+    def _data(chave: str):
+        bruto = dados.get(chave)
+        if not bruto:
+            return None
+        try:
+            return date.fromisoformat(str(bruto))
+        except ValueError:
+            return None
+
+    from app.services.ponto_import_service import PontoImportService
+
+    try:
+        resultado = PontoImportService.importar_lote(
+            batidas=batidas,
+            dispositivo=str(dados.get("dispositivo") or "REP-01"),
+            timezone_relogio=str(dados.get("timezone") or "America/Sao_Paulo"),
+            periodo_inicio=_data("periodo_inicio"),
+            periodo_fim=_data("periodo_fim"),
+        )
+    except ValueError as exc:
+        db.session.rollback()
+        return jsonify({"erro": str(exc)}), 400
+    except Exception:
+        db.session.rollback()
+        logger.exception("Falha ao importar lote de ponto")
+        return jsonify({"erro": "Erro interno ao importar o lote."}), 500
+
+    logger.info(
+        "Importacao de ponto: %s importadas, %s duplicadas, %s dias ignorados.",
+        resultado["importadas"],
+        resultado["duplicadas"],
+        resultado["dias_ignorados"],
+    )
+    return jsonify(resultado), 200
 
 
 @bp.route("/reservas/recursos/disponibilidade", methods=["GET"])
