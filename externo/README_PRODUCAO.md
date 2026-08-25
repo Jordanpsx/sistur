@@ -4,6 +4,10 @@
 
 O `ponto_local.py` é um leitor de QR code interativo para máquinas locais (Windows/Linux) que se comunica com o servidor SISTUR via HTTPS.
 
+> **Este guia cobre apenas o totem de QR code.** O outro programa desta pasta,
+> `importador_ponto.py`, lê o relatório `.xls` do relógio de ponto da portaria e envia
+> as batidas em lote — são coisas independentes. Veja `README_IMPORTADOR.md`.
+
 ## Configuração para Produção
 
 ### 1. Dependências
@@ -15,13 +19,21 @@ c:\projetos\sistur\externo\.venv\Scripts\activate
 pip list
 ```
 
-**Versões obrigatórias:**
+**Importadas no topo de `ponto_local.py` — sem elas o script não sobe:**
 - `opencv-python>=4.9.0` — leitura de câmera RTSP
 - `pyzbar>=0.1.9` — decodificação de QR code
 - `requests>=2.31.0` — comunicação HTTPS com API
 - `certifi>=2024.0.0` — validação de certificados SSL (produção)
-- `pillow>=10.0.0` — impressão gráfica em impressora térmica
-- `pywin32>=311` — integração com sistema Windows (sons, impressão)
+- `pygame>=2.5.2` — reprodução de áudio da saudação de voz
+- `python-socketio>=5.11.0` (+ `python-engineio`, `websocket-client`) — WebSocket da saudação
+
+**Importadas sob demanda — a falta só quebra o recurso correspondente:**
+- `pillow>=10.0.0` — impressão gráfica em impressora térmica (`from PIL import ...`)
+- `pywin32>=311` — impressão no Windows (`import win32print`)
+- `edge-tts>=6.1.9` — geração da voz (`import edge_tts`)
+
+> `pip install -r requirements.txt` já cobre todas exceto `pywin32`, que precisa de
+> `pip install pywin32` à parte.
 
 ### 2. Variáveis de Ambiente (Produção)
 
@@ -125,7 +137,7 @@ A URL está hardcodada no arquivo:
 RTSP_URL = "rtsp://192.168.1.102:554/user=umeb_password=ggt3Apld_channel=0_stream=0&onvif=0.sdp?real_stream"
 ```
 
-Se precisar mudar, edite [ponto_local.py:38](ponto_local.py#L38).
+Se precisar mudar, edite [ponto_local.py:49](ponto_local.py#L49).
 
 **Diagnóstico:**
 ```bash
