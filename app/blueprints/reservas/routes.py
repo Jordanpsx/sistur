@@ -6804,7 +6804,10 @@ def analytics_dashboard():
     """Renderiza o dashboard de análise de dados de reservas.
 
     Exibe KPIs com indicadores de crescimento, gráficos de origem/categoria,
-    top itens, antecedência média e taxa de conversão inteligente.
+    top itens, antecedência média, taxa de conversão inteligente, vendas do
+    PDV por método de pagamento e movimentações de caixa (sangria/suprimento)
+    por tipo e por centro de custo. Os blocos de PDV/caixa ignoram o filtro
+    de status — ver docstring da seção "PDV" em AnalyticsService.
 
     Query params:
         data_inicio (str): Data inicial no formato YYYY-MM-DD.
@@ -6862,6 +6865,14 @@ def analytics_dashboard():
     serie_temporal = AnalyticsService.serie_temporal(data_inicio, data_fim, statuses, source_id)
     conversao_origem = AnalyticsService.conversao_por_origem(data_inicio, data_fim, source_id)
 
+    pdv_resumo = AnalyticsService.pdv_resumo_periodo(data_inicio, data_fim, source_id)
+    pdv_por_metodo = AnalyticsService.pdv_por_metodo_pagamento(data_inicio, data_fim, source_id)
+    movimentacoes_resumo = AnalyticsService.movimentacoes_caixa_resumo(data_inicio, data_fim, source_id)
+    movimentacoes_por_tipo = AnalyticsService.movimentacoes_caixa_por_tipo(data_inicio, data_fim, source_id)
+    movimentacoes_por_centro_custo = AnalyticsService.movimentacoes_caixa_por_centro_custo(
+        data_inicio, data_fim, source_id
+    )
+
     sources = (
         db.session.query(ReservaSource)
         .filter(ReservaSource.deleted_at.is_(None))
@@ -6880,6 +6891,11 @@ def analytics_dashboard():
         conversao=conversao,
         serie_temporal=serie_temporal,
         conversao_origem=conversao_origem,
+        pdv_resumo=pdv_resumo,
+        pdv_por_metodo=pdv_por_metodo,
+        movimentacoes_resumo=movimentacoes_resumo,
+        movimentacoes_por_tipo=movimentacoes_por_tipo,
+        movimentacoes_por_centro_custo=movimentacoes_por_centro_custo,
         sources=sources,
         all_status_configs=all_status_configs,
         selected_statuses=selected_statuses,
@@ -7018,7 +7034,12 @@ def analytics_api_dados():
             "por_categoria": [...],
             "top_itens": [...],
             "antecedencia": float | null,
-            "conversao": {total_intents, converted_intents, taxa}
+            "conversao": {total_intents, converted_intents, taxa},
+            "pdv_resumo": {total_vendas, receita_pdv, ticket_medio_pdv, growth_*},
+            "pdv_por_metodo": [...],
+            "movimentacoes_resumo": {total_sangria, total_suprimento, saldo_liquido, count_movimentacoes},
+            "movimentacoes_por_tipo": [...],
+            "movimentacoes_por_centro_custo": [...]
         }
     """
     hoje = date.today()
@@ -7054,6 +7075,13 @@ def analytics_api_dados():
         "conversao":    AnalyticsService.taxa_conversao_inteligente(data_inicio, data_fim, source_id),
         "serie_temporal": AnalyticsService.serie_temporal(data_inicio, data_fim, statuses, source_id),
         "conversao_origem": AnalyticsService.conversao_por_origem(data_inicio, data_fim, source_id),
+        "pdv_resumo": AnalyticsService.pdv_resumo_periodo(data_inicio, data_fim, source_id),
+        "pdv_por_metodo": AnalyticsService.pdv_por_metodo_pagamento(data_inicio, data_fim, source_id),
+        "movimentacoes_resumo": AnalyticsService.movimentacoes_caixa_resumo(data_inicio, data_fim, source_id),
+        "movimentacoes_por_tipo": AnalyticsService.movimentacoes_caixa_por_tipo(data_inicio, data_fim, source_id),
+        "movimentacoes_por_centro_custo": AnalyticsService.movimentacoes_caixa_por_centro_custo(
+            data_inicio, data_fim, source_id
+        ),
     })
 
 

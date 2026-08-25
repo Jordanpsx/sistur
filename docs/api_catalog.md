@@ -3385,4 +3385,77 @@ Aceitam vírgula decimal. **Campo vazio remove o override da fonte**, que volta 
 a configuração global (`source_id IS NULL`).
 
 **Response:** `302` → `GET /reservas/admin/config/ajustes-preco` com flash.
+
+---
+
+## Module: Reservas — Analytics (`/reservas/analytics`)
+
+Dashboard analítico do módulo de Reservas. Serviço: `AnalyticsService`
+(`app/services/analytics_service.py`, sem imports de Flask). Todas as rotas
+exigem `@login_required` + `@require_permission("reservas", "view")`.
+
+**Query params comuns:** `data_inicio`/`data_fim` (YYYY-MM-DD, default: hoje
+− 30 dias → hoje), `source_id` (int, opcional), `status` (repetível, lista de
+`internal_name` — default: todos exceto `CANCELED`/`ARCHIVED_VERSION`).
+
+### `GET /reservas/analytics/`
+
+Renderiza o dashboard HTML — KPIs de reservas (total, receita, ticket,
+antecedência, conversão), gráficos de origem/categoria/dia da semana/itens, e
+o bloco **PDV & Caixa**: vendas de balcão por método de pagamento e
+movimentações de caixa (sangria/suprimento) por tipo e por centro de custo.
+
+**⚠️ O bloco PDV & Caixa ignora o filtro de `status`.** `PdvSale` e
+`PdvMovimentacaoCaixa` não têm o conceito de status de `Reserva` — aplicar o
+filtro misturaria dois modelos de dado diferentes sob o mesmo controle de UI
+(mesmo raciocínio de `taxa_conversao_inteligente` e do CSV de fluxo de caixa,
+que também ignoram esse filtro). Datas e `source_id` são respeitados
+normalmente.
+
+**Response:** `200 text/html` — `reservas/analytics.html`
+
+### `GET /reservas/analytics/api/dados`
+
+Mesmos filtros do dashboard HTML, retorno em JSON — para AJAX ou integração externa.
+
+**Response `200 application/json`:**
+```json
+{
+  "resumo": {"total_reservas": 0, "receita_total": 0.0, "ticket_medio": 0.0, "growth_...": null},
+  "por_origem": [{"origem": "WEB", "count": 0, "receita": 0.0}],
+  "por_categoria": [{"categoria": "...", "count": 0, "receita": 0.0}],
+  "top_itens": [...],
+  "antecedencia": 0.0,
+  "antecedencia_stats": {"media": 0.0, "mediana": 0.0, "p90": 0.0, "n": 0},
+  "conversao": {"total_intents": 0, "converted_intents": 0, "taxa": 0.0},
+  "serie_temporal": [{"dia": "YYYY-MM-DD", "count": 0, "receita": 0.0}],
+  "conversao_origem": [{"origem": "WEB", "total_intents": 0, "converted_intents": 0, "taxa": 0.0}],
+  "pdv_resumo": {
+    "total_vendas": 0, "receita_pdv": 0.0, "ticket_medio_pdv": 0.0,
+    "prev_total_vendas": 0, "prev_receita_pdv": 0.0, "prev_ticket_medio_pdv": 0.0,
+    "growth_vendas_pdv": null, "growth_receita_pdv": null, "growth_ticket_pdv": null
+  },
+  "pdv_por_metodo": [{"metodo": "CASH", "count": 0, "receita": 0.0}],
+  "movimentacoes_resumo": {
+    "total_sangria": 0.0, "total_suprimento": 0.0,
+    "saldo_liquido": 0.0, "count_movimentacoes": 0
+  },
+  "movimentacoes_por_tipo": [{"tipo": "RECOLHIMENTO_COFRE", "count": 0, "valor": 0.0}],
+  "movimentacoes_por_centro_custo": [{"centro_custo": "Administrativo", "count": 0, "valor": 0.0}]
+}
+```
+
+`pdv_resumo.receita_pdv` soma `PdvSale.amount_total` ancorado pela data da
+venda (`criado_em`) — inclui vendas `MP_PIX`/`MP_CARD` ainda `PENDING`, ao
+contrário de `resumo.receita_recebida` (que só conta `PaymentTransaction`
+`APPROVED`). `movimentacoes_por_centro_custo` só lista `PAGAMENTO_DESPESA` —
+é o único tipo de movimentação com `centro_de_custo_id` (ver
+`TipoMovimentacaoCaixa` em `docs/pdv/README.md`).
+
+### `GET /reservas/analytics/export/fluxo-caixa.csv`
+
+Exporta o fluxo de caixa do Mercado Pago (uma linha por transação — não
+inclui PDV/sangria, que não passam pelo ledger `PaymentTransaction`).
+
+**Response:** `200 text/csv`
 **Erros (via flash):** percentual não numérico, fora de 0–100, ou fonte inexistente.

@@ -454,6 +454,153 @@
 
 </div>
 
+{# ══════════════════════════════════════════════════════════
+   PDV & CAIXA — vendas de balcão e movimentações manuais de
+   caixa (sangria/suprimento). Ignora o filtro de status: PdvSale
+   e PdvMovimentacaoCaixa não têm o conceito de status de reserva.
+   ══════════════════════════════════════════════════════════ #}
+<div class="mt-2 mb-3">
+  <h2 class="text-base font-bold text-content">PDV & Caixa</h2>
+  <p class="text-xs text-content-muted mt-0.5">
+    Vendas de balcão e movimentações de caixa (sangria/suprimento) · ignora o filtro de status
+  </p>
+</div>
+
+<div class="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-5">
+
+  {# ── Vendas PDV ── #}
+  <div class="bg-surface rounded-xl border border-line p-4 shadow-sm flex flex-col gap-1 col-span-1">
+    <div class="flex items-center justify-between">
+      <p class="text-xs font-bold text-content-muted uppercase tracking-wide leading-tight">Vendas PDV</p>
+      <div class="ico-teal w-8 h-8 rounded-lg flex items-center justify-center text-base shrink-0"><svg width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-.125em" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M2 10h20"/></svg></div>
+    </div>
+    <p class="text-2xl font-extrabold text-content leading-none mt-1">
+      {{ pdv_resumo.total_vendas }}
+    </p>
+    <p class="text-xs text-content-muted leading-tight">Vendas de balcão</p>
+    {% if pdv_resumo.growth_vendas_pdv is not none %}
+      {% set g = pdv_resumo.growth_vendas_pdv %}
+      <div class="flex items-center gap-1 mt-1 pt-1 border-t border-line">
+        <span class="text-xs font-bold {{ 'text-emerald-600' if g > 0 else ('text-red-500' if g < 0 else 'text-content-muted') }}">
+          {{ '+' if g > 0 else '' }}{{ g }}%
+        </span>
+        <span class="text-xs text-content-muted">vs anterior</span>
+      </div>
+    {% else %}
+      <p class="text-xs text-content-muted mt-1 pt-1 border-t border-line">sem período anterior</p>
+    {% endif %}
+  </div>
+
+  {# ── Receita PDV ── #}
+  <div class="bg-surface rounded-xl border border-line p-4 shadow-sm flex flex-col gap-1 col-span-1"
+       title="Soma de PdvSale.amount_total no período — inclui vendas MP ainda PENDING.">
+    <div class="flex items-center justify-between">
+      <p class="text-xs font-bold text-content-muted uppercase tracking-wide leading-tight">Receita PDV</p>
+      <div class="ico-green w-8 h-8 rounded-lg flex items-center justify-center text-base shrink-0"><svg width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-.125em" aria-hidden="true"><line x1="12" y1="1" x2="12" y2="23"/><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg></div>
+    </div>
+    <p class="text-xl font-extrabold text-content leading-none mt-1 truncate">
+      R$ {{ "%.0f"|format(pdv_resumo.receita_pdv) | replace(".", ",") }}
+    </p>
+    <p class="text-xs text-content-muted leading-tight">Vendido no balcão</p>
+    {% if pdv_resumo.growth_receita_pdv is not none %}
+      {% set g = pdv_resumo.growth_receita_pdv %}
+      <div class="flex items-center gap-1 mt-1 pt-1 border-t border-line">
+        <span class="text-xs font-bold {{ 'text-emerald-600' if g > 0 else ('text-red-500' if g < 0 else 'text-content-muted') }}">
+          {{ '+' if g > 0 else '' }}{{ g }}%
+        </span>
+        <span class="text-xs text-content-muted">vs anterior</span>
+      </div>
+    {% else %}
+      <p class="text-xs text-content-muted mt-1 pt-1 border-t border-line">sem período anterior</p>
+    {% endif %}
+  </div>
+
+  {# ── Ticket Médio PDV ── #}
+  <div class="bg-surface rounded-xl border border-line p-4 shadow-sm flex flex-col gap-1 col-span-1">
+    <div class="flex items-center justify-between">
+      <p class="text-xs font-bold text-content-muted uppercase tracking-wide leading-tight">Ticket PDV</p>
+      <div class="ico-blue w-8 h-8 rounded-lg flex items-center justify-center text-base shrink-0"><svg width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-.125em" aria-hidden="true"><line x1="12" y1="20" x2="12" y2="10"/><line x1="18" y1="20" x2="18" y2="4"/><line x1="6" y1="20" x2="6" y2="16"/></svg></div>
+    </div>
+    <p class="text-xl font-extrabold text-content leading-none mt-1 truncate">
+      R$ {{ "%.0f"|format(pdv_resumo.ticket_medio_pdv) | replace(".", ",") }}
+    </p>
+    <p class="text-xs text-content-muted leading-tight">Ticket médio de balcão</p>
+    {% if pdv_resumo.growth_ticket_pdv is not none %}
+      {% set g = pdv_resumo.growth_ticket_pdv %}
+      <div class="flex items-center gap-1 mt-1 pt-1 border-t border-line">
+        <span class="text-xs font-bold {{ 'text-emerald-600' if g > 0 else ('text-red-500' if g < 0 else 'text-content-muted') }}">
+          {{ '+' if g > 0 else '' }}{{ g }}%
+        </span>
+        <span class="text-xs text-content-muted">vs anterior</span>
+      </div>
+    {% else %}
+      <p class="text-xs text-content-muted mt-1 pt-1 border-t border-line">sem período anterior</p>
+    {% endif %}
+  </div>
+
+  {# ── Saldo de movimentações de caixa (sangria − suprimento) ── #}
+  <div class="bg-surface rounded-xl border border-line p-4 shadow-sm flex flex-col gap-1 col-span-1"
+       title="Suprimento menos sangria (Transferência Interna + Recolhimento ao Cofre + Pagamento de Despesa) no período.">
+    <div class="flex items-center justify-between">
+      <p class="text-xs font-bold text-content-muted uppercase tracking-wide leading-tight">Sangria Líquida</p>
+      <div class="ico-red w-8 h-8 rounded-lg flex items-center justify-center text-base shrink-0"><svg width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-.125em" aria-hidden="true"><path d="M12 5v14M5 12l7 7 7-7"/></svg></div>
+    </div>
+    <p class="text-xl font-extrabold leading-none mt-1 truncate {{ 'text-red-500' if movimentacoes_resumo.saldo_liquido < 0 else 'text-emerald-600' }}">
+      {{ '−' if movimentacoes_resumo.saldo_liquido < 0 else '+' }}R$ {{ "%.0f"|format(movimentacoes_resumo.saldo_liquido | abs) | replace(".", ",") }}
+    </p>
+    <p class="text-xs text-content-muted leading-tight">
+      {{ movimentacoes_resumo.count_movimentacoes }} movimentaç{{ 'ão' if movimentacoes_resumo.count_movimentacoes == 1 else 'ões' }}
+    </p>
+    <p class="text-[11px] text-content-muted mt-1 pt-1 border-t border-line leading-tight">
+      − R$ {{ "%.0f"|format(movimentacoes_resumo.total_sangria) | replace(".", ",") }} sangria
+      · + R$ {{ "%.0f"|format(movimentacoes_resumo.total_suprimento) | replace(".", ",") }} suprimento
+    </p>
+  </div>
+
+</div>
+
+<div class="grid grid-cols-1 lg:grid-cols-2 gap-5 mb-5">
+
+  <div class="bg-surface rounded-xl border border-line p-5 shadow-sm">
+    <h2 class="text-sm font-bold text-content">Vendas PDV por Método de Pagamento</h2>
+    <p class="text-xs text-content-muted mt-0.5 mb-4">Como o dinheiro do balcão foi recebido</p>
+    {% if pdv_por_metodo %}
+      <div class="flex justify-center" style="max-height:280px">
+        <canvas id="chartPdvMetodo" style="max-height:280px"></canvas>
+      </div>
+    {% else %}
+      <p class="text-sm text-content-muted text-center py-10">Nenhuma venda de balcão no período.</p>
+    {% endif %}
+  </div>
+
+  <div class="bg-surface rounded-xl border border-line p-5 shadow-sm">
+    <h2 class="text-sm font-bold text-content">Movimentações de Caixa por Tipo</h2>
+    <p class="text-xs text-content-muted mt-0.5 mb-4">Sangria e suprimento no período</p>
+    {% if movimentacoes_por_tipo %}
+      <div style="height:240px;position:relative">
+        <canvas id="chartMovimentacoesTipo"></canvas>
+      </div>
+    {% else %}
+      <p class="text-sm text-content-muted text-center py-10">Nenhuma movimentação de caixa no período.</p>
+    {% endif %}
+  </div>
+
+</div>
+
+<div class="bg-surface rounded-xl border border-line p-5 shadow-sm mb-5">
+  <h2 class="text-sm font-bold text-content">Despesas de Caixa por Centro de Custo</h2>
+  <p class="text-xs text-content-muted mt-0.5 mb-4">
+    Só Pagamento de Despesa — dinheiro que saiu da gaveta do PDV e foi alocado a um centro de custo, fora da margem do PDV de origem
+  </p>
+  {% if movimentacoes_por_centro_custo %}
+    <div style="height:240px;position:relative">
+      <canvas id="chartCentroCusto"></canvas>
+    </div>
+  {% else %}
+    <p class="text-sm text-content-muted text-center py-10">Nenhuma despesa alocada a centro de custo no período.</p>
+  {% endif %}
+</div>
+
 {% endblock %}
 
 
@@ -466,6 +613,9 @@
   const dadosTopItensOrigem = {{ top_itens        | tojson }};
   const dadosSerieTemporal  = {{ serie_temporal   | tojson }};
   const dadosConvOrigem     = {{ conversao_origem | tojson }};
+  const dadosPdvMetodo      = {{ pdv_por_metodo   | tojson }};
+  const dadosMovTipo        = {{ movimentacoes_por_tipo | tojson }};
+  const dadosCentroCusto    = {{ movimentacoes_por_centro_custo | tojson }};
   const FILTRO_INICIO       = '{{ data_inicio }}';
   const FILTRO_FIM          = '{{ data_fim }}';
 
@@ -1001,5 +1151,123 @@
       chip.style.color        = '#64748b';
     }
   }
+
+  // ══════════════════════════════════════════════════════════════════════
+  // ── PDV & Caixa ─────────────────────────────────────────────────────
+  // ══════════════════════════════════════════════════════════════════════
+
+  // ── Gráfico: Vendas PDV por Método de Pagamento (Doughnut) ────────────
+  (function () {
+    const el = document.getElementById('chartPdvMetodo');
+    if (!el || !dadosPdvMetodo.length) return;
+    const LABELS_METODO = {
+      CASH: 'Dinheiro', EXTERNAL_CARD_TERMINAL: 'Cartão (maquininha)',
+      EXTERNAL_PIX: 'Pix (direto)', MP_PIX: 'Pix (Mercado Pago)',
+      MP_CARD: 'Cartão (Mercado Pago)', COMANDA: 'Comanda',
+    };
+    new Chart(el, {
+      type: 'doughnut',
+      data: {
+        labels:   dadosPdvMetodo.map(d => LABELS_METODO[d.metodo] || d.metodo),
+        datasets: [{
+          data:            dadosPdvMetodo.map(d => d.receita),
+          backgroundColor: dadosPdvMetodo.map((_, i) => PALETTE[i % PALETTE.length]),
+          borderWidth: 2, borderColor: '#fff', hoverOffset: 6,
+        }],
+      },
+      options: {
+        responsive: true, maintainAspectRatio: true,
+        plugins: {
+          legend: { position: 'bottom' },
+          tooltip: {
+            callbacks: {
+              label: ctx => {
+                const item = dadosPdvMetodo[ctx.dataIndex];
+                return ` ${ctx.label}: ${item.count} venda${item.count === 1 ? '' : 's'} · ${item.receita.toLocaleString('pt-BR',{style:'currency',currency:'BRL'})}`;
+              },
+            },
+          },
+        },
+      },
+    });
+  })();
+
+  // ── Gráfico: Movimentações de Caixa por Tipo (Horizontal bar) ─────────
+  (function () {
+    const el = document.getElementById('chartMovimentacoesTipo');
+    if (!el || !dadosMovTipo.length) return;
+    const LABELS_TIPO = {
+      RECOLHIMENTO_COFRE: 'Recolhimento ao Cofre',
+      PAGAMENTO_DESPESA: 'Pagamento de Despesa',
+      TRANSFERENCIA_INTERNA: 'Transferência Interna',
+      SUPRIMENTO: 'Suprimento',
+    };
+    const CORES_TIPO = {
+      RECOLHIMENTO_COFRE: '#ef4444', PAGAMENTO_DESPESA: '#f59e0b',
+      TRANSFERENCIA_INTERNA: '#8b5cf6', SUPRIMENTO: '#10b981',
+    };
+    new Chart(el, {
+      type: 'bar',
+      data: {
+        labels: dadosMovTipo.map(d => LABELS_TIPO[d.tipo] || d.tipo),
+        datasets: [{
+          data: dadosMovTipo.map(d => d.valor),
+          backgroundColor: dadosMovTipo.map(d => CORES_TIPO[d.tipo] || '#94a3b8'),
+          borderRadius: 5,
+          maxBarThickness: 40,
+        }],
+      },
+      options: {
+        indexAxis: 'y', responsive: true, maintainAspectRatio: false,
+        plugins: {
+          legend: { display: false },
+          tooltip: { callbacks: {
+            label: ctx => {
+              const d = dadosMovTipo[ctx.dataIndex];
+              return ` ${d.valor.toLocaleString('pt-BR',{style:'currency',currency:'BRL'})} · ${d.count} lançamento${d.count === 1 ? '' : 's'}`;
+            },
+          } },
+        },
+        scales: {
+          x: { beginAtZero: true, ticks: { callback: v => 'R$ ' + Number(v).toLocaleString('pt-BR') }, grid: { color: 'rgba(148,163,184,0.2)' } },
+          y: { grid: { display: false } },
+        },
+      },
+    });
+  })();
+
+  // ── Gráfico: Despesas de Caixa por Centro de Custo (Horizontal bar) ───
+  (function () {
+    const el = document.getElementById('chartCentroCusto');
+    if (!el || !dadosCentroCusto.length) return;
+    new Chart(el, {
+      type: 'bar',
+      data: {
+        labels: dadosCentroCusto.map(d => d.centro_custo),
+        datasets: [{
+          data: dadosCentroCusto.map(d => d.valor),
+          backgroundColor: dadosCentroCusto.map((_, i) => PALETTE[i % PALETTE.length]),
+          borderRadius: 5,
+          maxBarThickness: 40,
+        }],
+      },
+      options: {
+        indexAxis: 'y', responsive: true, maintainAspectRatio: false,
+        plugins: {
+          legend: { display: false },
+          tooltip: { callbacks: {
+            label: ctx => {
+              const d = dadosCentroCusto[ctx.dataIndex];
+              return ` ${d.valor.toLocaleString('pt-BR',{style:'currency',currency:'BRL'})} · ${d.count} lançamento${d.count === 1 ? '' : 's'}`;
+            },
+          } },
+        },
+        scales: {
+          x: { beginAtZero: true, ticks: { callback: v => 'R$ ' + Number(v).toLocaleString('pt-BR') }, grid: { color: 'rgba(148,163,184,0.2)' } },
+          y: { grid: { display: false } },
+        },
+      },
+    });
+  })();
 </script>
 {% endblock %}

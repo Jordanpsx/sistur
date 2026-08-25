@@ -13,7 +13,9 @@ from decimal import Decimal
 
 import pytest
 
-from app.models.reservas import Reserva, ReservaOrigin, ReservaStatus
+from app.core.models import Area
+from app.models.pdv import PdvMovimentacaoCaixa, PdvPaymentMethod, PdvSale, PdvShift, TipoMovimentacaoCaixa
+from app.models.reservas import Reserva, ReservaOrigin, ReservaSource, ReservaStatus
 from app.services.analytics_service import AnalyticsService
 
 HOJE = date(2026, 6, 10)
@@ -216,3 +218,170 @@ def test_conversao_por_origem_deduplica_por_cpf_e_data(db):
     assert web["total_intents"] == 1
     assert web["converted_intents"] == 1
     assert web["taxa"] == pytest.approx(100.0)
+
+
+# ---------------------------------------------------------------------------
+# PDV — vendas de balcão e movimentações de caixa
+# ---------------------------------------------------------------------------
+
+def _source(db, name: str = "Cachoeira") -> ReservaSource:
+    """Cria um venue mínimo para ancorar PdvShift."""
+    s = ReservaSource(name=name)
+    db.session.add(s)
+    db.session.flush()
+    return s
+
+
+def _shift(db, source_id: int, operador_id: int = 1) -> PdvShift:
+    """Cria um turno de caixa mínimo (não precisa estar OPEN para analytics)."""
+    shift = PdvShift(
+        source_id=source_id,
+        operador_id=operador_id,
+        opening_float_amount=Decimal("0"),
+    )
+    db.session.add(shift)
+    db.session.flush()
+    return shift
+
+
+def _sale(
+    db,
+    shift_id: int,
+    payment_method: PdvPaymentMethod,
+    total: float,
+    criado_em: datetime,
+) -> PdvSale:
+    """Cria uma venda de PDV mínima na data informada."""
+    sale = PdvSale(
+        shift_id=shift_id,
+        client_sale_uuid=str(uuid.uuid4()),
+        payment_method=payment_method,
+        amount_total=Decimal(str(total)),
+        criado_em=criado_em,
+    )
+    db.session.add(sale)
+    db.session.flush()
+    return sale
+
+
+def _movimentacao(
+    db,
+    shift_id: int,
+    tipo: TipoMovimentacaoCaixa,
+    valor: float,
+    data_hora: datetime,
+    centro_de_custo_id: int | None = None,
+    funcionario_id: int = 1,
+) -> PdvMovimentacaoCaixa:
+    """Cria uma movimentação de caixa mínima na data informada."""
+    mov = PdvMovimentacaoCaixa(
+        caixa_turno_id=shift_id,
+        tipo_movimentacao=tipo,
+        valor=Decimal(str(valor)),
+        funcionario_id=funcionario_id,
+        centro_de_custo_id=centro_de_custo_id,
+        descricao="Movimentação de teste",
+        data_hora=data_hora,
+    )
+    db.session.add(mov)
+    db.session.flush()
+    return mov
+
+
+def test_pdv_resumo_periodo_soma_vendas(db):
+    """total_vendas/receita_pdv/ticket_medio_pdv somam PdvSale.amount_total."""
+    source = _source(db)
+    shift = _shift(db, source.id)
+    d = datetime.combine(HOJE - timedelta(days=2), datetime.min.time())
+    _sale(db, shift.id, PdvPaymentMethod.CASH, 100.0, d)
+    _sale(db, shift.id, PdvPaymentMethod.EXTERNAL_PIX, 50.0, d)
+
+    resumo = AnalyticsService.pdv_resumo_periodo(INICIO, HOJE)
+
+    assert resumo["total_vendas"] == 2
+    assert resumo["receita_pdv"] == 150.0
+    assert resumo["ticket_medio_pdv"] == pytest.approx(75.0)
+
+
+def test_pdv_resumo_periodo_respeita_source_id(db):
+    """Venda de outro venue não entra quando source_id filtra."""
+    cachoeira = _source(db, "Cachoeira")
+    outro = _source(db, "Outro Venue")
+    shift_a = _shift(db, cachoeira.id)
+    shift_b = _shift(db, outro.id)
+    d = datetime.combine(HOJE - timedelta(days=2), datetime.min.time())
+    _sale(db, shift_a.id, PdvPaymentMethod.CASH, 100.0, d)
+    _sale(db, shift_b.id, PdvPaymentMethod.CASH, 999.0, d)
+
+    resumo = AnalyticsService.pdv_resumo_periodo(INICIO, HOJE, source_id=cachoeira.id)
+
+    assert resumo["total_vendas"] == 1
+    assert resumo["receita_pdv"] == 100.0
+
+
+def test_pdv_por_metodo_pagamento_agrupa(db):
+    """Agrega count/receita por PdvPaymentMethod."""
+    source = _source(db)
+    shift = _shift(db, source.id)
+    d = datetime.combine(HOJE - timedelta(days=2), datetime.min.time())
+    _sale(db, shift.id, PdvPaymentMethod.CASH, 100.0, d)
+    _sale(db, shift.id, PdvPaymentMethod.CASH, 50.0, d)
+    _sale(db, shift.id, PdvPaymentMethod.EXTERNAL_PIX, 30.0, d)
+
+    resultado = AnalyticsService.pdv_por_metodo_pagamento(INICIO, HOJE)
+    por_metodo = {r["metodo"]: r for r in resultado}
+
+    assert por_metodo["CASH"]["count"] == 2
+    assert por_metodo["CASH"]["receita"] == 150.0
+    assert por_metodo["EXTERNAL_PIX"]["receita"] == 30.0
+
+
+def test_movimentacoes_caixa_resumo_calcula_saldo(db):
+    """Sangria (3 tipos de saída) subtrai; suprimento soma; saldo = suprimento − sangria."""
+    source = _source(db)
+    shift = _shift(db, source.id)
+    d = datetime.combine(HOJE - timedelta(days=2), datetime.min.time())
+    _movimentacao(db, shift.id, TipoMovimentacaoCaixa.RECOLHIMENTO_COFRE, 40.0, d)
+    _movimentacao(db, shift.id, TipoMovimentacaoCaixa.SUPRIMENTO, 15.0, d)
+
+    resumo = AnalyticsService.movimentacoes_caixa_resumo(INICIO, HOJE)
+
+    assert resumo["total_sangria"] == 40.0
+    assert resumo["total_suprimento"] == 15.0
+    assert resumo["saldo_liquido"] == pytest.approx(-25.0)
+    assert resumo["count_movimentacoes"] == 2
+
+
+def test_movimentacoes_caixa_por_tipo_agrupa(db):
+    """Agrega count/valor por TipoMovimentacaoCaixa."""
+    source = _source(db)
+    shift = _shift(db, source.id)
+    d = datetime.combine(HOJE - timedelta(days=2), datetime.min.time())
+    _movimentacao(db, shift.id, TipoMovimentacaoCaixa.RECOLHIMENTO_COFRE, 40.0, d)
+    _movimentacao(db, shift.id, TipoMovimentacaoCaixa.RECOLHIMENTO_COFRE, 10.0, d)
+
+    resultado = AnalyticsService.movimentacoes_caixa_por_tipo(INICIO, HOJE)
+
+    assert len(resultado) == 1
+    assert resultado[0]["tipo"] == "RECOLHIMENTO_COFRE"
+    assert resultado[0]["count"] == 2
+    assert resultado[0]["valor"] == 50.0
+
+
+def test_movimentacoes_caixa_por_centro_custo_so_considera_pagamento_despesa(db):
+    """Só PAGAMENTO_DESPESA aparece — RECOLHIMENTO_COFRE não tem centro de custo."""
+    source = _source(db)
+    shift = _shift(db, source.id)
+    area = Area(name="Administrativo", slug="administrativo")
+    db.session.add(area)
+    db.session.flush()
+    d = datetime.combine(HOJE - timedelta(days=2), datetime.min.time())
+    _movimentacao(db, shift.id, TipoMovimentacaoCaixa.PAGAMENTO_DESPESA, 30.0, d, centro_de_custo_id=area.id)
+    _movimentacao(db, shift.id, TipoMovimentacaoCaixa.RECOLHIMENTO_COFRE, 20.0, d)
+
+    resultado = AnalyticsService.movimentacoes_caixa_por_centro_custo(INICIO, HOJE)
+
+    assert len(resultado) == 1
+    assert resultado[0]["centro_custo"] == "Administrativo"
+    assert resultado[0]["valor"] == 30.0
+    assert resultado[0]["count"] == 1
