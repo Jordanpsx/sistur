@@ -123,6 +123,24 @@ def create_app(config_name: str = "default") -> Flask:
         return {"is_super_admin": False, "pode_usar_ia": False, "modelos_permitidos": []}
 
     @app.context_processor
+    def inject_biblioteca_midia():
+        """Deixa a biblioteca de mídia disponível como *função*, não como valor.
+
+        Callable de propósito: só o formulário que oferece escolher uma foto
+        chama, e uma consulta por página renderizada seria desperdício em todas
+        as outras. Falha em silêncio — um seletor de imagem a menos é um campo
+        que volta a ser URL colada, não uma tela de erro.
+        """
+        def biblioteca_midia(kind: str | None = None):
+            from app.services.midia_service import MidiaService
+            try:
+                return MidiaService.listar(kind=kind)
+            except Exception:
+                return []
+
+        return {"biblioteca_midia": biblioteca_midia}
+
+    @app.context_processor
     def inject_permissions():
         """Injeta has_permission como callable em todos os templates."""
         from app.core.permissions import has_permission

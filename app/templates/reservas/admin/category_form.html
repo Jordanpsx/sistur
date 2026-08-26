@@ -92,18 +92,49 @@
       <!-- Foto da experiência -->
       <div class="mb-5">
         <label class="r-label" for="imagem_url">Foto da experiência</label>
-        <input type="url"
-               id="imagem_url"
-               name="imagem_url"
-               class="r-input"
-               maxlength="500"
-               placeholder="https://cachoeiradogirassol.com.br/wp-content/uploads/..."
-               value="{{ category.imagem_url or '' if category else '' }}" />
-        <p class="r-hint">
-          Opcional. Aparece no cartão desta experiência no site — na home e na tela de
-          escolha. Em branco, o cartão fica só com o texto. Use uma foto da experiência
-          em si (o que a pessoa vai fazer), não a logomarca.
-        </p>
+        {% set fotos = biblioteca_midia('image') %}
+
+        {% if fotos %}
+          {# Escolher da biblioteca em vez de colar endereço: URL digitada à mão
+             foi como nasceram as duas fotos mortas da Churrasqueira A5. #}
+          <div class="grid grid-cols-3 sm:grid-cols-5 gap-2 mb-3">
+            <label class="relative aspect-square rounded-lg border-2 border-line
+                          flex items-center justify-center cursor-pointer
+                          has-[:checked]:border-teal-600">
+              <input type="radio" name="imagem_url" value="" class="sr-only"
+                     {{ 'checked' if not (category and category.imagem_url) }} />
+              <span class="text-xs text-content-muted text-center px-1">Sem foto</span>
+            </label>
+            {% for f in fotos %}
+              <label class="relative aspect-square rounded-lg overflow-hidden border-2
+                            border-line cursor-pointer has-[:checked]:border-teal-600">
+                <input type="radio" name="imagem_url" value="{{ f.url_publica }}"
+                       class="sr-only"
+                       {{ 'checked' if category and category.imagem_url == f.url_publica }} />
+                <img src="{{ f.url_publica }}" alt="{{ f.alt_text or f.original_name }}"
+                     loading="lazy" class="w-full h-full object-cover" />
+              </label>
+            {% endfor %}
+          </div>
+          <p class="r-hint">
+            Escolha uma foto da <a href="{{ url_for('midia.biblioteca') }}"
+            class="underline">biblioteca de mídia</a>. Use uma foto da experiência em si
+            — o que a pessoa vai fazer —, não a logomarca.
+          </p>
+        {% else %}
+          <input type="url"
+                 id="imagem_url"
+                 name="imagem_url"
+                 class="r-input"
+                 maxlength="500"
+                 placeholder="https://cachoeiradogirassol.com.br/wp-content/uploads/..."
+                 value="{{ category.imagem_url or '' if category else '' }}" />
+          <p class="r-hint">
+            A <a href="{{ url_for('midia.biblioteca') }}" class="underline">biblioteca de
+            mídia</a> está vazia. Suba a foto por lá e ela aparece aqui para escolher —
+            endereço digitado à mão é como nascem link morto e imagem quebrada.
+          </p>
+        {% endif %}
       </div>
 
       <!-- Stay time window — só para modalidades onde a hora entra no preço -->
