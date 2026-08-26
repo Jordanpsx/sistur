@@ -89,6 +89,23 @@
         </p>
       </div>
 
+      <!-- Foto da experiência -->
+      <div class="mb-5">
+        <label class="r-label" for="imagem_url">Foto da experiência</label>
+        <input type="url"
+               id="imagem_url"
+               name="imagem_url"
+               class="r-input"
+               maxlength="500"
+               placeholder="https://cachoeiradogirassol.com.br/wp-content/uploads/..."
+               value="{{ category.imagem_url or '' if category else '' }}" />
+        <p class="r-hint">
+          Opcional. Aparece no cartão desta experiência no site — na home e na tela de
+          escolha. Em branco, o cartão fica só com o texto. Use uma foto da experiência
+          em si (o que a pessoa vai fazer), não a logomarca.
+        </p>
+      </div>
+
       <!-- Stay time window — só para modalidades onde a hora entra no preço -->
       <fieldset class="mb-5 border border-line rounded-lg p-4">
         <legend class="px-1 text-sm font-semibold text-content">Janela de horário da estadia</legend>

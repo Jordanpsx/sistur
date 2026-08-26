@@ -465,6 +465,10 @@ class ReservaCategory(db.Model):
     internal_slug = db.Column(db.String(80), nullable=True, index=True)
     # Texto curto exibido no seletor de experiência do formulário público.
     descricao_curta = db.Column(db.Text, nullable=True)
+    # Foto da experiência, mostrada no seletor e na home. Vazia = o card
+    # continua sendo só texto, que é como ele nasceu; ninguém fica com um
+    # buraco cinza porque o operador ainda não escolheu a imagem.
+    imagem_url = db.Column(db.String(500), nullable=True)
     single_day_only = db.Column(db.Boolean, nullable=False, default=False)
     # Horário limite (fuso do sistema) para aceitar reserva com check-in no mesmo dia,
     # via WEB/BOT. NULL = sem limite (comportamento padrão). Balcão nunca é bloqueado —

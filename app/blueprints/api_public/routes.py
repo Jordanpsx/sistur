@@ -200,6 +200,9 @@ def catalogo():
                         # a categoria não pode quebrar o link salvo pelo cliente.
                         "slug": c.internal_slug,
                         "description": c.descricao_curta,
+                        # Foto da experiência. Nula = o card do site fica só com
+                        # texto, como sempre foi.
+                        "image_url": c.imagem_url,
                         # Parametriza o formulário: data única (day use) versus
                         # intervalo com pernoite (camping).
                         "single_day_only": c.single_day_only,
@@ -218,7 +221,10 @@ def catalogo():
                         "check_out_until": _hhmm(c.check_out_until),
                         "min_stay_hours": c.min_stay_hours,
                     }
-                    for c in s.categories
+                    # Ordem estável por id, que é a de criação. Sem isto o
+                    # banco decidia, e o site abria com Camping na frente do Day
+                    # use — a ordem mudava sem ninguém ter mexido em nada.
+                    for c in sorted(s.categories, key=lambda x: x.id)
                     if c.deleted_at is None
                 ],
             }
