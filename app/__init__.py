@@ -245,6 +245,7 @@ def create_app(config_name: str = "default") -> Flask:
         from app.models import ajuste_ponto  # noqa: F401  — sistur_ajuste_ponto_requests
         from app.models import reservas  # noqa: F401  — sistur_reserva_sources, categories, items, reservas, item_links, templates
         from app.models import payment  # noqa: F401  — sistur_payment_transactions
+        from app.models import midia  # noqa: F401  — sistur_media_assets
         from app.models import integration_log  # noqa: F401  — sistur_integration_logs
         from app.models import bot_intelligence  # noqa: F401  — sistur_bot_intelligence
         from app.models import bot_venue_config  # noqa: F401  — sistur_bot_venue_configs
@@ -328,6 +329,12 @@ def create_app(config_name: str = "default") -> Flask:
 
     from app.blueprints.api_public import bp as api_public_bp
     app.register_blueprint(api_public_bp, url_prefix="/api/public")
+
+    # Biblioteca de mídia. Sem prefixo: as rotas já trazem o próprio caminho,
+    # e `/midia/<nome>` precisa ser curto — ele vai parar em toda URL de imagem
+    # do site público.
+    from app.blueprints.midia.routes import bp as midia_bp
+    app.register_blueprint(midia_bp)
 
     from app.blueprints.avisos.routes import bp as avisos_bp
     app.register_blueprint(avisos_bp, url_prefix="/avisos")

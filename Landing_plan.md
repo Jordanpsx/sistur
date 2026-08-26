@@ -1467,7 +1467,7 @@ exist for that, in `src/components/imersivo/`:
 > below as a sketch to argue with, and revisit it when the media and the
 > decisions behind it actually exist.
 
-### 11.1 Media lives in a directory that does not exist yet
+### 11.1 Media has a home — `sistur_media_assets` and `/midia`
 
 **There is not one video file in the media library.** Zero `.mp4`, zero `.webm`.
 Every component here therefore treats the poster image as the real content and
@@ -1479,14 +1479,49 @@ What to film, in order of return: a drone pass over the falls (hero), a zipline
 POV (the card that has the least to show as a still), the barbecue areas A and B
 (gallery), the restaurant at service.
 
-A dedicated directory for the site's photos and video is planned — a place
-`sistur-web` reads from, separate from the WordPress uploads it borrows today.
-That also settles §11.4's second gap: once media has a known home, validating a
-video's host is checking one prefix rather than trusting whatever an operator
-pastes.
+**The library now exists.** `MediaAsset` records the files; the bytes live in a
+bind mount at `/root/apps/sistur-midia-teste` (staging), mounted into the
+container at `/app/midia`. Bind mount rather than named volume for two reasons:
+the operator can back it up with `cp`, and the day Nginx serves these files
+directly it points at that path. The image has no code mount, so without it a
+rebuild would take the library with it.
 
-Until then the same components render from stills, and the library holds three
-usable photographs — the falls in full flow, the falls from below, and the pool.
+| Surface | Auth | Job |
+|---|---|---|
+| `GET /midia/<nome>` | none | Serves the bytes. Public by necessity — `next/image` and `<video>` call it |
+| `GET /admin/midia/` | `configuracoes.view` | The library, with the address ready to copy |
+| `POST /admin/midia/upload` | `configuracoes.edit` | Adds a file |
+| `POST /admin/midia/<id>/deletar` | `configuracoes.edit` | Removes it from the library |
+| `GET /api/public/midia/` | none | JSON listing, so the site asks instead of storing addresses |
+
+Upload decisions worth knowing, because this is the surface that gets a web
+system opened:
+
+* **The stored name is generated, never received.** `../../etc/cron.d/x` is a
+  valid filename. A UUID plus an extension we chose goes to disk; what the
+  browser sent becomes a label in the database.
+* **The extension comes from the content.** A `.jpg` starting with `<?php` is a
+  `.jpg` to anything trusting the suffix, so the first bytes decide.
+* **The format list is closed.** SVG is deliberately out: it is XML, it executes
+  script, and nothing here needs it.
+* **Deleting is soft, and the bytes stay.** A published page may point at the
+  file; trading "gone from the library" for "broken image on the site" is worse.
+  Reclaiming disk is a separate sweep that cross-references what pages use.
+
+`sistur-web` reads it through `lib/sistur/midia.ts`. The API returns a relative
+path — the host differs between staging and production, and `SISTUR_MIDIA_URL`
+is what the browser can actually reach (`SISTUR_API_URL` is internal Docker DNS
+and resolves nowhere outside the network).
+
+That also settles §11.4's second gap: with media in a known place, validating a
+video's host is checking one prefix rather than trusting a pasted address.
+
+Still missing: **video posters**. Pulling a frame needs ffmpeg server-side,
+which is its own decision. Until then a video enters without one and the
+browser shows the first frame via `preload="metadata"`.
+
+Until footage exists the same components render from stills, and the library
+holds three usable photographs — the falls in full flow, the falls from below, and the pool.
 Everything else under `uploads/` is a graphic, a receipt, or the theme's demo
 content. A hero photograph of somewhere else is worse than no video.
 
