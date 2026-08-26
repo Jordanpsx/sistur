@@ -1461,7 +1461,13 @@ exist for that, in `src/components/imersivo/`:
 
 `VideoDeFundo` underpins the first two.
 
-### 11.1 The asset problem comes first
+> **Status: idea, not commitment.** These components exist so the shape is
+> thinkable, not because the feature is due. Nothing renders them, nothing is
+> tested, and that is deliberate — the system grows first. Treat everything
+> below as a sketch to argue with, and revisit it when the media and the
+> decisions behind it actually exist.
+
+### 11.1 Media lives in a directory that does not exist yet
 
 **There is not one video file in the media library.** Zero `.mp4`, zero `.webm`.
 Every component here therefore treats the poster image as the real content and
@@ -1472,6 +1478,12 @@ shipping a broken hero.
 What to film, in order of return: a drone pass over the falls (hero), a zipline
 POV (the card that has the least to show as a still), the barbecue areas A and B
 (gallery), the restaurant at service.
+
+A dedicated directory for the site's photos and video is planned — a place
+`sistur-web` reads from, separate from the WordPress uploads it borrows today.
+That also settles §11.4's second gap: once media has a known home, validating a
+video's host is checking one prefix rather than trusting whatever an operator
+pastes.
 
 Until then the same components render from stills, and the library holds three
 usable photographs — the falls in full flow, the falls from below, and the pool.
@@ -1499,7 +1511,15 @@ visitor asked to watch.
 
 ### 11.3 Price stays where price lives
 
-`ExperienceCard` takes `preco` as a number **the Sistur resolved**, never a
+`ExperienceCard` has two modes, chosen by whether `onQtd` is passed. With it the
+card sells; without it the card **announces** — availability and nothing else.
+
+That second mode is the near-term one. Zipline and tree climbing run on Sundays
+and are **not sold through the site**; announcing them is the intent, and a
+disabled "Adicionar" would promise a booking the funnel cannot make. The
+`visible_to_web = false` flag on those items stays as it is.
+
+In selling mode, `preco` is a number **the Sistur resolved**, never a
 literal. Without a chosen date it renders "Escolha a data para ver o valor"
 rather than a figure. The WordPress home kept prices in ACF fields and they
 drifted — it advertised R$ 35,00 for a weekend the engine charged R$ 40,00 for.
@@ -1529,10 +1549,10 @@ Two backend gaps to close alongside:
    through `remotePatterns`, but `<video src>` answers to nothing. Either
    validate the host in the block schema the way `HrefSchema` already does, or
    accept that an operator can embed a video from anywhere.
-2. **The sports items are hidden, not gone.** Tirolesa, Arvorismo and the Combo
-   sit in Sistur with `visible_to_web = false` — they were taken out of the
-   booking form deliberately. `experience_cards` selling them means turning that
-   flag back on, which is a business decision, not a deploy.
+2. **Announcing is not selling.** Tirolesa, Arvorismo and the Combo stay at
+   `visible_to_web = false`. A block that announces them needs no catalogue
+   visibility and no `item_id` — copy and a poster are enough. Selling them
+   later is a separate business decision, not a deploy.
 
 ### 11.5 The 360° viewer is deliberately a shell
 
@@ -1551,8 +1571,10 @@ component-level testing — no jsdom, no Testing Library. These three are the
 first components with real behaviour of their own (autoplay gating, hover versus
 in-view, keyboard navigation in the viewer), and none of it is covered.
 
-Adding that infrastructure is its own decision. Until it is made, treat the
-behaviour in §11.2 as unverified by machine.
+**Deferred on purpose.** Tests come after the feature is real, not before it
+leaves the drawing board — a suite written against a sketch pins down decisions
+nobody has made yet. Until then, treat §11.2 as unverified by machine and worth
+checking by hand on a real phone.
 
 ---
 
