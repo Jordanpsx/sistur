@@ -1447,6 +1447,115 @@ step. **Flagged, not decided.**
 
 ---
 
+## 11. Immersive media layer — video, POV cards and mixed galleries
+
+The catalogue reads like a price list. A place people choose with their eyes
+should sell the drop and the quiet before it asks for a CPF. Three components
+exist for that, in `src/components/imersivo/`:
+
+| Component | Job |
+|---|---|
+| `HeroVideoBanner` | First fold: drone footage, gradient, headline, Day Use / Camping |
+| `ExperienceCard` | One activity — zipline, tree climbing — with POV video in place of a still |
+| `ImmersiveGallery` | A space (restaurant, barbecue area) as photos, video and 360° |
+
+`VideoDeFundo` underpins the first two.
+
+### 11.1 The asset problem comes first
+
+**There is not one video file in the media library.** Zero `.mp4`, zero `.webm`.
+Every component here therefore treats the poster image as the real content and
+the video as an enhancement that may never arrive — not as graceful degradation,
+but as today's state. Shipping a hero that needs footage to look finished means
+shipping a broken hero.
+
+What to film, in order of return: a drone pass over the falls (hero), a zipline
+POV (the card that has the least to show as a still), the barbecue areas A and B
+(gallery), the restaurant at service.
+
+Until then the same components render from stills, and the library holds three
+usable photographs — the falls in full flow, the falls from below, and the pool.
+Everything else under `uploads/` is a graphic, a receipt, or the theme's demo
+content. A hero photograph of somewhere else is worse than no video.
+
+### 11.2 Autoplay is an accessibility decision
+
+Background video plays only when **all** of these hold:
+
+- `prefers-reduced-motion` is not `reduce` — looping motion behind text causes
+  nausea and disorientation for vestibular sensitivity; this is not a taste
+  setting
+- the browser does not report `saveData` or a 2G/3G connection — visitors reach
+  this site from the road
+- the element is within 200px of the viewport
+
+The element is `aria-hidden` and `tabIndex={-1}`: it is decoration behind text,
+and everything that must be read lives in the content above it. `muted` and
+`playsInline` are what allow autoplay on iOS at all; without both, the video
+either opens fullscreen or never starts.
+
+In the gallery's viewer the rule inverts — `controls`, no autoplay. There the
+visitor asked to watch.
+
+### 11.3 Price stays where price lives
+
+`ExperienceCard` takes `preco` as a number **the Sistur resolved**, never a
+literal. Without a chosen date it renders "Escolha a data para ver o valor"
+rather than a figure. The WordPress home kept prices in ACF fields and they
+drifted — it advertised R$ 35,00 for a weekend the engine charged R$ 40,00 for.
+Under CDC Art. 30 the advertisement binds the supplier.
+
+### 11.4 What has to exist for these to reach the site
+
+The components are foundations, not a feature: nothing renders them yet. A
+component nobody mounts is dead code — `CardAdicional` sat orphaned through the
+resource refactor until camping needed it back.
+
+To go live each needs a CMS block, following `LandingPageService.BLOCK_SCHEMAS`:
+
+| Block | `req` | `opt` | `url` fields |
+|---|---|---|---|
+| `hero_video` | `title`, `poster` | `subtitle`, `video_url`, `video_type` | `poster`, `video_url` |
+| `experience_cards` | `items[]` (each `item_id`, `poster`) | `title`, per-item `video_url` | posters, videos |
+| `immersive_gallery` | `items[]` (each `type`, `poster`) | `title`, per-item `src`, `alt`, `legenda` | posters, srcs |
+
+`experience_cards` carries `item_id`, never a name or a price: the title,
+description and figure are resolved from the catalogue at request time, so
+renaming a tariff in the admin cannot leave stale copy on the home page.
+
+Two backend gaps to close alongside:
+
+1. **Video hosting is unconstrained.** `next.config` restricts image hosts
+   through `remotePatterns`, but `<video src>` answers to nothing. Either
+   validate the host in the block schema the way `HrefSchema` already does, or
+   accept that an operator can embed a video from anywhere.
+2. **The sports items are hidden, not gone.** Tirolesa, Arvorismo and the Combo
+   sit in Sistur with `visible_to_web = false` — they were taken out of the
+   booking form deliberately. `experience_cards` selling them means turning that
+   flag back on, which is a business decision, not a deploy.
+
+### 11.5 The 360° viewer is deliberately a shell
+
+A sphere viewer costs hundreds of kilobytes of JavaScript and needs WebGL.
+Loading it in every gallery against the chance a panorama exists penalises
+everyone who came to look at photographs. The `360` item renders its flat
+preview — which is honest, it is a picture of the place — carries the
+"360° View Enabled" affordance, and exposes the panorama URL on
+`data-panorama`. `react-photo-sphere-viewer` mounts through `dynamic()` on the
+day there is a panorama worth mounting it for.
+
+### 11.6 Testing gap, stated plainly
+
+The suite tests pure functions and the rendered HTML of live pages. There is no
+component-level testing — no jsdom, no Testing Library. These three are the
+first components with real behaviour of their own (autoplay gating, hover versus
+in-view, keyboard navigation in the viewer), and none of it is covered.
+
+Adding that infrastructure is its own decision. Until it is made, treat the
+behaviour in §11.2 as unverified by machine.
+
+---
+
 ## Appendix A — Phasing
 
 | Phase | Scope | Status | Blocks on |
