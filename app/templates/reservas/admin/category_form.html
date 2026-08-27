@@ -137,6 +137,24 @@
         {% endif %}
       </div>
 
+      <!-- Tema do formulário -->
+      <div class="mb-5">
+        <label class="r-label" for="tema">Tema do formulário no site</label>
+        <select id="tema" name="tema" class="r-input">
+          <option value="" {{ 'selected' if not (category and category.tema) }}>
+            Claro (padrão)
+          </option>
+          <option value="noturno" {{ 'selected' if category and category.tema == 'noturno' }}>
+            Noturno — céu estrelado
+          </option>
+        </select>
+        <p class="r-hint">
+          Veste o formulário desta experiência. O noturno combina com o camping,
+          onde a pessoa está reservando uma noite; num day use ou numa visita à
+          vinícola ele fica deslocado. Não muda nada do preço nem das regras.
+        </p>
+      </div>
+
       <!-- Stay time window — só para modalidades onde a hora entra no preço -->
       <fieldset class="mb-5 border border-line rounded-lg p-4">
         <legend class="px-1 text-sm font-semibold text-content">Janela de horário da estadia</legend>

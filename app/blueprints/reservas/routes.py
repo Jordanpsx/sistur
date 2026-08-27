@@ -4761,6 +4761,7 @@ def admin_criar_categoria():
             single_day_only=single_day_only,
             same_day_cutoff_time=same_day_cutoff_time,
             imagem_url=request.form.get("imagem_url", "").strip() or None,
+            tema=request.form.get("tema", "").strip() or None,
             **janela,
         )
         db.session.add(category)
@@ -4879,6 +4880,7 @@ def admin_editar_categoria(category_id):
         category.single_day_only = single_day_only
         category.same_day_cutoff_time = same_day_cutoff_time
         category.imagem_url = request.form.get("imagem_url", "").strip() or None
+        category.tema = request.form.get("tema", "").strip() or None
         for campo, valor in janela.items():
             setattr(category, campo, valor)
         db.session.commit()

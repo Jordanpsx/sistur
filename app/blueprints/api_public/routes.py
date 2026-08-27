@@ -203,6 +203,8 @@ def catalogo():
                         # Foto da experiência. Nula = o card do site fica só com
                         # texto, como sempre foi.
                         "image_url": c.imagem_url,
+                        # Tema do formulário. Nulo = claro, o padrão.
+                        "tema": c.tema,
                         # Parametriza o formulário: data única (day use) versus
                         # intervalo com pernoite (camping).
                         "single_day_only": c.single_day_only,
