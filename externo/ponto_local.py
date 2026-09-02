@@ -5,7 +5,7 @@ Adaptado de qr_service/qr_reader.py para uso em máquinas locais (Windows/Linux)
 com suporte a câmera IP via RTSP, impressora térmica e sons de feedback.
 
 Variáveis de ambiente:
-    FLASK_API_URL      URL do endpoint (default: http://sistur-flask:5000/api/internal/ponto/qr-scan)
+    FLASK_API_URL      URL do endpoint (default: https://administrativo.cachoeiradogirassol.com.br/api/internal/ponto/qr-scan)
     QR_SERVICE_TOKEN   Token Bearer para autenticação na API interna
     CAMERA_INDEX       Índice da câmera USB (default: 0) — ignorado se usar RTSP
     DEBOUNCE_SECONDS   Intervalo mínimo entre leituras do mesmo QR (default: 5)

@@ -29,6 +29,7 @@ from app.models.funcionario import Funcionario, validar_cpf
 from app.models.pdv import (
     PdvChangeSource,
     PdvHeldCart,
+    PdvMovimentacaoCaixa,
     PdvOfflineSyncLog,
     PdvPaymentMethod,
     PdvSale,
@@ -36,6 +37,7 @@ from app.models.pdv import (
     PdvShift,
     PdvShiftStatus,
     PdvSyncOutcome,
+    TipoMovimentacaoCaixa,
 )
 from app.models.reservas import (
     Reserva,
@@ -180,6 +182,14 @@ class PdvService(BaseService):
 
         Vendas MP_PIX/MP_CARD liquidam na conta Mercado Pago — não passam
         por nenhuma das duas fontes de troco.
+
+        Movimentações manuais de caixa (`PdvMovimentacaoCaixa` — sangria e
+        suprimento) entram só na gaveta física, nunca no fundo PIX:
+        SUPRIMENTO soma, TRANSFERENCIA_INTERNA/RECOLHIMENTO_COFRE/
+        PAGAMENTO_DESPESA subtraem. Reaproveitado por
+        `MovimentacaoCaixaService.calcular_saldo_esperado_gaveta`, que delega
+        inteiramente aqui — uma fórmula usada nos dois lugares (fechamento de
+        turno e conferência avulsa) não tem como divergir de si mesma.
         """
         esperado_cash = Decimal(shift.opening_float_amount or 0)
         esperado_pix = Decimal(shift.opening_float_pix or 0)
@@ -196,6 +206,17 @@ class PdvService(BaseService):
                 esperado_pix -= troco
             else:
                 esperado_cash += Decimal(venda.amount_total or 0)
+
+        movimentacoes = db.session.query(PdvMovimentacaoCaixa).filter(
+            PdvMovimentacaoCaixa.caixa_turno_id == shift.id,
+            PdvMovimentacaoCaixa.deleted_at.is_(None),
+        ).all()
+        for mov in movimentacoes:
+            valor = Decimal(mov.valor)
+            if mov.tipo_movimentacao == TipoMovimentacaoCaixa.SUPRIMENTO:
+                esperado_cash += valor
+            else:
+                esperado_cash -= valor
 
         return esperado_cash, esperado_pix
 

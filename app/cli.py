@@ -12,6 +12,9 @@ Usage
     flask assign-role --cpf "52998224725" --role "super_admin"
 """
 
+import json
+import pathlib
+
 import click
 
 from app.core.permission_catalog import PERMISSOES_DO_SISTEMA
@@ -198,6 +201,67 @@ def register_commands(app) -> None:
         click.echo(f"     Super Admin: {role_obj.is_super_admin}")
 
 
+    # ── Conteúdo portátil ─────────────────────────────────────────────────
+    #
+    # As páginas do site vivem no banco, então o merge leva o código e deixa
+    # o conteúdo para trás. Estes dois comandos dão a ele um retrato que entra
+    # no repositório e viaja junto. Ver app/services/conteudo_portatil.py.
+
+    conteudo = click.Group("conteudo", help="Leva o conteúdo do site de um ambiente a outro.")
+
+    #: Caminho padrão dentro do repositório, para o arquivo ser versionado.
+    _ARQUIVO_PADRAO = "conteudo/site.json"
+
+    @conteudo.command("exportar")
+    @click.option("--arquivo", default=_ARQUIVO_PADRAO, help="Onde escrever o JSON.")
+    def conteudo_exportar(arquivo: str) -> None:
+        """Escreve o conteúdo publicável deste ambiente num arquivo."""
+        from app.services.conteudo_portatil import exportar
+
+        dados = exportar()
+        caminho = pathlib.Path(arquivo)
+        caminho.parent.mkdir(parents=True, exist_ok=True)
+        # `indent` e chaves ordenadas para o diff do git ser legível: sem isso,
+        # trocar uma palavra de uma página vira uma linha de 40 KB no diff.
+        caminho.write_text(
+            json.dumps(dados, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
+            encoding="utf-8",
+        )
+        click.echo(
+            f"{len(dados['paginas'])} páginas e {len(dados['categorias'])} categorias "
+            f"→ {arquivo}"
+        )
+
+    @conteudo.command("importar")
+    @click.option("--arquivo", default=_ARQUIVO_PADRAO, help="JSON a aplicar.")
+    @click.option(
+        "--aplicar",
+        is_flag=True,
+        help="Grava de verdade. Sem esta opção, apenas relata o que mudaria.",
+    )
+    def conteudo_importar(arquivo: str, aplicar: bool) -> None:
+        """Aplica um retrato de conteúdo neste ambiente."""
+        from app.services.conteudo_portatil import importar
+
+        caminho = pathlib.Path(arquivo)
+        if not caminho.exists():
+            raise click.ClickException(f"{arquivo} não existe.")
+
+        relatorio = importar(json.loads(caminho.read_text(encoding="utf-8")), aplicar=aplicar)
+
+        for chave, itens in relatorio.items():
+            if not itens:
+                continue
+            click.echo(f"\n{chave.replace('_', ' ')}:")
+            for i in itens:
+                click.echo(f"  · {i}")
+
+        if not aplicar:
+            click.echo("\nSimulação. Repita com --aplicar para gravar.")
+
+    app.cli.add_command(conteudo)
+
+
 def _ensure_permission(role: Role, modulo: str, acao: str) -> None:
     """Adiciona a permissão ao role somente se ainda não existir."""
     exists = (
@@ -207,3 +271,4 @@ def _ensure_permission(role: Role, modulo: str, acao: str) -> None:
     )
     if not exists:
         db.session.add(RolePermission(role_id=role.id, modulo=modulo, acao=acao))
+

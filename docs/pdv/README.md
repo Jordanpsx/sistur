@@ -52,7 +52,7 @@ Grupo `pdv` em `app/core/permission_catalog.py`:
 | Permissão | Uso |
 |---|---|
 | `pdv.operate` | Operar o caixa: catálogo, cotação, vendas, comanda, carrinhos suspensos, lookup |
-| `pdv.manage_shift` | Abrir/fechar turno |
+| `pdv.manage_shift` | Abrir/fechar turno, registrar sangria/suprimento |
 | `pdv.view_reports` | Relatório de vendas do turno |
 
 Todas as rotas exigem sessão ativa (`@login_required`).
@@ -67,8 +67,9 @@ Todas as rotas exigem sessão ativa (`@login_required`).
 | `sistur_pdv_sales` | Como a venda foi paga + chave de idempotência; 1:1 com a Reserva/versão criada |
 | `sistur_pdv_held_carts` | Espelho servidor (best-effort) de carrinhos suspensos — o primário é localStorage |
 | `sistur_pdv_offline_sync_log` | Trilha de cada tentativa de sync offline (ACCEPTED / REJECTED_*) |
+| `sistur_pdv_movimentacoes_caixa` | Sangria/suprimento — movimentação manual de caixa fora do fluxo de vendas, com centro de custo separado do PDV de origem |
 
-Migration: `9794af438eb5`.
+Migration: `9794af438eb5`. Movimentações de caixa: `81a6c5f3201b`.
 
 ---
 
@@ -266,6 +267,23 @@ Espelho servidor best-effort (o hold primário é localStorage na SPA):
 - `POST /held-carts` com `{"shift_id", "cart_json", "label"?}` → 201 `{"held_cart_id"}`
 - `POST /held-carts/<id>/resolve` → 200 (retomado ou descartado) · 404
 
+### Movimentações de caixa (sangria/suprimento) — permissão `pdv.manage_shift`
+
+Sangria/suprimento **não têm fila offline** — ao contrário da venda, é um
+evento raro e presencial (gerente ao lado do operador), sem caso de uso
+"registrei sem rede e sincronizo depois". Serviço: `MovimentacaoCaixaService`
+(`app/services/movimentacao_caixa_service.py`). Separação física × P&L: ver
+docstring de `TipoMovimentacaoCaixa` em `app/models/pdv.py`.
+
+- `POST /movimentacao-caixa/sangria` — body `{"caixa_turno_id", "tipo_movimentacao", "valor", "descricao", "conta_destino_id"?, "centro_de_custo_id"?, "manager_override"?}`. `tipo_movimentacao`: `TRANSFERENCIA_INTERNA` (exige `conta_destino_id`) | `RECOLHIMENTO_COFRE` | `PAGAMENTO_DESPESA` (exige `centro_de_custo_id`, PK de `Area`). `funcionario_id` vem da sessão, nunca do body. → 201 `{"movimentacao"}` · 400.
+- `POST /movimentacao-caixa/suprimento` — body `{"caixa_turno_id", "valor", "descricao", "manager_override"?}`. → 201 `{"movimentacao"}` · 400.
+- `GET /movimentacao-caixa?shift_id=` → `{"movimentacoes": [...]}`, mais recente primeiro. Funciona também para turno já fechado (conferência histórica).
+- `GET /areas` → `{"areas": [{"id", "name"}]}` — áreas ativas, para o seletor de centro de custo em `PAGAMENTO_DESPESA`.
+
+**Autorização acima de R$ 500,00** (`MovimentacaoCaixaService.LIMITE_EXIGE_AUTORIZACAO`): `autorizado_por_id` deixa de ser recomendado e passa a ser obrigatório. A SPA resolve isso reaproveitando o fluxo já existente de `POST /manager-override/authorize` (CPF+senha do gestor, validado contra `pdv.manage_shift`) — o resultado (`{manager_id, reason}`) viaja como `manager_override` no body da sangria/suprimento, exatamente como já acontece em `force_overbooking` na venda. Não há um novo mecanismo de autorização, é o mesmo.
+
+`conta_destino_id` é uma referência solta de propósito (sem FK no banco): pode ser o `PdvShift.id` de outra gaveta ou uma conta virtual externa sem linha nesta base. A v1 da UI pede só o número do turno de destino — não valida se ele existe.
+
 ---
 
 ## Fase 2 — SPA do Caixa (`GET /reservas/pdv`)
@@ -308,7 +326,8 @@ Valores monetários em **centavos (int)** em todo o client-side.
 - **Fila offline operacional:** barra inferior exibe vendas pendentes, última tentativa/erro e botão "Sincronizar agora"; o modal de fechamento do turno repete o alerta e oferece retry antes da conferência de gaveta.
 - **Regras semáforo na UI:** offline → itens 🔴 (`pdv_offline_allowed: false`) abrem um modal de autorização gerencial (CPF + motivo ≥10 chars) em vez de bloquear silenciosamente; a autorização libera o item **apenas neste carrinho** e viaja como `offline_override_note` na venda enfileirada — não seta `force_overbooking`, o lock de estoque real ainda decide no sync (pode rejeitar com `REJECTED_STOCK`). Métodos MP e Comanda continuam desabilitados offline (exigem rede estruturalmente); barra de status fica âmbar.
 - **Comanda (F7):** lookup por CPF/nome → vincula hóspede ao carrinho → método 5 no pagamento faz `POST /sale/comanda-append`.
-- **Fechar turno:** modal com valor contado → exibe esperado/contado/diferença; avisa se há vendas na fila offline antes de fechar.
+- **Movimentar caixa:** botão na barra de status abre modal de sangria (recolhimento/despesa/transferência) ou suprimento — tipo, valor, descrição, centro de custo (para despesa) ou turno de destino (para transferência); valor ≥ R$ 500 abre inline CPF+senha+motivo do gestor (mesmo mecanismo de `manager-override/authorize` já usado em `force_overbooking`). Lista as movimentações do turno dentro do próprio modal.
+- **Fechar turno:** modal com valor contado → exibe esperado/contado/diferença; avisa se há vendas na fila offline antes de fechar. O esperado (`PdvService._esperados_fechamento`) já soma fundo + vendas em dinheiro **e aplica sangrias/suprimentos do turno** — uma sangria feita durante o turno não gera falsa "quebra de caixa" ao fechar, desde que o operador conte a gaveta corretamente (fundo + vendas − sangrias + suprimentos).
 
 ### Teste de concorrência multi-canal (harness)
 
@@ -373,6 +392,14 @@ idempotência, PAID imediato p/ CASH, troco, PENDING p/ MP_PIX, walk-in
 "Balcão N", OverbookingError em recurso finito, trilha de sync, flags
 offline do catálogo, conferência de gaveta e listagem de reconciliação.
 
+`tests/services/test_movimentacao_caixa_service.py` — sangria/suprimento:
+happy paths por tipo, AuditLog, validações (`centro_de_custo_id`,
+`conta_destino_id`, turno fechado, valor inválido), `autorizado_por_id` vs.
+`manager_override` acima do limite, e a integração com
+`PdvService.fechar_turno`/`_esperados_fechamento` (sangria reduz o esperado,
+suprimento aumenta, turno fecha limpo quando o contado reflete a
+movimentação e acusa quebra quando não reflete).
+
 ```bash
-docker exec sistur-teste-sistur-flask-1 python -m pytest tests/services/test_pdv_service.py -q
+docker exec sistur-teste-sistur-flask-1 python -m pytest tests/services/test_pdv_service.py tests/services/test_movimentacao_caixa_service.py -q
 ```

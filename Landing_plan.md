@@ -1447,6 +1447,172 @@ step. **Flagged, not decided.**
 
 ---
 
+## 11. Immersive media layer — video, POV cards and mixed galleries
+
+The catalogue reads like a price list. A place people choose with their eyes
+should sell the drop and the quiet before it asks for a CPF. Three components
+exist for that, in `src/components/imersivo/`:
+
+| Component | Job |
+|---|---|
+| `HeroVideoBanner` | First fold: drone footage, gradient, headline, Day Use / Camping |
+| `ExperienceCard` | One activity — zipline, tree climbing — with POV video in place of a still |
+| `ImmersiveGallery` | A space (restaurant, barbecue area) as photos, video and 360° |
+
+`VideoDeFundo` underpins the first two.
+
+> **Status: idea, not commitment.** These components exist so the shape is
+> thinkable, not because the feature is due. Nothing renders them, nothing is
+> tested, and that is deliberate — the system grows first. Treat everything
+> below as a sketch to argue with, and revisit it when the media and the
+> decisions behind it actually exist.
+
+### 11.1 Media has a home — `sistur_media_assets` and `/midia`
+
+**There is not one video file in the media library.** Zero `.mp4`, zero `.webm`.
+Every component here therefore treats the poster image as the real content and
+the video as an enhancement that may never arrive — not as graceful degradation,
+but as today's state. Shipping a hero that needs footage to look finished means
+shipping a broken hero.
+
+What to film, in order of return: a drone pass over the falls (hero), a zipline
+POV (the card that has the least to show as a still), the barbecue areas A and B
+(gallery), the restaurant at service.
+
+**The library now exists.** `MediaAsset` records the files; the bytes live in a
+bind mount at `/root/apps/sistur-midia-teste` (staging), mounted into the
+container at `/app/midia`. Bind mount rather than named volume for two reasons:
+the operator can back it up with `cp`, and the day Nginx serves these files
+directly it points at that path. The image has no code mount, so without it a
+rebuild would take the library with it.
+
+| Surface | Auth | Job |
+|---|---|---|
+| `GET /midia/<nome>` | none | Serves the bytes. Public by necessity — `next/image` and `<video>` call it |
+| `GET /admin/midia/` | `configuracoes.view` | The library, with the address ready to copy |
+| `POST /admin/midia/upload` | `configuracoes.edit` | Adds a file |
+| `POST /admin/midia/<id>/deletar` | `configuracoes.edit` | Removes it from the library |
+| `GET /api/public/midia/` | none | JSON listing, so the site asks instead of storing addresses |
+
+Upload decisions worth knowing, because this is the surface that gets a web
+system opened:
+
+* **The stored name is generated, never received.** `../../etc/cron.d/x` is a
+  valid filename. A UUID plus an extension we chose goes to disk; what the
+  browser sent becomes a label in the database.
+* **The extension comes from the content.** A `.jpg` starting with `<?php` is a
+  `.jpg` to anything trusting the suffix, so the first bytes decide.
+* **The format list is closed.** SVG is deliberately out: it is XML, it executes
+  script, and nothing here needs it.
+* **Deleting is soft, and the bytes stay.** A published page may point at the
+  file; trading "gone from the library" for "broken image on the site" is worse.
+  Reclaiming disk is a separate sweep that cross-references what pages use.
+
+`sistur-web` reads it through `lib/sistur/midia.ts`. The API returns a relative
+path — the host differs between staging and production, and `SISTUR_MIDIA_URL`
+is what the browser can actually reach (`SISTUR_API_URL` is internal Docker DNS
+and resolves nowhere outside the network).
+
+That also settles §11.4's second gap: with media in a known place, validating a
+video's host is checking one prefix rather than trusting a pasted address.
+
+Still missing: **video posters**. Pulling a frame needs ffmpeg server-side,
+which is its own decision. Until then a video enters without one and the
+browser shows the first frame via `preload="metadata"`.
+
+Until footage exists the same components render from stills, and the library
+holds three usable photographs — the falls in full flow, the falls from below, and the pool.
+Everything else under `uploads/` is a graphic, a receipt, or the theme's demo
+content. A hero photograph of somewhere else is worse than no video.
+
+### 11.2 Autoplay is an accessibility decision
+
+Background video plays only when **all** of these hold:
+
+- `prefers-reduced-motion` is not `reduce` — looping motion behind text causes
+  nausea and disorientation for vestibular sensitivity; this is not a taste
+  setting
+- the browser does not report `saveData` or a 2G/3G connection — visitors reach
+  this site from the road
+- the element is within 200px of the viewport
+
+The element is `aria-hidden` and `tabIndex={-1}`: it is decoration behind text,
+and everything that must be read lives in the content above it. `muted` and
+`playsInline` are what allow autoplay on iOS at all; without both, the video
+either opens fullscreen or never starts.
+
+In the gallery's viewer the rule inverts — `controls`, no autoplay. There the
+visitor asked to watch.
+
+### 11.3 Price stays where price lives
+
+`ExperienceCard` has two modes, chosen by whether `onQtd` is passed. With it the
+card sells; without it the card **announces** — availability and nothing else.
+
+That second mode is the near-term one. Zipline and tree climbing run on Sundays
+and are **not sold through the site**; announcing them is the intent, and a
+disabled "Adicionar" would promise a booking the funnel cannot make. The
+`visible_to_web = false` flag on those items stays as it is.
+
+In selling mode, `preco` is a number **the Sistur resolved**, never a
+literal. Without a chosen date it renders "Escolha a data para ver o valor"
+rather than a figure. The WordPress home kept prices in ACF fields and they
+drifted — it advertised R$ 35,00 for a weekend the engine charged R$ 40,00 for.
+Under CDC Art. 30 the advertisement binds the supplier.
+
+### 11.4 What has to exist for these to reach the site
+
+The components are foundations, not a feature: nothing renders them yet. A
+component nobody mounts is dead code — `CardAdicional` sat orphaned through the
+resource refactor until camping needed it back.
+
+To go live each needs a CMS block, following `LandingPageService.BLOCK_SCHEMAS`:
+
+| Block | `req` | `opt` | `url` fields |
+|---|---|---|---|
+| `hero_video` | `title`, `poster` | `subtitle`, `video_url`, `video_type` | `poster`, `video_url` |
+| `experience_cards` | `items[]` (each `item_id`, `poster`) | `title`, per-item `video_url` | posters, videos |
+| `immersive_gallery` | `items[]` (each `type`, `poster`) | `title`, per-item `src`, `alt`, `legenda` | posters, srcs |
+
+`experience_cards` carries `item_id`, never a name or a price: the title,
+description and figure are resolved from the catalogue at request time, so
+renaming a tariff in the admin cannot leave stale copy on the home page.
+
+Two backend gaps to close alongside:
+
+1. **Video hosting is unconstrained.** `next.config` restricts image hosts
+   through `remotePatterns`, but `<video src>` answers to nothing. Either
+   validate the host in the block schema the way `HrefSchema` already does, or
+   accept that an operator can embed a video from anywhere.
+2. **Announcing is not selling.** Tirolesa, Arvorismo and the Combo stay at
+   `visible_to_web = false`. A block that announces them needs no catalogue
+   visibility and no `item_id` — copy and a poster are enough. Selling them
+   later is a separate business decision, not a deploy.
+
+### 11.5 The 360° viewer is deliberately a shell
+
+A sphere viewer costs hundreds of kilobytes of JavaScript and needs WebGL.
+Loading it in every gallery against the chance a panorama exists penalises
+everyone who came to look at photographs. The `360` item renders its flat
+preview — which is honest, it is a picture of the place — carries the
+"360° View Enabled" affordance, and exposes the panorama URL on
+`data-panorama`. `react-photo-sphere-viewer` mounts through `dynamic()` on the
+day there is a panorama worth mounting it for.
+
+### 11.6 Testing gap, stated plainly
+
+The suite tests pure functions and the rendered HTML of live pages. There is no
+component-level testing — no jsdom, no Testing Library. These three are the
+first components with real behaviour of their own (autoplay gating, hover versus
+in-view, keyboard navigation in the viewer), and none of it is covered.
+
+**Deferred on purpose.** Tests come after the feature is real, not before it
+leaves the drawing board — a suite written against a sketch pins down decisions
+nobody has made yet. Until then, treat §11.2 as unverified by machine and worth
+checking by hand on a real phone.
+
+---
+
 ## Appendix A — Phasing
 
 | Phase | Scope | Status | Blocks on |

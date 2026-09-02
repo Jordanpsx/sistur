@@ -1144,6 +1144,72 @@ Gera PDF da Folha de Ponto via WeasyPrint.
 
 ---
 
+## Module: Escala (`/rh/escala`)
+
+Quadro mensal de escala por colaborador × dia. Serviço: `EscalaService`
+(`app/services/escala_service.py`, sem imports de Flask). Modelo:
+`EscalaEntrada` (`app/models/escala.py`), tabela `sistur_escala_entradas`,
+uma linha por `(funcionario_id, data)`.
+
+**Permissões:** grupo `escala` — `escala.view` (leitura) / `escala.edit`
+(escrita). Todas as rotas exigem `@login_required`.
+
+**`tipo`** (estado base do dia): `NORMAL` (trabalha) | `FOLGA` (descanso) |
+`FALTA_JUSTIFICADA` (ausência com justificativa por escrito). `FOLGA` e
+`FALTA_JUSTIFICADA` zeram `labels` e os minutos esperados no banco de horas
+(`PontoService._get_expected_minutes` — ver `docs/rh/README.md`); a
+diferença entre os dois é semântica e de auditoria, não de efeito no saldo.
+
+### `GET /rh/escala/`
+
+Renderiza o calendário mensal. **Permission:** `escala.view`.
+**Query params:** `mes`, `ano` (padrão: mês/ano atual), `area_id`, `equipe_id` (opcionais).
+**Response:** `200 text/html` — `escala/calendario.html`.
+
+### `POST /rh/escala/entrada`
+
+Cria/atualiza (upsert) a entrada de um funcionário numa data — usado pelo
+clique de célula e pelo pincel (AJAX). **Permission:** `escala.edit`.
+
+**JSON body:** `funcionario_id` (int, obrigatório), `data` (YYYY-MM-DD,
+obrigatório), `tipo` (obrigatório), `labels` (list[str], opcional —
+MANHA/TARDE/NOITE/PLANTAO, só para NORMAL), `equipe_id` (int, opcional),
+`justificativa` (str) — **obrigatória quando `tipo == "FALTA_JUSTIFICADA"`**,
+opcional nos demais. Pode conter URLs; a UI reconhece como link clicável,
+mas o texto chega e é tratado como não-confiável (sempre escapado antes de
+qualquer link ser extraído — nunca HTML confiável vindo do input).
+
+**Response:** `200 {"ok": true, "id", "tipo", "labels"}` · `400 {"ok": false, "erro"}`
+(inclui `tipo` inválido, rótulo inválido, funcionário não encontrado, ou
+`FALTA_JUSTIFICADA` sem justificativa).
+
+### `POST /rh/escala/entrada/remover`
+
+Remove a entrada de um funcionário numa data. **Permission:** `escala.edit`.
+**JSON body:** `funcionario_id`, `data`. **Response:** `200 {"ok": true}` · `400`.
+
+### `POST /rh/escala/lote`
+
+Aplica o mesmo estado a múltiplos funcionários × intervalo de datas (form
+submit, não AJAX). **Permission:** `escala.edit`. **Form fields:**
+`funcionario_ids[]`, `data_inicio`, `data_fim`, `tipo`, `labels[]` (opcional),
+`equipe_id` (opcional), `justificativa` (obrigatória se `tipo ==
+"FALTA_JUSTIFICADA"` — aplicada a **todas** as combinações do lote, ex.: um
+atestado que cobre vários dias), `mes`/`ano` (para o redirect).
+**Response:** `302` → `GET /rh/escala/` com flash.
+
+**Nota de UI:** `FALTA_JUSTIFICADA` não está disponível no pincel de pintura
+instantânea (exige diálogo/justificativa) — só no clique de célula (modal)
+ou neste formulário de lote.
+
+### `POST /rh/escala/gerar`
+
+Gera a escala do mês a partir da jornada semanal (CLT ativos): dias ativos
+viram `NORMAL`, dias inativos viram `FOLGA`. Nunca gera `FALTA_JUSTIFICADA`
+— é sempre lançamento manual. **Permission:** `escala.edit`.
+
+---
+
 ## Module: Reservas (`/reservas`) — Headless API
 
 > **NOTE:** For detailed request/response schemas, permissions, and business logic,
@@ -1394,6 +1460,20 @@ Cria reserva via token Bearer (`QR_SERVICE_TOKEN`) — endpoint machine-to-machi
 **Errors:** `401` (token inválido), `400` (validação de campos ou divergência de preço), `403` (`CLIENT_BANNED`), `500` (erro inesperado — JSON, não HTML)
 **Observabilidade:** toda falha (400/403/500) grava um `IntegrationLog` com `error_source=SISTUR_SYNC` e código `INGEST_*`, visível em `/admin/logs`.
 **For full schema, see `docs/reservas/README.md` → `POST /api/internal/reservas/ingest`.**
+
+---
+
+### `POST /api/internal/ponto/importar-lote`
+
+Importa em lote as batidas do relógio de ponto externo — endpoint machine-to-machine consumido por `externo/importador_ponto.py`, que lê o relatório `.xls` do aparelho e resolve o vínculo com o funcionário antes de enviar.
+
+**Auth required:** `Authorization: Bearer {QR_SERVICE_TOKEN}` (não usa sessão)
+**Permission required:** None (autenticação por token de serviço)
+**Body:** `{batidas: [{funcionario_id, punch_time}], timezone, dispositivo, periodo_inicio, periodo_fim}` — `punch_time` é hora local do relógio em ISO 8601, sem offset; `timezone` declara o fuso e a conversão para UTC é feita no servidor.
+**Response:** `200 application/json` — `{importadas, duplicadas, dias_ignorados, batidas_ignoradas, dias_em_revisao, inconsistencias}`
+**Errors:** `401` (token inválido), `400` (payload inválido, fuso desconhecido, ou funcionário inexistente/inativo — nada é gravado), `500` (erro inesperado)
+**Regras:** batida já existente é pulada (dedup por `funcionario_id` + `punch_time`, ignorando `punch_type`); dia que passaria de 4 batidas é descartado inteiro e gera `Aviso` para quem tem `folha_ponto.edit`; um único `AuditLog` por importação.
+**For full schema, see `docs/ponto/README.md` → "Rota de importação em lote".**
 
 ---
 
@@ -3109,6 +3189,22 @@ SPA do caixa (Fase 2) — página única com turno, busca 0ms, carrinho anti-F5,
 Tela gerencial de triagem dos syncs offline aceitos/rejeitados, com filtro por outcome.
 **Auth:** `pdv.view_reports`. 200.
 
+### `POST /api/v1/pdv/movimentacao-caixa/sangria`
+Retirada de dinheiro físico da gaveta (sangria). `tipo_movimentacao`: `TRANSFERENCIA_INTERNA` (exige `conta_destino_id`) | `RECOLHIMENTO_COFRE` | `PAGAMENTO_DESPESA` (exige `centro_de_custo_id` — despesa fica no centro de custo, nunca na margem do PDV). Valor ≥ R$ 500 exige `manager_override` (mesmo mecanismo de `/manager-override/authorize`).
+**Auth:** `pdv.manage_shift`. 201 · 400.
+
+### `POST /api/v1/pdv/movimentacao-caixa/suprimento`
+Reforço de dinheiro físico na gaveta. Mesma regra de `manager_override` acima de R$ 500.
+**Auth:** `pdv.manage_shift`. 201 · 400.
+
+### `GET /api/v1/pdv/movimentacao-caixa?shift_id=`
+Lista movimentações de caixa de um turno, mais recente primeiro (inclui turno já fechado).
+**Auth:** `pdv.manage_shift`. 200 · 400.
+
+### `GET /api/v1/pdv/areas`
+Áreas ativas para o seletor de centro de custo em `PAGAMENTO_DESPESA`.
+**Auth:** `pdv.manage_shift`. 200.
+
 ### `POST /admin/configuracoes/modulos/nomes`
 
 Salva os nomes de exibição dos módulos (white-label interno, 2.12). A chave
@@ -3355,4 +3451,77 @@ Aceitam vírgula decimal. **Campo vazio remove o override da fonte**, que volta 
 a configuração global (`source_id IS NULL`).
 
 **Response:** `302` → `GET /reservas/admin/config/ajustes-preco` com flash.
+
+---
+
+## Module: Reservas — Analytics (`/reservas/analytics`)
+
+Dashboard analítico do módulo de Reservas. Serviço: `AnalyticsService`
+(`app/services/analytics_service.py`, sem imports de Flask). Todas as rotas
+exigem `@login_required` + `@require_permission("reservas", "view")`.
+
+**Query params comuns:** `data_inicio`/`data_fim` (YYYY-MM-DD, default: hoje
+− 30 dias → hoje), `source_id` (int, opcional), `status` (repetível, lista de
+`internal_name` — default: todos exceto `CANCELED`/`ARCHIVED_VERSION`).
+
+### `GET /reservas/analytics/`
+
+Renderiza o dashboard HTML — KPIs de reservas (total, receita, ticket,
+antecedência, conversão), gráficos de origem/categoria/dia da semana/itens, e
+o bloco **PDV & Caixa**: vendas de balcão por método de pagamento e
+movimentações de caixa (sangria/suprimento) por tipo e por centro de custo.
+
+**⚠️ O bloco PDV & Caixa ignora o filtro de `status`.** `PdvSale` e
+`PdvMovimentacaoCaixa` não têm o conceito de status de `Reserva` — aplicar o
+filtro misturaria dois modelos de dado diferentes sob o mesmo controle de UI
+(mesmo raciocínio de `taxa_conversao_inteligente` e do CSV de fluxo de caixa,
+que também ignoram esse filtro). Datas e `source_id` são respeitados
+normalmente.
+
+**Response:** `200 text/html` — `reservas/analytics.html`
+
+### `GET /reservas/analytics/api/dados`
+
+Mesmos filtros do dashboard HTML, retorno em JSON — para AJAX ou integração externa.
+
+**Response `200 application/json`:**
+```json
+{
+  "resumo": {"total_reservas": 0, "receita_total": 0.0, "ticket_medio": 0.0, "growth_...": null},
+  "por_origem": [{"origem": "WEB", "count": 0, "receita": 0.0}],
+  "por_categoria": [{"categoria": "...", "count": 0, "receita": 0.0}],
+  "top_itens": [...],
+  "antecedencia": 0.0,
+  "antecedencia_stats": {"media": 0.0, "mediana": 0.0, "p90": 0.0, "n": 0},
+  "conversao": {"total_intents": 0, "converted_intents": 0, "taxa": 0.0},
+  "serie_temporal": [{"dia": "YYYY-MM-DD", "count": 0, "receita": 0.0}],
+  "conversao_origem": [{"origem": "WEB", "total_intents": 0, "converted_intents": 0, "taxa": 0.0}],
+  "pdv_resumo": {
+    "total_vendas": 0, "receita_pdv": 0.0, "ticket_medio_pdv": 0.0,
+    "prev_total_vendas": 0, "prev_receita_pdv": 0.0, "prev_ticket_medio_pdv": 0.0,
+    "growth_vendas_pdv": null, "growth_receita_pdv": null, "growth_ticket_pdv": null
+  },
+  "pdv_por_metodo": [{"metodo": "CASH", "count": 0, "receita": 0.0}],
+  "movimentacoes_resumo": {
+    "total_sangria": 0.0, "total_suprimento": 0.0,
+    "saldo_liquido": 0.0, "count_movimentacoes": 0
+  },
+  "movimentacoes_por_tipo": [{"tipo": "RECOLHIMENTO_COFRE", "count": 0, "valor": 0.0}],
+  "movimentacoes_por_centro_custo": [{"centro_custo": "Administrativo", "count": 0, "valor": 0.0}]
+}
+```
+
+`pdv_resumo.receita_pdv` soma `PdvSale.amount_total` ancorado pela data da
+venda (`criado_em`) — inclui vendas `MP_PIX`/`MP_CARD` ainda `PENDING`, ao
+contrário de `resumo.receita_recebida` (que só conta `PaymentTransaction`
+`APPROVED`). `movimentacoes_por_centro_custo` só lista `PAGAMENTO_DESPESA` —
+é o único tipo de movimentação com `centro_de_custo_id` (ver
+`TipoMovimentacaoCaixa` em `docs/pdv/README.md`).
+
+### `GET /reservas/analytics/export/fluxo-caixa.csv`
+
+Exporta o fluxo de caixa do Mercado Pago (uma linha por transação — não
+inclui PDV/sangria, que não passam pelo ledger `PaymentTransaction`).
+
+**Response:** `200 text/csv`
 **Erros (via flash):** percentual não numérico, fora de 0–100, ou fonte inexistente.

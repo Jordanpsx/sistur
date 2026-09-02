@@ -778,6 +778,28 @@ class TestGetExpectedMinutesD7:
                 resultado = _get_expected_minutes(f, _DATA_QUINTA)
             assert resultado == 0
 
+    def test_escala_falta_justificada_retorna_zero(self, app, db):
+        """EscalaEntrada FALTA_JUSTIFICADA → expected=0, mesmo efeito de FOLGA."""
+        from unittest.mock import patch
+        from app.models.escala import EscalaEntrada
+        from app.services.ponto_service import _get_expected_minutes
+
+        with app.app_context():
+            f = _criar_funcionario(db)
+            f.jornada_semanal = {"quinta": {"ativo": True, "minutos": 480}}
+            db.session.flush()
+            entrada = EscalaEntrada(
+                funcionario_id=f.id,
+                data=_DATA_QUINTA,
+                tipo="FALTA_JUSTIFICADA",
+                justificativa="Atestado médico anexado: https://exemplo.com/atestado.pdf",
+            )
+            db.session.add(entrada)
+            db.session.commit()
+            with patch("app.services.calendar_service.CalendarService.eh_feriado", return_value=False):
+                resultado = _get_expected_minutes(f, _DATA_QUINTA)
+            assert resultado == 0
+
     def test_escala_normal_usa_jornada(self, app, db):
         """EscalaEntrada NORMAL → expected = minutos da jornada (NORMAL confirma trabalho)."""
         from unittest.mock import patch
@@ -949,3 +971,81 @@ class TestProcessarDiaD7:
             db.session.refresh(old_day)
             # Snapshot atualizado para 0 (FOLGA)
             assert old_day.expected_minutes_snapshot == 0
+
+    def test_auto_debit_aplicado_limpa_quando_esperado_zera(self, app, db):
+        """Débito provisório (auto_debit_aplicado) some quando o esperado do
+        dia zera — não só quando chega batida real. Sem esta regra, uma
+        falta justificada lançada depois que o débito já foi aplicado
+        deixaria o TimeDay com auto_debit_aplicado=True para sempre, mesmo
+        com saldo correto (0)."""
+        from unittest.mock import patch
+        from datetime import date
+        from app.models.escala import EscalaEntrada
+
+        with app.app_context():
+            f = _criar_funcionario(db)
+            data = date(2026, 1, 15)
+            f.banco_horas_acumulado = -480
+            db.session.flush()
+
+            # Estado deixado por AvisoService.verificar_atrasos(): débito
+            # provisório aplicado, sem nenhuma batida.
+            time_day = TimeDay(
+                funcionario_id=f.id,
+                shift_date=data,
+                expected_minutes_snapshot=480,
+                tolerance_snapshot=10,
+                minutos_trabalhados=0,
+                saldo_calculado_minutos=-480,
+                saldo_final_minutos=-480,
+                auto_debit_aplicado=True,
+                needs_review=False,
+            )
+            db.session.add(time_day)
+            db.session.commit()
+
+            # Falta justificada lançada depois — zera o esperado do dia.
+            db.session.add(EscalaEntrada(
+                funcionario_id=f.id, data=data, tipo="FALTA_JUSTIFICADA",
+                justificativa="Atestado médico",
+            ))
+            db.session.commit()
+
+            with patch("app.services.calendar_service.CalendarService.eh_feriado", return_value=False):
+                PontoService.processar_dia(f.id, data)
+
+            db.session.refresh(time_day)
+            db.session.refresh(f)
+            assert time_day.auto_debit_aplicado is False
+            assert time_day.saldo_final_minutos == 0
+            assert f.banco_horas_acumulado == 0
+
+    def test_auto_debit_aplicado_continua_sem_batida_e_esperado_positivo(self, app, db):
+        """Sem escala/feriado que zere o esperado, o débito provisório
+        continua em vigor — comportamento original preservado."""
+        from unittest.mock import patch
+        from datetime import date
+
+        with app.app_context():
+            f = _criar_funcionario(db)
+            data = date(2026, 1, 15)
+
+            time_day = TimeDay(
+                funcionario_id=f.id,
+                shift_date=data,
+                expected_minutes_snapshot=480,
+                tolerance_snapshot=10,
+                minutos_trabalhados=0,
+                saldo_calculado_minutos=-480,
+                saldo_final_minutos=-480,
+                auto_debit_aplicado=True,
+                needs_review=False,
+            )
+            db.session.add(time_day)
+            db.session.commit()
+
+            with patch("app.services.calendar_service.CalendarService.eh_feriado", return_value=False):
+                PontoService.processar_dia(f.id, data)
+
+            db.session.refresh(time_day)
+            assert time_day.auto_debit_aplicado is True

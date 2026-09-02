@@ -113,6 +113,53 @@ class TestRegistrar:
             e = EscalaService.registrar(f.id, _DATA, "FOLGA", ["MANHA", "TARDE"], ator_id=None)
             assert e.labels == []
 
+    def test_falta_justificada_exige_justificativa(self, app, db):
+        with app.app_context():
+            f = _func()
+            with pytest.raises(ValueError, match="justificativa"):
+                EscalaService.registrar(f.id, _DATA, "FALTA_JUSTIFICADA", ator_id=None)
+
+    def test_falta_justificada_com_texto_vazio_levanta(self, app, db):
+        with app.app_context():
+            f = _func()
+            with pytest.raises(ValueError, match="justificativa"):
+                EscalaService.registrar(
+                    f.id, _DATA, "FALTA_JUSTIFICADA", justificativa="   ", ator_id=None,
+                )
+
+    def test_falta_justificada_happy_path(self, app, db):
+        with app.app_context():
+            f = _func()
+            e = EscalaService.registrar(
+                f.id, _DATA, "FALTA_JUSTIFICADA",
+                justificativa="Atestado médico anexado: https://exemplo.com/atestado.pdf",
+                ator_id=None,
+            )
+            assert e.tipo == "FALTA_JUSTIFICADA"
+            assert e.justificativa == "Atestado médico anexado: https://exemplo.com/atestado.pdf"
+            assert e.labels == []
+
+    def test_falta_justificada_ignora_labels(self, app, db):
+        with app.app_context():
+            f = _func()
+            e = EscalaService.registrar(
+                f.id, _DATA, "FALTA_JUSTIFICADA", ["MANHA"],
+                justificativa="Consulta médica", ator_id=None,
+            )
+            assert e.labels == []
+
+    def test_audit_registra_justificativa(self, app, db):
+        with app.app_context():
+            f = _func()
+            e = EscalaService.registrar(
+                f.id, _DATA, "FALTA_JUSTIFICADA",
+                justificativa="Consulta médica agendada", ator_id=None,
+            )
+            log = _db.session.query(AuditLog).filter_by(
+                action=AuditAction.create, entity_id=e.id, module="escala"
+            ).one()
+            assert log.new_state["justificativa"] == "Consulta médica agendada"
+
     def test_multilabel_dois_turnos(self, app, db):
         with app.app_context():
             f = _func()
@@ -240,9 +287,14 @@ class TestCalendarioMes:
             f = _func()
             EscalaService.registrar(f.id, date(2026, 6, 1), "NORMAL", ["MANHA"], ator_id=None)
             EscalaService.registrar(f.id, date(2026, 6, 2), "FOLGA", ator_id=None)
+            EscalaService.registrar(
+                f.id, date(2026, 6, 3), "FALTA_JUSTIFICADA",
+                justificativa="Consulta médica", ator_id=None,
+            )
             cal = EscalaService.calendario_mes(2026, 6)
         assert cal["totais"]["NORMAL"] == 1
         assert cal["totais"]["FOLGA"] == 1
+        assert cal["totais"]["FALTA_JUSTIFICADA"] == 1
         assert cal["totais_labels"]["MANHA"] == 1
 
 
@@ -269,6 +321,149 @@ class TestRegistrarLote:
                 funcionario_id=f.id, data=date(2026, 6, 1)
             ).one()
         assert e.tipo == "FOLGA"
+
+    def test_lote_falta_justificada_aplica_mesmo_texto_a_todas_as_datas(self, app, db):
+        with app.app_context():
+            f = _func()
+            datas = [date(2026, 6, 1), date(2026, 6, 2)]
+            EscalaService.registrar_lote(
+                [f.id], datas, "FALTA_JUSTIFICADA",
+                justificativa="Atestado de 2 dias", ator_id=None,
+            )
+            entradas = _db.session.query(EscalaEntrada).filter_by(funcionario_id=f.id).all()
+        assert len(entradas) == 2
+        assert all(e.tipo == "FALTA_JUSTIFICADA" for e in entradas)
+        assert all(e.justificativa == "Atestado de 2 dias" for e in entradas)
+
+    def test_lote_falta_justificada_sem_texto_levanta(self, app, db):
+        with app.app_context():
+            f = _func()
+            with pytest.raises(ValueError, match="justificativa"):
+                EscalaService.registrar_lote(
+                    [f.id], [date(2026, 6, 1)], "FALTA_JUSTIFICADA", ator_id=None,
+                )
+
+
+# ---------------------------------------------------------------------------
+# Reprocessamento do Ponto ao lançar FALTA_JUSTIFICADA
+# ---------------------------------------------------------------------------
+
+def _time_day_com_debito_provisorio(funcionario_id: int, data: date,
+                                     expected: int = 480, saldo: int = -480) -> TimeDay:
+    """Simula o estado deixado por AvisoService.verificar_atrasos(): débito
+    provisório aplicado, sem batidas reais."""
+    td = TimeDay(
+        funcionario_id=funcionario_id,
+        shift_date=data,
+        expected_minutes_snapshot=expected,
+        tolerance_snapshot=10,
+        minutos_trabalhados=0,
+        saldo_calculado_minutos=saldo,
+        saldo_final_minutos=saldo,
+        auto_debit_aplicado=True,
+        needs_review=False,
+    )
+    _db.session.add(td)
+    _db.session.flush()
+    return td
+
+
+class TestReprocessamentoAoJustificar:
+
+    def test_falta_justificada_anula_debito_provisorio(self, app, db):
+        """Débito provisório já aplicado (verificar_atrasos) some na hora do
+        lançamento da justificativa — não precisa esperar batida real."""
+        with app.app_context():
+            f = _func()
+            f.banco_horas_acumulado = -480
+            _db.session.flush()
+            _time_day_com_debito_provisorio(f.id, _DATA)
+
+            EscalaService.registrar(
+                f.id, _DATA, "FALTA_JUSTIFICADA",
+                justificativa="Atestado médico", ator_id=None,
+            )
+
+            td = _db.session.query(TimeDay).filter_by(
+                funcionario_id=f.id, shift_date=_DATA
+            ).one()
+            f_fresh = _db.session.get(Funcionario, f.id)
+        assert td.auto_debit_aplicado is False
+        assert td.saldo_final_minutos == 0
+        assert td.expected_minutes_snapshot == 0
+        assert f_fresh.banco_horas_acumulado == 0
+
+    def test_falta_justificada_sem_time_day_existente_cria_zerado(self, app, db):
+        with app.app_context():
+            f = _func()
+            EscalaService.registrar(
+                f.id, _DATA, "FALTA_JUSTIFICADA",
+                justificativa="Consulta médica", ator_id=None,
+            )
+            td = _db.session.query(TimeDay).filter_by(
+                funcionario_id=f.id, shift_date=_DATA
+            ).one()
+        assert td.expected_minutes_snapshot == 0
+        assert td.saldo_final_minutos == 0
+        assert td.auto_debit_aplicado is False
+
+    def test_atualizar_para_falta_justificada_tambem_reprocessa(self, app, db):
+        """Editar um dia já existente (NORMAL → FALTA_JUSTIFICADA) reprocessa
+        do mesmo jeito que criar direto como FALTA_JUSTIFICADA."""
+        with app.app_context():
+            f = _func()
+            f.banco_horas_acumulado = -480
+            _db.session.flush()
+            _time_day_com_debito_provisorio(f.id, _DATA)
+            EscalaService.registrar(f.id, _DATA, "NORMAL", ator_id=None)
+
+            EscalaService.registrar(
+                f.id, _DATA, "FALTA_JUSTIFICADA",
+                justificativa="Atestado entregue depois", ator_id=None,
+            )
+
+            td = _db.session.query(TimeDay).filter_by(
+                funcionario_id=f.id, shift_date=_DATA
+            ).one()
+        assert td.auto_debit_aplicado is False
+        assert td.saldo_final_minutos == 0
+
+    def test_normal_nao_reprocessa_ponto(self, app, db):
+        with app.app_context(), patch(
+            "app.services.ponto_service.PontoService.processar_dia"
+        ) as mock_proc:
+            f = _func()
+            EscalaService.registrar(f.id, _DATA, "NORMAL", ator_id=None)
+        mock_proc.assert_not_called()
+
+    def test_folga_nao_reprocessa_ponto(self, app, db):
+        with app.app_context(), patch(
+            "app.services.ponto_service.PontoService.processar_dia"
+        ) as mock_proc:
+            f = _func()
+            EscalaService.registrar(f.id, _DATA, "FOLGA", ator_id=None)
+        mock_proc.assert_not_called()
+
+    def test_lote_reprocessa_todas_as_datas(self, app, db):
+        with app.app_context():
+            f = _func()
+            f.banco_horas_acumulado = -960
+            _db.session.flush()
+            d1, d2 = date(2026, 6, 15), date(2026, 6, 16)
+            _time_day_com_debito_provisorio(f.id, d1)
+            _time_day_com_debito_provisorio(f.id, d2)
+
+            EscalaService.registrar_lote(
+                [f.id], [d1, d2], "FALTA_JUSTIFICADA",
+                justificativa="Atestado de 2 dias", ator_id=None,
+            )
+
+            tds = _db.session.query(TimeDay).filter_by(funcionario_id=f.id).all()
+            f_fresh = _db.session.get(Funcionario, f.id)
+        assert len(tds) == 2
+        assert all(td.auto_debit_aplicado is False for td in tds)
+        assert all(td.saldo_final_minutos == 0 for td in tds)
+        assert f_fresh.banco_horas_acumulado == 0
 
 
 # ---------------------------------------------------------------------------
@@ -447,6 +642,20 @@ class TestPresencaDia:
         with app.app_context(), _PATCH_TZ:
             f = _func_para_presenca()
             e = EscalaEntrada(funcionario_id=f.id, data=_DIA_PASSADO, tipo="FOLGA", labels=[])
+            _db.session.add(e)
+            _db.session.flush()
+            resultado = EscalaService.presenca_dia(_DIA_PASSADO)
+        assert resultado == []
+
+    def test_falta_justificada_nao_aparece_na_presenca(self, app, db):
+        """Funcionário com FALTA_JUSTIFICADA não deve entrar na lista de presença
+        (só entradas NORMAL são "escaladas" para o painel)."""
+        with app.app_context(), _PATCH_TZ:
+            f = _func_para_presenca()
+            e = EscalaEntrada(
+                funcionario_id=f.id, data=_DIA_PASSADO, tipo="FALTA_JUSTIFICADA",
+                labels=[], justificativa="Atestado médico",
+            )
             _db.session.add(e)
             _db.session.flush()
             resultado = EscalaService.presenca_dia(_DIA_PASSADO)

@@ -17,3 +17,8 @@ python-engineio>=4.9.0
 websocket-client>=1.7.0       # transporte WebSocket
 edge-tts>=6.1.9               # TTS de alta qualidade (voz AntonioNeural)
 pygame>=2.5.2                  # reprodução de áudio não-bloqueante
+
+# Importador de ponto (importador_ponto.py) — leitura do relatório .xls do relógio.
+# xlrd 2.x lê exclusivamente .xls (BIFF/Excel 97-2003), que é o formato exportado
+# pelo aparelho. Se um dia ele passar a exportar .xlsx, aí entra openpyxl.
+xlrd>=2.0.1

@@ -95,6 +95,7 @@ def calendario():
         tipo_labels=EscalaEntrada.TIPO_LABELS,
         tipo_cores=EscalaEntrada.TIPO_CORES,
         tipo_texto=EscalaEntrada.TIPO_TEXTO,
+        tipo_abbr=EscalaEntrada.TIPO_ABBR,
         label_opcoes=list(EscalaEntrada.LABELS),
         label_labels=EscalaEntrada.LABEL_LABELS,
         label_abbr=EscalaEntrada.LABEL_ABBR,
@@ -116,10 +117,12 @@ def registrar_entrada():
     JSON body:
         funcionario_id (int): Obrigatório.
         data (str): ISO date (YYYY-MM-DD). Obrigatório.
-        tipo (str): NORMAL | FOLGA. Obrigatório.
+        tipo (str): NORMAL | FOLGA | FALTA_JUSTIFICADA. Obrigatório.
         labels (list[str]): Rótulos opcionais (MANHA/TARDE/NOITE/PLANTAO).
         equipe_id (int): Opcional.
-        observacao (str): Opcional.
+        justificativa (str): Obrigatória quando tipo == FALTA_JUSTIFICADA;
+            opcional nos demais. Pode conter URLs — a UI as reconhece como
+            links, mas o texto sempre chega e é tratado como não-confiável.
 
     Returns:
         JSON {"ok": true, "id": int, "tipo": str, "labels": list} ou
@@ -136,9 +139,9 @@ def registrar_entrada():
         if not isinstance(labels, list):
             raise ValueError("labels deve ser uma lista.")
         equipe_id = int(dados["equipe_id"]) if dados.get("equipe_id") else None
-        observacao = (dados.get("observacao") or "").strip() or None
+        justificativa = (dados.get("justificativa") or "").strip() or None
 
-        entrada = EscalaService.registrar(fid, data, tipo, labels, equipe_id, observacao, _ator_id())
+        entrada = EscalaService.registrar(fid, data, tipo, labels, equipe_id, justificativa, _ator_id())
         return jsonify({"ok": True, "id": entrada.id, "tipo": entrada.tipo, "labels": entrada.labels or []})
     except (KeyError, ValueError, TypeError) as exc:
         return jsonify({"ok": False, "erro": str(exc)}), 400
@@ -186,10 +189,11 @@ def registrar_lote():
         funcionario_ids (list[int]): Um ou mais IDs de funcionários.
         data_inicio (str): Data inicial (YYYY-MM-DD).
         data_fim (str): Data final (YYYY-MM-DD, inclusive).
-        tipo (str): Estado base — NORMAL | FOLGA.
+        tipo (str): Estado base — NORMAL | FOLGA | FALTA_JUSTIFICADA.
         labels (list[str]): Rótulos opcionais de turno.
         equipe_id (int): Opcional.
-        observacao (str): Opcional.
+        justificativa (str): Obrigatória quando tipo == FALTA_JUSTIFICADA —
+            aplicada a todas as combinações funcionário×data do lote.
         mes (int): Para redirecionar de volta ao mês certo.
         ano (int): Idem.
     """
@@ -213,9 +217,9 @@ def registrar_lote():
         tipo = request.form["tipo"]
         labels = request.form.getlist("labels")
         equipe_id = int(request.form["equipe_id"]) if request.form.get("equipe_id") else None
-        observacao = (request.form.get("observacao") or "").strip() or None
+        justificativa = (request.form.get("justificativa") or "").strip() or None
 
-        count = EscalaService.registrar_lote(fids, datas, tipo, labels, equipe_id, observacao, _ator_id())
+        count = EscalaService.registrar_lote(fids, datas, tipo, labels, equipe_id, justificativa, _ator_id())
         flash(f"{count} entrada(s) de escala registrada(s).", "sucesso")
     except (KeyError, ValueError) as exc:
         flash(str(exc), "erro")

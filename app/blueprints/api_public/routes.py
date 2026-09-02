@@ -121,6 +121,17 @@ def catalogo():
 
     # Mapa categoria -> fonte. O formulário público precisa do source_id para
     # chamar /simular, e ele não está no item — só na categoria acima dele.
+    # Grupos que têm unidade física. Uma consulta, não uma por item.
+    from app.models.reservas import ReservaResource
+
+    grupos_com_recurso = {
+        g
+        for (g,) in db.session.query(ReservaResource.group_id)
+        .filter(ReservaResource.deleted_at.is_(None), ReservaResource.group_id.isnot(None))
+        .distinct()
+        .all()
+    }
+
     fonte_da_categoria = {
         c.id: s.id for s in sources for c in s.categories if c.deleted_at is None
     }
@@ -200,6 +211,11 @@ def catalogo():
                         # a categoria não pode quebrar o link salvo pelo cliente.
                         "slug": c.internal_slug,
                         "description": c.descricao_curta,
+                        # Foto da experiência. Nula = o card do site fica só com
+                        # texto, como sempre foi.
+                        "image_url": c.imagem_url,
+                        # Tema do formulário. Nulo = claro, o padrão.
+                        "tema": c.tema,
                         # Parametriza o formulário: data única (day use) versus
                         # intervalo com pernoite (camping).
                         "single_day_only": c.single_day_only,
@@ -218,7 +234,10 @@ def catalogo():
                         "check_out_until": _hhmm(c.check_out_until),
                         "min_stay_hours": c.min_stay_hours,
                     }
-                    for c in s.categories
+                    # Ordem estável por id, que é a de criação. Sem isto o
+                    # banco decidia, e o site abria com Camping na frente do Day
+                    # use — a ordem mudava sem ninguém ter mexido em nada.
+                    for c in sorted(s.categories, key=lambda x: x.id)
                     if c.deleted_at is None
                 ],
             }
@@ -240,6 +259,16 @@ def catalogo():
                 # de procurar `_entrada_` no internal_slug, que era um remendo
                 # sobre nomenclatura e quebraria num item mal batizado.
                 "is_entry_ticket": i.is_entry_ticket,
+                # Se esta tarifa é atendida por unidades físicas (a Churrasqueira
+                # A4, e não "uma churrasqueira grande"). O vínculo é pelo grupo:
+                # o recurso pertence a um grupo, e o grupo tem uma tarifa.
+                #
+                # O site precisa saber disto ANTES de haver data escolhida. Sem
+                # data ele não consulta disponibilidade, e sem consultar ele
+                # oferecia a tarifa como contador — "2 × Churrasqueira Grande
+                # (A)" —, que é o nome do preço e um modo de escolher que não
+                # existe para churrasqueira.
+                "has_units": i.group_id in grupos_com_recurso,
                 # Texto curto editável pelo operador. É onde vive a explicação de
                 # quem paga meia e quem não paga.
                 "description": i.bot_description,

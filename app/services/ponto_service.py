@@ -70,6 +70,9 @@ def _get_expected_minutes(funcionario, date_val=None) -> int:
         1. Feriado (CalendarService.eh_feriado) → 0, independente da escala.
         2. EscalaEntrada do dia:
            - FOLGA → 0 (operador marcou folga explícita).
+           - FALTA_JUSTIFICADA → 0 (ausência com justificativa por escrito —
+             mesmo efeito de FOLGA no banco de horas: sem expectativa, sem
+             débito. A diferença fica só na trilha de auditoria/justificativa).
            - NORMAL → usa jornada_semanal abaixo (labels são informativos).
         3. jornada_semanal[dia_semana] → minutos configurados para o dia.
         4. minutos_esperados_dia (fallback global do cadastro).
@@ -95,7 +98,7 @@ def _get_expected_minutes(funcionario, date_val=None) -> int:
         funcionario_id=funcionario.id,
         data=date_val,
     ).first()
-    if entrada_escala is not None and entrada_escala.tipo == "FOLGA":
+    if entrada_escala is not None and entrada_escala.tipo in ("FOLGA", "FALTA_JUSTIFICADA"):
         return 0
     # Se NORMAL na escala, continua para jornada abaixo (escala confirma trabalho, jornada diz quanto)
 
@@ -625,11 +628,16 @@ class PontoService(BaseService):
             time_day.expected_minutes_snapshot = expected
 
         # Reversão de débito provisório de ausência (auto_debit_aplicado).
-        # O flag é limpo apenas quando existem batidas reais para recalcular —
-        # sem batidas, o débito provisório continua em vigor como estado correto.
-        # O mecanismo de delta abaixo já corrige banco_horas_acumulado automaticamente,
+        # O flag é limpo quando existem batidas reais para recalcular, OU
+        # quando o dia passou a não esperar nenhum minuto de trabalho
+        # (feriado, folga ou falta justificada aplicados depois do débito
+        # provisório) — nesses casos não há mais nada a cobrar, então um
+        # débito pendurado deixaria de refletir a realidade. Sem batidas E
+        # com esperado > 0, o débito provisório continua em vigor como
+        # estado correto (ausência ainda não explicada). O mecanismo de
+        # delta abaixo já corrige banco_horas_acumulado automaticamente,
         # pois old_saldo_final retém o valor negativo do débito provisório.
-        if time_day.auto_debit_aplicado and len(entries) > 0:
+        if time_day.auto_debit_aplicado and (len(entries) > 0 or expected == 0):
             time_day.auto_debit_aplicado = False
 
         # Cálculo diário: usa snapshot atualizado + fator de feriado (D18)

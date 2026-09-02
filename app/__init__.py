@@ -123,6 +123,24 @@ def create_app(config_name: str = "default") -> Flask:
         return {"is_super_admin": False, "pode_usar_ia": False, "modelos_permitidos": []}
 
     @app.context_processor
+    def inject_biblioteca_midia():
+        """Deixa a biblioteca de mídia disponível como *função*, não como valor.
+
+        Callable de propósito: só o formulário que oferece escolher uma foto
+        chama, e uma consulta por página renderizada seria desperdício em todas
+        as outras. Falha em silêncio — um seletor de imagem a menos é um campo
+        que volta a ser URL colada, não uma tela de erro.
+        """
+        def biblioteca_midia(kind: str | None = None):
+            from app.services.midia_service import MidiaService
+            try:
+                return MidiaService.listar(kind=kind)
+            except Exception:
+                return []
+
+        return {"biblioteca_midia": biblioteca_midia}
+
+    @app.context_processor
     def inject_permissions():
         """Injeta has_permission como callable em todos os templates."""
         from app.core.permissions import has_permission
@@ -245,6 +263,7 @@ def create_app(config_name: str = "default") -> Flask:
         from app.models import ajuste_ponto  # noqa: F401  — sistur_ajuste_ponto_requests
         from app.models import reservas  # noqa: F401  — sistur_reserva_sources, categories, items, reservas, item_links, templates
         from app.models import payment  # noqa: F401  — sistur_payment_transactions
+        from app.models import midia  # noqa: F401  — sistur_media_assets
         from app.models import integration_log  # noqa: F401  — sistur_integration_logs
         from app.models import bot_intelligence  # noqa: F401  — sistur_bot_intelligence
         from app.models import bot_venue_config  # noqa: F401  — sistur_bot_venue_configs
@@ -328,6 +347,12 @@ def create_app(config_name: str = "default") -> Flask:
 
     from app.blueprints.api_public import bp as api_public_bp
     app.register_blueprint(api_public_bp, url_prefix="/api/public")
+
+    # Biblioteca de mídia. Sem prefixo: as rotas já trazem o próprio caminho,
+    # e `/midia/<nome>` precisa ser curto — ele vai parar em toda URL de imagem
+    # do site público.
+    from app.blueprints.midia.routes import bp as midia_bp
+    app.register_blueprint(midia_bp)
 
     from app.blueprints.avisos.routes import bp as avisos_bp
     app.register_blueprint(avisos_bp, url_prefix="/avisos")

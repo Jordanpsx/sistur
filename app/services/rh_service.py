@@ -209,6 +209,8 @@ class RHService(BaseService):
                 })
             elif escala_tipo == "FOLGA":
                 resultado.append({"funcionario": f, "motivo": "Folga (escala)", "fonte": "escala"})
+            elif escala_tipo == "FALTA_JUSTIFICADA":
+                resultado.append({"funcionario": f, "motivo": "Falta justificada (escala)", "fonte": "escala"})
             elif f.tipo_contrato == "CLT" and f.jornada_semanal:
                 dia_cfg = f.jornada_semanal.get(dia_key) or {}
                 if not dia_cfg.get("ativo", False):
@@ -286,6 +288,8 @@ class RHService(BaseService):
                     })
                 elif escala_tipo == "FOLGA":
                     do_dia.append({"funcionario": f, "motivo": "Folga (escala)", "fonte": "escala"})
+                elif escala_tipo == "FALTA_JUSTIFICADA":
+                    do_dia.append({"funcionario": f, "motivo": "Falta justificada (escala)", "fonte": "escala"})
                 elif f.tipo_contrato == "CLT" and f.jornada_semanal:
                     dia_cfg = f.jornada_semanal.get(dia_key) or {}
                     if not dia_cfg.get("ativo", False):

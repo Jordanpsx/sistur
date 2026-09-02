@@ -12,8 +12,16 @@ from datetime import date, timedelta
 
 from sqlalchemy import Date, String, case, cast, func
 
+from app.core.models import Area
 from app.extensions import db
 from app.models.payment import PaymentTransaction, TransactionStatus
+from app.models.pdv import (
+    PdvMovimentacaoCaixa,
+    PdvPaymentMethod,
+    PdvSale,
+    PdvShift,
+    TipoMovimentacaoCaixa,
+)
 from app.models.reservas import (
     Reserva,
     ReservaCategory,
@@ -22,6 +30,16 @@ from app.models.reservas import (
     ReservaOrigin,
     ReservaStatus,
 )
+
+# Tipos de movimentação que retiram dinheiro físico da gaveta — mesma
+# definição de MovimentacaoCaixaService._TIPOS_SAIDA, duplicada aqui de
+# propósito: analytics é leitura pura, não deveria depender do módulo de
+# escrita do PDV só para reaproveitar uma constante.
+_TIPOS_SAIDA_CAIXA = frozenset({
+    TipoMovimentacaoCaixa.TRANSFERENCIA_INTERNA,
+    TipoMovimentacaoCaixa.RECOLHIMENTO_COFRE,
+    TipoMovimentacaoCaixa.PAGAMENTO_DESPESA,
+})
 
 # Status sempre excluídos (ARCHIVED_VERSION é interno de versionamento;
 # CANCELED é excluído por padrão mas pode ser incluído via filtro de chips).
@@ -948,3 +966,291 @@ class AnalyticsService:
         # Ordena por timestamp real para facilitar a conciliação linha-a-linha.
         resultado.sort(key=lambda d: d["data_hora"])
         return resultado
+
+    # ------------------------------------------------------------------
+    # PDV — vendas de balcão e movimentações de caixa (sangria/suprimento)
+    # ------------------------------------------------------------------
+    #
+    # Estas métricas leem PdvSale/PdvMovimentacaoCaixa diretamente — não o
+    # ledger PaymentTransaction. Vendas em dinheiro/cartão/pix recebidas no
+    # balcão (CASH/EXTERNAL_*) nunca passam pelo Mercado Pago, então
+    # `resumo_periodo` (que usa PaymentTransaction) não as enxerga; e
+    # movimentação de caixa não é venda nem pagamento — não existe em
+    # nenhuma das duas tabelas usadas no resto deste arquivo.
+    #
+    # Deliberadamente SEM filtro de `statuses`: os chips de status do
+    # dashboard filtram o campo `Reserva.status`, um conceito que não se
+    # aplica a PdvSale (é "como foi pago", não um estado de reserva) nem a
+    # PdvMovimentacaoCaixa (não gera Reserva nenhuma). Aplicar o filtro
+    # aqui misturaria dois modelos de dado diferentes sob o mesmo controle
+    # de UI — mesmo raciocínio já usado em `taxa_conversao_inteligente` e
+    # em `fluxo_caixa` (CSV), que também ignoram o filtro de status.
+
+    @staticmethod
+    def pdv_resumo_periodo(
+        data_inicio: date,
+        data_fim: date,
+        source_id: int | None = None,
+    ) -> dict:
+        """Calcula KPIs de vendas do PDV (balcão) no período, com crescimento.
+
+        Ancora pela data da venda (`PdvSale.criado_em`), não pelo check-in
+        da reserva — o dinheiro do PDV muda de mão na hora da venda,
+        diferente da receita "contratada" de `resumo_periodo`.
+
+        Args:
+            data_inicio: Data inicial do filtro (inclusive).
+            data_fim: Data final do filtro (inclusive).
+            source_id: ID do venue para filtrar (via PdvShift.source_id). None = todos.
+
+        Returns:
+            Dicionário com total_vendas, receita_pdv, ticket_medio_pdv,
+            valores do período anterior e growth_* — mesmo formato de
+            `resumo_periodo` para reaproveitar o template dos cards de KPI.
+        """
+        delta_dias = (data_fim - data_inicio).days + 1
+        prev_fim = data_inicio - timedelta(days=1)
+        prev_inicio = prev_fim - timedelta(days=delta_dias - 1)
+
+        def _query(d_ini: date, d_fim: date) -> dict:
+            q = (
+                db.session.query(
+                    func.count(PdvSale.id).label("total_vendas"),
+                    func.coalesce(func.sum(PdvSale.amount_total), 0).label("receita_pdv"),
+                )
+                .join(PdvShift, PdvShift.id == PdvSale.shift_id)
+                .filter(
+                    PdvSale.deleted_at.is_(None),
+                    func.date(PdvSale.criado_em) >= d_ini,
+                    func.date(PdvSale.criado_em) <= d_fim,
+                )
+            )
+            if source_id is not None:
+                q = q.filter(PdvShift.source_id == source_id)
+            row = q.one()
+            count = int(row.total_vendas or 0)
+            receita = float(row.receita_pdv or 0)
+            return {
+                "total_vendas": count,
+                "receita_pdv": receita,
+                "ticket_medio_pdv": (receita / count) if count else 0.0,
+            }
+
+        a = _query(data_inicio, data_fim)
+        p = _query(prev_inicio, prev_fim)
+
+        return {
+            "total_vendas": a["total_vendas"],
+            "receita_pdv": a["receita_pdv"],
+            "ticket_medio_pdv": a["ticket_medio_pdv"],
+            "prev_total_vendas": p["total_vendas"],
+            "prev_receita_pdv": p["receita_pdv"],
+            "prev_ticket_medio_pdv": p["ticket_medio_pdv"],
+            "growth_vendas_pdv": _calc_growth(a["total_vendas"], p["total_vendas"]),
+            "growth_receita_pdv": _calc_growth(a["receita_pdv"], p["receita_pdv"]),
+            "growth_ticket_pdv": _calc_growth(a["ticket_medio_pdv"], p["ticket_medio_pdv"]),
+        }
+
+    @staticmethod
+    def pdv_por_metodo_pagamento(
+        data_inicio: date,
+        data_fim: date,
+        source_id: int | None = None,
+    ) -> list[dict]:
+        """Agrega vendas do PDV por método de pagamento no período.
+
+        Args:
+            data_inicio: Data inicial do filtro (inclusive).
+            data_fim: Data final do filtro (inclusive).
+            source_id: ID do venue para filtrar. None = todos.
+
+        Returns:
+            Lista de dicionários com chaves:
+              - metodo (str): Valor do enum PdvPaymentMethod (ex: "CASH").
+              - count (int): Quantidade de vendas.
+              - receita (float): Soma de amount_total.
+        """
+        query = (
+            db.session.query(
+                PdvSale.payment_method,
+                func.count(PdvSale.id).label("count"),
+                func.coalesce(func.sum(PdvSale.amount_total), 0).label("receita"),
+            )
+            .join(PdvShift, PdvShift.id == PdvSale.shift_id)
+            .filter(
+                PdvSale.deleted_at.is_(None),
+                func.date(PdvSale.criado_em) >= data_inicio,
+                func.date(PdvSale.criado_em) <= data_fim,
+            )
+            .group_by(PdvSale.payment_method)
+            .order_by(func.sum(PdvSale.amount_total).desc())
+        )
+        if source_id is not None:
+            query = query.filter(PdvShift.source_id == source_id)
+
+        return [
+            {
+                "metodo": row.payment_method.value if isinstance(row.payment_method, PdvPaymentMethod) else str(row.payment_method),
+                "count": int(row.count),
+                "receita": float(row.receita),
+            }
+            for row in query.all()
+        ]
+
+    @staticmethod
+    def movimentacoes_caixa_resumo(
+        data_inicio: date,
+        data_fim: date,
+        source_id: int | None = None,
+    ) -> dict:
+        """Calcula totais de sangria/suprimento do PDV no período.
+
+        Sangria agrega os três tipos de saída física (TRANSFERENCIA_INTERNA,
+        RECOLHIMENTO_COFRE, PAGAMENTO_DESPESA); suprimento é a entrada.
+        `saldo_liquido` é suprimento − sangria — negativo é o caso comum
+        (mais dinheiro sai da gaveta para o cofre/despesas do que entra).
+
+        Args:
+            data_inicio: Data inicial do filtro (inclusive).
+            data_fim: Data final do filtro (inclusive).
+            source_id: ID do venue para filtrar (via PdvShift.source_id). None = todos.
+
+        Returns:
+            Dicionário com total_sangria, total_suprimento, saldo_liquido,
+            count_movimentacoes.
+        """
+        query = (
+            db.session.query(
+                PdvMovimentacaoCaixa.tipo_movimentacao,
+                func.coalesce(func.sum(PdvMovimentacaoCaixa.valor), 0).label("valor"),
+                func.count(PdvMovimentacaoCaixa.id).label("count"),
+            )
+            .join(PdvShift, PdvShift.id == PdvMovimentacaoCaixa.caixa_turno_id)
+            .filter(
+                PdvMovimentacaoCaixa.deleted_at.is_(None),
+                func.date(PdvMovimentacaoCaixa.data_hora) >= data_inicio,
+                func.date(PdvMovimentacaoCaixa.data_hora) <= data_fim,
+            )
+            .group_by(PdvMovimentacaoCaixa.tipo_movimentacao)
+        )
+        if source_id is not None:
+            query = query.filter(PdvShift.source_id == source_id)
+
+        total_sangria = 0.0
+        total_suprimento = 0.0
+        count_total = 0
+        for row in query.all():
+            valor = float(row.valor or 0)
+            count_total += int(row.count or 0)
+            if row.tipo_movimentacao in _TIPOS_SAIDA_CAIXA:
+                total_sangria += valor
+            else:
+                total_suprimento += valor
+
+        return {
+            "total_sangria": total_sangria,
+            "total_suprimento": total_suprimento,
+            "saldo_liquido": total_suprimento - total_sangria,
+            "count_movimentacoes": count_total,
+        }
+
+    @staticmethod
+    def movimentacoes_caixa_por_tipo(
+        data_inicio: date,
+        data_fim: date,
+        source_id: int | None = None,
+    ) -> list[dict]:
+        """Agrega movimentações de caixa por tipo no período.
+
+        Args:
+            data_inicio: Data inicial do filtro (inclusive).
+            data_fim: Data final do filtro (inclusive).
+            source_id: ID do venue para filtrar. None = todos.
+
+        Returns:
+            Lista de dicionários com chaves:
+              - tipo (str): Valor do enum TipoMovimentacaoCaixa.
+              - count (int): Quantidade de movimentações.
+              - valor (float): Soma de valor.
+        """
+        query = (
+            db.session.query(
+                PdvMovimentacaoCaixa.tipo_movimentacao,
+                func.count(PdvMovimentacaoCaixa.id).label("count"),
+                func.coalesce(func.sum(PdvMovimentacaoCaixa.valor), 0).label("valor"),
+            )
+            .join(PdvShift, PdvShift.id == PdvMovimentacaoCaixa.caixa_turno_id)
+            .filter(
+                PdvMovimentacaoCaixa.deleted_at.is_(None),
+                func.date(PdvMovimentacaoCaixa.data_hora) >= data_inicio,
+                func.date(PdvMovimentacaoCaixa.data_hora) <= data_fim,
+            )
+            .group_by(PdvMovimentacaoCaixa.tipo_movimentacao)
+            .order_by(func.sum(PdvMovimentacaoCaixa.valor).desc())
+        )
+        if source_id is not None:
+            query = query.filter(PdvShift.source_id == source_id)
+
+        return [
+            {
+                "tipo": row.tipo_movimentacao.value if isinstance(row.tipo_movimentacao, TipoMovimentacaoCaixa) else str(row.tipo_movimentacao),
+                "count": int(row.count),
+                "valor": float(row.valor),
+            }
+            for row in query.all()
+        ]
+
+    @staticmethod
+    def movimentacoes_caixa_por_centro_custo(
+        data_inicio: date,
+        data_fim: date,
+        source_id: int | None = None,
+    ) -> list[dict]:
+        """Agrega despesas de caixa (PAGAMENTO_DESPESA) por centro de custo.
+
+        Só considera PAGAMENTO_DESPESA — é o único tipo que carrega
+        `centro_de_custo_id`; os demais tipos (RECOLHIMENTO_COFRE,
+        TRANSFERENCIA_INTERNA, SUPRIMENTO) não têm centro de custo por
+        desenho (ver docstring de TipoMovimentacaoCaixa em app/models/pdv.py)
+        e ficariam todos empilhados sob "Sem centro de custo", o que não
+        ajudaria ninguém a decidir nada.
+
+        Args:
+            data_inicio: Data inicial do filtro (inclusive).
+            data_fim: Data final do filtro (inclusive).
+            source_id: ID do venue para filtrar. None = todos.
+
+        Returns:
+            Lista ordenada por valor decrescente, com chaves:
+              - centro_custo (str): Nome da Area.
+              - count (int): Quantidade de lançamentos.
+              - valor (float): Soma de valor.
+        """
+        query = (
+            db.session.query(
+                Area.name.label("centro_custo"),
+                func.count(PdvMovimentacaoCaixa.id).label("count"),
+                func.coalesce(func.sum(PdvMovimentacaoCaixa.valor), 0).label("valor"),
+            )
+            .join(PdvShift, PdvShift.id == PdvMovimentacaoCaixa.caixa_turno_id)
+            .join(Area, Area.id == PdvMovimentacaoCaixa.centro_de_custo_id)
+            .filter(
+                PdvMovimentacaoCaixa.deleted_at.is_(None),
+                PdvMovimentacaoCaixa.tipo_movimentacao == TipoMovimentacaoCaixa.PAGAMENTO_DESPESA,
+                func.date(PdvMovimentacaoCaixa.data_hora) >= data_inicio,
+                func.date(PdvMovimentacaoCaixa.data_hora) <= data_fim,
+            )
+            .group_by(Area.name)
+            .order_by(func.sum(PdvMovimentacaoCaixa.valor).desc())
+        )
+        if source_id is not None:
+            query = query.filter(PdvShift.source_id == source_id)
+
+        return [
+            {
+                "centro_custo": row.centro_custo,
+                "count": int(row.count),
+                "valor": float(row.valor),
+            }
+            for row in query.all()
+        ]

@@ -145,12 +145,12 @@
 .form-row { display: grid; grid-template-columns: 1fr; gap: 1rem; }
 @media (min-width: 500px) { .form-row { grid-template-columns: 1fr 1fr; } }
 .form-field label { font-size: .75rem; font-weight: 600; color: var(--slate-500); display: block; margin-bottom: .3rem; }
-.form-field input, .form-field select {
+.form-field input, .form-field select, .form-field textarea {
   width: 100%; padding: .55rem .75rem; border: 1px solid var(--slate-200);
   border-radius: var(--radius-sm); font-size: .85rem; color: var(--slate-700);
-  outline: none; min-height: 40px; background: var(--c-surface);
+  outline: none; min-height: 40px; background: var(--c-surface); font-family: inherit;
 }
-.form-field input:focus, .form-field select:focus { border-color: var(--primary); box-shadow: 0 0 0 3px rgba(79,70,229,.15); }
+.form-field input:focus, .form-field select:focus, .form-field textarea:focus { border-color: var(--primary); box-shadow: 0 0 0 3px rgba(79,70,229,.15); }
 
 .chk-labels { display: flex; flex-wrap: wrap; gap: .4rem; }
 .chk-labels label {
@@ -212,6 +212,19 @@
 .modal-opt input { margin-top: .15rem; accent-color: var(--primary); }
 .modal-opt span { font-size: .8rem; color: var(--slate-700); }
 .modal-opt small { display: block; color: var(--slate-400); font-size: .72rem; }
+
+.modal-textarea {
+  width: 100%; padding: .55rem .65rem; border: 1px solid var(--slate-200);
+  border-radius: var(--radius-sm); font-size: .82rem; color: var(--slate-700);
+  font-family: inherit; outline: none; resize: vertical;
+}
+.modal-textarea:focus { border-color: var(--primary); box-shadow: 0 0 0 3px rgba(79,70,229,.15); }
+.modal-preview {
+  font-size: .78rem; color: var(--slate-500); line-height: 1.5; margin-top: .4rem;
+  word-break: break-word;
+}
+.modal-preview a { color: var(--primary); text-decoration: underline; }
+.modal-preview:empty { display: none; }
 
 /* Toast */
 .toast-wrap {
@@ -289,7 +302,11 @@
   {% if pode_editar and calendario.linhas %}
   <div class="brush-bar">
     <span class="brush-bar__hint">🖌️ Pincel:</span>
-    {% for t in tipos %}
+    {# Falta Justificada fica fora do pincel de propósito — exige uma
+       justificativa por escrito, incompatível com pintura instantânea em
+       várias células sem diálogo. Use o clique normal (modal) ou o
+       formulário "Aplicar em lote" abaixo, que tem campo de justificativa. #}
+    {% for t in tipos if t != 'FALTA_JUSTIFICADA' %}
     <button type="button" class="brush-swatch" data-brush="{{ t }}"
             style="background:{{ tipo_cores[t] }};color:{{ tipo_texto[t] }}"
             onclick="setBrush('{{ t }}', this)">{{ tipo_labels[t] }}</button>
@@ -297,7 +314,7 @@
     <button type="button" class="brush-swatch brush-eraser" data-brush="__erase" onclick="setBrush('__erase', this)">🧽 Apagar</button>
     <button type="button" class="brush-swatch brush-off active" data-brush="" onclick="setBrush('', this)">✋ Clique normal</button>
   </div>
-  <p class="brush-help">Pinte Normal/Folga clicando ou arrastando. Para detalhar turno (Manhã/Tarde/Noite) use “Clique normal” e marque os rótulos no menu da célula.</p>
+  <p class="brush-help">Pinte Normal/Folga clicando ou arrastando. Para detalhar turno (Manhã/Tarde/Noite) use “Clique normal” e marque os rótulos no menu da célula. Falta Justificada não tem pincel — clique na célula ou use "Aplicar em lote".</p>
   {% endif %}
 
   {# ── Calendário ── #}
@@ -339,11 +356,11 @@
                 data-fid="{{ f.id }}" data-data="{{ iso_data }}" data-nome="{{ f.nome }}"
                 data-label="{{ '%02d' | format(d) }}/{{ _nm3[mes - 1] }} ({{ labels_dias[d] }})"
                 {% if is_wknd %}data-wknd="1"{% endif %}
-                {% if entrada %}data-tipo="{{ entrada.tipo }}" data-labels="{{ (entrada.labels or []) | join(',') }}"{% endif %}
+                {% if entrada %}data-tipo="{{ entrada.tipo }}" data-labels="{{ (entrada.labels or []) | join(',') }}" data-justificativa="{{ entrada.justificativa or '' }}"{% endif %}
                 style="background:{{ tipo_cores[entrada.tipo] if entrada else ('var(--c-danger-bg)' if is_wknd else 'var(--c-surface)') }}"
                 title="{{ tipo_labels[entrada.tipo] if entrada else 'Clique para definir' }}">
               {% if entrada %}
-              <span class="cell-tipo" style="color:{{ tipo_texto[entrada.tipo] }}">{{ tipo_labels[entrada.tipo] }}</span>
+              <span class="cell-tipo" style="color:{{ tipo_texto[entrada.tipo] }}">{{ tipo_abbr[entrada.tipo] }}</span>
               {% if entrada.labels %}
               <span class="cell-labels">
                 {% for lb in entrada.labels %}<b style="background:{{ label_cores[lb] }};color:{{ label_texto[lb] }}">{{ label_abbr[lb] }}</b>{% endfor %}
@@ -383,7 +400,7 @@
         <div class="form-row">
           <div class="form-field">
             <label>Estado</label>
-            <select name="tipo" required>
+            <select name="tipo" id="lote-tipo" required onchange="_syncLoteJustificativa()">
               {% for t in tipos %}<option value="{{ t }}">{{ tipo_labels[t] }}</option>{% endfor %}
             </select>
           </div>
@@ -403,6 +420,11 @@
             <label>Data fim</label>
             <input type="date" name="data_fim" required value="{{ '%04d-%02d-%02d' | format(ano, mes, calendario.dias_no_mes) }}" />
           </div>
+        </div>
+
+        <div class="form-field" id="lote-justificativa-field" style="display:none;margin-top:.75rem;">
+          <label>Justificativa por escrito <small style="font-weight:400;color:var(--slate-400);">— aplicada a todos os dias/colaboradores selecionados. Links (http://, https://, www.) viram clicáveis.</small></label>
+          <textarea name="justificativa" id="lote-justificativa" rows="3" class="modal-textarea" style="width:100%;"></textarea>
         </div>
 
         <div style="margin-top:1rem;">
@@ -443,6 +465,16 @@
       {% for lb in label_opcoes %}
       <label><input type="checkbox" value="{{ lb }}" onchange="salvarComLabels()" /> {{ label_labels[lb] }}</label>
       {% endfor %}
+    </div>
+
+    <div class="modal-sub" id="modal-justificativa-head" style="display:none">Justificativa por escrito</div>
+    <div id="modal-justificativa-wrap" style="display:none">
+      <textarea id="modal-justificativa" class="modal-textarea" rows="4"
+                placeholder="Motivo da falta. Links (http://, https://, www.) viram clicáveis."
+                oninput="_renderJustificativaPreview()"></textarea>
+      <div id="modal-justificativa-preview" class="modal-preview"></div>
+      <button type="button" class="btn-submit" style="width:100%;margin-top:.5rem;"
+              onclick="salvarFaltaJustificada()">Salvar falta justificada</button>
     </div>
 
     <button type="button" class="modal-btn-remove" onclick="removerTurno()">Remover dia</button>
@@ -489,6 +521,7 @@ const CAN_EDIT    = {{ 'true' if pode_editar else 'false' }};
 const TIPO_LABELS = {{ tipo_labels | tojson }};
 const TIPO_CORES  = {{ tipo_cores | tojson }};
 const TIPO_TEXTO  = {{ tipo_texto | tojson }};
+const TIPO_ABBR   = {{ tipo_abbr | tojson }};
 const LABEL_ABBR  = {{ label_abbr | tojson }};
 const LABEL_CORES = {{ label_cores | tojson }};
 const LABEL_TEXTO = {{ label_texto | tojson }};
@@ -498,6 +531,27 @@ const URL_REMOVER = "{{ url_for('escala.remover_entrada') }}";
 let _cel = null;
 let _brush = '';
 let _dragging = false;
+let _pendenteFalta = false;   // true enquanto o modal aguarda justificativa antes de salvar
+
+// ── Justificativa: texto sempre não-confiável — escapa tudo primeiro,
+// só depois envolve trechos que parecem URL em <a>. Nunca innerHTML direto
+// com o texto cru (ver .claude/skills — nunca HTML confiável de input livre).
+function _escHtml(s) {
+  return String(s ?? '').replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
+}
+function _linkify(text) {
+  const escaped = _escHtml(text);
+  const urlRe = /((https?:\/\/|www\.)[^\s<]+[^\s<.,;:!?)\]'"])/gi;
+  return escaped.replace(urlRe, (match) => {
+    const href = /^https?:\/\//i.test(match) ? match : 'https://' + match;
+    return '<a href="' + href + '" target="_blank" rel="noopener noreferrer">' + match + '</a>';
+  });
+}
+function _renderJustificativaPreview() {
+  const el = document.getElementById('modal-justificativa-preview');
+  const texto = document.getElementById('modal-justificativa').value.trim();
+  el.innerHTML = texto ? _linkify(texto) : '';
+}
 
 function toast(msg, tipo) {
   const wrap = document.getElementById('toast-wrap');
@@ -513,12 +567,13 @@ function toast(msg, tipo) {
 function _labelsDe(td) {
   return (td.dataset.labels || '').split(',').filter(Boolean);
 }
-function _pintar(td, tipo, labels) {
+function _pintar(td, tipo, labels, justificativa) {
   td.dataset.tipo = tipo;
   td.dataset.labels = (labels || []).join(',');
+  if (justificativa !== undefined) td.dataset.justificativa = justificativa || '';
   td.style.background = TIPO_CORES[tipo];
   td.title = TIPO_LABELS[tipo];
-  let html = '<span class="cell-tipo" style="color:' + TIPO_TEXTO[tipo] + '">' + TIPO_LABELS[tipo] + '</span>';
+  let html = '<span class="cell-tipo" style="color:' + TIPO_TEXTO[tipo] + '">' + (TIPO_ABBR[tipo] || TIPO_LABELS[tipo]) + '</span>';
   if (labels && labels.length) {
     html += '<span class="cell-labels">';
     labels.forEach(lb => {
@@ -531,12 +586,13 @@ function _pintar(td, tipo, labels) {
 function _limpar(td) {
   delete td.dataset.tipo;
   td.dataset.labels = '';
+  td.dataset.justificativa = '';
   td.style.background = td.dataset.wknd ? 'var(--c-danger-bg)' : 'var(--c-surface)';
   td.title = 'Clique para definir';
   td.innerHTML = '<span class="dot">·</span>';
 }
-function _restaurar(td, tipoAnt, labelsAnt) {
-  if (tipoAnt) _pintar(td, tipoAnt, labelsAnt); else _limpar(td);
+function _restaurar(td, tipoAnt, labelsAnt, justificativaAnt) {
+  if (tipoAnt) _pintar(td, tipoAnt, labelsAnt, justificativaAnt); else _limpar(td);
 }
 
 function recalcTotais() {
@@ -547,7 +603,10 @@ function recalcTotais() {
       const t = td.dataset.tipo;
       if (!t) return;
       gTipo[t] = (gTipo[t] || 0) + 1;
-      if (t === 'FOLGA') folga++; else work++;
+      // Mesma regra do render inicial (Jinja): só NORMAL conta como
+      // trabalhado, só FOLGA conta como folga. FALTA_JUSTIFICADA não
+      // entra em nenhuma das duas colunas — visível só na legenda.
+      if (t === 'NORMAL') work++; else if (t === 'FOLGA') folga++;
       _labelsDe(td).forEach(lb => { gLabel[lb] = (gLabel[lb] || 0) + 1; });
     });
     const tot = tr.querySelector('.cal-td-tot');
@@ -567,16 +626,19 @@ function recalcTotais() {
 }
 
 // ── rede (otimista) ──
-function aplicar(td, tipo, labels) {
-  const tA = td.dataset.tipo || '', lA = _labelsDe(td);
-  _pintar(td, tipo, labels || []);
+function aplicar(td, tipo, labels, justificativa) {
+  const tA = td.dataset.tipo || '', lA = _labelsDe(td), jA = td.dataset.justificativa || '';
+  _pintar(td, tipo, labels || [], justificativa || '');
   recalcTotais();
   fetch(URL_ENTRADA, {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ funcionario_id: parseInt(td.dataset.fid), data: td.dataset.data, tipo: tipo, labels: labels || [] })
+    body: JSON.stringify({
+      funcionario_id: parseInt(td.dataset.fid), data: td.dataset.data,
+      tipo: tipo, labels: labels || [], justificativa: justificativa || null,
+    })
   }).then(r => r.json()).then(d => {
-    if (!d.ok) { _restaurar(td, tA, lA); recalcTotais(); toast('Erro: ' + d.erro, 'erro'); }
-  }).catch(() => { _restaurar(td, tA, lA); recalcTotais(); toast('Falha de conexão', 'erro'); });
+    if (!d.ok) { _restaurar(td, tA, lA, jA); recalcTotais(); toast('Erro: ' + d.erro, 'erro'); }
+  }).catch(() => { _restaurar(td, tA, lA, jA); recalcTotais(); toast('Falha de conexão', 'erro'); });
 }
 function removerCelula(td) {
   if (!td.dataset.tipo) return;
@@ -608,41 +670,88 @@ function aplicarPincel(td) {
 function abrirModal(td) {
   if (!CAN_EDIT) return;
   _cel = td;
+  _pendenteFalta = false;
   document.getElementById('modal-titulo').textContent = td.dataset.nome + ' — ' + td.dataset.label;
   const atuais = _labelsDe(td);
   document.querySelectorAll('#modal-labels input').forEach(cb => { cb.checked = atuais.indexOf(cb.value) !== -1; });
+  document.getElementById('modal-justificativa').value = td.dataset.justificativa || '';
+  _renderJustificativaPreview();
   _syncLabelsVisibilidade();
+  _syncJustificativaVisibilidade();
   document.getElementById('modal-escala').style.display = 'flex';
 }
-function fecharModal() { document.getElementById('modal-escala').style.display = 'none'; _cel = null; }
-function _tipoAtualModal() { return (_cel && _cel.dataset.tipo) || 'NORMAL'; }
+function fecharModal() {
+  document.getElementById('modal-escala').style.display = 'none';
+  _cel = null;
+  _pendenteFalta = false;
+}
+function _tipoAtualModal() {
+  if (_pendenteFalta) return 'FALTA_JUSTIFICADA';
+  return (_cel && _cel.dataset.tipo) || 'NORMAL';
+}
 function _labelsMarcados() {
   return Array.from(document.querySelectorAll('#modal-labels input:checked')).map(cb => cb.value);
 }
 function _syncLabelsVisibilidade() {
   // Rótulos só fazem sentido em dias NORMAL
-  const ehFolga = _tipoAtualModal() === 'FOLGA';
-  document.getElementById('modal-labels').style.opacity = ehFolga ? '.4' : '1';
-  document.getElementById('modal-labels').style.pointerEvents = ehFolga ? 'none' : 'auto';
+  const ehNormal = _tipoAtualModal() === 'NORMAL';
+  document.getElementById('modal-labels').style.opacity = ehNormal ? '1' : '.4';
+  document.getElementById('modal-labels').style.pointerEvents = ehNormal ? 'auto' : 'none';
+}
+function _syncJustificativaVisibilidade() {
+  const ehFalta = _tipoAtualModal() === 'FALTA_JUSTIFICADA';
+  document.getElementById('modal-justificativa-head').style.display = ehFalta ? 'block' : 'none';
+  document.getElementById('modal-justificativa-wrap').style.display = ehFalta ? 'block' : 'none';
 }
 function salvarTipo(tipo) {
   if (!_cel) return;
+  if (tipo === 'FALTA_JUSTIFICADA') {
+    // Exige justificativa antes de salvar — não dispara aplicar() ainda.
+    _pendenteFalta = true;
+    _syncLabelsVisibilidade();
+    _syncJustificativaVisibilidade();
+    document.getElementById('modal-justificativa').focus();
+    return;
+  }
+  _pendenteFalta = false;
   const labels = tipo === 'FOLGA' ? [] : _labelsMarcados();
-  aplicar(_cel, tipo, labels);
+  aplicar(_cel, tipo, labels, null);
   // mantém o modal aberto para ajustar rótulos quando NORMAL; fecha se folga
   _cel.dataset.tipo = tipo;
   _syncLabelsVisibilidade();
+  _syncJustificativaVisibilidade();
   if (tipo === 'FOLGA') fecharModal();
 }
 function salvarComLabels() {
   if (!_cel) return;
   aplicar(_cel, _tipoAtualModal(), _labelsMarcados());
 }
+function salvarFaltaJustificada() {
+  if (!_cel) return;
+  const texto = document.getElementById('modal-justificativa').value.trim();
+  if (!texto) { toast('Escreva a justificativa antes de salvar.', 'erro'); return; }
+  aplicar(_cel, 'FALTA_JUSTIFICADA', [], texto);
+  _cel.dataset.tipo = 'FALTA_JUSTIFICADA';
+  _pendenteFalta = false;
+  fecharModal();
+}
 function removerTurno() { if (_cel) removerCelula(_cel); fecharModal(); }
 
 function toggleAll(check) {
   document.querySelectorAll('input[name="funcionario_ids"]').forEach(cb => cb.checked = check);
 }
+
+// ── lote: campo de justificativa só aparece/é exigido para Falta Justificada ──
+function _syncLoteJustificativa() {
+  const tipoSel = document.getElementById('lote-tipo');
+  const campo = document.getElementById('lote-justificativa-field');
+  const textarea = document.getElementById('lote-justificativa');
+  if (!tipoSel || !campo || !textarea) return;
+  const ehFalta = tipoSel.value === 'FALTA_JUSTIFICADA';
+  campo.style.display = ehFalta ? 'block' : 'none';
+  textarea.required = ehFalta;
+}
+_syncLoteJustificativa();
 
 // ── modal gerar ──
 function abrirGerar() { document.getElementById('modal-gerar').style.display = 'flex'; }

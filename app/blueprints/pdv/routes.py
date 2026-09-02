@@ -22,6 +22,10 @@ Prefixo: /api/v1/pdv (registrado em app/__init__.py).
 | /held-carts                       | GET    | pdv.operate        |
 | /held-carts                       | POST   | pdv.operate        |
 | /held-carts/<id>/resolve          | POST   | pdv.operate        |
+| /movimentacao-caixa/sangria       | POST   | pdv.manage_shift   |
+| /movimentacao-caixa/suprimento    | POST   | pdv.manage_shift   |
+| /movimentacao-caixa               | GET    | pdv.manage_shift   |
+| /areas                            | GET    | pdv.manage_shift   |
 
 Contratos completos: docs/pdv/README.md.
 """
@@ -37,9 +41,12 @@ from flask import jsonify, request, session
 
 from app.blueprints.pdv import bp
 from app.blueprints.portal.routes import login_required
+from app.core.models import Area
 from app.core.permissions import require_permission
 from app.extensions import db
+from app.models.pdv import PdvMovimentacaoCaixa
 from app.models.reservas import ReservaPreferencia, ReservaStatusConfig
+from app.services.movimentacao_caixa_service import MovimentacaoCaixaService
 from app.services.pdv_service import PdvService, QuebraDeCaixaError
 from app.services.reserva_pricing_service import ReservaPricingService
 from app.services.reserva_service import OverbookingError
@@ -514,3 +521,103 @@ def resolver_carrinho(held_cart_id: int):
     except ValueError as exc:
         return _erro(str(exc), 404)
     return jsonify({"held_cart_id": held.id, "resolved_at": held.resolved_at.isoformat()})
+
+
+# ---------------------------------------------------------------------------
+# Movimentações de caixa (sangria/suprimento)
+# ---------------------------------------------------------------------------
+
+
+def _movimentacao_json(mov: PdvMovimentacaoCaixa) -> dict:
+    """Serializa uma PdvMovimentacaoCaixa para a SPA, com nomes resolvidos."""
+    return {
+        "id": mov.id,
+        "caixa_turno_id": mov.caixa_turno_id,
+        "tipo_movimentacao": mov.tipo_movimentacao.value,
+        "valor": float(mov.valor),
+        "conta_destino_id": mov.conta_destino_id,
+        "centro_de_custo_id": mov.centro_de_custo_id,
+        "centro_de_custo_nome": mov.centro_de_custo.name if mov.centro_de_custo else None,
+        "funcionario_id": mov.funcionario_id,
+        "funcionario_nome": mov.funcionario.nome if mov.funcionario else None,
+        "autorizado_por_id": mov.autorizado_por_id,
+        "autorizado_por_nome": mov.autorizado_por.nome if mov.autorizado_por else None,
+        "descricao": mov.descricao,
+        "data_hora": mov.data_hora.isoformat() if mov.data_hora else None,
+    }
+
+
+@bp.route("/movimentacao-caixa/sangria", methods=["POST"])
+@login_required
+@require_permission("pdv", "manage_shift")
+def registrar_sangria():
+    """Registra retirada de dinheiro físico da gaveta (sangria).
+
+    Body JSON: caixa_turno_id, tipo_movimentacao (TRANSFERENCIA_INTERNA |
+    RECOLHIMENTO_COFRE | PAGAMENTO_DESPESA), valor, descricao,
+    conta_destino_id? (obrigatório p/ TRANSFERENCIA_INTERNA),
+    centro_de_custo_id? (obrigatório p/ PAGAMENTO_DESPESA),
+    manager_override? ({manager_id, reason} de /manager-override/authorize —
+    obrigatório quando valor >= R$ 500,00).
+    """
+    data = request.get_json(silent=True) or {}
+    try:
+        mov = MovimentacaoCaixaService.registrar_sangria(
+            caixa_turno_id=data.get("caixa_turno_id"),
+            tipo_movimentacao=data.get("tipo_movimentacao"),
+            valor=data.get("valor"),
+            funcionario_id=_ator_id(),
+            descricao=data.get("descricao") or "",
+            conta_destino_id=data.get("conta_destino_id"),
+            centro_de_custo_id=data.get("centro_de_custo_id"),
+            manager_override=data.get("manager_override"),
+            ator_id=_ator_id(),
+        )
+    except ValueError as exc:
+        return _erro(str(exc))
+    return jsonify({"movimentacao": _movimentacao_json(mov)}), 201
+
+
+@bp.route("/movimentacao-caixa/suprimento", methods=["POST"])
+@login_required
+@require_permission("pdv", "manage_shift")
+def registrar_suprimento():
+    """Registra reforço de dinheiro físico na gaveta (suprimento).
+
+    Body JSON: caixa_turno_id, valor, descricao, manager_override?
+    (obrigatório quando valor >= R$ 500,00).
+    """
+    data = request.get_json(silent=True) or {}
+    try:
+        mov = MovimentacaoCaixaService.registrar_suprimento(
+            caixa_turno_id=data.get("caixa_turno_id"),
+            valor=data.get("valor"),
+            funcionario_id=_ator_id(),
+            descricao=data.get("descricao") or "",
+            manager_override=data.get("manager_override"),
+            ator_id=_ator_id(),
+        )
+    except ValueError as exc:
+        return _erro(str(exc))
+    return jsonify({"movimentacao": _movimentacao_json(mov)}), 201
+
+
+@bp.route("/movimentacao-caixa", methods=["GET"])
+@login_required
+@require_permission("pdv", "manage_shift")
+def listar_movimentacao_caixa():
+    """Lista movimentações de caixa de um turno (query param: shift_id)."""
+    shift_id = request.args.get("shift_id", type=int)
+    if not shift_id:
+        return _erro("Parâmetro 'shift_id' é obrigatório.")
+    movs = MovimentacaoCaixaService.listar_por_turno(shift_id)
+    return jsonify({"movimentacoes": [_movimentacao_json(m) for m in movs]})
+
+
+@bp.route("/areas", methods=["GET"])
+@login_required
+@require_permission("pdv", "manage_shift")
+def listar_areas():
+    """Lista áreas ativas (centros de custo) para o formulário de sangria."""
+    areas = db.session.query(Area).filter(Area.is_active.is_(True)).order_by(Area.name).all()
+    return jsonify({"areas": [{"id": a.id, "name": a.name} for a in areas]})
