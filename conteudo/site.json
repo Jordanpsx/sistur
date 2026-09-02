@@ -1,0 +1,483 @@
+{
+  "categorias": [
+    {
+      "check_in_from": null,
+      "check_in_until": null,
+      "check_out_until": null,
+      "descricao_curta": "Das 08h às 17h. Piscinas, churrasqueiras, restaurante (quinta a domingo) e acesso à cachoeira. Não inclui pernoite.",
+      "imagem_url": "/midia/4207e64ab83e4425a0357e6a587416cd.jpg",
+      "internal_slug": "day-use",
+      "min_stay_hours": null,
+      "nome": "Day use",
+      "same_day_cutoff_time": null,
+      "single_day_only": true,
+      "tema": null
+    },
+    {
+      "check_in_from": "08:00",
+      "check_in_until": "17:00",
+      "check_out_until": "17:00",
+      "descricao_curta": "Tudo o que o Day Use oferece, mais pernoite na área de camping. Check-in das 08h às 17h.",
+      "imagem_url": "/midia/9f38ad48f9664bb19cbff47382cd7c28.jpg",
+      "internal_slug": "camping",
+      "min_stay_hours": 24,
+      "nome": "Camping",
+      "same_day_cutoff_time": "14:00",
+      "single_day_only": false,
+      "tema": "noturno"
+    },
+    {
+      "check_in_from": null,
+      "check_in_until": null,
+      "check_out_until": null,
+      "descricao_curta": "Visita ao Vinhedo Girassol, com degustação e passeio guiado pela produção.",
+      "imagem_url": null,
+      "internal_slug": null,
+      "min_stay_hours": null,
+      "nome": "Enoturismo",
+      "same_day_cutoff_time": null,
+      "single_day_only": false,
+      "tema": null
+    }
+  ],
+  "exportado_em": "2026-09-02T13:25:18",
+  "formato": 1,
+  "paginas": [
+    {
+      "canonical_url": null,
+      "content_jsonb": {
+        "blocks": [
+          {
+            "props": {
+              "cta_href": "/reservar/",
+              "cta_label": "Fazer minha reserva",
+              "image": "https://cachoeiradogirassol.com.br/wp-content/uploads/2025/10/IMG_20191208_133400.jpg",
+              "subtitle": "Uma queda d'água de 18 metros, piscinas de água corrente e mata nativa em Cocalzinho de Goiás. Fique o dia inteiro ou durma sob as estrelas na nossa área de camping.",
+              "title": "Um destino perfeito para aproveitar a vida"
+            },
+            "type": "hero"
+          },
+          {
+            "props": {
+              "subtitle": "Escolha entre passar o dia ou ficar para dormir",
+              "title": "Como você quer aproveitar?"
+            },
+            "type": "experience_selector"
+          },
+          {
+            "props": {
+              "items": [
+                {
+                  "description": "Acesso à cachoeira, piscinas de água corrente e Wifi gratuito em todo o complexo.",
+                  "title": "💧 Lazer Completo"
+                },
+                {
+                  "description": "Restaurante com pratos típicos do cerrado e toque caseiro. Aberto de quinta a domingo para seu conforto",
+                  "title": "🍽️ Gastronomia"
+                },
+                {
+                  "description": "Área espaçosa para acampamento, aluguel de barracas e estrutura completa para pernoite seguro.",
+                  "title": "⛺ Camping 24h"
+                }
+              ],
+              "title": "Nossa Estrutura"
+            },
+            "type": "feature_grid"
+          },
+          {
+            "props": {
+              "items": [
+                {
+                  "image": "https://cachoeiradogirassol.com.br/wp-content/uploads/2026/02/Aldecir.jpg",
+                  "title": "Vinhedo Girassol"
+                },
+                {
+                  "image": "https://cachoeiradogirassol.com.br/wp-content/uploads/2026/02/WhatsApp-Image-2026-02-09-at-16.45.22.jpeg",
+                  "title": "Arvorismo e Tirolesa"
+                },
+                {
+                  "image": "https://cachoeiradogirassol.com.br/wp-content/uploads/2026/02/Prancheta-5@4x-80.jpg",
+                  "title": "Natureza Preservada"
+                }
+              ],
+              "title": "Além da Água"
+            },
+            "type": "feature_grid"
+          },
+          {
+            "props": {
+              "nota": "Valores lidos do Sistur no momento da exibição. Garanta 15% de desconto reservando com pelo menos 2 dias de antecedência.",
+              "rows": [
+                {
+                  "dia": "semana",
+                  "label": "Day Use (Seg a Sex)",
+                  "slug": "dayuse_entrada_inteira"
+                },
+                {
+                  "dia": "fds",
+                  "label": "Day Use (Fim de Semana)",
+                  "slug": "dayuse_entrada_inteira"
+                },
+                {
+                  "dia": "feriado",
+                  "label": "Day Use (Feriados)",
+                  "slug": "dayuse_entrada_inteira"
+                },
+                {
+                  "dia": "semana",
+                  "label": "Camping (24h)",
+                  "slug": "camping_entrada_inteira"
+                },
+                {
+                  "dia": "semana",
+                  "label": "Área coberta com churrasqueira",
+                  "prefixo": "A partir de",
+                  "slug": "dayuse_churrasqueira_pequena_a"
+                }
+              ],
+              "title": "Tabela de Valores"
+            },
+            "type": "price_table"
+          },
+          {
+            "props": {
+              "items": [
+                {
+                  "answer": "Proibido som automotivo. Temos a Área do Sossego para silêncio absoluto.",
+                  "question": "Som"
+                },
+                {
+                  "answer": "Apenas pequeno porte. Proibidos em piscinas, cachoeira e restaurante.",
+                  "question": "Pets"
+                },
+                {
+                  "answer": "Proibida a entrada de utensílios de vidro por segurança.",
+                  "question": "Vidro"
+                },
+                {
+                  "answer": "Lei do silêncio no camping das 22h às 08h.",
+                  "question": "Silêncio"
+                },
+                {
+                  "answer": "Fechado todas as quartas-feiras.",
+                  "question": "Manutenção"
+                },
+                {
+                  "answer": "Das 08h às 17h (entradas tardias sob consulta).",
+                  "question": "Check-in Camping"
+                }
+              ],
+              "title": "Regras de Convivência"
+            },
+            "type": "faq"
+          }
+        ]
+      },
+      "locale": "pt-BR",
+      "meta_description": "Queda d'água de 18 metros em Cocalzinho de Goiás. Day use, camping e eventos.",
+      "nav_label": "Início",
+      "nav_order": 0,
+      "noindex": false,
+      "og_image_url": null,
+      "seo_title": "Cachoeira do Girassol",
+      "slug": "",
+      "status": "published"
+    },
+    {
+      "canonical_url": null,
+      "content_jsonb": {
+        "blocks": [
+          {
+            "props": {
+              "subtitle": "A cachoeira, o vinhedo e a estrutura, como você vai encontrar.",
+              "title": "Fotos"
+            },
+            "type": "hero"
+          },
+          {
+            "props": {
+              "items": [
+                {
+                  "image": "https://cachoeiradogirassol.com.br/wp-content/uploads/2026/02/Cachoeira-do-Girassol-Goias.jpg",
+                  "title": "A cachoeira"
+                },
+                {
+                  "image": "https://cachoeiradogirassol.com.br/wp-content/uploads/2026/02/Aldecir.jpg",
+                  "title": "Vinhedo Girassol"
+                },
+                {
+                  "image": "https://cachoeiradogirassol.com.br/wp-content/uploads/2026/02/WhatsApp-Image-2026-02-09-at-16.45.22.jpeg",
+                  "title": "Arvorismo e tirolesa"
+                },
+                {
+                  "image": "https://cachoeiradogirassol.com.br/wp-content/uploads/2026/02/Prancheta-5@4x-80.jpg",
+                  "title": "Natureza preservada"
+                }
+              ]
+            },
+            "type": "feature_grid"
+          },
+          {
+            "props": {
+              "cta_href": "/reservar",
+              "cta_label": "Reservar",
+              "subtitle": "Reserve seu day use ou camping.",
+              "title": "Venha conhecer"
+            },
+            "type": "cta_banner"
+          }
+        ]
+      },
+      "locale": "pt-BR",
+      "meta_description": "Conheça a cachoeira de 18 metros, o vinhedo e a estrutura de camping.",
+      "nav_label": "Fotos",
+      "nav_order": 1,
+      "noindex": false,
+      "og_image_url": null,
+      "seo_title": "Fotos da Cachoeira do Girassol",
+      "slug": "fotos",
+      "status": "published"
+    },
+    {
+      "canonical_url": null,
+      "content_jsonb": {
+        "blocks": [
+          {
+            "props": {
+              "subtitle": "Pratos típicos do cerrado com toque caseiro, preparados na hora.",
+              "title": "Restaurante"
+            },
+            "type": "hero"
+          },
+          {
+            "props": {
+              "items": [
+                {
+                  "description": "O restaurante abre de quinta a domingo, no horário de funcionamento do complexo.",
+                  "title": "🍽️ Quinta a domingo"
+                },
+                {
+                  "description": "Prefere preparar o seu? Há churrasqueiras para alugar, no day use e no camping.",
+                  "title": "🔥 Churrasqueiras"
+                },
+                {
+                  "description": "Por segurança, não é permitida a entrada de utensílios de vidro na área.",
+                  "title": "🥤 Sem vidro"
+                }
+              ],
+              "title": "Como funciona"
+            },
+            "type": "feature_grid"
+          },
+          {
+            "props": {
+              "nota": "Valores lidos do Sistur no momento da exibição.",
+              "rows": [
+                {
+                  "dia": "semana",
+                  "label": "Churrasqueira pequena (day use)",
+                  "slug": "dayuse_churrasqueira_pequena_a"
+                },
+                {
+                  "dia": "semana",
+                  "label": "Churrasqueira pequena (camping)",
+                  "slug": "camping_churrasqueira_pequena_a"
+                }
+              ],
+              "title": "Aluguel de churrasqueira"
+            },
+            "type": "price_table"
+          },
+          {
+            "props": {
+              "cta_href": "/reservar",
+              "cta_label": "Reservar",
+              "subtitle": "A disponibilidade é limitada por dia.",
+              "title": "Reserve sua churrasqueira"
+            },
+            "type": "cta_banner"
+          }
+        ]
+      },
+      "locale": "pt-BR",
+      "meta_description": "Pratos típicos do cerrado com toque caseiro. Aberto de quinta a domingo.",
+      "nav_label": "Restaurante",
+      "nav_order": 2,
+      "noindex": false,
+      "og_image_url": null,
+      "seo_title": "Restaurante — Cachoeira do Girassol",
+      "slug": "restaurante",
+      "status": "published"
+    },
+    {
+      "canonical_url": null,
+      "content_jsonb": {
+        "blocks": [
+          {
+            "props": {
+              "subtitle": "Um destino em Cocalzinho de Goiás, cercado por mata nativa.",
+              "title": "Sobre nós"
+            },
+            "type": "hero"
+          },
+          {
+            "props": {
+              "paragraphs": [
+                "A Cachoeira do Girassol fica em Cocalzinho de Goiás e tem como principal atrativo uma queda d'água de 18 metros cercada por matas nativas.",
+                "Além da cachoeira, o complexo reúne piscinas de água corrente, restaurante, vinhedo, arvorismo e tirolesa, e uma área de camping aberta 24 horas.",
+                "Trabalhamos para que o lugar continue sendo o que atrai quem vem até aqui: natureza preservada, com estrutura suficiente para o visitante aproveitar com conforto."
+              ]
+            },
+            "type": "rich_text"
+          },
+          {
+            "props": {
+              "items": [
+                {
+                  "answer": "Proibido som automotivo. Temos a Área do Sossego para silêncio absoluto.",
+                  "question": "Som"
+                },
+                {
+                  "answer": "Apenas pequeno porte. Proibidos em piscinas, cachoeira e restaurante.",
+                  "question": "Pets"
+                },
+                {
+                  "answer": "Proibida a entrada de utensílios de vidro por segurança.",
+                  "question": "Vidro"
+                }
+              ],
+              "title": "Regras de Convivência"
+            },
+            "type": "faq"
+          },
+          {
+            "props": {
+              "cta_href": "/reservar",
+              "cta_label": "Reservar",
+              "subtitle": "Day use das 08h às 17h, ou camping com pernoite.",
+              "title": "Faça sua reserva"
+            },
+            "type": "cta_banner"
+          }
+        ]
+      },
+      "locale": "pt-BR",
+      "meta_description": "Um destino em Cocalzinho de Goiás, com queda d'água de 18 metros e mata nativa.",
+      "nav_label": "Sobre nós",
+      "nav_order": 3,
+      "noindex": false,
+      "og_image_url": null,
+      "seo_title": "Sobre nós — Cachoeira do Girassol",
+      "slug": "sobre-nos",
+      "status": "published"
+    },
+    {
+      "canonical_url": null,
+      "content_jsonb": {
+        "blocks": [
+          {
+            "props": {
+              "subtitle": "Regras de convivência e políticas de cancelamento para Day Use e Camping.",
+              "title": "Termos de uso"
+            },
+            "type": "hero"
+          },
+          {
+            "props": {
+              "items": [
+                {
+                  "answer": "O valor da entrada varia conforme o tipo de dia. Consulte a Tabela de Valores na página inicial, que reflete os valores vigentes no sistema. Dias de semana: dinheiro ou Pix. Sábados, domingos e feriados: dinheiro, Pix ou cartão.",
+                  "question": "1º — Valores"
+                },
+                {
+                  "answer": "15% de desconto, desde que a reserva e o pagamento sejam realizados com no mínimo 2 dias de antecedência.",
+                  "question": "2º — Tarifa promocional antecipada"
+                },
+                {
+                  "answer": "Crianças de até 5 anos possuem entrada gratuita. Crianças de 6 a 12 anos e adultos acima de 60 anos têm direito à meia-entrada.",
+                  "question": "3º — Gratuidade e meia-entrada"
+                },
+                {
+                  "answer": "Até 7 dias após a compra: devolução integral do valor (Art. 49 do CDC). Após 7 dias: o valor é convertido em crédito integral com validade de 30 dias, para uso em qualquer experiência do empreendimento, conforme a Lei 14.978/2024 e o Decreto 11.604/2023. Em caso de condições climáticas adversas ou imprevistos graves, a equipe poderá avaliar a extensão do prazo; o reagendamento deve ocorrer dentro da validade.",
+                  "question": "4º — Política de cancelamento e crédito"
+                },
+                {
+                  "answer": "É permitida a entrada de lanches leves. Para churrascos é obrigatório o uso das churrasqueiras cobertas do local, sujeitas a locação e disponibilidade.",
+                  "question": "5º — Alimentação e churrasqueiras"
+                },
+                {
+                  "answer": "Área Divertida: permitido o uso de som, dentro dos limites de boa convivência. Área do Sossego: destinada ao relaxamento, onde é terminantemente proibido o uso de qualquer tipo de som.",
+                  "question": "6º — Setorização e silêncio"
+                }
+              ],
+              "title": "Termo de uso — Day Use"
+            },
+            "type": "faq"
+          },
+          {
+            "props": {
+              "items": [
+                {
+                  "answer": "É terminantemente proibido o uso de som automotivo ou caixas de som de grande porte em qualquer dependência do local.",
+                  "question": "1º — Som"
+                },
+                {
+                  "answer": "É vedada a entrada de garrafas ou quaisquer utensílios de vidro por questões de segurança coletiva.",
+                  "question": "2º — Vidro"
+                },
+                {
+                  "answer": "É permitido apenas o acesso de animais de pequeno porte, sendo proibida sua presença em piscinas, duchas, cachoeiras e no restaurante.",
+                  "question": "3º — Pets"
+                },
+                {
+                  "answer": "O uso de churrasqueiras portáteis é exclusivo para campistas. Visitantes na modalidade Day Use devem realizar a locação das churrasqueiras cobertas.",
+                  "question": "4º — Churrasco"
+                },
+                {
+                  "answer": "Até 7 dias após a compra: devolução integral do valor (Art. 49 do CDC). Após 7 dias: o valor é convertido em crédito integral com validade de 30 dias, conforme a Lei 14.978/2024 e o Decreto 11.604/2023.",
+                  "question": "5º — Política de cancelamento e crédito"
+                },
+                {
+                  "answer": "O horário de entrada é das 08h às 17h. Chegadas após as 17h devem ser comunicadas até o meio-dia, estando sujeitas a taxa extra e limite máximo de entrada até as 20h.",
+                  "question": "6º — Check-in"
+                },
+                {
+                  "answer": "Entre 22h e 08h é proibida a utilização de qualquer som mecânico.",
+                  "question": "7º — Lei do silêncio"
+                },
+                {
+                  "answer": "Não será permitida a saída e o retorno de campistas após as 17h, quando os portões fecham, exceto em casos de emergência.",
+                  "question": "8º — Portões"
+                },
+                {
+                  "answer": "É estritamente proibido o corte de árvores ou danos à vegetação. Recomendamos a proteção de alimentos contra animais domésticos ou selvagens.",
+                  "question": "9º — Preservação ambiental"
+                }
+              ],
+              "title": "Termo de uso e comportamento — Camping"
+            },
+            "type": "faq"
+          },
+          {
+            "props": {
+              "cta_href": "/reservar",
+              "cta_label": "Reservar",
+              "subtitle": "Fale com a gente antes de reservar.",
+              "title": "Ficou alguma dúvida?"
+            },
+            "type": "cta_banner"
+          }
+        ]
+      },
+      "locale": "pt-BR",
+      "meta_description": "Regras de convivência, política de cancelamento e termos de uso para Day Use e Camping.",
+      "nav_label": "Termos",
+      "nav_order": 4,
+      "noindex": false,
+      "og_image_url": null,
+      "seo_title": "Termos de uso — Cachoeira do Girassol",
+      "slug": "termos",
+      "status": "published"
+    }
+  ]
+}
