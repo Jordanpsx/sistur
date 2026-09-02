@@ -37,8 +37,9 @@ from datetime import datetime, time
 from typing import Any
 
 from app.extensions import db
-from app.models.reservas import ReservaCategory
 from app.models.landing import LandingPage
+from app.models.midia import MediaAsset
+from app.models.reservas import ReservaCategory
 
 #: Sobe quando o formato mudar de um jeito que o importador precise saber.
 FORMATO = 1
@@ -49,6 +50,15 @@ _CAMPOS_PAGINA = (
     "slug", "locale", "status", "seo_title", "meta_description",
     "og_image_url", "canonical_url", "noindex", "content_jsonb",
     "nav_label", "nav_order",
+)
+
+#: Da mídia viaja o REGISTRO, nunca os bytes. Os arquivos vivem num diretório
+#: do host montado nos dois ambientes, então o mesmo `storage_name` aponta para
+#: o mesmo arquivo dos dois lados. Levar os bytes no JSON seria duplicar
+#: megabytes num repositório para reproduzir o que o mount já garante.
+_CAMPOS_MIDIA = (
+    "storage_name", "original_name", "kind", "mime",
+    "size_bytes", "width", "height", "alt_text", "tag",
 )
 
 #: Da categoria viaja só a apresentação. Preço, estoque e regra de negócio são
@@ -91,6 +101,13 @@ def exportar() -> dict:
         .all()
     )
 
+    midias = (
+        db.session.query(MediaAsset)
+        .filter(MediaAsset.deleted_at.is_(None))
+        .order_by(MediaAsset.id)
+        .all()
+    )
+
     return {
         "formato": FORMATO,
         "exportado_em": datetime.utcnow().isoformat(timespec="seconds"),
@@ -103,6 +120,9 @@ def exportar() -> dict:
         "categorias": [
             {"nome": c.name, **{k: _serializar(getattr(c, k)) for k in _CAMPOS_CATEGORIA}}
             for c in categorias
+        ],
+        "midias": [
+            {c: _serializar(getattr(m, c)) for c in _CAMPOS_MIDIA} for m in midias
         ],
     }
 
@@ -129,10 +149,27 @@ def importar(dados: dict, *, aplicar: bool = False) -> dict:
         )
 
     relatorio: dict[str, list[str]] = {
+        "midias_criadas": [], "midias_iguais": [],
         "paginas_criadas": [], "paginas_atualizadas": [], "paginas_iguais": [],
         "categorias_atualizadas": [], "categorias_iguais": [],
         "categorias_nao_encontradas": [],
     }
+
+    # A mídia vem ANTES das páginas: elas referenciam /midia/<nome>, e um
+    # registro faltando deixaria a página chegar com imagem quebrada.
+    for entrada in dados.get("midias", []):
+        nome = entrada["storage_name"]
+        existe = (
+            db.session.query(MediaAsset)
+            .filter(MediaAsset.storage_name == nome, MediaAsset.deleted_at.is_(None))
+            .first()
+        )
+        if existe is None:
+            if aplicar:
+                db.session.add(MediaAsset(**entrada))
+            relatorio["midias_criadas"].append(entrada["original_name"])
+        else:
+            relatorio["midias_iguais"].append(entrada["original_name"])
 
     for entrada in dados.get("paginas", []):
         slug = entrada["slug"]
