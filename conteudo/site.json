@@ -40,8 +40,87 @@
       "tema": null
     }
   ],
-  "exportado_em": "2026-09-02T13:25:18",
+  "exportado_em": "2026-09-02T14:03:45",
   "formato": 1,
+  "midias": [
+    {
+      "alt_text": "Piscinas de água corrente e tobogã, vistos do alto, cercados por mata",
+      "height": 6300,
+      "kind": "image",
+      "mime": "image/jpeg",
+      "original_name": "dayuse.jpg",
+      "size_bytes": 14015920,
+      "storage_name": "4207e64ab83e4425a0357e6a587416cd.jpg",
+      "tag": "day-use",
+      "width": 8400
+    },
+    {
+      "alt_text": "Barracas montadas sob o céu estrelado, com pessoas reunidas ao redor da fogueira",
+      "height": 1600,
+      "kind": "image",
+      "mime": "image/jpeg",
+      "original_name": "camping.jpeg",
+      "size_bytes": 154586,
+      "storage_name": "9f38ad48f9664bb19cbff47382cd7c28.jpg",
+      "tag": "camping",
+      "width": 1280
+    },
+    {
+      "alt_text": "Ilustração de barraca iluminada com fogueira acesa, sobre um tufo de grama",
+      "height": 1141,
+      "kind": "image",
+      "mime": "image/png",
+      "original_name": "barraca-limpa.png",
+      "size_bytes": 2714198,
+      "storage_name": "dc896fcd03f146cc85a98df7b20aa879.png",
+      "tag": "cenario-camping",
+      "width": 1831
+    },
+    {
+      "alt_text": "Mata noturna: chão de grama e uma linha de árvores ao fundo",
+      "height": 1011,
+      "kind": "image",
+      "mime": "image/png",
+      "original_name": "mata.png",
+      "size_bytes": 5827576,
+      "storage_name": "fb2aa0a16e59465993db7500e42caae8.png",
+      "tag": "cenario-chao",
+      "width": 4066
+    },
+    {
+      "alt_text": "Céu noturno estrelado",
+      "height": 900,
+      "kind": "image",
+      "mime": "image/png",
+      "original_name": "ceu-sem-lua.png",
+      "size_bytes": 2053641,
+      "storage_name": "7a1dd72618654fbaa65446438c9839d4.png",
+      "tag": "cenario-ceu",
+      "width": 2700
+    },
+    {
+      "alt_text": "Lua crescente",
+      "height": 600,
+      "kind": "image",
+      "mime": "image/png",
+      "original_name": "lua.png",
+      "size_bytes": 347945,
+      "storage_name": "ee1b1b762d82470c9dffb3a7dfd59fb8.png",
+      "tag": "cenario-lua",
+      "width": 600
+    },
+    {
+      "alt_text": "Queda d'água da Cachoeira do Girassol em fluxo cheio",
+      "height": 630,
+      "kind": "image",
+      "mime": "image/jpeg",
+      "original_name": "og-capa.jpg",
+      "size_bytes": 120291,
+      "storage_name": "91cd147e0fa44b08be4ff28c1d8fb82a.jpg",
+      "tag": "og",
+      "width": 1200
+    }
+  ],
   "paginas": [
     {
       "canonical_url": null,
