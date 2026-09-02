@@ -87,6 +87,36 @@ def _descrever_dia(tipo: str, labels: list[str]) -> str:
     return "Trabalho"
 
 
+def _reprocessar_ponto_se_falta_justificada(funcionario_id: int, data: date, tipo: str) -> None:
+    """Reprocessa o dia no Ponto quando a escala passa a ser FALTA_JUSTIFICADA.
+
+    `_get_expected_minutes()` já passa a devolver 0 para o dia assim que a
+    EscalaEntrada existe — mas isso só se reflete num `TimeDay` já criado
+    (ex.: débito provisório de `AvisoService.verificar_atrasos()`,
+    `auto_debit_aplicado=True`, saldo negativo) se alguém reprocessar esse
+    dia. Sem este gatilho, a justificativa ficaria correta "na teoria" e o
+    débito continuaria pendurado até a próxima batida real ou um
+    reprocessamento manual — dias depois, na prática.
+
+    Diferente de `_notificar_escala`, isto NÃO é melhor esforço: se
+    `processar_dia` falhar, a exceção propaga. A garantia pedida é que a
+    justificativa anule a pendência no banco de horas na hora do
+    lançamento — engolir o erro silenciosamente deixaria o operador achando
+    que anulou quando não anulou.
+
+    Args:
+        funcionario_id: PK do funcionário.
+        data: Data da escala recém-registrada.
+        tipo: Tipo já normalizado da entrada — só reprocessa se
+            "FALTA_JUSTIFICADA".
+    """
+    if tipo != "FALTA_JUSTIFICADA":
+        return
+    from app.services.ponto_service import PontoService
+
+    PontoService.processar_dia(funcionario_id, data)
+
+
 def _notificar_escala(funcionario_id: int, titulo: str, mensagem: str, ator_id: int | None) -> None:
     """Envia um Aviso de escala ao funcionário (melhor esforço).
 
@@ -223,6 +253,13 @@ class EscalaService(BaseService):
         Publicar = existir entrada (D7): por isso o funcionário é notificado
         via Aviso quando o dia é criado ou muda de estado (tipo/labels).
 
+        Quando `tipo == "FALTA_JUSTIFICADA"`, reprocessa o dia no Ponto
+        (`PontoService.processar_dia`) antes de retornar — garante que um
+        débito provisório já aplicado (`TimeDay.auto_debit_aplicado`, por
+        `AvisoService.verificar_atrasos()`) seja anulado na hora do
+        lançamento da justificativa, não só na próxima batida real ou
+        reprocessamento manual. Ver `_reprocessar_ponto_se_falta_justificada`.
+
         Args:
             funcionario_id: PK do funcionário.
             data: Data da escala.
@@ -294,6 +331,7 @@ class EscalaService(BaseService):
                     f"{_descrever_dia(tipo, labels_norm)}.",
                     ator_id,
                 )
+            _reprocessar_ponto_se_falta_justificada(funcionario_id, data, tipo)
             return existente
 
         entrada = EscalaEntrada(
@@ -323,6 +361,7 @@ class EscalaService(BaseService):
                 f"{_descrever_dia(tipo, labels_norm)}.",
                 ator_id,
             )
+        _reprocessar_ponto_se_falta_justificada(funcionario_id, data, tipo)
         return entrada
 
     @staticmethod

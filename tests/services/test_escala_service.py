@@ -345,6 +345,128 @@ class TestRegistrarLote:
 
 
 # ---------------------------------------------------------------------------
+# Reprocessamento do Ponto ao lançar FALTA_JUSTIFICADA
+# ---------------------------------------------------------------------------
+
+def _time_day_com_debito_provisorio(funcionario_id: int, data: date,
+                                     expected: int = 480, saldo: int = -480) -> TimeDay:
+    """Simula o estado deixado por AvisoService.verificar_atrasos(): débito
+    provisório aplicado, sem batidas reais."""
+    td = TimeDay(
+        funcionario_id=funcionario_id,
+        shift_date=data,
+        expected_minutes_snapshot=expected,
+        tolerance_snapshot=10,
+        minutos_trabalhados=0,
+        saldo_calculado_minutos=saldo,
+        saldo_final_minutos=saldo,
+        auto_debit_aplicado=True,
+        needs_review=False,
+    )
+    _db.session.add(td)
+    _db.session.flush()
+    return td
+
+
+class TestReprocessamentoAoJustificar:
+
+    def test_falta_justificada_anula_debito_provisorio(self, app, db):
+        """Débito provisório já aplicado (verificar_atrasos) some na hora do
+        lançamento da justificativa — não precisa esperar batida real."""
+        with app.app_context():
+            f = _func()
+            f.banco_horas_acumulado = -480
+            _db.session.flush()
+            _time_day_com_debito_provisorio(f.id, _DATA)
+
+            EscalaService.registrar(
+                f.id, _DATA, "FALTA_JUSTIFICADA",
+                justificativa="Atestado médico", ator_id=None,
+            )
+
+            td = _db.session.query(TimeDay).filter_by(
+                funcionario_id=f.id, shift_date=_DATA
+            ).one()
+            f_fresh = _db.session.get(Funcionario, f.id)
+        assert td.auto_debit_aplicado is False
+        assert td.saldo_final_minutos == 0
+        assert td.expected_minutes_snapshot == 0
+        assert f_fresh.banco_horas_acumulado == 0
+
+    def test_falta_justificada_sem_time_day_existente_cria_zerado(self, app, db):
+        with app.app_context():
+            f = _func()
+            EscalaService.registrar(
+                f.id, _DATA, "FALTA_JUSTIFICADA",
+                justificativa="Consulta médica", ator_id=None,
+            )
+            td = _db.session.query(TimeDay).filter_by(
+                funcionario_id=f.id, shift_date=_DATA
+            ).one()
+        assert td.expected_minutes_snapshot == 0
+        assert td.saldo_final_minutos == 0
+        assert td.auto_debit_aplicado is False
+
+    def test_atualizar_para_falta_justificada_tambem_reprocessa(self, app, db):
+        """Editar um dia já existente (NORMAL → FALTA_JUSTIFICADA) reprocessa
+        do mesmo jeito que criar direto como FALTA_JUSTIFICADA."""
+        with app.app_context():
+            f = _func()
+            f.banco_horas_acumulado = -480
+            _db.session.flush()
+            _time_day_com_debito_provisorio(f.id, _DATA)
+            EscalaService.registrar(f.id, _DATA, "NORMAL", ator_id=None)
+
+            EscalaService.registrar(
+                f.id, _DATA, "FALTA_JUSTIFICADA",
+                justificativa="Atestado entregue depois", ator_id=None,
+            )
+
+            td = _db.session.query(TimeDay).filter_by(
+                funcionario_id=f.id, shift_date=_DATA
+            ).one()
+        assert td.auto_debit_aplicado is False
+        assert td.saldo_final_minutos == 0
+
+    def test_normal_nao_reprocessa_ponto(self, app, db):
+        with app.app_context(), patch(
+            "app.services.ponto_service.PontoService.processar_dia"
+        ) as mock_proc:
+            f = _func()
+            EscalaService.registrar(f.id, _DATA, "NORMAL", ator_id=None)
+        mock_proc.assert_not_called()
+
+    def test_folga_nao_reprocessa_ponto(self, app, db):
+        with app.app_context(), patch(
+            "app.services.ponto_service.PontoService.processar_dia"
+        ) as mock_proc:
+            f = _func()
+            EscalaService.registrar(f.id, _DATA, "FOLGA", ator_id=None)
+        mock_proc.assert_not_called()
+
+    def test_lote_reprocessa_todas_as_datas(self, app, db):
+        with app.app_context():
+            f = _func()
+            f.banco_horas_acumulado = -960
+            _db.session.flush()
+            d1, d2 = date(2026, 6, 15), date(2026, 6, 16)
+            _time_day_com_debito_provisorio(f.id, d1)
+            _time_day_com_debito_provisorio(f.id, d2)
+
+            EscalaService.registrar_lote(
+                [f.id], [d1, d2], "FALTA_JUSTIFICADA",
+                justificativa="Atestado de 2 dias", ator_id=None,
+            )
+
+            tds = _db.session.query(TimeDay).filter_by(funcionario_id=f.id).all()
+            f_fresh = _db.session.get(Funcionario, f.id)
+        assert len(tds) == 2
+        assert all(td.auto_debit_aplicado is False for td in tds)
+        assert all(td.saldo_final_minutos == 0 for td in tds)
+        assert f_fresh.banco_horas_acumulado == 0
+
+
+# ---------------------------------------------------------------------------
 # resumo_mes
 # ---------------------------------------------------------------------------
 
