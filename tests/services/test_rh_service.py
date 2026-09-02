@@ -418,6 +418,20 @@ class TestFuncionariosDeFolga:
         assert item["fonte"] == "escala"
         assert item["motivo"] == "Folga (escala)"
 
+    def test_escala_falta_justificada_aparece(self, app, db):
+        """Sem esse ramo, a ausência cairia no fallback de jornada e um dia
+        útil CLT reapareceria como "deveria estar trabalhando"."""
+        with app.app_context():
+            f = _func_clt("Diana", _CPF_BASE)
+            EscalaService.registrar(
+                f.id, _SEG, "FALTA_JUSTIFICADA",
+                justificativa="Atestado médico", ator_id=None,
+            )
+            item = _por_nome(RHService.funcionarios_de_folga(_SEG), "Diana")
+        assert item is not None
+        assert item["fonte"] == "escala"
+        assert item["motivo"] == "Falta justificada (escala)"
+
     def test_escala_normal_nao_aparece(self, app, db):
         with app.app_context():
             f = _func_clt("Bruno", _CPF_BASE)
@@ -495,12 +509,18 @@ class TestFolgasNoPeriodo:
     """Versão em lote — deve devolver exatamente o mesmo que o dia-a-dia."""
 
     def test_equivale_ao_dia_a_dia(self, app, db):
-        # Cobre as três fontes (ausência, escala, jornada) no mesmo período.
+        # Cobre as quatro fontes (ausência, escala folga, escala falta
+        # justificada, jornada) no mesmo período.
         with app.app_context():
             ana = _func_clt("Ana", "52998224725")
             bruno = _func_clt("Bruno", "15350946056")
+            diana = _func_clt("Diana", "16899854372")
             EscalaService.registrar(ana.id, _SEG, "FOLGA", ator_id=None)
             EscalaService.registrar(bruno.id, _SEG, "NORMAL", ator_id=None)
+            EscalaService.registrar(
+                diana.id, _SEG, "FALTA_JUSTIFICADA",
+                justificativa="Atestado médico", ator_id=None,
+            )
             _ausencia(bruno.id, date(2026, 6, 2), TipoAusencia.FERIAS, aprovado=True)
 
             inicio, fim = _SEG, _SAB  # 1 a 6 de junho (inclui sábado → jornada)

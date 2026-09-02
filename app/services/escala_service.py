@@ -19,7 +19,7 @@ from app.models.escala import EscalaEntrada
 from app.models.funcionario import Funcionario
 from app.services.base import BaseService
 
-_TIPOS_VALIDOS = {"NORMAL", "FOLGA"}
+_TIPOS_VALIDOS = {"NORMAL", "FOLGA", "FALTA_JUSTIFICADA"}
 _LABELS_VALIDOS = {"MANHA", "TARDE", "NOITE", "PLANTAO"}
 
 # Chaves de jornada_semanal alinhadas a date.weekday() (0=segunda ... 6=domingo).
@@ -79,6 +79,8 @@ def _descrever_dia(tipo: str, labels: list[str]) -> str:
     """Descrição legível de um dia de escala (ex.: "Trabalho (Manhã)" ou "Folga")."""
     if tipo == "FOLGA":
         return "Folga"
+    if tipo == "FALTA_JUSTIFICADA":
+        return "Falta justificada"
     if labels:
         turnos = ", ".join(_LABELS_HUMANOS.get(l, l) for l in labels)
         return f"Trabalho ({turnos})"
@@ -201,7 +203,8 @@ class EscalaService(BaseService):
             "totais_labels": totais_labels,
         }
 
-    _SNAP_FIELDS = ["funcionario_id", "data", "tipo", "labels", "equipe_id", "observacao"]
+    _SNAP_FIELDS = ["funcionario_id", "data", "tipo", "labels", "equipe_id", "justificativa"]
+    _TIPOS_SEM_LABELS = {"FOLGA", "FALTA_JUSTIFICADA"}
 
     @staticmethod
     def registrar(
@@ -210,7 +213,7 @@ class EscalaService(BaseService):
         tipo: str,
         labels: list[str] | None = None,
         equipe_id: int | None = None,
-        observacao: str | None = None,
+        justificativa: str | None = None,
         ator_id: int | None = None,
         notificar: bool = True,
     ) -> EscalaEntrada:
@@ -223,11 +226,16 @@ class EscalaService(BaseService):
         Args:
             funcionario_id: PK do funcionário.
             data: Data da escala.
-            tipo: Estado base do dia — "NORMAL" (trabalha) ou "FOLGA".
+            tipo: Estado base do dia — "NORMAL" (trabalha), "FOLGA" (descanso)
+                ou "FALTA_JUSTIFICADA" (ausência justificada, não descontada
+                do banco de horas).
             labels: Rótulos opcionais de turno (MANHA/TARDE/NOITE/PLANTAO).
-                Ignorados quando `tipo == "FOLGA"`.
+                Ignorados quando `tipo` é "FOLGA" ou "FALTA_JUSTIFICADA".
             equipe_id: Equipe associada (opcional).
-            observacao: Observação livre (opcional).
+            justificativa: Texto livre. **Obrigatório** quando
+                `tipo == "FALTA_JUSTIFICADA"` — é o registro escrito do
+                motivo da ausência; opcional nos demais tipos. Pode conter
+                URLs, que a UI reconhece como links.
             ator_id: ID do usuário que realizou a ação (para auditoria).
             notificar: Se True (padrão), envia Aviso ao funcionário quando o
                 dia é criado ou muda. Fluxos em massa (geração/lote) passam
@@ -237,13 +245,20 @@ class EscalaService(BaseService):
             EscalaEntrada persistida.
 
         Raises:
-            ValueError: Se tipo/rótulo inválido ou funcionário não encontrado.
+            ValueError: Se tipo/rótulo inválido, funcionário não encontrado,
+                ou FALTA_JUSTIFICADA sem justificativa.
         """
         tipo = (tipo or "").strip().upper()
         if tipo not in _TIPOS_VALIDOS:
             raise ValueError(f"Tipo '{tipo}' inválido. Use: {', '.join(sorted(_TIPOS_VALIDOS))}")
 
-        labels_norm = [] if tipo == "FOLGA" else _normalizar_labels(labels)
+        justificativa = (justificativa or "").strip() or None
+        if tipo == "FALTA_JUSTIFICADA" and not justificativa:
+            raise ValueError(
+                "Falta justificada exige uma justificativa por escrito."
+            )
+
+        labels_norm = [] if tipo in EscalaService._TIPOS_SEM_LABELS else _normalizar_labels(labels)
 
         funcionario = db.session.get(Funcionario, funcionario_id)
         if not funcionario:
@@ -259,7 +274,7 @@ class EscalaService(BaseService):
             existente.tipo = tipo
             existente.labels = labels_norm
             existente.equipe_id = equipe_id
-            existente.observacao = observacao
+            existente.justificativa = justificativa
             existente.criado_por_id = ator_id
             existente.atualizado_em = datetime.utcnow()
             db.session.flush()
@@ -287,7 +302,7 @@ class EscalaService(BaseService):
             tipo=tipo,
             labels=labels_norm,
             equipe_id=equipe_id,
-            observacao=observacao,
+            justificativa=justificativa,
             criado_por_id=ator_id,
         )
         db.session.add(entrada)
@@ -317,20 +332,28 @@ class EscalaService(BaseService):
         tipo: str,
         labels: list[str] | None = None,
         equipe_id: int | None = None,
-        observacao: str | None = None,
+        justificativa: str | None = None,
         ator_id: int | None = None,
     ) -> int:
         """Registra o mesmo estado para múltiplos funcionários e/ou datas.
 
-        Chama `registrar` para cada combinação (funcionario_id, data).
+        Chama `registrar` para cada combinação (funcionario_id, data) — herda
+        de lá a exigência de justificativa quando tipo == "FALTA_JUSTIFICADA"
+        (a primeira combinação sem justificativa aborta o lote inteiro com
+        ValueError; combinações já processadas no loop permanecem persistidas,
+        mesma limitação que já existia para qualquer outra falha de validação
+        no meio do lote).
 
         Args:
             funcionario_ids: Lista de PKs de funcionários.
             datas: Lista de datas.
-            tipo: Estado base a aplicar a todos — "NORMAL" ou "FOLGA".
+            tipo: Estado base a aplicar a todos — "NORMAL", "FOLGA" ou
+                "FALTA_JUSTIFICADA".
             labels: Rótulos opcionais de turno.
             equipe_id: Equipe associada (opcional).
-            observacao: Observação livre (opcional).
+            justificativa: Texto livre — obrigatório quando
+                `tipo == "FALTA_JUSTIFICADA"`, aplicado a todas as
+                combinações do lote (ex.: um atestado que cobre vários dias).
             ator_id: ID do usuário que realizou a ação.
 
         Returns:
@@ -342,11 +365,11 @@ class EscalaService(BaseService):
         """
         count = 0
         tipo_norm = (tipo or "").strip().upper()
-        labels_norm = [] if tipo_norm == "FOLGA" else _normalizar_labels(labels)
+        labels_norm = [] if tipo_norm in EscalaService._TIPOS_SEM_LABELS else _normalizar_labels(labels)
         for fid in funcionario_ids:
             for d in datas:
                 EscalaService.registrar(
-                    fid, d, tipo, labels, equipe_id, observacao, ator_id,
+                    fid, d, tipo, labels, equipe_id, justificativa, ator_id,
                     notificar=False,
                 )
                 count += 1

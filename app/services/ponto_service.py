@@ -70,6 +70,9 @@ def _get_expected_minutes(funcionario, date_val=None) -> int:
         1. Feriado (CalendarService.eh_feriado) → 0, independente da escala.
         2. EscalaEntrada do dia:
            - FOLGA → 0 (operador marcou folga explícita).
+           - FALTA_JUSTIFICADA → 0 (ausência com justificativa por escrito —
+             mesmo efeito de FOLGA no banco de horas: sem expectativa, sem
+             débito. A diferença fica só na trilha de auditoria/justificativa).
            - NORMAL → usa jornada_semanal abaixo (labels são informativos).
         3. jornada_semanal[dia_semana] → minutos configurados para o dia.
         4. minutos_esperados_dia (fallback global do cadastro).
@@ -95,7 +98,7 @@ def _get_expected_minutes(funcionario, date_val=None) -> int:
         funcionario_id=funcionario.id,
         data=date_val,
     ).first()
-    if entrada_escala is not None and entrada_escala.tipo == "FOLGA":
+    if entrada_escala is not None and entrada_escala.tipo in ("FOLGA", "FALTA_JUSTIFICADA"):
         return 0
     # Se NORMAL na escala, continua para jornada abaixo (escala confirma trabalho, jornada diz quanto)
 

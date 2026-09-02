@@ -1144,6 +1144,72 @@ Gera PDF da Folha de Ponto via WeasyPrint.
 
 ---
 
+## Module: Escala (`/rh/escala`)
+
+Quadro mensal de escala por colaborador × dia. Serviço: `EscalaService`
+(`app/services/escala_service.py`, sem imports de Flask). Modelo:
+`EscalaEntrada` (`app/models/escala.py`), tabela `sistur_escala_entradas`,
+uma linha por `(funcionario_id, data)`.
+
+**Permissões:** grupo `escala` — `escala.view` (leitura) / `escala.edit`
+(escrita). Todas as rotas exigem `@login_required`.
+
+**`tipo`** (estado base do dia): `NORMAL` (trabalha) | `FOLGA` (descanso) |
+`FALTA_JUSTIFICADA` (ausência com justificativa por escrito). `FOLGA` e
+`FALTA_JUSTIFICADA` zeram `labels` e os minutos esperados no banco de horas
+(`PontoService._get_expected_minutes` — ver `docs/rh/README.md`); a
+diferença entre os dois é semântica e de auditoria, não de efeito no saldo.
+
+### `GET /rh/escala/`
+
+Renderiza o calendário mensal. **Permission:** `escala.view`.
+**Query params:** `mes`, `ano` (padrão: mês/ano atual), `area_id`, `equipe_id` (opcionais).
+**Response:** `200 text/html` — `escala/calendario.html`.
+
+### `POST /rh/escala/entrada`
+
+Cria/atualiza (upsert) a entrada de um funcionário numa data — usado pelo
+clique de célula e pelo pincel (AJAX). **Permission:** `escala.edit`.
+
+**JSON body:** `funcionario_id` (int, obrigatório), `data` (YYYY-MM-DD,
+obrigatório), `tipo` (obrigatório), `labels` (list[str], opcional —
+MANHA/TARDE/NOITE/PLANTAO, só para NORMAL), `equipe_id` (int, opcional),
+`justificativa` (str) — **obrigatória quando `tipo == "FALTA_JUSTIFICADA"`**,
+opcional nos demais. Pode conter URLs; a UI reconhece como link clicável,
+mas o texto chega e é tratado como não-confiável (sempre escapado antes de
+qualquer link ser extraído — nunca HTML confiável vindo do input).
+
+**Response:** `200 {"ok": true, "id", "tipo", "labels"}` · `400 {"ok": false, "erro"}`
+(inclui `tipo` inválido, rótulo inválido, funcionário não encontrado, ou
+`FALTA_JUSTIFICADA` sem justificativa).
+
+### `POST /rh/escala/entrada/remover`
+
+Remove a entrada de um funcionário numa data. **Permission:** `escala.edit`.
+**JSON body:** `funcionario_id`, `data`. **Response:** `200 {"ok": true}` · `400`.
+
+### `POST /rh/escala/lote`
+
+Aplica o mesmo estado a múltiplos funcionários × intervalo de datas (form
+submit, não AJAX). **Permission:** `escala.edit`. **Form fields:**
+`funcionario_ids[]`, `data_inicio`, `data_fim`, `tipo`, `labels[]` (opcional),
+`equipe_id` (opcional), `justificativa` (obrigatória se `tipo ==
+"FALTA_JUSTIFICADA"` — aplicada a **todas** as combinações do lote, ex.: um
+atestado que cobre vários dias), `mes`/`ano` (para o redirect).
+**Response:** `302` → `GET /rh/escala/` com flash.
+
+**Nota de UI:** `FALTA_JUSTIFICADA` não está disponível no pincel de pintura
+instantânea (exige diálogo/justificativa) — só no clique de célula (modal)
+ou neste formulário de lote.
+
+### `POST /rh/escala/gerar`
+
+Gera a escala do mês a partir da jornada semanal (CLT ativos): dias ativos
+viram `NORMAL`, dias inativos viram `FOLGA`. Nunca gera `FALTA_JUSTIFICADA`
+— é sempre lançamento manual. **Permission:** `escala.edit`.
+
+---
+
 ## Module: Reservas (`/reservas`) — Headless API
 
 > **NOTE:** For detailed request/response schemas, permissions, and business logic,

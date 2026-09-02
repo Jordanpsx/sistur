@@ -150,15 +150,27 @@ Se a razão social não estiver configurada, o template faz fallback para `brand
 
 ## Folgas em lote — `folgas_no_periodo` (2.9a′)
 
-`RHService.funcionarios_de_folga(data)` combina três fontes, na ordem de prioridade do motivo
+`RHService.funcionarios_de_folga(data)` combina quatro fontes, na ordem de prioridade do motivo
 exibido:
 
-1. **Ausência justificada aprovada** na data (`Atestado` / `Férias` / `Folga justificada`);
+1. **Ausência justificada aprovada** na data (`Atestado` / `Férias` / `Folga justificada`) —
+   modelo `AusenciaJustificada`, com fluxo de aprovação próprio (ver Avisos);
 2. **Escala** com `tipo=FOLGA` (`Folga (escala)`);
-3. **Jornada semanal** do CLT inativa naquele dia (`Folga (jornada)`).
+3. **Escala** com `tipo=FALTA_JUSTIFICADA` (`Falta justificada (escala)`) — ausência com
+   justificativa por escrito lançada diretamente no quadro de escala (`/rh/escala/`), sem
+   passar pelo fluxo de aprovação de `AusenciaJustificada`. As duas tabelas são independentes
+   hoje — não há FK entre elas;
+4. **Jornada semanal** do CLT inativa naquele dia (`Folga (jornada)`).
 
 Quem tem escala `NORMAL` na data está trabalhando e **nunca aparece** — a escala publicada
-sobrepõe a jornada. Diaristas só aparecem por ausência justificada ou folga de escala.
+sobrepõe a jornada. Diaristas só aparecem por ausência justificada ou folga/falta de escala.
+
+**FALTA_JUSTIFICADA e banco de horas:** `PontoService._get_expected_minutes()` trata
+`FOLGA` e `FALTA_JUSTIFICADA` da mesma forma — minutos esperados = 0, então sem
+batida o saldo do dia fica zero (sem débito). A diferença entre os dois é só semântica
+(descanso planejado vs. ausência não-planejada porém justificada) e de auditoria: registrar
+`FALTA_JUSTIFICADA` exige uma `justificativa` por escrito (`EscalaEntrada.justificativa`,
+`Text`, pode conter URLs — a UI do calendário reconhece como link clicável).
 
 > **Use `folgas_no_periodo(inicio, fim)` para intervalos.** Custa **3 queries no total**, contra
 > 3 **por dia** do laço ingênuo — um relatório de 30 dias caía de 90 para 3 queries. Mesma regra

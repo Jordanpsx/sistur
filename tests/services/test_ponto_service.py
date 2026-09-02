@@ -778,6 +778,28 @@ class TestGetExpectedMinutesD7:
                 resultado = _get_expected_minutes(f, _DATA_QUINTA)
             assert resultado == 0
 
+    def test_escala_falta_justificada_retorna_zero(self, app, db):
+        """EscalaEntrada FALTA_JUSTIFICADA → expected=0, mesmo efeito de FOLGA."""
+        from unittest.mock import patch
+        from app.models.escala import EscalaEntrada
+        from app.services.ponto_service import _get_expected_minutes
+
+        with app.app_context():
+            f = _criar_funcionario(db)
+            f.jornada_semanal = {"quinta": {"ativo": True, "minutos": 480}}
+            db.session.flush()
+            entrada = EscalaEntrada(
+                funcionario_id=f.id,
+                data=_DATA_QUINTA,
+                tipo="FALTA_JUSTIFICADA",
+                justificativa="Atestado médico anexado: https://exemplo.com/atestado.pdf",
+            )
+            db.session.add(entrada)
+            db.session.commit()
+            with patch("app.services.calendar_service.CalendarService.eh_feriado", return_value=False):
+                resultado = _get_expected_minutes(f, _DATA_QUINTA)
+            assert resultado == 0
+
     def test_escala_normal_usa_jornada(self, app, db):
         """EscalaEntrada NORMAL → expected = minutos da jornada (NORMAL confirma trabalho)."""
         from unittest.mock import patch
