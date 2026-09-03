@@ -190,6 +190,26 @@ def create_app(config_name: str = "default") -> Flask:
         except Exception:
             return ZoneInfo("America/Sao_Paulo")
 
+    # Documento pessoal — exibição parcial para conferência sem revelar o número
+    @app.template_filter("documento_parcial")
+    def documento_parcial(valor):
+        """Mascara um documento para exibição, preservando os três primeiros dígitos.
+
+        Serve à conferência de balcão: o atendente confirma o começo do número
+        que o cliente apresenta sem que a tela exponha o documento inteiro.
+
+        Não use em ``value=`` de input — o formulário gravaria os asteriscos por
+        cima do documento real. Somente em exibição.
+
+        Args:
+            valor: Documento vindo do modelo, ou None.
+
+        Returns:
+            Ex.: ``057.***.***-**``. Vazio vira string vazia.
+        """
+        from app.core.dados_sensiveis import mascarar_documento
+        return mascarar_documento(valor) or ""
+
     # Timezone filter — converte datetime UTC para o fuso configurado nos templates
     @app.template_filter("to_brasilia_time")
     def to_brasilia_time(dt_value):
