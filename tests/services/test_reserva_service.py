@@ -19,6 +19,7 @@ from app.models.reservas import (
     ReservaResource,
     ReservaSource,
     ReservaStatus,
+    ReservaStatusConfig,
     ResourceNotice,
 )
 from app.extensions import db as _db
@@ -1445,3 +1446,131 @@ class TestForceNoticeOverride:
                 check_in_date=check_in, check_out_date=check_in + timedelta(days=1),
                 items_payload=[{"item_id": reserva_item.id, "quantity": 1, "price_override": "150.00"}],
             )
+
+
+class TestCancelarPendentesVencidas:
+    """cancelar_pendentes_vencidas() — auto-cancelamento configurável por status."""
+
+    def _reserva_pendente(self, db, reserva_item, *, dias_expirada=0, origin="WEB"):
+        check_in = date.today() + timedelta(days=10)
+        reserva = ReservaService.criar(
+            source_name="Cachoeira", category_name="Day Use",
+            customer_name="Cliente Teste", customer_document="12345678901", origin=origin,
+            check_in_date=check_in, check_out_date=check_in + timedelta(days=1),
+            items_payload=[{"item_id": reserva_item.id, "quantity": 1, "price_override": "150.00"}],
+        )
+        if dias_expirada:
+            reserva.expires_at = datetime.now(timezone.utc) - timedelta(days=dias_expirada)
+            db.session.commit()
+        return reserva
+
+    def test_sem_prazo_configurado_nao_cancela_nada(self, db, reserva_item):
+        """Toda ReservaStatusConfig.auto_cancel_hours nasce None — comportamento
+        padrão é não cancelar nada, mesmo com reservas bem vencidas."""
+        self._reserva_pendente(db, reserva_item, dias_expirada=30)
+
+        report = ReservaService.cancelar_pendentes_vencidas()
+
+        assert report == {"avaliadas": 0, "canceladas": 0}
+
+    def test_cancela_pendente_vencida_alem_do_prazo(self, db, reserva_item):
+        """Com PENDING.auto_cancel_hours=24, uma reserva vencida há 2 dias é
+        cancelada — vira nova versão com status CANCELED."""
+        reserva = self._reserva_pendente(db, reserva_item, dias_expirada=2)
+        cfg = db.session.query(ReservaStatusConfig).filter_by(internal_name="PENDING").one()
+        cfg.auto_cancel_hours = 24
+        db.session.commit()
+
+        report = ReservaService.cancelar_pendentes_vencidas()
+
+        assert report == {"avaliadas": 1, "canceladas": 1}
+        db.session.refresh(reserva)
+        assert reserva.status == ReservaStatus.ARCHIVED_VERSION
+        atual = (
+            db.session.query(Reserva)
+            .filter_by(group_id=reserva.group_id, status=ReservaStatus.CANCELED)
+            .one()
+        )
+        assert "Cancelamento automático" in atual.metadata_info["motivo_cancelamento"]
+
+    def test_nao_cancela_dentro_do_prazo_configurado(self, db, reserva_item):
+        """Vencida há 1h, com prazo de 24h — ainda não é candidata."""
+        reserva = self._reserva_pendente(db, reserva_item)
+        reserva.expires_at = datetime.now(timezone.utc) - timedelta(hours=1)
+        db.session.commit()
+        cfg = db.session.query(ReservaStatusConfig).filter_by(internal_name="PENDING").one()
+        cfg.auto_cancel_hours = 24
+        db.session.commit()
+
+        report = ReservaService.cancelar_pendentes_vencidas()
+
+        assert report == {"avaliadas": 0, "canceladas": 0}
+        db.session.refresh(reserva)
+        assert reserva.status == ReservaStatus.PENDING
+
+    def test_nao_cancela_status_sem_prazo_configurado(self, db, reserva_item):
+        """Configurar PARTIALLY_PAID não afeta PENDING — cada status é independente."""
+        reserva = self._reserva_pendente(db, reserva_item, dias_expirada=5)
+        cfg = db.session.query(ReservaStatusConfig).filter_by(internal_name="PARTIALLY_PAID").one()
+        cfg.auto_cancel_hours = 1
+        db.session.commit()
+
+        report = ReservaService.cancelar_pendentes_vencidas()
+
+        assert report == {"avaliadas": 0, "canceladas": 0}
+        db.session.refresh(reserva)
+        assert reserva.status == ReservaStatus.PENDING
+
+
+class TestReconciliarPagamentosPendentes:
+    """reconciliar_pagamentos_pendentes() — generalização do fallback de webhook."""
+
+    def test_ignora_reserva_sem_payment_id(self, db, reserva_item):
+        """Reserva que nunca gerou cobrança não tem o que reconciliar."""
+        check_in = date.today() + timedelta(days=10)
+        ReservaService.criar(
+            source_name="Cachoeira", category_name="Day Use",
+            customer_name="Cliente Teste", customer_document="12345678901", origin="WEB",
+            check_in_date=check_in, check_out_date=check_in + timedelta(days=1),
+            items_payload=[{"item_id": reserva_item.id, "quantity": 1, "price_override": "150.00"}],
+        )
+
+        report = ReservaService.reconciliar_pagamentos_pendentes(min_age_hours=0)
+
+        assert report == {"verificadas": 0, "confirmadas": 0, "erros": 0}
+
+    def test_exclui_origem_bot_por_padrao(self, db, reserva_item):
+        """BOT tem sua própria varredura (verify_pending_payments) — a rotina
+        generalizada não deve reprocessar essas reservas por padrão."""
+        check_in = date.today() + timedelta(days=10)
+        reserva = ReservaService.criar(
+            source_name="Cachoeira", category_name="Day Use",
+            customer_name="Cliente Bot", customer_document="12345678901", origin="BOT",
+            check_in_date=check_in, check_out_date=check_in + timedelta(days=1),
+            items_payload=[{"item_id": reserva_item.id, "quantity": 1, "price_override": "150.00"}],
+        )
+        reserva.payment_id = "123456789"
+        reserva.expires_at = datetime.now(timezone.utc) - timedelta(hours=5)
+        db.session.commit()
+
+        report = ReservaService.reconciliar_pagamentos_pendentes(min_age_hours=0)
+
+        assert report == {"verificadas": 0, "confirmadas": 0, "erros": 0}
+
+    def test_min_age_hours_filtra_reservas_recentes(self, db, reserva_item):
+        """Uma reserva ainda dentro da janela de tolerância não é candidata —
+        dá tempo do webhook chegar pelo caminho normal primeiro."""
+        check_in = date.today() + timedelta(days=10)
+        reserva = ReservaService.criar(
+            source_name="Cachoeira", category_name="Day Use",
+            customer_name="Cliente Teste", customer_document="12345678901", origin="WEB",
+            check_in_date=check_in, check_out_date=check_in + timedelta(days=1),
+            items_payload=[{"item_id": reserva_item.id, "quantity": 1, "price_override": "150.00"}],
+        )
+        reserva.payment_id = "123456789"
+        reserva.expires_at = datetime.now(timezone.utc) - timedelta(minutes=30)
+        db.session.commit()
+
+        report = ReservaService.reconciliar_pagamentos_pendentes(min_age_hours=2)
+
+        assert report == {"verificadas": 0, "confirmadas": 0, "erros": 0}

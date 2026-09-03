@@ -472,6 +472,34 @@ def create_app(config_name: str = "default") -> Flask:
                             report["erros"],
                         )
 
+            @scheduler.task("interval", id="reservas_reconciliar_pendentes", hours=1, misfire_grace_time=300)
+            def job_reservas_reconciliar_pendentes():
+                """Job periódico: reconcilia pagamento de reservas WEB/BALCÃO e cancela vencidas.
+
+                Generalização do job acima para fora do fluxo do bot. Roda em duas
+                etapas na mesma ordem sempre — reconciliar antes de cancelar — para
+                que uma reserva paga cujo webhook falhou nunca seja cancelada por a
+                rotina de expiração ter rodado primeiro.
+                """
+                from app.services.reserva_service import ReservaService
+                with scheduler.app.app_context():
+                    pagamentos = ReservaService.reconciliar_pagamentos_pendentes(min_age_hours=2)
+                    if pagamentos["verificadas"] or pagamentos["erros"]:
+                        scheduler.app.logger.info(
+                            "reservas_reconciliar_pendentes: verificadas=%s confirmadas=%s erros=%s",
+                            pagamentos["verificadas"],
+                            pagamentos["confirmadas"],
+                            pagamentos["erros"],
+                        )
+
+                    cancelamentos = ReservaService.cancelar_pendentes_vencidas()
+                    if cancelamentos["canceladas"]:
+                        scheduler.app.logger.info(
+                            "reservas_reconciliar_pendentes: avaliadas=%s canceladas=%s",
+                            cancelamentos["avaliadas"],
+                            cancelamentos["canceladas"],
+                        )
+
             scheduler.start()
 
     return app

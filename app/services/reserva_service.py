@@ -1331,6 +1331,156 @@ class ReservaService(BaseService):
         db.session.commit()
         return nova
 
+    # ------------------------------------------------------------------
+    # Reconciliação de pagamento e cancelamento automático
+    # ------------------------------------------------------------------
+    #
+    # Duas rotinas complementares, pensadas para rodar em sequência no mesmo
+    # ciclo do scheduler:
+    #
+    #   1. reconciliar_pagamentos_pendentes — tenta confirmar via MP tudo que
+    #      ainda não foi confirmado pelo webhook. Cobre qualquer origem.
+    #   2. cancelar_pendentes_vencidas — só depois disso cancela o que segue
+    #      pendente além do prazo configurado. Rodar nesta ordem evita
+    #      cancelar uma reserva cujo pagamento só não tinha sido reconciliado
+    #      ainda.
+    #
+    # O bot mantém sua própria varredura (BotConversationStateService.
+    # verify_pending_payments), que além de confirmar o pagamento também
+    # encerra a conversa — algo que não existe fora do contexto do bot. As
+    # duas rotinas abaixo processam a Reserva diretamente e não duplicam
+    # esse encerramento; rodar sobre uma reserva de origem BOT é inofensivo
+    # (processar_webhook é idempotente), mas o job as exclui para não gastar
+    # duas chamadas ao MP pela mesma reserva.
+
+    @classmethod
+    def reconciliar_pagamentos_pendentes(
+        cls,
+        *,
+        min_age_hours: int | None = 2,
+        origins: list[ReservaOrigin] | None = None,
+    ) -> dict[str, Any]:
+        """Reconsulta o Mercado Pago para reservas pendentes com pagamento em aberto.
+
+        Rede de segurança para quando o webhook do MP não chega — reconsulta
+        pelo mesmo caminho que o webhook usaria (``MercadoPagoService.
+        processar_webhook``), que por sua vez nunca confia no payload, sempre
+        confere o status real na API do MP antes de mudar qualquer coisa.
+
+        Args:
+            min_age_hours: Só considera reservas cujo ``expires_at`` já passou
+                há pelo menos este tanto de horas — dá tempo do webhook chegar
+                pelo caminho normal antes de gastar uma chamada ao MP.
+            origins: Origens a varrer. Default exclui BOT, que tem sua própria
+                varredura em BotConversationStateService.verify_pending_payments.
+
+        Returns:
+            Dict com ``verificadas``, ``confirmadas`` e ``erros``.
+        """
+        from app.services.payment_service import MercadoPagoService
+
+        if origins is None:
+            origins = [ReservaOrigin.WEB, ReservaOrigin.BALCAO]
+
+        query = db.session.query(Reserva).filter(
+            Reserva.deleted_at.is_(None),
+            Reserva.status.in_([ReservaStatus.PENDING, ReservaStatus.PARTIALLY_PAID]),
+            Reserva.origin.in_(origins),
+            Reserva.payment_id.isnot(None),
+        )
+        if min_age_hours is not None:
+            limite = datetime.now(timezone.utc) - timedelta(hours=max(0, int(min_age_hours)))
+            query = query.filter(Reserva.expires_at <= limite)
+
+        verificadas = 0
+        confirmadas = 0
+        erros = 0
+
+        for reserva in query.all():
+            verificadas += 1
+            status_anterior = reserva.status
+            try:
+                MercadoPagoService.processar_webhook({
+                    "type": "payment",
+                    "data": {"id": reserva.payment_id},
+                })
+            except Exception:
+                logger.exception(
+                    "reconciliar_pagamentos_pendentes: falha ao reconsultar MP para reserva %s.",
+                    reserva.id,
+                )
+                erros += 1
+                continue
+
+            db.session.refresh(reserva)
+            if reserva.status != status_anterior:
+                confirmadas += 1
+
+        return {"verificadas": verificadas, "confirmadas": confirmadas, "erros": erros}
+
+    @classmethod
+    def cancelar_pendentes_vencidas(cls) -> dict[str, Any]:
+        """Cancela automaticamente reservas paradas além do prazo configurado.
+
+        Só afeta status com ``ReservaStatusConfig.auto_cancel_hours`` definido
+        — por padrão nenhum status tem, então a rotina não faz nada até um
+        administrador configurar um prazo em /reservas/admin/config/status. O
+        prazo conta a partir de ``expires_at`` (quando o estoque físico já foi
+        liberado), não da criação — uma reserva ainda dentro do soft-lock não
+        é candidata, esteja o prazo configurado for pequeno ou não.
+
+        Chame depois de ``reconciliar_pagamentos_pendentes`` no mesmo ciclo,
+        para não cancelar uma reserva cujo pagamento só não tinha sido
+        confirmado ainda.
+
+        Returns:
+            Dict com ``avaliadas`` e ``canceladas``.
+        """
+        prazos = dict(
+            db.session.query(
+                ReservaStatusConfig.internal_name, ReservaStatusConfig.auto_cancel_hours
+            ).filter(ReservaStatusConfig.auto_cancel_hours.isnot(None))
+        )
+        if not prazos:
+            return {"avaliadas": 0, "canceladas": 0}
+
+        agora = datetime.now(timezone.utc)
+        avaliadas = 0
+        canceladas = 0
+
+        for status_nome, horas in prazos.items():
+            try:
+                status_enum = ReservaStatus(status_nome)
+            except ValueError:
+                continue  # entradas visuais como DEPOSIT não mapeiam para ReservaStatus
+
+            limite = agora - timedelta(hours=max(0, int(horas)))
+            candidatas = db.session.query(Reserva).filter(
+                Reserva.deleted_at.is_(None),
+                Reserva.status == status_enum,
+                Reserva.expires_at <= limite,
+            ).all()
+
+            for reserva in candidatas:
+                avaliadas += 1
+                try:
+                    cls.cancelar(
+                        reserva.id,
+                        motivo="Cancelamento automático — pendente vencida sem confirmação de pagamento.",
+                        ator_id=None,
+                    )
+                    canceladas += 1
+                except ValueError:
+                    # Já cancelada ou arquivada por outro caminho entre a consulta e aqui.
+                    continue
+                except Exception:
+                    logger.exception(
+                        "cancelar_pendentes_vencidas: falha ao cancelar reserva %s.",
+                        reserva.id,
+                    )
+
+        return {"avaliadas": avaliadas, "canceladas": canceladas}
+
     @classmethod
     def deletar(
         cls,
