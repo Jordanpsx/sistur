@@ -22,6 +22,7 @@ from datetime import datetime, timezone
 from decimal import Decimal
 
 from app.core.audit import AuditService
+from app.core.dados_sensiveis import mascarar_documento
 from app.core.models import AuditAction
 from app.core.permissions import has_permission
 from app.extensions import db
@@ -1173,7 +1174,9 @@ class PdvService(BaseService):
                 "reserva_id": r.id,
                 "group_id": r.group_id,
                 "customer_name": r.customer_name,
-                "customer_document": r.customer_document,
+                # Parcial: o operador confere o início do número que o cliente
+                # apresenta sem que a busca vire uma listagem de CPFs.
+                "customer_document": mascarar_documento(r.customer_document),
                 "status": r.status.value if hasattr(r.status, "value") else str(r.status),
                 "check_in_date": r.check_in_date.isoformat() if r.check_in_date else None,
                 "total_amount": float(r.total_amount) if r.total_amount is not None else None,

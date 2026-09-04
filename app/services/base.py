@@ -14,6 +14,8 @@ from __future__ import annotations
 from decimal import Decimal
 from typing import Any
 
+from app.core.dados_sensiveis import CAMPOS_DOCUMENTO, mascarar_documento
+
 
 class BaseService:
     """
@@ -37,11 +39,16 @@ class BaseService:
             obj:    Model instance to snapshot.
             fields: List of attribute names to include.
 
+        Campos de documento pessoal (ver ``CAMPOS_DOCUMENTO``) saem
+        mascarados: a trilha registra que o documento mudou, sem virar uma
+        segunda base de CPFs. O valor íntegro permanece na tabela de origem.
+
         Returns:
             Dict suitable for AuditLog.previous_state / new_state.
 
         Example:
             snap = BaseService._snapshot(func, ["id", "nome", "cpf", "ativo"])
+            # snap["cpf"] == "529.***.***-**"
         """
         result: dict[str, Any] = {}
         for field in fields:
@@ -53,6 +60,8 @@ class BaseService:
                 value = value.value
             elif isinstance(value, Decimal):       # Decimal → float
                 value = float(value)
+            if field in CAMPOS_DOCUMENTO:          # LGPD: nunca o CPF inteiro
+                value = mascarar_documento(value)
             result[field] = value
         return result
 

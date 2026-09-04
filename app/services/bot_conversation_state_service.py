@@ -12,6 +12,7 @@ from typing import Any
 from sqlalchemy import func
 
 from app.core.audit import AuditService
+from app.core.dados_sensiveis import mascarar_estado
 from app.extensions import db
 from app.models.bot_conversation_state import BotConversationState
 from app.models.reservas import Reserva, ReservaCategory, ReservaItem, ReservaSource, ReservaStatus
@@ -104,8 +105,13 @@ class BotConversationStateService:
 
     @classmethod
     def _state_snapshot(cls, state: BotConversationState) -> dict[str, Any]:
-        """Monta snapshot serializável do estado para auditoria e UI."""
-        return cls.serialize(state)
+        """Monta snapshot serializável do estado para auditoria.
+
+        Diferente de ``serialize``, que alimenta a API do bot e precisa do
+        documento íntegro para criar reserva, aqui o documento sai mascarado:
+        a trilha só precisa registrar que ele mudou.
+        """
+        return mascarar_estado(cls.serialize(state)) or {}
 
     @staticmethod
     def _coerce_datetime_utc(value: datetime | None) -> datetime | None:

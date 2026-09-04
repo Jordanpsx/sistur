@@ -135,7 +135,7 @@
               <div class="text-xs text-content-muted">ID #{{ entry.id }}</div>
             </td>
             <td class="text-content-muted">
-              <div class="font-mono text-xs">{{ entry.cpf }}</div>
+              <div class="font-mono text-xs">{{ entry.cpf | documento_parcial }}</div>
               {% if entry.phone %}<div class="font-mono text-xs">{{ entry.phone }}</div>{% endif %}
               {% if entry.email %}<div class="text-xs">{{ entry.email }}</div>{% endif %}
             </td>

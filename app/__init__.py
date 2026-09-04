@@ -190,6 +190,26 @@ def create_app(config_name: str = "default") -> Flask:
         except Exception:
             return ZoneInfo("America/Sao_Paulo")
 
+    # Documento pessoal — exibição parcial para conferência sem revelar o número
+    @app.template_filter("documento_parcial")
+    def documento_parcial(valor):
+        """Mascara um documento para exibição, preservando os três primeiros dígitos.
+
+        Serve à conferência de balcão: o atendente confirma o começo do número
+        que o cliente apresenta sem que a tela exponha o documento inteiro.
+
+        Não use em ``value=`` de input — o formulário gravaria os asteriscos por
+        cima do documento real. Somente em exibição.
+
+        Args:
+            valor: Documento vindo do modelo, ou None.
+
+        Returns:
+            Ex.: ``057.***.***-**``. Vazio vira string vazia.
+        """
+        from app.core.dados_sensiveis import mascarar_documento
+        return mascarar_documento(valor) or ""
+
     # Timezone filter — converte datetime UTC para o fuso configurado nos templates
     @app.template_filter("to_brasilia_time")
     def to_brasilia_time(dt_value):
@@ -450,6 +470,34 @@ def create_app(config_name: str = "default") -> Flask:
                             report["verificadas"],
                             report["concluidas"],
                             report["erros"],
+                        )
+
+            @scheduler.task("interval", id="reservas_reconciliar_pendentes", hours=1, misfire_grace_time=300)
+            def job_reservas_reconciliar_pendentes():
+                """Job periódico: reconcilia pagamento de reservas WEB/BALCÃO e cancela vencidas.
+
+                Generalização do job acima para fora do fluxo do bot. Roda em duas
+                etapas na mesma ordem sempre — reconciliar antes de cancelar — para
+                que uma reserva paga cujo webhook falhou nunca seja cancelada por a
+                rotina de expiração ter rodado primeiro.
+                """
+                from app.services.reserva_service import ReservaService
+                with scheduler.app.app_context():
+                    pagamentos = ReservaService.reconciliar_pagamentos_pendentes(min_age_hours=2)
+                    if pagamentos["verificadas"] or pagamentos["erros"]:
+                        scheduler.app.logger.info(
+                            "reservas_reconciliar_pendentes: verificadas=%s confirmadas=%s erros=%s",
+                            pagamentos["verificadas"],
+                            pagamentos["confirmadas"],
+                            pagamentos["erros"],
+                        )
+
+                    cancelamentos = ReservaService.cancelar_pendentes_vencidas()
+                    if cancelamentos["canceladas"]:
+                        scheduler.app.logger.info(
+                            "reservas_reconciliar_pendentes: avaliadas=%s canceladas=%s",
+                            cancelamentos["avaliadas"],
+                            cancelamentos["canceladas"],
                         )
 
             scheduler.start()

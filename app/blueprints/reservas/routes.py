@@ -2921,7 +2921,7 @@ def admin_status_config():
 def admin_status_config_editar(config_id: int):
     """Salva alterações em uma entrada de configuração de status.
 
-    Atualiza label, color_hex, blocks_resource e show_on_dashboard.
+    Atualiza label, color_hex, blocks_resource, show_on_dashboard e auto_cancel_hours.
     O campo internal_name é protegido quando is_system_reserved=True.
 
     Args:
@@ -2940,6 +2940,7 @@ def admin_status_config_editar(config_id: int):
     color_hex = request.form.get("color_hex", "").strip()
     blocks_resource = request.form.get("blocks_resource") == "1"
     show_on_dashboard = request.form.get("show_on_dashboard") == "1"
+    auto_cancel_hours_raw = request.form.get("auto_cancel_hours", "").strip()
 
     if not label:
         flash("O rótulo não pode estar vazio.", "erro")
@@ -2949,10 +2950,23 @@ def admin_status_config_editar(config_id: int):
         flash("Cor inválida. Use o formato #RRGGBB.", "erro")
         return redirect(url_for("reservas.admin_status_config"))
 
+    if auto_cancel_hours_raw:
+        try:
+            auto_cancel_hours = int(auto_cancel_hours_raw)
+        except ValueError:
+            flash("Prazo de cancelamento automático deve ser um número de horas.", "erro")
+            return redirect(url_for("reservas.admin_status_config"))
+        if auto_cancel_hours <= 0:
+            flash("Prazo de cancelamento automático deve ser maior que zero.", "erro")
+            return redirect(url_for("reservas.admin_status_config"))
+    else:
+        auto_cancel_hours = None
+
     cfg.label = label
     cfg.color_hex = color_hex
     cfg.blocks_resource = blocks_resource
     cfg.show_on_dashboard = show_on_dashboard
+    cfg.auto_cancel_hours = auto_cancel_hours
     db.session.commit()
 
     flash(f"Configuração '{cfg.internal_name}' atualizada com sucesso.", "sucesso")
@@ -3009,6 +3023,7 @@ def admin_status_config_novo():
     color_hex = request.form.get("color_hex", "#6B7280").strip()
     blocks_resource = request.form.get("blocks_resource") == "1"
     show_on_dashboard = request.form.get("show_on_dashboard") == "1"
+    auto_cancel_hours_raw = request.form.get("auto_cancel_hours", "").strip()
 
     if not internal_name or not label:
         flash("Nome interno e rótulo são obrigatórios.", "erro")
@@ -3017,6 +3032,18 @@ def admin_status_config_novo():
     if not color_hex or len(color_hex) != 7 or not color_hex.startswith("#"):
         flash("Cor inválida. Use o formato #RRGGBB.", "erro")
         return redirect(url_for("reservas.admin_status_config"))
+
+    if auto_cancel_hours_raw:
+        try:
+            auto_cancel_hours = int(auto_cancel_hours_raw)
+        except ValueError:
+            flash("Prazo de cancelamento automático deve ser um número de horas.", "erro")
+            return redirect(url_for("reservas.admin_status_config"))
+        if auto_cancel_hours <= 0:
+            flash("Prazo de cancelamento automático deve ser maior que zero.", "erro")
+            return redirect(url_for("reservas.admin_status_config"))
+    else:
+        auto_cancel_hours = None
 
     existing = db.session.query(ReservaStatusConfig).filter_by(
         internal_name=internal_name
@@ -3032,6 +3059,7 @@ def admin_status_config_novo():
         blocks_resource=blocks_resource,
         show_on_dashboard=show_on_dashboard,
         is_system_reserved=False,
+        auto_cancel_hours=auto_cancel_hours,
     )
     db.session.add(novo)
     db.session.commit()

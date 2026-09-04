@@ -528,7 +528,7 @@
         {% if can_view_contact and reserva.customer_document %}
         <div class="info-group">
           <div class="info-label">CPF / CNPJ</div>
-          <div class="info-value">{{ reserva.customer_document }}</div>
+          <div class="info-value" title="Documento exibido em parte — confira o início com o cliente">{{ reserva.customer_document | documento_parcial }}</div>
         </div>
         {% endif %}
         {% set _tel = (reserva.metadata_info.get('telefone', '') if reserva.metadata_info else '') | trim %}

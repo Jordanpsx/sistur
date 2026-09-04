@@ -1459,6 +1459,11 @@ class ReservaStatusConfig(db.Model):
             e são contadas na verificação de disponibilidade.
         show_on_dashboard: Se True, este status aparece nos cards do dashboard.
         is_system_reserved: Se True, impede exclusão ou renomeação via painel admin.
+        auto_cancel_hours: Horas após expires_at para cancelar automaticamente uma
+            reserva ainda neste status. None desativa — é o padrão, para que nenhuma
+            reserva existente seja cancelada só por esta coluna passar a existir.
+            Só faz sentido em status não-finais (PENDING, PARTIALLY_PAID); em status
+            finais o campo fica sem efeito, pois a varredura nunca os encontra lá.
     """
 
     __tablename__ = "sistur_reserva_status_config"
@@ -1470,6 +1475,7 @@ class ReservaStatusConfig(db.Model):
     blocks_resource = db.Column(db.Boolean, nullable=False, default=False)
     show_on_dashboard = db.Column(db.Boolean, nullable=False, default=True)
     is_system_reserved = db.Column(db.Boolean, nullable=False, default=False)
+    auto_cancel_hours = db.Column(db.Integer, nullable=True)
 
     def __repr__(self) -> str:
         return (
