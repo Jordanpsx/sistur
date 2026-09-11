@@ -157,7 +157,7 @@
     document.querySelectorAll('.item-row.row-open').forEach(r => {
       if (r !== row) {
         const oid = r.dataset.itemId;
-        r.classList.remove('row-open', 'bg-teal-50 dark:bg-teal-900/30');
+        r.classList.remove('row-open', 'bg-teal-50', 'dark:bg-teal-900/30');
         r.querySelector('.chevron').style.transform = '';
         document.getElementById('detail-' + oid).classList.add('hidden');
         _open[oid] = false;
@@ -165,7 +165,7 @@
     });
 
     if (isOpen) {
-      row.classList.remove('row-open', 'bg-teal-50 dark:bg-teal-900/30');
+      row.classList.remove('row-open', 'bg-teal-50', 'dark:bg-teal-900/30');
       row.querySelector('.chevron').style.transform = '';
       detailRow.classList.add('hidden');
       _open[itemId] = false;
@@ -173,7 +173,7 @@
     }
 
     // Abre
-    row.classList.add('row-open', 'bg-teal-50 dark:bg-teal-900/30');
+    row.classList.add('row-open', 'bg-teal-50', 'dark:bg-teal-900/30');
     row.querySelector('.chevron').style.transform = 'rotate(90deg)';
     detailRow.classList.remove('hidden');
     _open[itemId] = true;

@@ -817,11 +817,14 @@
     _replicaSelectedDates = new Set();
     document.getElementById('replicaBar').classList.add('hidden');
     document.getElementById('calGrid').classList.remove('ring-2', 'ring-blue-200', 'rounded-lg');
-    // Remove marcações visuais
+    // Remove marcações visuais.
+    // Um token por argumento: classList.add/remove rejeitam a string inteira
+    // (InvalidCharacterError) se qualquer token contiver espaço — e nesse caso
+    // nenhuma classe chega a ser aplicada.
     document.querySelectorAll('.cal-replica-selected, .cal-replica-source').forEach(el => {
       el.classList.remove('cal-replica-selected', 'cal-replica-source',
-        'ring-2', 'ring-inset', 'ring-blue-500', 'bg-blue-50 dark:bg-blue-900/30',
-        'ring-amber-500', 'bg-amber-50 dark:bg-amber-900/30', 'cursor-not-allowed');
+        'ring-2', 'ring-inset', 'ring-blue-500', 'bg-blue-50', 'dark:bg-blue-900/30',
+        'ring-amber-500', 'bg-amber-50', 'dark:bg-amber-900/30', 'cursor-not-allowed');
     });
   }
 
@@ -841,14 +844,14 @@
     const cell = document.querySelector(`#calGrid [data-date="${dateStr}"]`);
     if (!cell) return;
     if (dateStr === _replicaSourceDate) {
-      cell.classList.add('cal-replica-source', 'ring-2', 'ring-inset', 'ring-amber-500', 'bg-amber-50 dark:bg-amber-900/30', 'cursor-not-allowed');
+      cell.classList.add('cal-replica-source', 'ring-2', 'ring-inset', 'ring-amber-500', 'bg-amber-50', 'dark:bg-amber-900/30', 'cursor-not-allowed');
       return;
     }
     if (_replicaSelectedDates.has(dateStr)) {
-      cell.classList.add('cal-replica-selected', 'ring-2', 'ring-inset', 'ring-blue-500', 'bg-blue-50 dark:bg-blue-900/30');
-      cell.classList.remove('ring-amber-500', 'bg-amber-50 dark:bg-amber-900/30');
+      cell.classList.add('cal-replica-selected', 'ring-2', 'ring-inset', 'ring-blue-500', 'bg-blue-50', 'dark:bg-blue-900/30');
+      cell.classList.remove('ring-amber-500', 'bg-amber-50', 'dark:bg-amber-900/30');
     } else {
-      cell.classList.remove('cal-replica-selected', 'ring-2', 'ring-inset', 'ring-blue-500', 'bg-blue-50 dark:bg-blue-900/30');
+      cell.classList.remove('cal-replica-selected', 'ring-2', 'ring-inset', 'ring-blue-500', 'bg-blue-50', 'dark:bg-blue-900/30');
     }
   }
 

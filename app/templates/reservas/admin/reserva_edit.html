@@ -665,14 +665,14 @@
         const itemId = accordion.dataset.itemId;
         // Reset all options in this accordion
         accordion.querySelectorAll('.resource-option').forEach(function (opt) {
-          opt.classList.remove('border-teal-300', 'bg-teal-50 dark:bg-teal-900/30');
+          opt.classList.remove('border-teal-300', 'bg-teal-50', 'dark:bg-teal-900/30');
           opt.classList.add('border-transparent');
         });
         // Highlight selected
         const label = radio.closest('.resource-option');
         if (label) {
           label.classList.remove('border-transparent');
-          label.classList.add('border-teal-300', 'bg-teal-50 dark:bg-teal-900/30');
+          label.classList.add('border-teal-300', 'bg-teal-50', 'dark:bg-teal-900/30');
         }
         // Update summary label
         updateResourceSummaryLabel(itemId, radio.value);
