@@ -719,11 +719,11 @@
         var accordion = radio.closest('.resource-accordion-wrap');
         if (!accordion) return;
         accordion.querySelectorAll('.resource-option').forEach(function (opt) {
-          opt.classList.remove('border-teal-300', 'bg-teal-50 dark:bg-teal-900/30');
+          opt.classList.remove('border-teal-300', 'bg-teal-50', 'dark:bg-teal-900/30');
           opt.classList.add('border-transparent');
         });
         var lbl = radio.closest('.resource-option');
-        if (lbl) { lbl.classList.remove('border-transparent'); lbl.classList.add('border-teal-300', 'bg-teal-50 dark:bg-teal-900/30'); }
+        if (lbl) { lbl.classList.remove('border-transparent'); lbl.classList.add('border-teal-300', 'bg-teal-50', 'dark:bg-teal-900/30'); }
         updateResourceSummaryLabel(accordion, radio);
       });
     });

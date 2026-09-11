@@ -596,6 +596,161 @@ class TestCalendarDiscountRoutes:
         assert data["ok"] is False
         assert data["conflitos"] == [conflict_date.isoformat()]
 
+    def test_replicar_cria_descontos_e_copia_tiers(self, app, db, client):
+        """Replicar para datas livres cria um CalendarDiscount por data com os tiers da origem.
+
+        Caminho de escrita — os dois testes antigos de replicação paravam nos
+        retornos antecipados (409 de conflito e 401 sem sessão) e nunca
+        chegavam a executar a cópia de fato.
+        """
+        with app.app_context():
+            src = _make_source(db)
+            cd = _make_cd(db, src, discount_date=date(2027, 7, 4), label="Origem")
+            _add_advance_tier(db, cd, min_days=15, pct=10.0, min_stay=None)
+            _add_advance_tier(db, cd, min_days=15, pct=25.0, min_stay=3)
+            db.session.commit()
+            cd_id, src_id = cd.id, src.id
+
+        self._login(client, app, db)
+
+        resp = client.post(
+            f"/reservas/admin/config/ajustes-preco/calendar/{cd_id}/replicar",
+            json={"target_dates": ["2027-07-10", "2027-07-11"]},
+            headers={"X-Requested-With": "XMLHttpRequest", "Accept": "application/json"},
+        )
+
+        assert resp.status_code == 200
+        assert resp.get_json() == {
+            "ok": True, "criados": 2, "substituidos": 0, "pulados": 0,
+        }
+
+        with app.app_context():
+            for alvo in (date(2027, 7, 10), date(2027, 7, 11)):
+                novo = db.session.query(CalendarDiscount).filter_by(
+                    source_id=src_id, discount_date=alvo,
+                ).one()
+                assert novo.label == "Origem"
+                assert novo.is_active is True
+                copiados = {
+                    (t.min_days_in_advance, t.min_stay_days, float(t.discount_percentage))
+                    for t in novo.advance_tiers
+                }
+                assert copiados == {(15, None, 10.0), (15, 3, 25.0)}
+
+    def test_replicar_overwrite_substitui_tiers_do_destino(self, app, db, client):
+        """on_conflict=overwrite troca os tiers do destino pelos da origem."""
+        with app.app_context():
+            src = _make_source(db)
+            cd = _make_cd(db, src, discount_date=date(2027, 7, 4))
+            _add_advance_tier(db, cd, min_days=15, pct=10.0, min_stay=None)
+
+            alvo = _make_cd(db, src, discount_date=date(2027, 7, 20))
+            _add_advance_tier(db, alvo, min_days=5, pct=99.0, min_stay=None)
+            db.session.commit()
+            cd_id, alvo_id = cd.id, alvo.id
+
+        self._login(client, app, db)
+
+        resp = client.post(
+            f"/reservas/admin/config/ajustes-preco/calendar/{cd_id}/replicar",
+            json={"target_dates": ["2027-07-20"], "on_conflict": "overwrite"},
+            headers={"X-Requested-With": "XMLHttpRequest", "Accept": "application/json"},
+        )
+
+        assert resp.status_code == 200
+        assert resp.get_json()["substituidos"] == 1
+
+        with app.app_context():
+            tiers = db.session.query(CalendarDiscountAdvanceTier).filter_by(
+                calendar_discount_id=alvo_id,
+            ).all()
+            assert len(tiers) == 1
+            assert tiers[0].min_days_in_advance == 15
+            assert float(tiers[0].discount_percentage) == 10.0
+
+    def test_replicar_skip_preserva_destino_e_cria_os_livres(self, app, db, client):
+        """on_conflict=skip: data em conflito fica intacta, data livre é criada."""
+        with app.app_context():
+            src = _make_source(db)
+            cd = _make_cd(db, src, discount_date=date(2027, 7, 4))
+            _add_advance_tier(db, cd, min_days=15, pct=10.0, min_stay=None)
+
+            alvo = _make_cd(db, src, discount_date=date(2027, 7, 20))
+            _add_advance_tier(db, alvo, min_days=5, pct=99.0, min_stay=None)
+            db.session.commit()
+            cd_id, alvo_id, src_id = cd.id, alvo.id, src.id
+
+        self._login(client, app, db)
+
+        resp = client.post(
+            f"/reservas/admin/config/ajustes-preco/calendar/{cd_id}/replicar",
+            json={"target_dates": ["2027-07-20", "2027-07-21"], "on_conflict": "skip"},
+            headers={"X-Requested-With": "XMLHttpRequest", "Accept": "application/json"},
+        )
+
+        assert resp.status_code == 200
+        assert resp.get_json()["pulados"] == 1
+        assert resp.get_json()["criados"] == 1
+
+        with app.app_context():
+            # Conflito preservado, com o tier original de 99%
+            intacto = db.session.query(CalendarDiscountAdvanceTier).filter_by(
+                calendar_discount_id=alvo_id,
+            ).all()
+            assert len(intacto) == 1
+            assert float(intacto[0].discount_percentage) == 99.0
+
+            # Data livre do mesmo lote foi criada com o tier da origem
+            novo = db.session.query(CalendarDiscount).filter_by(
+                source_id=src_id, discount_date=date(2027, 7, 21),
+            ).one()
+            assert len(novo.advance_tiers) == 1
+            assert float(novo.advance_tiers[0].discount_percentage) == 10.0
+
+    def test_replicar_gera_audit_log(self, app, db, client):
+        """Replicação é mutação: precisa deixar AuditLog."""
+        with app.app_context():
+            src = _make_source(db)
+            cd = _make_cd(db, src, discount_date=date(2027, 7, 4))
+            _add_advance_tier(db, cd, min_days=15, pct=10.0, min_stay=None)
+            db.session.commit()
+            cd_id = cd.id
+
+        self._login(client, app, db)
+
+        client.post(
+            f"/reservas/admin/config/ajustes-preco/calendar/{cd_id}/replicar",
+            json={"target_dates": ["2027-07-10"]},
+            headers={"X-Requested-With": "XMLHttpRequest", "Accept": "application/json"},
+        )
+
+        with app.app_context():
+            audit = db.session.query(AuditLog).filter_by(
+                module="calendar_discount", entity_id=cd_id,
+            ).first()
+            assert audit is not None
+            assert audit.new_state["criados"] == 1
+            assert audit.new_state["target_dates"] == ["2027-07-10"]
+
+    def test_replicar_data_invalida_retorna_400(self, app, db, client):
+        """Data fora do formato ISO deve ser rejeitada antes de qualquer escrita."""
+        with app.app_context():
+            src = _make_source(db)
+            cd = _make_cd(db, src, discount_date=date(2027, 7, 4))
+            db.session.commit()
+            cd_id = cd.id
+
+        self._login(client, app, db)
+
+        resp = client.post(
+            f"/reservas/admin/config/ajustes-preco/calendar/{cd_id}/replicar",
+            json={"target_dates": ["04/07/2027"]},
+            headers={"X-Requested-With": "XMLHttpRequest", "Accept": "application/json"},
+        )
+
+        assert resp.status_code == 400
+        assert resp.get_json()["ok"] is False
+
     def test_replicar_calendar_discount_sem_sessao_retorna_json(self, app, db, client):
         """POST replicar via AJAX sem sessão deve retornar JSON em vez de HTML."""
         with app.app_context():
