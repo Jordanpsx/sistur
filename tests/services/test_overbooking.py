@@ -527,6 +527,128 @@ class TestVerificarOverbookingAoPagar:
 
 
 # ---------------------------------------------------------------------------
+# Transição manual de status com múltiplos recursos
+# ---------------------------------------------------------------------------
+
+
+class TestTransicaoStatusMultiplosRecursos:
+    """Revalidação de estoque ao mudar o status para um valor bloqueante.
+
+    `extra_consumed` acumula consumo **dentro do payload** para impedir que
+    dois itens da mesma reserva consumam a mesma unidade física duas vezes.
+    Ele só pode somar dentro do mesmo `resource_id` — somar num contador
+    global faz cada recurso herdar o consumo dos anteriores e inventa um
+    overbooking em recurso livre.
+    """
+
+    def test_dois_recursos_distintos_livres_permitem_pagar(self, db):
+        """Reserva com 2 recursos distintos (estoque 1 cada) e ambos livres → PAID passa.
+
+        Caso real: churrasqueiras B6 + B8 em 10/10/2026, nenhuma ocupada por
+        terceiros, e ainda assim a transição para PAID era barrada no segundo
+        item com `consumido=0 extra=1 solicitado=1`.
+        """
+        src = _make_source(db)
+        recurso_a = _make_resource(db, src, stock=1)
+        recurso_b = _make_resource(db, src, stock=1)
+
+        reserva = _make_reserva(
+            db,
+            check_in=datetime(2026, 10, 10, 8, 0),
+            check_out=datetime(2026, 10, 11, 17, 0),
+            status=ReservaStatus.PENDING,
+        )
+        _make_link(db, reserva, recurso_a, quantity=1)
+        _make_link(db, reserva, recurso_b, quantity=1)
+        db.session.commit()
+
+        nova = ReservaService.atualizar(
+            reserva.id, items_payload=[], status="PAID", ator_id=None,
+        )
+
+        assert nova.status == ReservaStatus.PAID or str(nova.status) == "PAID"
+
+    def test_tres_recursos_distintos_livres_permitem_pagar(self, db):
+        """O erro crescia com a quantidade de itens — o 3º herdava extra=2."""
+        src = _make_source(db)
+        recursos = [_make_resource(db, src, stock=1) for _ in range(3)]
+
+        reserva = _make_reserva(
+            db,
+            check_in=datetime(2026, 10, 10, 8, 0),
+            check_out=datetime(2026, 10, 11, 17, 0),
+            status=ReservaStatus.PENDING,
+        )
+        for rec in recursos:
+            _make_link(db, reserva, rec, quantity=1)
+        db.session.commit()
+
+        nova = ReservaService.atualizar(
+            reserva.id, items_payload=[], status="PAID", ator_id=None,
+        )
+
+        assert nova.status == ReservaStatus.PAID or str(nova.status) == "PAID"
+
+    def test_recurso_realmente_ocupado_continua_bloqueando(self, db):
+        """A proteção real não pode ser afrouxada: recurso tomado por terceiro barra."""
+        src = _make_source(db)
+        recurso_a = _make_resource(db, src, stock=1)
+        recurso_b = _make_resource(db, src, stock=1)
+
+        # Terceiro já pago ocupando o recurso B no mesmo período
+        de_outro = _make_reserva(
+            db,
+            check_in=datetime(2026, 10, 10, 8, 0),
+            check_out=datetime(2026, 10, 11, 17, 0),
+            status=ReservaStatus.PAID,
+            customer_name="Outro cliente",
+        )
+        _make_link(db, de_outro, recurso_b, quantity=1)
+
+        reserva = _make_reserva(
+            db,
+            check_in=datetime(2026, 10, 10, 8, 0),
+            check_out=datetime(2026, 10, 11, 17, 0),
+            status=ReservaStatus.PENDING,
+        )
+        _make_link(db, reserva, recurso_a, quantity=1)
+        _make_link(db, reserva, recurso_b, quantity=1)
+        db.session.commit()
+
+        with pytest.raises(OverbookingError):
+            ReservaService.atualizar(
+                reserva.id, items_payload=[], status="PAID", ator_id=None,
+            )
+
+    def test_quantidade_acima_do_estoque_no_mesmo_recurso_bloqueia(self, db):
+        """Um único recurso pedindo mais do que tem em estoque continua barrado.
+
+        A acumulação entre itens do mesmo recurso não pôde ser exercitada aqui
+        porque `sistur_reserva_item_links` tem unique `(reserva_id, resource_id)`
+        — duas linhas para o mesmo recurso não existem. O cenário equivalente é
+        uma linha com quantidade acima do estoque, e ele segue bloqueando.
+        A soma de `extra_consumed` em si está coberta por
+        `test_extra_consumed_acumulo_intra_payload`.
+        """
+        src = _make_source(db)
+        recurso = _make_resource(db, src, stock=1)
+
+        reserva = _make_reserva(
+            db,
+            check_in=datetime(2026, 10, 10, 8, 0),
+            check_out=datetime(2026, 10, 11, 17, 0),
+            status=ReservaStatus.PENDING,
+        )
+        _make_link(db, reserva, recurso, quantity=2)
+        db.session.commit()
+
+        with pytest.raises(OverbookingError):
+            ReservaService.atualizar(
+                reserva.id, items_payload=[], status="PAID", ator_id=None,
+            )
+
+
+# ---------------------------------------------------------------------------
 # _emitir_reembolso_automatico
 # ---------------------------------------------------------------------------
 
