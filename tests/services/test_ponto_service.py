@@ -757,6 +757,65 @@ class TestGetExpectedMinutesD7:
                 resultado = _get_expected_minutes(f, _DATA_QUINTA)
             assert resultado == 360
 
+    def test_jornada_semanal_dia_inativo_retorna_zero(self, app, db):
+        """jornada_semanal com o dia "ativo": false → 0, não o padrão global.
+
+        Regressão: o dia inativo caía no fallback `minutos_esperados_dia`
+        (480), então quem não trabalha no dia e ainda assim batia ponto
+        ficava com débito no banco de horas em vez de hora extra.
+        """
+        from unittest.mock import patch
+        from app.services.ponto_service import _get_expected_minutes
+
+        with app.app_context():
+            f = _criar_funcionario(db)  # minutos_esperados_dia=480
+            f.jornada_semanal = {"quinta": {"ativo": False, "minutos": 0}}
+            db.session.commit()
+            with patch("app.services.calendar_service.CalendarService.eh_feriado", return_value=False):
+                resultado = _get_expected_minutes(f, _DATA_QUINTA)
+            assert resultado == 0
+
+    def test_jornada_semanal_sem_o_dia_cai_no_padrao(self, app, db):
+        """Dia ausente do dicionário → nada declarado, mantém o padrão global.
+
+        Distinto de "ativo": false: aqui a jornada simplesmente não diz nada
+        sobre a quinta-feira, então o fallback do cadastro continua valendo.
+        """
+        from unittest.mock import patch
+        from app.services.ponto_service import _get_expected_minutes
+
+        with app.app_context():
+            f = _criar_funcionario(db)
+            f.jornada_semanal = {"segunda": {"ativo": True, "minutos": 360}}
+            db.session.commit()
+            with patch("app.services.calendar_service.CalendarService.eh_feriado", return_value=False):
+                resultado = _get_expected_minutes(f, _DATA_QUINTA)
+            assert resultado == 480
+
+    def test_batida_em_dia_inativo_vira_hora_extra(self, app, db):
+        """Fim a fim: 2h num dia não trabalhado → +2h de crédito, não débito.
+
+        Caso real (folha de 12/09/2026): 12:00–14:00 num sábado inativo
+        aparecia como −5h50, porque o esperado vinha 480 em vez de 0.
+        """
+        from unittest.mock import patch
+        from app.services.ponto_service import _get_expected_minutes
+
+        with app.app_context():
+            f = _criar_funcionario(db)
+            f.jornada_semanal = {"quinta": {"ativo": False, "minutos": 0}}
+            db.session.commit()
+            with patch("app.services.calendar_service.CalendarService.eh_feriado", return_value=False):
+                esperado = _get_expected_minutes(f, _DATA_QUINTA)
+
+            calc = PontoService.calculate_daily_balance(
+                [_punch(12), _punch(14)],
+                expected_minutes=esperado,
+                tolerance=10,
+            )
+            assert calc["minutos_trabalhados"] == 120
+            assert calc["saldo_calculado_minutos"] == 120
+
     def test_escala_folga_retorna_zero(self, app, db):
         """EscalaEntrada FOLGA para a data → expected=0, independente da jornada."""
         from unittest.mock import patch

@@ -74,8 +74,11 @@ def _get_expected_minutes(funcionario, date_val=None) -> int:
              mesmo efeito de FOLGA no banco de horas: sem expectativa, sem
              débito. A diferença fica só na trilha de auditoria/justificativa).
            - NORMAL → usa jornada_semanal abaixo (labels são informativos).
-        3. jornada_semanal[dia_semana] → minutos configurados para o dia.
-        4. minutos_esperados_dia (fallback global do cadastro).
+        3. jornada_semanal[dia_semana], quando o dia existe no dicionário:
+           - "ativo": false → 0 (dia não é de trabalho; batidas viram extra).
+           - "ativo": true  → os minutos configurados para o dia.
+        4. minutos_esperados_dia — só quando não há jornada_semanal ou o dia
+           da semana não está declarado nela.
 
     Args:
         funcionario: Instância de Funcionario com os campos de jornada.
@@ -106,10 +109,21 @@ def _get_expected_minutes(funcionario, date_val=None) -> int:
     dias = ("segunda", "terca", "quarta", "quinta", "sexta", "sabado", "domingo")
     dia_key = dias[date_val.weekday()]
     if funcionario.jornada_semanal:
-        config_dia = funcionario.jornada_semanal.get(dia_key, {})
-        if config_dia.get("ativo", False):
+        config_dia = funcionario.jornada_semanal.get(dia_key)
+        if config_dia is not None:
+            # O dia está declarado na jornada, então é ela quem decide —
+            # inclusive quando declara que não se trabalha. Cair no fallback
+            # global aqui era o bug: um sábado com "ativo": false cobrava as
+            # 8h de `minutos_esperados_dia` e transformava em débito um dia
+            # que o próprio cadastro diz não ser de trabalho. Quem batesse
+            # ponto num dia assim (hora extra, portanto) terminava no
+            # vermelho em vez de no crédito.
+            if not config_dia.get("ativo", False):
+                return 0
             return int(config_dia.get("minutos", funcionario.minutos_esperados_dia))
 
+    # Sem jornada semanal, ou dia da semana ausente do dicionário: nada foi
+    # declarado sobre este dia, então o padrão do cadastro continua valendo.
     return funcionario.minutos_esperados_dia
 
 
