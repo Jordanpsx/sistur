@@ -1091,10 +1091,20 @@ class ReservaService(BaseService):
                         if _lk.deleted_at is None and _lk.resource_id is not None:
                             _links_a_verificar.append((_lk.resource_id, _lk.quantity))
 
-                _extra = 0
+                # Acumulador POR RECURSO, não global. `extra_consumed` existe
+                # para impedir que dois itens do mesmo payload consumam a
+                # mesma unidade física duas vezes — logo só faz sentido somar
+                # dentro do mesmo resource_id. Somando num inteiro único, o
+                # segundo recurso herdava o consumo do primeiro: uma reserva
+                # com duas churrasqueiras distintas (estoque 1 cada) nunca
+                # podia virar PAID, porque o segundo item via
+                # consumido=0 + extra=1 + solicitado=1 = 2 > 1 e acusava
+                # overbooking num recurso que estava livre.
+                _extra_por_recurso: dict[int, int] = {}
                 for _rid, _qty in _links_a_verificar:
                     _rec = db.session.get(ReservaResource, _rid)
                     if _rec and _rec.stock_quantity is not None:
+                        _extra = _extra_por_recurso.get(_rid, 0)
                         try:
                             cls._verificar_estoque(
                                 _rec,
@@ -1104,7 +1114,7 @@ class ReservaService(BaseService):
                                 extra_consumed=_extra,
                                 exclude_reserva_id=reserva_anterior.id,
                             )
-                            _extra += _qty
+                            _extra_por_recurso[_rid] = _extra + _qty
                         except OverbookingError as _exc:
                             logger.warning(
                                 "Transição de status bloqueada por overbooking | "
