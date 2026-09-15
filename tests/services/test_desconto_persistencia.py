@@ -1,12 +1,15 @@
 # Copyright (c) 2026 Jordan Barbosa Machado — All Rights Reserved
 
-"""Persistência de desconto entre versões de uma reserva.
+"""Persistência de preço e desconto entre versões de uma reserva.
 
-Uma nova versão sempre reprecifica do zero, e as regras automáticas
-(antecipação, calendário, desconto plano) voltam a incidir sozinhas. Então o
-único percentual que faz sentido repassar adiante é o que o motor **não**
-reproduz — tipicamente um desconto embutido no `price_override` da criação,
-como o cupom do plugin WordPress.
+Duas garantias, em camadas:
+
+1. **A edição não reprecifica o que não mudou.** Trocar status, corrigir nome
+   ou anexar observação preservam o valor acordado. Só itens, quantidades,
+   datas ou o desconto pedido disparam recálculo.
+2. **Quando há recálculo, o desconto repassado é só o resíduo** — o que o motor
+   de preços não reproduz sozinho. Um desconto automático não pode viajar como
+   se fosse manual, senão é aplicado duas vezes.
 
 Regressão do caso real (reserva 4056 em produção): a reserva tinha 40% de
 "Reserva Antecipada" — regra automática, com `desconto_percentual_manual`
@@ -43,8 +46,14 @@ from app.services.reserva_service import ReservaService
 # Cenário: diária de 90,00, 2 unidades, 2 diárias → subtotal 360,00
 # ---------------------------------------------------------------------------
 
-def _montar_catalogo(db, *, com_regra_antecipada: bool, pct: float = 40.0):
-    """Cria fonte, categoria e item de 90,00/dia; opcionalmente a regra automática."""
+def _montar_catalogo(
+    db, *, com_regra_antecipada: bool, pct: float = 40.0, dias_antecedencia: int = 3,
+):
+    """Cria fonte, categoria e item de 90,00/dia; opcionalmente a regra automática.
+
+    `dias_antecedencia` desloca o check-in: com 1 dia, a regra de antecipação
+    (que exige 2) já não se aplica no momento da edição.
+    """
     src = ReservaSource(name=f"fonte-{uuid.uuid4().hex[:6]}", display_name="Teste")
     db.session.add(src)
     db.session.flush()
@@ -62,7 +71,9 @@ def _montar_catalogo(db, *, com_regra_antecipada: bool, pct: float = 40.0):
     db.session.add(item)
     db.session.flush()
 
-    check_in = datetime.combine(date.today() + timedelta(days=3), datetime.min.time()).replace(hour=16)
+    check_in = datetime.combine(
+        date.today() + timedelta(days=dias_antecedencia), datetime.min.time()
+    ).replace(hour=16)
     check_out = check_in + timedelta(days=2)
 
     if com_regra_antecipada:
@@ -272,3 +283,155 @@ class TestMudancaDeStatusPreservaValor:
             )
             assert float(nova.discount_amount) == 144.00
             assert float(nova.total_amount) == 216.00
+
+
+# ---------------------------------------------------------------------------
+# A edição não reprecifica o que não mudou
+# ---------------------------------------------------------------------------
+
+class TestEdicaoNaoReprecifica:
+    """Uma reserva é um acordo: o valor não muda porque alguém editou metadados.
+
+    `ReservaPricingService.calculate()` avalia as regras no momento da edição —
+    preço de catálogo, taxa de serviço e janela de antecipação contada a partir
+    de hoje. Sem esta proteção, editar uma reserva antiga a submete às regras
+    vigentes agora, e não às que valiam quando foi fechada.
+    """
+
+    @staticmethod
+    def _payload(item, qtd=2, override=360.00, resource_id=None):
+        entrada = {"item_id": item.id, "quantity": qtd, "price_override": override}
+        if resource_id is not None:
+            entrada["resource_id"] = resource_id
+        return [entrada]
+
+    def test_janela_de_antecipacao_vencida_nao_apaga_o_desconto(self, app, db):
+        """Check-in amanhã: a regra exige 2 dias e já não vale — o desconto fica.
+
+        Antes, uma reserva fechada com 40% de antecipação perdia o desconto se
+        fosse editada depois que a janela passou; o total subia de 216 para 360
+        numa simples troca de status.
+        """
+        with app.app_context():
+            src, cat, item, ci, co = _montar_catalogo(
+                db, com_regra_antecipada=True, dias_antecedencia=1,
+            )
+            # Confirma que a regra realmente não se aplica mais
+            preco = ReservaPricingService.calculate(
+                source_id=src.id, check_in_date=ci, check_out_date=co,
+                items=[{"item_id": item.id, "quantity": 2}], category_id=cat.id,
+            )
+            assert preco["discount_amount"] == 0.00
+
+            reserva = _montar_reserva(db, src, cat, item, ci, co, desconto="144.00")
+            nova = ReservaService.atualizar(
+                reserva.id,
+                items_payload=self._payload(item),
+                status="PAID",
+                manual_discount_percent=ReservaService.desconto_efetivo_pct(reserva),
+                ator_id=None,
+            )
+            assert float(nova.discount_amount) == 144.00
+            assert float(nova.total_amount) == 216.00
+
+    def test_mudanca_no_preco_de_catalogo_nao_entra_retroativamente(self, app, db):
+        """Item sobe de 90 para 120 depois de fechada: a reserva mantém o valor."""
+        with app.app_context():
+            src, cat, item, ci, co = _montar_catalogo(db, com_regra_antecipada=False)
+            reserva = _montar_reserva(db, src, cat, item, ci, co, desconto="0.00")
+            assert float(reserva.total_amount) == 360.00
+
+            item.price = Decimal("120.00")
+            db.session.commit()
+
+            nova = ReservaService.atualizar(
+                reserva.id,
+                items_payload=self._payload(item),
+                status="PAID",
+                manual_discount_percent=0.0,
+                ator_id=None,
+            )
+            assert float(nova.subtotal_amount) == 360.00
+            assert float(nova.total_amount) == 360.00
+
+    def test_link_preserva_valores_monetarios(self, app, db):
+        """Os snapshots por item também são herdados, não recalculados."""
+        with app.app_context():
+            src, cat, item, ci, co = _montar_catalogo(db, com_regra_antecipada=False)
+            reserva = _montar_reserva(db, src, cat, item, ci, co, desconto="144.00")
+            locked_anterior = reserva.items[0].locked_price
+
+            item.price = Decimal("500.00")
+            db.session.commit()
+
+            nova = ReservaService.atualizar(
+                reserva.id,
+                items_payload=self._payload(item),
+                status="PAID",
+                manual_discount_percent=ReservaService.desconto_efetivo_pct(reserva),
+                ator_id=None,
+            )
+            assert nova.items[0].locked_price == locked_anterior
+
+    def test_mudar_itens_reprecifica(self, app, db):
+        """Mudou o que se vende → o preço tem de ser recalculado."""
+        with app.app_context():
+            src, cat, item, ci, co = _montar_catalogo(db, com_regra_antecipada=False)
+            reserva = _montar_reserva(db, src, cat, item, ci, co, desconto="0.00")
+
+            nova = ReservaService.atualizar(
+                reserva.id,
+                items_payload=self._payload(item, qtd=3, override=540.00),
+                manual_discount_percent=0.0,
+                ator_id=None,
+            )
+            assert float(nova.subtotal_amount) == 540.00
+
+    def test_mudar_datas_reprecifica(self, app, db):
+        """Mais uma diária → subtotal maior."""
+        with app.app_context():
+            src, cat, item, ci, co = _montar_catalogo(db, com_regra_antecipada=False)
+            reserva = _montar_reserva(db, src, cat, item, ci, co, desconto="0.00")
+
+            nova = ReservaService.atualizar(
+                reserva.id,
+                items_payload=self._payload(item, override=540.00),
+                check_out_date=co + timedelta(days=1),
+                manual_discount_percent=0.0,
+                ator_id=None,
+            )
+            assert float(nova.subtotal_amount) == 540.00
+
+    def test_mudar_desconto_reprecifica(self, app, db):
+        """O operador aplicar um desconto novo é, por definição, reprecificar."""
+        with app.app_context():
+            src, cat, item, ci, co = _montar_catalogo(db, com_regra_antecipada=False)
+            reserva = _montar_reserva(db, src, cat, item, ci, co, desconto="0.00")
+
+            nova = ReservaService.atualizar(
+                reserva.id,
+                items_payload=self._payload(item),
+                manual_discount_percent=25.0,
+                ator_id=None,
+            )
+            assert float(nova.discount_amount) == 90.00
+            assert float(nova.total_amount) == 270.00
+            assert float(nova.desconto_percentual_manual) == 25.0
+
+    def test_forcar_reprecificacao_recalcula(self, app, db):
+        """A porta de saída explícita, para quando reprecificar é o objetivo."""
+        with app.app_context():
+            src, cat, item, ci, co = _montar_catalogo(db, com_regra_antecipada=False)
+            reserva = _montar_reserva(db, src, cat, item, ci, co, desconto="0.00")
+
+            item.price = Decimal("120.00")
+            db.session.commit()
+
+            nova = ReservaService.atualizar(
+                reserva.id,
+                items_payload=self._payload(item, override=480.00),
+                manual_discount_percent=0.0,
+                forcar_reprecificacao=True,
+                ator_id=None,
+            )
+            assert float(nova.subtotal_amount) == 480.00

@@ -858,6 +858,72 @@ class ReservaService(BaseService):
         return reserva
 
     @classmethod
+    def _precificacao_preservavel(
+        cls,
+        reserva_anterior: Reserva,
+        *,
+        items_payload: list[dict],
+        check_in,
+        check_out,
+        pct_solicitado: float,
+    ) -> bool:
+        """Diz se a nova versão pode herdar o preço da anterior sem recalcular.
+
+        Uma reserva é um acordo: o valor combinado com o cliente não pode mudar
+        porque alguém trocou o status, corrigiu o nome ou anexou uma observação.
+        Só há motivo para reprecificar quando muda algo que o preço depende —
+        os itens, as quantidades, as datas ou o desconto pedido.
+
+        Isso importa porque `ReservaPricingService.calculate()` avalia as regras
+        **no momento da edição**: preço de tabela do catálogo, taxa de serviço e
+        descontos automáticos de antecipação, cujo `days_in_advance` conta a
+        partir de hoje. Editar uma reserva antiga fora da janela de antecipação
+        fazia o desconto acordado simplesmente sumir; uma mudança de preço no
+        catálogo entrava retroativamente numa reserva já paga.
+
+        Args:
+            reserva_anterior: Versão vigente, cujo preço está em vigor.
+            items_payload: Itens enviados pelo chamador.
+            check_in: Data de entrada efetiva da nova versão.
+            check_out: Data de saída efetiva da nova versão.
+            pct_solicitado: Percentual de desconto manual pedido.
+
+        Returns:
+            True quando nada que afeta o preço mudou.
+        """
+        if check_in != reserva_anterior.check_in_date:
+            return False
+        anterior_check_out = reserva_anterior.check_out_date or reserva_anterior.check_in_date
+        if check_out != anterior_check_out:
+            return False
+
+        # Composição: mesmos itens, mesmas quantidades. `resource_id` de fora —
+        # trocar a churrasqueira B7 pela B8 não muda o que se cobra.
+        composicao_anterior = {
+            link.item_id: link.quantity
+            for link in reserva_anterior.items
+            if link.deleted_at is None and link.item_id is not None
+        }
+        composicao_nova: dict[int, int] = {}
+        for entrada in items_payload:
+            item_id = entrada.get("item_id")
+            if item_id is None:
+                return False
+            composicao_nova[int(item_id)] = int(entrada.get("quantity", 1))
+        if composicao_anterior != composicao_nova:
+            return False
+
+        # Desconto: "não mexer" pode chegar como o percentual gravado ou como o
+        # resíduo derivado (o que a rota de edição envia). Qualquer um dos dois
+        # significa manter o desconto atual.
+        pct_gravado = float(reserva_anterior.desconto_percentual_manual or 0)
+        pct_efetivo = cls.desconto_efetivo_pct(reserva_anterior)
+        return (
+            abs(pct_solicitado - pct_gravado) < 0.01
+            or abs(pct_solicitado - pct_efetivo) < 0.01
+        )
+
+    @classmethod
     def _desconto_automatico_valor(cls, reserva: Reserva) -> float | None:
         """Quanto de desconto o motor de preços reproduz sozinho para esta reserva.
 
@@ -993,6 +1059,7 @@ class ReservaService(BaseService):
         check_out_date: date | None = None,
         status: str | None = None,
         manual_discount_percent: float | None = None,
+        forcar_reprecificacao: bool = False,
         ator_id: int | None = None,
     ) -> Reserva:
         """Atualiza uma reserva criando nova versão imutável (group_id + version+1).
@@ -1003,6 +1070,12 @@ class ReservaService(BaseService):
 
         Se o total recalculado for diferente do anterior e o status era PAID,
         o sistema automaticamente rebaixa para PENDING (cliente deve diferença).
+
+        **A edição não reprecifica o que não mudou.** Trocar o status, corrigir o
+        nome do cliente ou anexar uma observação preservam o valor acordado: só
+        há recálculo quando mudam itens, quantidades, datas ou o desconto pedido.
+        Sem isso, editar uma reserva antiga a submetia às regras vigentes hoje —
+        preço de catálogo, taxa de serviço e janela de desconto antecipado.
 
         O desconto percentual manual é herdado automaticamente da versão anterior
         quando não fornecido explicitamente. Isso garante que:
@@ -1020,6 +1093,9 @@ class ReservaService(BaseService):
             status: Novo status (PENDING, PAID, COMPLETED, CANCELED) — opcional. Se omitido, herda anterior.
             manual_discount_percent: Percentual de desconto manual (0–100). None = herda da versão
                 anterior. 0.0 = remove o desconto manual explicitamente.
+            forcar_reprecificacao: Recalcula o preço mesmo que itens, datas e desconto
+                estejam inalterados. Use apenas quando reprecificar for o objetivo
+                explícito — por padrão a edição preserva o valor acordado.
             ator_id: ID do usuário executando a ação (para auditoria).
 
         Returns:
@@ -1058,6 +1134,19 @@ class ReservaService(BaseService):
         # Resolver datas efetivas (override ou herdar do anterior)
         efetivo_check_in = check_in_date if check_in_date is not None else reserva_anterior.check_in_date
         efetivo_check_out = check_out_date if check_out_date is not None else (reserva_anterior.check_out_date or reserva_anterior.check_in_date)
+
+        # O preço acordado só muda quando muda algo de que ele depende.
+        preservar_preco = (
+            bool(items_payload)
+            and not forcar_reprecificacao
+            and cls._precificacao_preservavel(
+                reserva_anterior,
+                items_payload=items_payload,
+                check_in=efetivo_check_in,
+                check_out=efetivo_check_out,
+                pct_solicitado=efetivo_desconto_pct,
+            )
+        )
 
         # Recalcular preço server-side
         if items_payload:
@@ -1105,26 +1194,39 @@ class ReservaService(BaseService):
                     )
                     resource_consumed_in_payload[resource.id] = extra + int(entry.get("quantity", 1))
 
-            pricing = ReservaPricingService.calculate(
-                source_id=source_id,
-                check_in_date=efetivo_check_in,
-                check_out_date=efetivo_check_out,
-                items=items_payload,
-                category_id=reserva_anterior.category_id,
-                manual_discount_percent=efetivo_desconto_pct,
-            )
-            frontend_total = sum(
-                float(it.get("price_override", 0)) for it in items_payload
-            )
-            # Valida contra o subtotal (soma dos itens sem desconto), não contra o
-            # total final. O desconto antecipado é aplicado server-side — o editor
-            # envia preços de tabela por item; o servidor aplica as regras de desconto.
-            server_subtotal = pricing["subtotal"]
-            if abs(frontend_total - server_subtotal) > 0.01:
-                raise ValueError(
-                    f"Divergência de preço: subtotal calculado R$ {server_subtotal:.2f}, "
-                    f"enviado R$ {frontend_total:.2f}."
+            if preservar_preco:
+                # Nada que afeta o preço mudou: a nova versão herda os valores da
+                # anterior. `pricing = None` faz o restante do método copiar
+                # subtotal, desconto, taxa e total — e não há o que validar
+                # contra o payload, já que o preço enviado é simplesmente ignorado.
+                pricing = None
+                logger.info(
+                    "Edição sem reprecificação | reserva_id=%d group_id=%s | "
+                    "itens, datas e desconto inalterados; total preservado em R$ %s",
+                    reserva_anterior.id, reserva_anterior.group_id,
+                    reserva_anterior.total_amount,
                 )
+            else:
+                pricing = ReservaPricingService.calculate(
+                    source_id=source_id,
+                    check_in_date=efetivo_check_in,
+                    check_out_date=efetivo_check_out,
+                    items=items_payload,
+                    category_id=reserva_anterior.category_id,
+                    manual_discount_percent=efetivo_desconto_pct,
+                )
+                frontend_total = sum(
+                    float(it.get("price_override", 0)) for it in items_payload
+                )
+                # Valida contra o subtotal (soma dos itens sem desconto), não contra o
+                # total final. O desconto antecipado é aplicado server-side — o editor
+                # envia preços de tabela por item; o servidor aplica as regras de desconto.
+                server_subtotal = pricing["subtotal"]
+                if abs(frontend_total - server_subtotal) > 0.01:
+                    raise ValueError(
+                        f"Divergência de preço: subtotal calculado R$ {server_subtotal:.2f}, "
+                        f"enviado R$ {frontend_total:.2f}."
+                    )
         else:
             pricing = None
 
@@ -1239,6 +1341,10 @@ class ReservaService(BaseService):
             discount_amount=Decimal(str(pricing["discount_amount"])) if pricing else reserva_anterior.discount_amount,
             service_fee_amount=Decimal(str(pricing["service_fee"])) if pricing else reserva_anterior.service_fee_amount,
             total_amount=novo_total,
+            # Gravado mesmo quando o preço é preservado: materializar o resíduo
+            # estabiliza a inferência. A partir daqui o percentual é lido da
+            # coluna, sem depender de re-derivar a razão desconto/subtotal — que
+            # é justamente o cálculo frágil quando um item sai do catálogo.
             desconto_percentual_manual=efetivo_desconto_pct_decimal,
             criado_por_id=ator_id,
             notas_operador=reserva_anterior.notas_operador,
@@ -1278,17 +1384,38 @@ class ReservaService(BaseService):
 
         # Migrar item links se não foram fornecidos novos
         if items_payload:
+            # Preço preservado → os valores monetários vêm da versão anterior, não
+            # do payload. O payload ainda manda em `resource_id`, porque trocar a
+            # unidade física é edição legítima e não mexe no que se cobra.
+            valores_anteriores = {
+                link.item_id: link
+                for link in reserva_anterior.items
+                if link.deleted_at is None and link.item_id is not None
+            } if preservar_preco else {}
+
             for it in items_payload:
                 item = db.session.get(ReservaItem, it["item_id"])
                 if not item:
                     raise ValueError(f"Item {it['item_id']} não encontrado.")
-                link = ReservaItemLink(
-                    reserva_id=nova.id,
-                    item_id=it["item_id"],
-                    resource_id=it.get("resource_id"),
-                    quantity=it.get("quantity", 1),
-                    locked_price=Decimal(str(it.get("price_override", item.price))),
-                )
+                anterior = valores_anteriores.get(int(it["item_id"]))
+                if anterior is not None:
+                    link = ReservaItemLink(
+                        reserva_id=nova.id,
+                        item_id=it["item_id"],
+                        resource_id=it.get("resource_id"),
+                        quantity=it.get("quantity", 1),
+                        locked_price=anterior.locked_price,
+                        unit_price=anterior.unit_price,
+                        item_total=anterior.item_total,
+                    )
+                else:
+                    link = ReservaItemLink(
+                        reserva_id=nova.id,
+                        item_id=it["item_id"],
+                        resource_id=it.get("resource_id"),
+                        quantity=it.get("quantity", 1),
+                        locked_price=Decimal(str(it.get("price_override", item.price))),
+                    )
                 db.session.add(link)
         else:
             for link_anterior in reserva_anterior.items:
