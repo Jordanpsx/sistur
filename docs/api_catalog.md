@@ -1124,12 +1124,37 @@ Remove uma batida com auditoria completa.
 
 ### `POST /rh/folha-ponto/<funcionario_id>/deducao`
 
-Registra uma dedução de banco de horas.
+Abate saldo do banco de horas — folga compensatória ou pagamento em dinheiro.
 
 **Permission:** `folha_ponto.deducao`
-**Form fields:** `deduction_type`, `minutos`, `data_registro`, `observacao`, `mes`, `ano`
+**Form fields:** `deduction_type` (`folga` \| `pagamento`), `minutos`, `data_registro`,
+`observacao`, `pagamento_valor`, `mes`, `ano`
+
+> `deduction_type` aceita **apenas** os valores de `DeductionType`. Ausências
+> (férias, atestado, licença, falta) não são abatimento e pertencem ao fluxo de
+> escala/ausência — lançá-las aqui debitaria crédito do colaborador.
+
+**Regras (`deduction_type=pagamento`):** `pagamento_valor` e `observacao` são
+obrigatórios. `pagamento_valor` aceita vírgula decimal.
+**Regra geral:** `minutos` não pode exceder o saldo atual do colaborador.
+**Visibilidade:** `observacao` é exibida ao colaborador no extrato do portal.
 **Response:** Redirect com flash
 **Delegates to:** `PontoService.registrar_abatimento_horas`
+
+---
+
+### `POST /rh/folha-ponto/<funcionario_id>/deducao/<deducao_id>/estornar`
+
+Estorna um lançamento por contra-lançamento: cria a linha inversa apontando para
+a original via `estorno_de_id` e devolve o saldo. Nada é apagado — as duas linhas
+seguem visíveis ao colaborador.
+
+**Permission:** `folha_ponto.deducao`
+**Form fields:** `motivo` (obrigatório, exibido ao colaborador), `mes`, `ano`
+**Guards:** o lançamento precisa pertencer ao `funcionario_id` da URL (IDOR);
+não se estorna um estorno nem um lançamento já estornado.
+**Response:** Redirect com flash
+**Delegates to:** `PontoService.estornar_abatimento`
 
 ---
 

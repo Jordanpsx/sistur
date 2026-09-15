@@ -789,6 +789,12 @@ def banco_horas_funcionario(funcionario_id: int):
             "is_today":            d.shift_date == hoje,
         })
 
+    # Mesmo contexto do portal do colaborador — o template é compartilhado, e sem
+    # estas duas chaves o bloco de abatimentos sumiria só na visão do RH.
+    from app.services.ponto_service import PontoService
+    abatimentos = PontoService.listar_abatimentos(funcionario_id, inicio=inicio, fim=fim)
+    total_abatido = sum(a.minutos_abatidos for a in abatimentos)
+
     return render_template(
         "ponto/analise.html",
         funcionario=funcionario,
@@ -797,6 +803,8 @@ def banco_horas_funcionario(funcionario_id: int):
         hoje=hoje,
         days=days,
         tabela_rows=tabela_rows,
+        abatimentos=abatimentos,
+        total_abatido=total_abatido,
         total_min=total_min,
         total_saldo=total_saldo,
         dias_ok=dias_ok,
@@ -873,6 +881,12 @@ def folha_ponto(funcionario_id: int):
     mes_ant = (primeiro_do_mes - timedelta(days=1)).replace(day=1)
     mes_prx = (primeiro_do_mes.replace(day=28) + timedelta(days=4)).replace(day=1)
 
+    from app.services.ponto_service import PontoService
+
+    abatimentos = PontoService.listar_abatimentos(
+        funcionario_id, inicio=primeiro_do_mes, fim=mes_prx,
+    )
+
     return render_template(
         "rh/folha_ponto.html",
         dados=dados,
@@ -882,6 +896,7 @@ def folha_ponto(funcionario_id: int):
         mes_ant_ano=mes_ant.year,
         mes_prx_mes=mes_prx.month,
         mes_prx_ano=mes_prx.year,
+        abatimentos=abatimentos,
         pode_editar=_verificar_permissao_folha("edit"),
         pode_deducao=_verificar_permissao_folha("deducao"),
         pode_imprimir=_verificar_permissao_folha("imprimir"),
@@ -1051,10 +1066,12 @@ def folha_ponto_deducao(funcionario_id: int):
         funcionario_id (int): PK do funcionário.
 
     Form fields:
-        deduction_type (str): Tipo de dedução (conforme DeductionType enum).
-        minutos (int): Quantidade de minutos a deduzir.
-        data_registro (str): Data do desconto (YYYY-MM-DD).
-        observacao (str): Observação opcional.
+        deduction_type (str): "folga" ou "pagamento" (valores de DeductionType).
+        minutos (int): Quantidade de minutos a abater.
+        data_registro (str): Data de referência do lançamento (YYYY-MM-DD).
+        observacao (str): Texto exibido ao colaborador. Obrigatório em pagamento.
+        pagamento_valor (str): Valor em R$. Obrigatório em pagamento; aceita
+            vírgula como separador decimal.
 
     Returns:
         Redirect para folha_ponto com flash de resultado.
@@ -1070,6 +1087,7 @@ def folha_ponto_deducao(funcionario_id: int):
         minutos = int(request.form.get("minutos") or 0)
         data_str = (request.form.get("data_registro") or "").strip()
         observacao = (request.form.get("observacao") or "").strip()
+        valor_str = (request.form.get("pagamento_valor") or "").strip().replace(",", ".")
 
         data_registro = datetime.strptime(data_str, "%Y-%m-%d").date() if data_str else date.today()
 
@@ -1080,9 +1098,61 @@ def folha_ponto_deducao(funcionario_id: int):
             data_registro=data_registro,
             observacao=observacao,
             ator_id=ator_id,
+            pagamento_valor=valor_str or None,
         )
-        flash("Dedução registrada com sucesso.", "sucesso")
+        flash("Lançamento registrado com sucesso.", "sucesso")
     except (ValueError, KeyError) as exc:
+        flash(str(exc), "erro")
+
+    return redirect(url_for("rh.folha_ponto", funcionario_id=funcionario_id, mes=mes, ano=ano))
+
+
+# ---------------------------------------------------------------------------
+# Folha de Ponto — Estornar lançamento de banco de horas
+# ---------------------------------------------------------------------------
+
+@bp.route("/folha-ponto/<int:funcionario_id>/deducao/<int:deducao_id>/estornar", methods=["POST"])
+@login_required
+@require_permission("folha_ponto", "deducao")
+def folha_ponto_estornar(funcionario_id: int, deducao_id: int):
+    """Estorna um lançamento de banco de horas por contra-lançamento.
+
+    Delega a PontoService.estornar_abatimento, que cria a linha inversa
+    apontando para a original e devolve o saldo. Nada é apagado: as duas
+    linhas ficam visíveis ao colaborador no extrato do portal.
+
+    Path params:
+        funcionario_id (int): PK do colaborador (usado no redirect e no guard).
+        deducao_id (int): PK do lançamento a estornar.
+
+    Form fields:
+        motivo (str): Justificativa obrigatória, exibida ao colaborador.
+
+    Returns:
+        Redirect para folha_ponto com flash de resultado.
+    """
+    from app.models.ponto import TimeBankDeduction
+    from app.services.ponto_service import PontoService
+
+    ator_id = _get_ator_id()
+    mes = int(request.form.get("mes") or date.today().month)
+    ano = int(request.form.get("ano") or date.today().year)
+
+    # Guard de IDOR: o lançamento precisa pertencer ao funcionário da URL,
+    # senão um POST forjado estornaria o lançamento de outra pessoa.
+    alvo = db.session.get(TimeBankDeduction, deducao_id)
+    if not alvo or alvo.funcionario_id != funcionario_id:
+        flash("Lançamento não encontrado para este colaborador.", "erro")
+        return redirect(url_for("rh.folha_ponto", funcionario_id=funcionario_id, mes=mes, ano=ano))
+
+    try:
+        PontoService.estornar_abatimento(
+            deduction_id=deducao_id,
+            motivo=(request.form.get("motivo") or "").strip(),
+            ator_id=ator_id,
+        )
+        flash("Lançamento estornado. O saldo foi devolvido ao colaborador.", "sucesso")
+    except ValueError as exc:
         flash(str(exc), "erro")
 
     return redirect(url_for("rh.folha_ponto", funcionario_id=funcionario_id, mes=mes, ano=ano))

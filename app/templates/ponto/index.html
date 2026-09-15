@@ -480,6 +480,77 @@
     .entry-row__source { font-size: .72rem; color: var(--slate-400); }
     .entry-row__time   { font-family: var(--font-mono); font-size: 1rem; font-weight: 500; color: var(--slate-800); }
 
+    /* ── Extrato do banco de horas ── */
+    .extrato__intro {
+      font-size: .82rem;
+      line-height: 1.5;
+      color: var(--slate-500);
+      padding: .25rem .5rem .75rem;
+      margin: 0;
+    }
+
+    .extrato { list-style: none; display: flex; flex-direction: column; gap: .6rem; }
+
+    .extrato__item {
+      border: 1px solid var(--c-border);
+      border-left: 3px solid var(--slate-400);
+      border-radius: var(--radius-md, 10px);
+      padding: .75rem .9rem;
+      background: var(--c-surface);
+      display: flex;
+      flex-direction: column;
+      gap: .35rem;
+    }
+    .extrato__item--estorno { border-left-color: var(--amber-500); background: var(--c-surface-2); }
+
+    .extrato__linha {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: .5rem;
+    }
+
+    .extrato__data {
+      font-family: var(--font-mono, monospace);
+      font-size: .8rem;
+      color: var(--slate-500);
+    }
+
+    .extrato__tag {
+      font-size: .68rem;
+      font-weight: 700;
+      letter-spacing: .04em;
+      text-transform: uppercase;
+      padding: .18rem .5rem;
+      border-radius: var(--radius-full);
+      white-space: nowrap;
+    }
+    .extrato__tag--pag     { background: var(--c-success-bg); color: var(--c-success-fg); }
+    .extrato__tag--folga   { background: var(--c-primary-light); color: var(--c-primary-dark); }
+    .extrato__tag--estorno { background: var(--c-warning-bg); color: var(--c-warning-fg); }
+
+    .extrato__horas {
+      margin-left: auto;
+      font-family: var(--font-mono, monospace);
+      font-size: .95rem;
+      font-weight: 700;
+    }
+    .extrato__horas--pos { color: var(--c-success-fg); }
+    .extrato__horas--neg { color: var(--c-danger-fg); }
+
+    .extrato__valor { font-size: .85rem; color: var(--slate-600); }
+    .extrato__valor strong { color: var(--slate-800); font-family: var(--font-mono, monospace); }
+
+    .extrato__obs {
+      font-size: .85rem;
+      line-height: 1.5;
+      color: var(--slate-700);
+      margin: 0;
+      word-break: break-word;
+    }
+
+    .extrato__autor { font-size: .75rem; color: var(--slate-400); }
+
     .empty-state {
       display: flex;
       flex-direction: column;
@@ -1135,6 +1206,58 @@
           </div>
           {% endif %}
         </div>
+
+        {# ── Extrato do banco de horas ──────────────────────────────────── #}
+        {% if abatimentos %}
+        <div class="section-card">
+          <div class="section-card__header">
+            <span class="section-card__title">
+              <svg width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="7" width="20" height="14" rx="2" ry="2"/><path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"/></svg>
+              Extrato do Banco de Horas
+            </span>
+          </div>
+          <div class="section-card__body">
+            <p class="extrato__intro">
+              Lançamentos que alteraram seu saldo neste mês — pagamentos de horas extras,
+              folgas compensatórias e correções.
+            </p>
+            <ul class="extrato">
+              {% for a in abatimentos %}
+              {% set m = a.minutos_abatidos %}
+              <li class="extrato__item{% if a.eh_estorno %} extrato__item--estorno{% endif %}">
+                <div class="extrato__linha">
+                  <span class="extrato__data">{{ a.data_registro.strftime('%d/%m/%Y') }}</span>
+                  {% if a.eh_estorno %}
+                  <span class="extrato__tag extrato__tag--estorno">Estorno</span>
+                  {% elif a.deduction_type.value == 'pagamento' %}
+                  <span class="extrato__tag extrato__tag--pag">Pagamento em dinheiro</span>
+                  {% else %}
+                  <span class="extrato__tag extrato__tag--folga">Folga compensatória</span>
+                  {% endif %}
+                  {% if m < 0 %}
+                  <span class="extrato__horas extrato__horas--pos">+{{ (-m)//60 }}h{{ '%02d'|format((-m)%60) }}</span>
+                  {% else %}
+                  <span class="extrato__horas extrato__horas--neg">-{{ m//60 }}h{{ '%02d'|format(m%60) }}</span>
+                  {% endif %}
+                </div>
+                {% if a.pagamento_valor is not none %}
+                <div class="extrato__valor">
+                  {% if a.pagamento_valor < 0 %}Valor estornado{% else %}Valor pago{% endif %}:
+                  <strong>R$ {{ ('%.2f'|format(a.pagamento_valor|float|abs))|replace('.', ',') }}</strong>
+                </div>
+                {% endif %}
+                {% if a.observacao %}
+                <p class="extrato__obs">{{ a.observacao }}</p>
+                {% endif %}
+                {% if a.criado_por %}
+                <span class="extrato__autor">Lançado por {{ a.criado_por.nome }}</span>
+                {% endif %}
+              </li>
+              {% endfor %}
+            </ul>
+          </div>
+        </div>
+        {% endif %}
 
       </div><!-- .content-wrap -->
     </main>

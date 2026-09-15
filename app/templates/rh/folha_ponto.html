@@ -582,6 +582,74 @@
             display: flex;
         }
 
+        /* ── Lançamentos de banco de horas ── */
+        .lancamentos { margin-top: 20px; }
+        .lancamentos__head {
+            display: flex;
+            flex-direction: column;
+            gap: 4px;
+            padding: 16px 18px 12px;
+            border-bottom: 1px solid var(--slate-200);
+        }
+        .lancamentos__title {
+            font-size: 15px;
+            font-weight: 700;
+            color: var(--slate-800);
+        }
+        .lancamentos__sub {
+            font-size: 12.5px;
+            color: var(--slate-500);
+            line-height: 1.45;
+        }
+        .lanc-row--estorno { background: var(--slate-50); }
+        .lanc-tag {
+            display: inline-block;
+            font-size: 11px;
+            font-weight: 700;
+            letter-spacing: .03em;
+            text-transform: uppercase;
+            padding: 3px 8px;
+            border-radius: var(--radius-full);
+            white-space: nowrap;
+        }
+        .lanc-tag--pag    { background: var(--green-50);  color: var(--green-600); }
+        .lanc-tag--folga  { background: var(--indigo-50); color: var(--indigo-700); }
+        .lanc-tag--estorno{ background: var(--amber-50);  color: var(--amber-600); }
+        .lanc-obs {
+            font-size: 13px;
+            color: var(--slate-700);
+            max-width: 280px;
+            word-break: break-word;
+        }
+        .lanc-autor { font-size: 13px; color: var(--slate-500); white-space: nowrap; }
+        .lanc-acao  { text-align: right; white-space: nowrap; }
+        .lanc-estornado {
+            font-size: 12px;
+            color: var(--slate-400);
+            font-style: italic;
+        }
+
+        /* ── Avisos e dicas dentro dos modais ── */
+        .modal-hint {
+            font-size: 13px;
+            color: var(--slate-600);
+            line-height: 1.5;
+            margin-bottom: 14px;
+        }
+        .modal-hint__saldo { color: var(--slate-800); font-family: var(--font-mono); }
+        .form-aviso {
+            display: flex;
+            align-items: flex-start;
+            gap: 6px;
+            font-size: 12px;
+            line-height: 1.45;
+            color: var(--amber-600);
+            background: var(--amber-50);
+            border-radius: 8px;
+            padding: 8px 10px;
+            margin-top: 7px;
+        }
+
         .modal-box {
             background: var(--c-surface);
             border-radius: var(--radius-xl);
@@ -944,6 +1012,76 @@
             {% endif %}
         </div>
 
+
+        {# ── Lançamentos de banco de horas do mês ─────────────────────────── #}
+        {% if abatimentos %}
+        <div class="card lancamentos">
+            <div class="lancamentos__head">
+                <h2 class="lancamentos__title">Banco de Horas — Lançamentos</h2>
+                <span class="lancamentos__sub">
+                    Visíveis ao colaborador no portal dele. Estornos aparecem logo abaixo do
+                    lançamento que corrigem.
+                </span>
+            </div>
+            <div class="table-wrap">
+                <table class="ponto-table">
+                    <thead>
+                        <tr>
+                            <th>Data</th>
+                            <th>Tipo</th>
+                            <th>Horas</th>
+                            <th>Valor</th>
+                            <th>Observação</th>
+                            <th>Lançado por</th>
+                            <th></th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for a in abatimentos %}
+                        {% set m = a.minutos_abatidos %}
+                        <tr{% if a.eh_estorno %} class="lanc-row--estorno"{% endif %}>
+                            <td class="mono">{{ a.data_registro.strftime('%d/%m/%Y') }}</td>
+                            <td>
+                                {% if a.eh_estorno %}
+                                <span class="lanc-tag lanc-tag--estorno">Estorno</span>
+                                {% elif a.deduction_type.value == 'pagamento' %}
+                                <span class="lanc-tag lanc-tag--pag">Pagamento</span>
+                                {% else %}
+                                <span class="lanc-tag lanc-tag--folga">Folga</span>
+                                {% endif %}
+                            </td>
+                            <td class="mono">
+                                {% if m < 0 %}
+                                <span class="saldo-cell saldo-cell--pos">+{{ (-m)//60 }}h{{ '%02d'|format((-m)%60) }}</span>
+                                {% else %}
+                                <span class="saldo-cell saldo-cell--neg">-{{ m//60 }}h{{ '%02d'|format(m%60) }}</span>
+                                {% endif %}
+                            </td>
+                            <td class="mono">
+                                {% if a.pagamento_valor is not none %}
+                                R$ {{ ('%.2f'|format(a.pagamento_valor|float))|replace('.', ',') }}
+                                {% else %}—{% endif %}
+                            </td>
+                            <td class="lanc-obs">{{ a.observacao or '—' }}</td>
+                            <td class="lanc-autor">{{ a.criado_por.nome if a.criado_por else '—' }}</td>
+                            <td class="lanc-acao">
+                                {% if pode_deducao and not a.eh_estorno and not a.estornado %}
+                                <button type="button" class="btn-action btn-action--red"
+                                    onclick="abrirEstorno({{ a.id }}, '{{ (m//60)|string }}h{{ '%02d'|format(m%60) }}')">
+                                    Estornar
+                                </button>
+                                {% elif a.estornado %}
+                                <span class="lanc-estornado">estornado</span>
+                                {% endif %}
+                            </td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+        {% endif %}
+
     </div>{# .content-wrap #}
 
 
@@ -1028,39 +1166,84 @@
     {% if pode_deducao %}
     <div class="modal-overlay" id="modal-deducao">
         <div class="modal-box">
-            <div class="modal-title"><svg width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-.125em" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="8" y1="12" x2="16" y2="12"/></svg> Registrar Dedução de Hora</div>
+            <div class="modal-title"><svg width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-.125em" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="8" y1="12" x2="16" y2="12"/></svg> Abater Banco de Horas</div>
+            <p class="modal-hint">
+                Saldo disponível do colaborador:
+                <strong class="modal-hint__saldo">{{ dados.funcionario.saldo_banco_horas_formatado() }}</strong>.
+                O lançamento não pode ultrapassar esse valor.
+            </p>
             <form method="POST" action="{{ url_for('rh.folha_ponto_deducao', funcionario_id=dados.funcionario.id) }}">
                 <input type="hidden" name="mes" value="{{ mes }}" />
                 <input type="hidden" name="ano" value="{{ ano }}" />
                 <div class="form-group">
-                    <label class="form-label" for="deduction_type">Tipo de Dedução</label>
-                    <select class="form-input" id="deduction_type" name="deduction_type" required>
+                    <label class="form-label" for="deduction_type">Tipo de lançamento</label>
+                    <select class="form-input" id="deduction_type" name="deduction_type" required
+                        onchange="atualizarCamposAbatimento()">
                         <option value="">Selecione…</option>
-                        <option value="ferias">Férias</option>
-                        <option value="falta_justificada">Falta Justificada</option>
-                        <option value="falta_injustificada">Falta Injustificada</option>
-                        <option value="atestado">Atestado Médico</option>
-                        <option value="licenca">Licença</option>
-                        <option value="outro">Outro</option>
+                        <option value="pagamento">Pagamento em dinheiro</option>
+                        <option value="folga">Folga compensatória</option>
                     </select>
                 </div>
+                <div class="form-group" id="grupo-valor" style="display:none;">
+                    <label class="form-label" for="pagamento_valor">Valor pago (R$)</label>
+                    <input class="form-input" type="text" inputmode="decimal" id="pagamento_valor"
+                        name="pagamento_valor" placeholder="Ex: 500,00" />
+                </div>
                 <div class="form-group">
-                    <label class="form-label" for="minutos_ded">Minutos a deduzir</label>
+                    <label class="form-label" for="minutos_ded">Minutos a abater</label>
                     <input class="form-input" type="number" id="minutos_ded" name="minutos" min="1" max="43200"
                         placeholder="Ex: 480 (= 8h)" required />
                 </div>
                 <div class="form-group">
-                    <label class="form-label" for="data_registro">Data</label>
+                    <label class="form-label" for="data_registro">Data de referência</label>
                     <input class="form-input" type="date" id="data_registro" name="data_registro" required />
                 </div>
                 <div class="form-group">
-                    <label class="form-label" for="observacao">Observação</label>
-                    <input class="form-input" type="text" id="observacao" name="observacao" placeholder="Opcional…"
-                        maxlength="500" />
+                    <label class="form-label" for="observacao">
+                        Observação <span id="observacao-obrig" style="display:none;">(obrigatória)</span>
+                    </label>
+                    <input class="form-input" type="text" id="observacao" name="observacao"
+                        placeholder="Ex: Pagamento das horas extras de setembro/2026" maxlength="500" />
+                    <p class="form-aviso">
+                        <svg width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-.125em" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
+                        Este texto será exibido ao colaborador no extrato do banco de horas dele.
+                        Não escreva aqui observações internas.
+                    </p>
                 </div>
                 <div class="form-actions">
                     <button type="button" class="btn-cancel" onclick="closeModal('modal-deducao')">Cancelar</button>
                     <button type="submit" class="btn-submit">Registrar</button>
+                </div>
+            </form>
+        </div>
+    </div>
+    {% endif %}
+
+    <!-- Modal: Estornar lançamento -->
+    {% if pode_deducao %}
+    <div class="modal-overlay" id="modal-estorno">
+        <div class="modal-box">
+            <div class="modal-title">Estornar Lançamento</div>
+            <p class="modal-hint">
+                O lançamento não é apagado: entra uma linha de estorno devolvendo
+                <strong id="estorno-resumo">o saldo</strong> ao colaborador. As duas linhas
+                continuam visíveis no extrato dele.
+            </p>
+            <form method="POST" id="form-estorno">
+                <input type="hidden" name="mes" value="{{ mes }}" />
+                <input type="hidden" name="ano" value="{{ ano }}" />
+                <div class="form-group">
+                    <label class="form-label" for="motivo_estorno">Motivo do estorno (obrigatório)</label>
+                    <input class="form-input" type="text" id="motivo_estorno" name="motivo" required
+                        maxlength="500" placeholder="Ex: Lançado no colaborador errado" />
+                    <p class="form-aviso">
+                        <svg width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-.125em" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
+                        Também exibido ao colaborador.
+                    </p>
+                </div>
+                <div class="form-actions">
+                    <button type="button" class="btn-cancel" onclick="closeModal('modal-estorno')">Cancelar</button>
+                    <button type="submit" class="btn-submit">Confirmar estorno</button>
                 </div>
             </form>
         </div>
@@ -1080,6 +1263,33 @@
         document.querySelectorAll('.modal-overlay').forEach(el => {
             el.addEventListener('click', e => { if (e.target === el) el.classList.remove('open'); });
         });
+
+        // Pagamento em dinheiro exige valor e observação; folga não exige valor.
+        // O campo de valor só aparece quando faz sentido, e o `required` acompanha
+        // a visibilidade — campo obrigatório escondido trava o submit sem explicar.
+        function atualizarCamposAbatimento() {
+            var tipo = document.getElementById('deduction_type').value;
+            var ehPagamento = (tipo === 'pagamento');
+
+            var grupoValor = document.getElementById('grupo-valor');
+            var inputValor = document.getElementById('pagamento_valor');
+            grupoValor.style.display = ehPagamento ? '' : 'none';
+            inputValor.required = ehPagamento;
+            if (!ehPagamento) { inputValor.value = ''; }
+
+            var obs = document.getElementById('observacao');
+            obs.required = ehPagamento;
+            document.getElementById('observacao-obrig').style.display = ehPagamento ? '' : 'none';
+        }
+
+        function abrirEstorno(deducaoId, resumoHoras) {
+            var form = document.getElementById('form-estorno');
+            var fid = {{ dados.funcionario.id }};
+        form.action = '/rh/folha-ponto/' + fid + '/deducao/' + deducaoId + '/estornar';
+        document.getElementById('estorno-resumo').textContent = resumoHoras;
+        document.getElementById('motivo_estorno').value = '';
+        openModal('modal-estorno');
+        }
 
         function openEditModal(entryId, currentDatetime, mes, ano) {
             var form = document.getElementById('form-editar');

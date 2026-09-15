@@ -151,12 +151,18 @@ def historico():
             .all()
         )
 
+    # Extrato do banco de horas. Sem isto o card de saldo encolhe sozinho no dia
+    # em que a empresa paga as horas extras, sem nada na tela explicando por quê.
+    from app.services.ponto_service import PontoService
+    abatimentos = PontoService.listar_abatimentos(funcionario_id, inicio=inicio, fim=fim)
+
     return render_template(
         "ponto/index.html",
         funcionario=funcionario,
         days=days,
         entries_by_day=entries_by_day,
         today_entries=today_entries,
+        abatimentos=abatimentos,
         mes=mes,
         ano=ano,
         hoje=hoje,
@@ -308,6 +314,9 @@ def analise():
 
     # --- Stats ---
     total_min = sum(d.minutos_trabalhados for d in days)
+    # "Saldo do Mês" continua sendo o saldo gerado pelos DIAS. Abatimentos entram
+    # como linha separada logo abaixo — dobrar o significado deste número faria
+    # um pagamento de horas extras parecer que a pessoa trabalhou menos.
     total_saldo = sum(d.saldo_calculado_minutos for d in days)
     dias_ok = sum(1 for d in days if not d.needs_review)
     dias_revisar = sum(1 for d in days if d.needs_review)
@@ -340,6 +349,10 @@ def analise():
             "is_today":             d.shift_date == hoje,
         })
 
+    from app.services.ponto_service import PontoService
+    abatimentos = PontoService.listar_abatimentos(funcionario_id, inicio=inicio, fim=fim)
+    total_abatido = sum(a.minutos_abatidos for a in abatimentos)
+
     return render_template(
         "ponto/analise.html",
         funcionario=funcionario,
@@ -348,6 +361,8 @@ def analise():
         hoje=hoje,
         days=days,
         tabela_rows=tabela_rows,
+        abatimentos=abatimentos,
+        total_abatido=total_abatido,
         # stats
         total_min=total_min,
         total_saldo=total_saldo,
