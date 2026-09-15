@@ -857,29 +857,95 @@ class ReservaService(BaseService):
 
         return reserva
 
-    @staticmethod
-    def desconto_efetivo_pct(reserva: Reserva) -> float:
-        """Percentual de desconto efetivamente aplicado a uma reserva.
+    @classmethod
+    def _desconto_automatico_valor(cls, reserva: Reserva) -> float | None:
+        """Quanto de desconto o motor de preços reproduz sozinho para esta reserva.
 
-        Usa desconto_percentual_manual quando gravado. Caso contrário, deriva
-        da razão discount_amount/subtotal_amount — cobre reservas cujo desconto
-        veio embutido nos price_override enviados na criação (ex.: cupom do
-        plugin WordPress) e nunca foi capturado como percentual reutilizável.
-        Sem essa derivação, uma edição subsequente (mesmo que só troque o
-        status) recalcula os itens do zero e o desconto desaparece
-        silenciosamente, porque atualizar() só sabe herdar o campo percentual.
+        Recalcula o preço dos mesmos itens e datas com `manual_discount_percent=0`,
+        isolando o que vem das regras automáticas (antecipação, calendário,
+        `flat_discount_percent`). Cálculo puro — não grava nada.
+
+        Args:
+            reserva: Versão a reprecificar.
+
+        Returns:
+            Valor do desconto automático, ou None se não foi possível recalcular
+            (item removido do catálogo, fonte ausente, etc).
+        """
+        itens = [
+            {"item_id": link.item_id, "quantity": link.quantity}
+            for link in reserva.items
+            if link.deleted_at is None and link.item_id is not None
+        ]
+        if not itens or not reserva.source_id or not reserva.check_in_date:
+            return None
+        try:
+            preco = ReservaPricingService.calculate(
+                source_id=reserva.source_id,
+                check_in_date=reserva.check_in_date,
+                check_out_date=reserva.check_out_date or reserva.check_in_date,
+                items=itens,
+                category_id=reserva.category_id,
+                manual_discount_percent=0.0,
+            )
+            return float(preco["discount_amount"])
+        except Exception:
+            logger.warning(
+                "Não foi possível reprecificar a reserva %s para isolar o desconto "
+                "automático; caindo na razão bruta discount/subtotal.",
+                reserva.id, exc_info=True,
+            )
+            return None
+
+    @classmethod
+    def desconto_efetivo_pct(cls, reserva: Reserva) -> float:
+        """Percentual de desconto **manual** a repassar para a próxima versão.
+
+        Só interessa a parte que o motor de preços NÃO recria sozinho. Uma nova
+        versão sempre reprecifica do zero, e as regras automáticas (antecipação,
+        calendário, desconto plano) voltam a incidir por conta própria — somar o
+        desconto delas como se fosse manual aplica o mesmo abatimento duas vezes.
+
+        Ordem de resolução:
+            1. `desconto_percentual_manual` gravado → é a verdade, devolve direto.
+            2. Sem ele, devolve o **resíduo**: o desconto registrado menos o que
+               as regras automáticas reproduzem. Isso preserva desconto embutido
+               no `price_override` da criação (ex.: cupom do plugin WordPress),
+               que nunca virou percentual, sem duplicar o que é automático.
+            3. Se a reprecificação falhar, cai na razão bruta — o comportamento
+               antigo, que ao menos não perde o desconto.
+
+        Era exatamente o passo 2 que faltava: uma reserva com 40% de "Reserva
+        Antecipada" virava 80% ao mudar de status, porque os 40% automáticos
+        eram lidos como manuais e reaplicados sobre o desconto que o motor já
+        tinha recalculado.
 
         Args:
             reserva: Instância de Reserva a inspecionar.
 
         Returns:
-            Percentual de 0 a 100, arredondado a 2 casas. 0.0 se não há desconto.
+            Percentual de 0 a 100, arredondado a 2 casas. 0.0 se todo o desconto
+            registrado for reproduzível pelas regras automáticas.
         """
         if reserva.desconto_percentual_manual is not None:
             return float(reserva.desconto_percentual_manual)
-        if reserva.subtotal_amount and reserva.discount_amount and reserva.subtotal_amount > 0:
-            return round(float(reserva.discount_amount / reserva.subtotal_amount * 100), 2)
-        return 0.0
+
+        if not (reserva.subtotal_amount and reserva.discount_amount and reserva.subtotal_amount > 0):
+            return 0.0
+
+        subtotal = float(reserva.subtotal_amount)
+        registrado = float(reserva.discount_amount)
+
+        automatico = cls._desconto_automatico_valor(reserva)
+        if automatico is None:
+            return round(registrado / subtotal * 100, 2)
+
+        residual = registrado - automatico
+        # Tolerância de um centavo: arredondamentos do motor não devem virar
+        # um percentual manual fantasma de 0,01%.
+        if residual <= 0.01:
+            return 0.0
+        return round(residual / subtotal * 100, 2)
 
     @classmethod
     def historico_versoes(cls, reserva_id: int) -> list[Reserva]:
