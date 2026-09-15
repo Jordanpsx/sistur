@@ -523,6 +523,153 @@ class TestRegistrarAbatimentoHoras:
                     ator_id=f.id,
                 )
 
+    def test_pagamento_grava_valor_observacao_e_autor(self, app, db):
+        """Pagamento em dinheiro registra valor, texto ao colaborador e quem lançou."""
+        with app.app_context():
+            f = _criar_funcionario(db)
+            f.banco_horas_acumulado = 1200
+            db.session.commit()
+
+            ded = PontoService.registrar_abatimento_horas(
+                funcionario_id=f.id,
+                deduction_type="pagamento",
+                minutos=1200,
+                data_registro=datetime(2026, 9, 30).date(),
+                observacao="Pagamento das horas extras de setembro/2026",
+                ator_id=f.id,
+                pagamento_valor="500,00".replace(",", "."),
+            )
+
+            assert ded.deduction_type.value == "pagamento"
+            assert float(ded.pagamento_valor) == 500.00
+            assert ded.observacao == "Pagamento das horas extras de setembro/2026"
+            assert ded.criado_por_id == f.id
+            assert ded.eh_estorno is False
+
+            db.session.refresh(f)
+            assert f.banco_horas_acumulado == 0
+
+    def test_pagamento_sem_valor_recusa(self, app, db):
+        """Abater minutos sem dizer quanto foi pago torna o lançamento inconferível."""
+        with app.app_context():
+            f = _criar_funcionario(db)
+            f.banco_horas_acumulado = 600
+            db.session.commit()
+            with pytest.raises(ValueError, match="valor pago"):
+                PontoService.registrar_abatimento_horas(
+                    funcionario_id=f.id,
+                    deduction_type="pagamento",
+                    minutos=60,
+                    data_registro=datetime(2026, 9, 30).date(),
+                    observacao="Pagamento de setembro",
+                    ator_id=f.id,
+                )
+
+    def test_pagamento_sem_observacao_recusa(self, app, db):
+        """A observação é a única explicação que o colaborador recebe pela queda no saldo."""
+        with app.app_context():
+            f = _criar_funcionario(db)
+            f.banco_horas_acumulado = 600
+            db.session.commit()
+            with pytest.raises(ValueError, match="observação é obrigatória"):
+                PontoService.registrar_abatimento_horas(
+                    funcionario_id=f.id,
+                    deduction_type="pagamento",
+                    minutos=60,
+                    data_registro=datetime(2026, 9, 30).date(),
+                    observacao="   ",
+                    ator_id=f.id,
+                    pagamento_valor="100.00",
+                )
+
+    def test_saldo_insuficiente_recusa(self, app, db):
+        """Não se paga 20h a quem tem 2h — sendo dinheiro, o erro sai antes de alguém ver."""
+        with app.app_context():
+            f = _criar_funcionario(db)
+            f.banco_horas_acumulado = 120
+            db.session.commit()
+            with pytest.raises(ValueError, match="Saldo insuficiente"):
+                PontoService.registrar_abatimento_horas(
+                    funcionario_id=f.id,
+                    deduction_type="pagamento",
+                    minutos=1200,
+                    data_registro=datetime(2026, 9, 30).date(),
+                    observacao="Pagamento indevido",
+                    ator_id=f.id,
+                    pagamento_valor="500.00",
+                )
+            db.session.refresh(f)
+            assert f.banco_horas_acumulado == 120
+
+    def test_abater_saldo_exato_e_permitido(self, app, db):
+        """O limite é o saldo, inclusive — abater tudo zera e não levanta erro."""
+        with app.app_context():
+            f = _criar_funcionario(db)
+            f.banco_horas_acumulado = 480
+            db.session.commit()
+            PontoService.registrar_abatimento_horas(
+                funcionario_id=f.id,
+                deduction_type="pagamento",
+                minutos=480,
+                data_registro=datetime(2026, 9, 30).date(),
+                observacao="Pagamento integral",
+                ator_id=f.id,
+                pagamento_valor="200.00",
+            )
+            db.session.refresh(f)
+            assert f.banco_horas_acumulado == 0
+
+    def test_tipos_antigos_da_ui_dao_erro_legivel(self, app, db):
+        """Os tipos que o formulário antigo enviava devem falhar com mensagem útil.
+
+        Regressão do defeito que manteve a função inoperante: o menu oferecia
+        'ferias', 'atestado' e afins, e o erro que chegava ao operador era a
+        repr crua do Python.
+        """
+        with app.app_context():
+            f = _criar_funcionario(db)
+            f.banco_horas_acumulado = 600
+            db.session.commit()
+            for tipo in ("ferias", "atestado", "licenca", "falta_justificada"):
+                with pytest.raises(ValueError, match="Tipos aceitos"):
+                    PontoService.registrar_abatimento_horas(
+                        funcionario_id=f.id,
+                        deduction_type=tipo,
+                        minutos=60,
+                        data_registro=datetime(2026, 9, 30).date(),
+                        observacao="x",
+                        ator_id=f.id,
+                    )
+
+    def test_auditoria_registra_valor_observacao_e_autor(self, app, db):
+        """A trilha de um evento financeiro precisa carregar valor e justificativa."""
+        with app.app_context():
+            f = _criar_funcionario(db)
+            f.banco_horas_acumulado = 900
+            db.session.commit()
+
+            ded = PontoService.registrar_abatimento_horas(
+                funcionario_id=f.id,
+                deduction_type="pagamento",
+                minutos=900,
+                data_registro=datetime(2026, 9, 30).date(),
+                observacao="Pagamento set/2026",
+                ator_id=f.id,
+                pagamento_valor="375.50",
+            )
+
+            log = (
+                db.session.query(AuditLog)
+                .filter_by(action=AuditAction.create, entity_id=ded.id, module="ponto_abatimento")
+                .one()
+            )
+            assert log.new_state["pagamento_valor"] == "375.50"
+            assert log.new_state["observacao"] == "Pagamento set/2026"
+            assert log.new_state["criado_por_id"] == f.id
+            assert log.new_state["data_registro"] == "2026-09-30"
+            assert log.new_state["saldo_anterior"] == 900
+            assert log.new_state["saldo_novo"] == 0
+
     def test_audit_log_criado(self, app, db):
         with app.app_context():
             f = _criar_funcionario(db)
@@ -544,6 +691,221 @@ class TestRegistrarAbatimentoHoras:
             assert log.new_state["minutos"] == 60
             assert log.new_state["saldo_anterior"] == 120
             assert log.new_state["saldo_novo"] == 60
+
+
+class TestEstornarAbatimento:
+    """Estorno por contra-lançamento — nada é apagado, o saldo volta."""
+
+    @staticmethod
+    def _pagamento(db, f, minutos=1200, valor="500.00"):
+        return PontoService.registrar_abatimento_horas(
+            funcionario_id=f.id,
+            deduction_type="pagamento",
+            minutos=minutos,
+            data_registro=datetime(2026, 9, 30).date(),
+            observacao="Pagamento das horas extras de setembro/2026",
+            ator_id=f.id,
+            pagamento_valor=valor,
+        )
+
+    def test_estorno_devolve_saldo_e_cria_linha_inversa(self, app, db):
+        with app.app_context():
+            f = _criar_funcionario(db)
+            f.banco_horas_acumulado = 1200
+            db.session.commit()
+
+            original = self._pagamento(db, f)
+            db.session.refresh(f)
+            assert f.banco_horas_acumulado == 0
+
+            estorno = PontoService.estornar_abatimento(
+                deduction_id=original.id,
+                motivo="Lançado no colaborador errado",
+                ator_id=f.id,
+            )
+
+            assert estorno.minutos_abatidos == -1200
+            assert float(estorno.pagamento_valor) == -500.00
+            assert estorno.estorno_de_id == original.id
+            assert estorno.eh_estorno is True
+            assert estorno.observacao == "Lançado no colaborador errado"
+
+            db.session.refresh(f)
+            assert f.banco_horas_acumulado == 1200
+
+    def test_original_permanece_visivel_e_marcado(self, app, db):
+        """O lançamento errado não some — o extrato mostra o par erro + correção."""
+        with app.app_context():
+            f = _criar_funcionario(db)
+            f.banco_horas_acumulado = 1200
+            db.session.commit()
+
+            original = self._pagamento(db, f)
+            PontoService.estornar_abatimento(
+                deduction_id=original.id, motivo="Valor errado", ator_id=f.id,
+            )
+
+            linhas = PontoService.listar_abatimentos(f.id)
+            assert len(linhas) == 2
+            db.session.refresh(original)
+            assert original.estornado is True
+
+    def test_invariante_do_saldo_sobrevive_ao_recalculo(self, app, db):
+        """`recalcular_banco_global` não precisa filtrar nada: a soma se anula sozinha.
+
+        É a razão de o estorno ser contra-lançamento e não um status — nenhuma
+        agregação precisou ganhar cláusula nova, então não há o risco de uma
+        delas ser lembrada e a outra esquecida.
+        """
+        with app.app_context():
+            f = _criar_funcionario(db)
+            data = datetime(2026, 1, 15, tzinfo=timezone.utc)
+            PontoService.registrar_batida(f.id, data.replace(hour=8), ator_id=f.id)
+            PontoService.registrar_batida(f.id, data.replace(hour=17), ator_id=f.id)
+
+            saldo_antes = PontoService.recalcular_banco_global(f.id, ator_id=f.id)
+
+            original = self._pagamento(db, f, minutos=saldo_antes, valor="100.00")
+            assert PontoService.recalcular_banco_global(f.id, ator_id=f.id) == 0
+
+            PontoService.estornar_abatimento(
+                deduction_id=original.id, motivo="Erro de digitação", ator_id=f.id,
+            )
+            assert PontoService.recalcular_banco_global(f.id, ator_id=f.id) == saldo_antes
+
+    def test_estorno_duplo_recusado(self, app, db):
+        with app.app_context():
+            f = _criar_funcionario(db)
+            f.banco_horas_acumulado = 1200
+            db.session.commit()
+            original = self._pagamento(db, f)
+            PontoService.estornar_abatimento(
+                deduction_id=original.id, motivo="Primeiro estorno", ator_id=f.id,
+            )
+            with pytest.raises(ValueError, match="já foi estornado"):
+                PontoService.estornar_abatimento(
+                    deduction_id=original.id, motivo="Segundo estorno", ator_id=f.id,
+                )
+
+    def test_nao_estorna_um_estorno(self, app, db):
+        with app.app_context():
+            f = _criar_funcionario(db)
+            f.banco_horas_acumulado = 1200
+            db.session.commit()
+            original = self._pagamento(db, f)
+            estorno = PontoService.estornar_abatimento(
+                deduction_id=original.id, motivo="Erro", ator_id=f.id,
+            )
+            with pytest.raises(ValueError, match="já é um estorno"):
+                PontoService.estornar_abatimento(
+                    deduction_id=estorno.id, motivo="Desfazer o desfazer", ator_id=f.id,
+                )
+
+    def test_motivo_obrigatorio(self, app, db):
+        with app.app_context():
+            f = _criar_funcionario(db)
+            f.banco_horas_acumulado = 1200
+            db.session.commit()
+            original = self._pagamento(db, f)
+            with pytest.raises(ValueError, match="motivo do estorno"):
+                PontoService.estornar_abatimento(
+                    deduction_id=original.id, motivo="  ", ator_id=f.id,
+                )
+            db.session.refresh(f)
+            assert f.banco_horas_acumulado == 0
+
+    def test_lancamento_inexistente(self, app, db):
+        with app.app_context():
+            _criar_funcionario(db)
+            with pytest.raises(ValueError, match="não encontrado"):
+                PontoService.estornar_abatimento(
+                    deduction_id=99999, motivo="Qualquer", ator_id=1,
+                )
+
+    def test_auditoria_do_estorno(self, app, db):
+        with app.app_context():
+            f = _criar_funcionario(db)
+            f.banco_horas_acumulado = 1200
+            db.session.commit()
+            original = self._pagamento(db, f)
+            estorno = PontoService.estornar_abatimento(
+                deduction_id=original.id, motivo="Colaborador errado", ator_id=f.id,
+            )
+            log = (
+                db.session.query(AuditLog)
+                .filter_by(
+                    action=AuditAction.create,
+                    entity_id=estorno.id,
+                    module="ponto_abatimento_estorno",
+                )
+                .one()
+            )
+            assert log.new_state["estorno_de_id"] == original.id
+            assert log.new_state["minutos_devolvidos"] == 1200
+            assert log.new_state["valor_estornado"] == "500.00"
+            assert log.new_state["motivo"] == "Colaborador errado"
+            assert log.new_state["saldo_anterior"] == 0
+            assert log.new_state["saldo_novo"] == 1200
+
+
+class TestListarAbatimentos:
+    """Leitura que alimenta o extrato do colaborador e o painel do RH."""
+
+    def test_filtra_por_periodo_e_ordena(self, app, db):
+        with app.app_context():
+            f = _criar_funcionario(db)
+            f.banco_horas_acumulado = 3000
+            db.session.commit()
+
+            for dia in (5, 20):
+                PontoService.registrar_abatimento_horas(
+                    funcionario_id=f.id,
+                    deduction_type="pagamento",
+                    minutos=60,
+                    data_registro=datetime(2026, 9, dia).date(),
+                    observacao=f"Pagamento dia {dia}",
+                    ator_id=f.id,
+                    pagamento_valor="50.00",
+                )
+            PontoService.registrar_abatimento_horas(
+                funcionario_id=f.id,
+                deduction_type="folga",
+                minutos=60,
+                data_registro=datetime(2026, 10, 3).date(),
+                observacao="Folga de outubro",
+                ator_id=f.id,
+            )
+
+            setembro = PontoService.listar_abatimentos(
+                f.id, inicio=datetime(2026, 9, 1).date(), fim=datetime(2026, 10, 1).date(),
+            )
+            assert len(setembro) == 2
+            # Mais recente primeiro
+            assert setembro[0].data_registro.day == 20
+            assert setembro[1].data_registro.day == 5
+
+            assert len(PontoService.listar_abatimentos(f.id)) == 3
+
+    def test_estorno_aparece_logo_abaixo_do_original(self, app, db):
+        """Mesma data → ordem por id, para o par erro+correção ficar junto."""
+        with app.app_context():
+            f = _criar_funcionario(db)
+            f.banco_horas_acumulado = 1200
+            db.session.commit()
+            original = PontoService.registrar_abatimento_horas(
+                funcionario_id=f.id,
+                deduction_type="pagamento",
+                minutos=1200,
+                data_registro=datetime(2026, 9, 30).date(),
+                observacao="Pagamento set/2026",
+                ator_id=f.id,
+                pagamento_valor="500.00",
+            )
+            estorno = PontoService.estornar_abatimento(
+                deduction_id=original.id, motivo="Erro", ator_id=f.id,
+            )
+            linhas = PontoService.listar_abatimentos(f.id)
+            assert [l.id for l in linhas] == [original.id, estorno.id]
 
 
 # ---------------------------------------------------------------------------

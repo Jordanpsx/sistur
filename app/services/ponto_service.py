@@ -881,13 +881,41 @@ class PontoService(BaseService):
         ator_id: int,
         pagamento_valor=None,
     ) -> "TimeBankDeduction": # type: ignore[name-defined]  # noqa: F821
+        """Lança um abatimento no banco de horas — folga compensatória ou pagamento.
+
+        Cria a linha em `TimeBankDeduction` e debita `banco_horas_acumulado` por
+        delta, na mesma transação. O lançamento é visível ao colaborador no extrato
+        do portal, então `observacao` é texto para ele, não nota interna.
+
+        Regras de pagamento em dinheiro (`deduction_type="pagamento"`):
+            - `pagamento_valor` é obrigatório e deve ser positivo. Abater minutos
+              sem registrar quanto foi pago torna o lançamento inconferível contra
+              a folha.
+            - `observacao` é obrigatória. É a única explicação que o colaborador
+              recebe para a queda no saldo dele.
+
+        Args:
+            funcionario_id: PK do colaborador que terá o saldo abatido.
+            deduction_type: Valor de `DeductionType` — "folga" ou "pagamento".
+            minutos: Minutos a abater. Deve ser positivo e caber no saldo atual.
+            data_registro: Data de referência do lançamento (`date`).
+            observacao: Texto exibido ao colaborador. Obrigatório em pagamento.
+            ator_id: Quem está lançando — gravado na linha e na auditoria.
+            pagamento_valor: Valor em R$. Obrigatório em pagamento.
+
+        Returns:
+            A instância de `TimeBankDeduction` persistida.
+
+        Raises:
+            ValueError: Minutos não positivos, tipo inválido, funcionário não
+                encontrado, saldo insuficiente, ou campos obrigatórios de
+                pagamento ausentes.
         """
-        Registra um pagamento de banco de horas ou desconto por folga.
-        Isso reduz o saldo da variável em cache no Funcionario e adiciona 
-        o registro em TimeBankDeduction.
-        """
+        from decimal import Decimal, InvalidOperation
+
         from app.models.funcionario import Funcionario
         from app.models.ponto import TimeBankDeduction, DeductionType
+        from app.services.banco_horas_service import BancoDeHorasService
 
         if minutos <= 0:
             raise ValueError("Minutos de abatimento devem ser maiores que zero.")
@@ -896,19 +924,64 @@ class PontoService(BaseService):
         if not funcionario:
             raise ValueError("Funcionário não encontrado.")
 
-        ded_type = DeductionType(deduction_type)
+        try:
+            ded_type = DeductionType(deduction_type)
+        except ValueError:
+            validos = ", ".join(d.value for d in DeductionType)
+            raise ValueError(
+                f"Tipo de abatimento inválido: {deduction_type!r}. "
+                f"Tipos aceitos: {validos}."
+            ) from None
+
+        observacao = (observacao or "").strip()
+        valor_decimal = None
+
+        if ded_type == DeductionType.pagamento:
+            # Pagamento é evento financeiro: sem valor não dá para conferir contra
+            # a folha, e sem observação o colaborador vê o saldo cair sem motivo.
+            if not observacao:
+                raise ValueError(
+                    "A observação é obrigatória no pagamento de horas — "
+                    "ela é exibida ao colaborador como justificativa do abatimento."
+                )
+            if pagamento_valor is None or str(pagamento_valor).strip() == "":
+                raise ValueError(
+                    "Informe o valor pago em R$ para registrar um pagamento de horas."
+                )
+            try:
+                valor_decimal = Decimal(str(pagamento_valor))
+            except (InvalidOperation, ValueError):
+                raise ValueError("Valor pago inválido.") from None
+            if valor_decimal <= 0:
+                raise ValueError("O valor pago deve ser maior que zero.")
+        elif pagamento_valor is not None and str(pagamento_valor).strip() != "":
+            try:
+                valor_decimal = Decimal(str(pagamento_valor))
+            except (InvalidOperation, ValueError):
+                raise ValueError("Valor pago inválido.") from None
+
+        # Trava de saldo: não se abate o que não existe. Sem isto nada impede
+        # pagar 40h a quem tem 2h — e, sendo dinheiro, o erro sai antes de
+        # alguém perceber.
+        saldo_atual = int(funcionario.banco_horas_acumulado or 0)
+        if minutos > saldo_atual:
+            raise ValueError(
+                "Saldo insuficiente no banco de horas: o colaborador tem "
+                f"{BancoDeHorasService.formatar_minutos(saldo_atual)} disponíveis "
+                f"e o lançamento pede {BancoDeHorasService.formatar_minutos(minutos)}."
+            )
 
         deduction = TimeBankDeduction(
             funcionario_id=funcionario_id,
             deduction_type=ded_type,
             minutos_abatidos=minutos,
             data_registro=data_registro,
-            pagamento_valor=pagamento_valor,
-            observacao=observacao
+            pagamento_valor=valor_decimal,
+            observacao=observacao or None,
+            criado_por_id=ator_id,
         )
 
-        old_banco = funcionario.banco_horas_acumulado
-        funcionario.banco_horas_acumulado -= minutos
+        funcionario.banco_horas_acumulado = saldo_atual - minutos
 
         db.session.add(deduction)
         db.session.flush()
@@ -920,11 +993,157 @@ class PontoService(BaseService):
                 "funcionario_id": funcionario_id,
                 "deduction_type": ded_type.value,
                 "minutos": minutos,
-                "saldo_anterior": old_banco,
-                "saldo_novo": funcionario.banco_horas_acumulado
+                "data_registro": data_registro.isoformat() if data_registro else None,
+                "pagamento_valor": str(valor_decimal) if valor_decimal is not None else None,
+                "observacao": observacao or None,
+                "criado_por_id": ator_id,
+                "saldo_anterior": saldo_atual,
+                "saldo_novo": funcionario.banco_horas_acumulado,
             },
             actor_id=ator_id,
         )
 
         db.session.commit()
         return deduction
+
+    @staticmethod
+    def estornar_abatimento(
+        deduction_id: int,
+        motivo: str,
+        ator_id: int,
+    ) -> "TimeBankDeduction": # type: ignore[name-defined]  # noqa: F821
+        """Desfaz um abatimento por contra-lançamento, devolvendo o saldo.
+
+        Nada é apagado: entra uma segunda linha apontando para a original via
+        `estorno_de_id`, com minutos e valor invertidos. As duas aparecem no
+        extrato do colaborador — o lançamento errado e a correção — em vez de o
+        saldo simplesmente mudar sozinho.
+
+        Como a linha de estorno soma negativo, a invariante
+        `Σ dias − Σ abatimentos` volta ao valor anterior sem que
+        `recalcular_banco_global` precise filtrar nada.
+
+        Estorno significa "este lançamento não deveria existir". Não serve para
+        registrar devolução de dinheiro efetivamente pago — isso é lançamento novo.
+
+        Args:
+            deduction_id: PK do lançamento a desfazer.
+            motivo: Justificativa, exibida ao colaborador. Obrigatória.
+            ator_id: Quem está estornando.
+
+        Returns:
+            A linha de estorno criada.
+
+        Raises:
+            ValueError: Lançamento não encontrado, já estornado, se for ele
+                próprio um estorno, ou motivo vazio.
+        """
+        from app.models.funcionario import Funcionario
+        from app.models.ponto import TimeBankDeduction
+
+        motivo = (motivo or "").strip()
+        if not motivo:
+            raise ValueError(
+                "Informe o motivo do estorno — ele é exibido ao colaborador "
+                "junto do lançamento corrigido."
+            )
+
+        original = db.session.get(TimeBankDeduction, deduction_id)
+        if not original:
+            raise ValueError("Lançamento de banco de horas não encontrado.")
+
+        if original.estorno_de_id is not None:
+            raise ValueError("Não é possível estornar uma linha que já é um estorno.")
+
+        ja_estornado = (
+            db.session.query(TimeBankDeduction)
+            .filter(TimeBankDeduction.estorno_de_id == original.id)
+            .first()
+        )
+        if ja_estornado:
+            raise ValueError("Este lançamento já foi estornado.")
+
+        funcionario = db.session.get(Funcionario, original.funcionario_id)
+        if not funcionario:
+            raise ValueError("Funcionário não encontrado.")
+
+        saldo_anterior = int(funcionario.banco_horas_acumulado or 0)
+        valor_invertido = (
+            -original.pagamento_valor if original.pagamento_valor is not None else None
+        )
+
+        estorno = TimeBankDeduction(
+            funcionario_id=original.funcionario_id,
+            deduction_type=original.deduction_type,
+            minutos_abatidos=-original.minutos_abatidos,
+            data_registro=original.data_registro,
+            pagamento_valor=valor_invertido,
+            observacao=motivo,
+            criado_por_id=ator_id,
+            estorno_de_id=original.id,
+        )
+
+        funcionario.banco_horas_acumulado = saldo_anterior + original.minutos_abatidos
+
+        db.session.add(estorno)
+        db.session.flush()
+
+        AuditService.log_create(
+            "ponto_abatimento_estorno",
+            entity_id=estorno.id,
+            new_state={
+                "estorno_de_id": original.id,
+                "funcionario_id": original.funcionario_id,
+                "deduction_type": original.deduction_type.value,
+                "minutos_devolvidos": original.minutos_abatidos,
+                "valor_estornado": (
+                    str(original.pagamento_valor)
+                    if original.pagamento_valor is not None else None
+                ),
+                "motivo": motivo,
+                "criado_por_id": ator_id,
+                "saldo_anterior": saldo_anterior,
+                "saldo_novo": funcionario.banco_horas_acumulado,
+            },
+            actor_id=ator_id,
+        )
+
+        db.session.commit()
+        return estorno
+
+    @staticmethod
+    def listar_abatimentos(
+        funcionario_id: int,
+        inicio=None,
+        fim=None,
+    ) -> list["TimeBankDeduction"]: # type: ignore[name-defined]  # noqa: F821
+        """Lista os lançamentos de banco de horas de um colaborador.
+
+        Alimenta tanto o extrato do portal do colaborador quanto o painel do RH
+        na folha de ponto. Estornos vêm junto — é justamente o par
+        lançamento + correção que explica a variação do saldo.
+
+        Args:
+            funcionario_id: PK do colaborador.
+            inicio: Data inicial inclusiva (`date`), ou None para não filtrar.
+            fim: Data final **exclusiva** (`date`), ou None para não filtrar.
+
+        Returns:
+            Lista ordenada por data de referência decrescente e, dentro do mesmo
+            dia, por id crescente — assim o estorno aparece logo abaixo do
+            lançamento que ele corrige.
+        """
+        from app.models.ponto import TimeBankDeduction
+
+        query = db.session.query(TimeBankDeduction).filter(
+            TimeBankDeduction.funcionario_id == funcionario_id
+        )
+        if inicio is not None:
+            query = query.filter(TimeBankDeduction.data_registro >= inicio)
+        if fim is not None:
+            query = query.filter(TimeBankDeduction.data_registro < fim)
+
+        return query.order_by(
+            TimeBankDeduction.data_registro.desc(),
+            TimeBankDeduction.id.asc(),
+        ).all()

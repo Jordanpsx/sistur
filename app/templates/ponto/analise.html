@@ -380,6 +380,41 @@
             font-weight: 600;
         }
 
+        .abat-card { margin-bottom: 1.5rem; }
+        .abat-total {
+            font-size: .8rem;
+            color: var(--slate-500);
+            display: inline-flex;
+            align-items: baseline;
+            gap: .35rem;
+        }
+        .abat-list { list-style: none; display: flex; flex-direction: column; gap: .5rem; margin: 0; padding: 0; }
+        .abat-item {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: baseline;
+            gap: .5rem;
+            padding: .5rem .25rem;
+            border-bottom: 1px solid var(--c-border);
+            font-size: .85rem;
+        }
+        .abat-item:last-child { border-bottom: 0; }
+        .abat-item__data {
+            font-family: var(--font-mono, monospace);
+            color: var(--slate-500);
+            flex: none;
+        }
+        .abat-item__tipo { color: var(--slate-700); flex: 1 1 12rem; min-width: 0; }
+        .abat-item__obs {
+            display: block;
+            color: var(--slate-500);
+            font-style: normal;
+            font-size: .8rem;
+            line-height: 1.45;
+            margin-top: .15rem;
+            word-break: break-word;
+        }
+
         .saldo-cell {
             font-family: var(--font-mono); font-variant-numeric: tabular-nums;
             font-weight: 700;
@@ -578,6 +613,54 @@
         </div>
 
         </div>
+
+        {# ── Abatimentos do mês ────────────────────────────────────────────
+           Linha própria, e não embutida no "Saldo do Mês": um pagamento de horas
+           extras não significa que a pessoa trabalhou menos naquele mês. #}
+        {% if abatimentos %}
+        <div class="card abat-card">
+            <div class="card__header">
+                <span class="card__title">
+                    <svg width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-.125em" aria-hidden="true"><rect x="2" y="7" width="20" height="14" rx="2" ry="2"/><path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"/></svg>
+                    Abatimentos do Banco de Horas
+                </span>
+                <span class="abat-total">
+                    {% if total_abatido > 0 %}
+                    <span class="saldo-cell saldo-cell--neg">-{{ total_abatido//60 }}h{{ '%02d'|format(total_abatido%60) }}</span>
+                    {% elif total_abatido < 0 %}{% set ta = -total_abatido %}
+                    <span class="saldo-cell saldo-cell--pos">+{{ ta//60 }}h{{ '%02d'|format(ta%60) }}</span>
+                    {% else %}
+                    <span class="saldo-cell saldo-cell--zero">0h00</span>
+                    {% endif %}
+                    no mês
+                </span>
+            </div>
+            <div class="card__body">
+                <ul class="abat-list">
+                    {% for a in abatimentos %}
+                    {% set m = a.minutos_abatidos %}
+                    <li class="abat-item">
+                        <span class="abat-item__data">{{ a.data_registro.strftime('%d/%m') }}</span>
+                        <span class="abat-item__tipo">
+                            {% if a.eh_estorno %}Estorno
+                            {% elif a.deduction_type.value == 'pagamento' %}Pagamento em dinheiro
+                            {% else %}Folga compensatória{% endif %}
+                            {% if a.pagamento_valor is not none %}
+                            · R$ {{ ('%.2f'|format(a.pagamento_valor|float|abs))|replace('.', ',') }}
+                            {% endif %}
+                            {% if a.observacao %}<em class="abat-item__obs">{{ a.observacao }}</em>{% endif %}
+                        </span>
+                        {% if m < 0 %}
+                        <span class="saldo-cell saldo-cell--pos">+{{ (-m)//60 }}h{{ '%02d'|format((-m)%60) }}</span>
+                        {% else %}
+                        <span class="saldo-cell saldo-cell--neg">-{{ m//60 }}h{{ '%02d'|format(m%60) }}</span>
+                        {% endif %}
+                    </li>
+                    {% endfor %}
+                </ul>
+            </div>
+        </div>
+        {% endif %}
 
         <!-- ── CHARTS ROW ── -->
         {% if days %}

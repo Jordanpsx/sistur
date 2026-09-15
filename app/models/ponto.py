@@ -248,8 +248,30 @@ class TimeDay(db.Model):
 # ---------------------------------------------------------------------------
 
 class TimeBankDeduction(db.Model):
-    """
-    Registro de abatimento do banco de horas global (folga ou pagamento em dinheiro).
+    """Lançamento no banco de horas global — folga compensatória ou pagamento em dinheiro.
+
+    Nada nesta tabela é apagado ou editado. Um lançamento errado é desfeito por
+    **contra-lançamento**: uma segunda linha, apontando para a primeira via
+    `estorno_de_id`, com `minutos_abatidos` e `pagamento_valor` invertidos.
+
+    A vantagem é que a invariante do saldo continua valendo sem nenhuma cláusula
+    extra nas agregações:
+
+        banco_horas_acumulado = Σ TimeDay.saldo_final_minutos
+                                − Σ TimeBankDeduction.minutos_abatidos
+
+    Com o estorno somando −N, a soma volta sozinha ao valor anterior. `PontoService.
+    recalcular_banco_global` e o detector de divergência do `RHService` continuam
+    corretos sem alteração — e não existe o risco clássico de um filtro de status
+    ser lembrado num lugar e esquecido no outro.
+
+    Sinais:
+        minutos_abatidos > 0  → lançamento normal (consome saldo)
+        minutos_abatidos < 0  → estorno (devolve saldo); `estorno_de_id` preenchido
+
+    O colaborador vê estas linhas no próprio portal, com a `observacao` escrita
+    pelo operador — por isso ela é obrigatória em lançamentos de pagamento e nunca
+    deve conter nota interna.
     """
     __tablename__ = "sistur_timebank_deductions"
 
@@ -267,13 +289,34 @@ class TimeBankDeduction(db.Model):
         nullable=False,
     )
 
+    # Positivo consome saldo; negativo devolve (linha de estorno).
     minutos_abatidos = db.Column(db.Integer, nullable=False)
-    
+
     data_registro = db.Column(db.Date, nullable=False, index=True)
-    
-    pagamento_valor = db.Column(db.Numeric(10, 2), nullable=True) # Opcional: R$ pago
-    
+
+    # Valor em R$ quando deduction_type == pagamento. Negativo na linha de estorno,
+    # para que a soma de valores pagos também volte a zero ao desfazer.
+    pagamento_valor = db.Column(db.Numeric(10, 2), nullable=True)
+
+    # Texto exibido AO COLABORADOR no extrato do portal. Obrigatório em pagamento.
     observacao = db.Column(db.String(500), nullable=True)
+
+    # Quem lançou. Fica na própria linha (e não só no AuditLog) porque o extrato
+    # do colaborador mostra o responsável junto do lançamento.
+    criado_por_id = db.Column(
+        db.Integer,
+        db.ForeignKey("sistur_funcionarios.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+
+    # Preenchido apenas na linha de estorno, apontando para o lançamento desfeito.
+    estorno_de_id = db.Column(
+        db.Integer,
+        db.ForeignKey("sistur_timebank_deductions.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
 
     criado_em = db.Column(
         db.DateTime,
@@ -287,6 +330,31 @@ class TimeBankDeduction(db.Model):
         foreign_keys=[funcionario_id],
         lazy="select",
     )
+
+    criado_por = db.relationship(
+        "Funcionario",
+        foreign_keys=[criado_por_id],
+        lazy="select",
+    )
+
+    # Lançamento original (a partir da linha de estorno) e seu inverso.
+    estorno_de = db.relationship(
+        "TimeBankDeduction",
+        remote_side=[id],
+        foreign_keys=[estorno_de_id],
+        backref=db.backref("estornos", lazy="select"),
+        lazy="select",
+    )
+
+    @property
+    def eh_estorno(self) -> bool:
+        """True quando esta linha é o contra-lançamento de outra."""
+        return self.estorno_de_id is not None
+
+    @property
+    def estornado(self) -> bool:
+        """True quando já existe um contra-lançamento desfazendo esta linha."""
+        return bool(self.estornos)
 
     def __repr__(self) -> str:
         return (
