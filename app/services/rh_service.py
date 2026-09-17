@@ -470,12 +470,24 @@ class RHService(BaseService):
               Cada linha:
                 shift_date, dia_semana, clock_in, lunch_start, lunch_end,
                 clock_out, minutos_trabalhados, expected_minutes_snapshot,
-                saldo_calculado_minutos, status, needs_review, time_day_id.
+                saldo_calculado_minutos, status, needs_review, time_day_id,
+                folga_compensatoria (bool), folga_minutos (int),
+                esperado_exibido_minutos (int), desvio_minutos (int).
               Os campos de batida são instâncias de TimeEntry ou None.
             - total_minutos_trabalhados (int): soma dos minutos trabalhados.
-            - total_saldo_minutos (int): soma dos saldos calculados do mês.
-            - total_expected_minutos (int): soma dos minutos esperados.
+            - total_saldo_minutos (int): soma dos desvios **exibidos** — já
+              com as folgas compensatórias cobradas.
+            - total_expected_minutos (int): soma das jornadas **exibidas** —
+              inclui a jornada dos dias trocados por folga.
             - dias_com_revisao (int): contagem de dias com needs_review=True.
+
+        Folga compensatória: no banco, o dia fica zerado e a jornada sai por um
+        `TimeBankDeduction` à parte — é o que evita cobrar a folga duas vezes.
+        Mas a folha é o documento que o colaborador assina; se ela mostrasse o
+        dia zerado, a folga pareceria não ter custado nada. Por isso a linha
+        exibe a jornada do dia como coberta pela folga (`esperado_exibido`) e o
+        desvio já descontado (`desvio = saldo do dia − folga`). Assim a conta
+        fecha na própria folha: trabalhadas − esperadas = saldo do mês.
 
         Raises:
             ValueError: Se o funcionário não for encontrado.
@@ -525,9 +537,14 @@ class RHService(BaseService):
             False: "OK",
         }
 
+        from app.services.ponto_service import PontoService
+
+        folgas = PontoService.folgas_compensatorias_no_periodo(funcionario_id, inicio, fim)
+
         linhas = []
         for d in days:
             entries = entries_by_day.get(d.shift_date, [])
+            folga_min = folgas.get(d.shift_date, 0)
 
             # Mapeia tipo → primeiro TimeEntry daquele tipo
             by_type: dict[str, "TimeEntry"] = {}  # type: ignore[name-defined]
@@ -549,11 +566,15 @@ class RHService(BaseService):
                 "status":                 _STATUS_LABELS[d.needs_review],
                 "needs_review":           d.needs_review,
                 "time_day_id":            d.id,
+                "folga_compensatoria":    folga_min > 0,
+                "folga_minutos":          folga_min,
+                "esperado_exibido_minutos": d.expected_minutes_snapshot + folga_min,
+                "desvio_minutos":         d.saldo_calculado_minutos - folga_min,
             })
 
         total_minutos_trabalhados = sum(d.minutos_trabalhados for d in days)
-        total_saldo_minutos = sum(d.saldo_calculado_minutos for d in days)
-        total_expected_minutos = sum(d.expected_minutes_snapshot for d in days)
+        total_saldo_minutos = sum(linha["desvio_minutos"] for linha in linhas)
+        total_expected_minutos = sum(linha["esperado_exibido_minutos"] for linha in linhas)
         dias_com_revisao = sum(1 for d in days if d.needs_review)
 
         return {

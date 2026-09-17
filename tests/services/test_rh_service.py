@@ -319,6 +319,82 @@ class TestFolhaPontoMes:
         assert res["total_saldo_minutos"] == 0
         assert res["total_expected_minutos"] == 960
 
+    def test_folga_compensatoria_aparece_e_e_cobrada_na_folha(self, app, db):
+        """Caso relatado (PDF de set/2026): a folga precisa aparecer e custar na folha.
+
+        No banco o dia fica zerado e a jornada sai por um lançamento à parte.
+        Sem esta montagem, o PDF mostrava 16/09 como 0h00/+0h00 e o saldo do
+        mês +6h59 — como se a folga não tivesse sido descontada.
+        """
+        from app.models.ponto import DeductionType, TimeBankDeduction
+
+        with app.app_context():
+            f = _func("Folga", _CPF_BASE)
+            _time_day(f.id, date(2026, 9, 15), trabalhados=779, saldo=419, expected=360)
+            _time_day(f.id, date(2026, 9, 16), trabalhados=0, saldo=0, expected=0)
+            _db.session.add(TimeBankDeduction(
+                funcionario_id=f.id, deduction_type=DeductionType.folga,
+                minutos_abatidos=360, data_registro=date(2026, 9, 16),
+            ))
+            _db.session.commit()
+            res = RHService.folha_ponto_mes(f.id, 2026, 9)
+
+        dia_normal, dia_folga = res["linhas"]
+        assert dia_normal["folga_compensatoria"] is False
+        assert dia_normal["desvio_minutos"] == 419
+
+        assert dia_folga["folga_compensatoria"] is True
+        assert dia_folga["folga_minutos"] == 360
+        assert dia_folga["esperado_exibido_minutos"] == 360
+        assert dia_folga["desvio_minutos"] == -360
+
+        # A conta fecha na própria folha: 12h59 − 12h00 = +0h59
+        assert res["total_minutos_trabalhados"] == 779
+        assert res["total_expected_minutos"] == 720
+        assert res["total_saldo_minutos"] == 59
+
+    def test_folga_estornada_nao_aparece(self, app, db):
+        from app.models.ponto import DeductionType, TimeBankDeduction
+
+        with app.app_context():
+            f = _func("Estornada", _CPF_BASE)
+            _time_day(f.id, date(2026, 9, 16), trabalhados=0, saldo=-350, expected=360)
+            original = TimeBankDeduction(
+                funcionario_id=f.id, deduction_type=DeductionType.folga,
+                minutos_abatidos=360, data_registro=date(2026, 9, 16),
+            )
+            _db.session.add(original)
+            _db.session.flush()
+            _db.session.add(TimeBankDeduction(
+                funcionario_id=f.id, deduction_type=DeductionType.folga,
+                minutos_abatidos=-360, data_registro=date(2026, 9, 16),
+                estorno_de_id=original.id,
+            ))
+            _db.session.commit()
+            res = RHService.folha_ponto_mes(f.id, 2026, 9)
+
+        linha = res["linhas"][0]
+        assert linha["folga_compensatoria"] is False
+        assert linha["desvio_minutos"] == -350
+        assert res["total_saldo_minutos"] == -350
+
+    def test_pagamento_nao_entra_na_linha_do_dia(self, app, db):
+        """Pagamento em dinheiro é evento do banco, não do dia trabalhado."""
+        from app.models.ponto import DeductionType, TimeBankDeduction
+
+        with app.app_context():
+            f = _func("Pagamento", _CPF_BASE)
+            _time_day(f.id, date(2026, 9, 15), trabalhados=480, saldo=120, expected=360)
+            _db.session.add(TimeBankDeduction(
+                funcionario_id=f.id, deduction_type=DeductionType.pagamento,
+                minutos_abatidos=120, data_registro=date(2026, 9, 15),
+            ))
+            _db.session.commit()
+            res = RHService.folha_ponto_mes(f.id, 2026, 9)
+
+        assert res["linhas"][0]["folga_compensatoria"] is False
+        assert res["total_saldo_minutos"] == 120
+
     def test_virada_de_mes_nao_mistura(self, app, db):
         with app.app_context():
             f = _func("Virada", _CPF_BASE)

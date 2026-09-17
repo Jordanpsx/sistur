@@ -551,11 +551,14 @@ class TestFolhaPontoDeducao:
             f.banco_horas_acumulado = 120
             _db.session.commit()
             fid = f.id
+        # Pagamento: minutos informados são abatidos como vieram. (Folga abate a
+        # jornada inteira do dia e é coberta em test_rh_abatimento_banco_horas.)
         resp = client_rh.post(f"/rh/folha-ponto/{fid}/deducao", data={
-            "deduction_type": "folga",
+            "deduction_type": "pagamento",
             "minutos": "60",
+            "pagamento_valor": "25,00",
             "data_registro": "2026-03-10",
-            "observacao": "Folga compensatória",
+            "observacao": "Pagamento parcial",
             "mes": "3",
             "ano": "2026",
         })

@@ -270,6 +270,64 @@ class TestVerificarAtrasos:
             ).count()
             assert avisos == 0
 
+    def test_ignora_dia_com_folga_compensatoria(self, app, db):
+        """Dia trocado por saldo não gera 'Atraso detectado' nem débito provisório."""
+        from app.models.ponto import DeductionType, TimeBankDeduction
+
+        with app.app_context():
+            func = _criar_funcionario_com_horario(db, hora_entrada=time(8, 0))
+            db.session.add(TimeBankDeduction(
+                funcionario_id=func.id, deduction_type=DeductionType.folga,
+                minutos_abatidos=480, data_registro=_DATA_TESTE,
+            ))
+            db.session.commit()
+
+            hora_simulada = datetime(_DATA_TESTE.year, _DATA_TESTE.month, _DATA_TESTE.day,
+                                     8, 30, tzinfo=timezone.utc)
+            with patch("app.services.aviso_service.datetime") as mock_dt:
+                mock_dt.now.return_value = hora_simulada
+                mock_dt.combine = datetime.combine
+                mock_dt.side_effect = lambda *a, **kw: datetime(*a, **kw)
+                with patch(
+                    "app.services.configuracao_service.ConfiguracaoService.get",
+                    return_value="UTC",
+                ):
+                    resultado = AvisoService.verificar_atrasos()
+
+            assert resultado["processados"] == 0
+            assert db.session.query(Aviso).filter_by(
+                destinatario_id=func.id, tipo=TipoAviso.ATRASO
+            ).count() == 0
+            assert db.session.query(TimeDay).filter_by(
+                funcionario_id=func.id, shift_date=_DATA_TESTE
+            ).first() is None
+
+    def test_ignora_dia_com_folga_na_escala(self, app, db):
+        """Mesma garantia para a FOLGA da escala, que também zera a expectativa."""
+        from app.models.escala import EscalaEntrada
+
+        with app.app_context():
+            func = _criar_funcionario_com_horario(db, hora_entrada=time(8, 0))
+            db.session.add(EscalaEntrada(funcionario_id=func.id, data=_DATA_TESTE, tipo="FOLGA"))
+            db.session.commit()
+
+            hora_simulada = datetime(_DATA_TESTE.year, _DATA_TESTE.month, _DATA_TESTE.day,
+                                     8, 30, tzinfo=timezone.utc)
+            with patch("app.services.aviso_service.datetime") as mock_dt:
+                mock_dt.now.return_value = hora_simulada
+                mock_dt.combine = datetime.combine
+                mock_dt.side_effect = lambda *a, **kw: datetime(*a, **kw)
+                with patch(
+                    "app.services.configuracao_service.ConfiguracaoService.get",
+                    return_value="UTC",
+                ):
+                    resultado = AvisoService.verificar_atrasos()
+
+            assert resultado["processados"] == 0
+            assert db.session.query(Aviso).filter_by(
+                destinatario_id=func.id, tipo=TipoAviso.ATRASO
+            ).count() == 0
+
     # -----------------------------------------------------------------------
     # Teste 5 — ignora funcionário que já bateu ponto
     # -----------------------------------------------------------------------

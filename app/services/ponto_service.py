@@ -62,6 +62,36 @@ def _apply_tolerance(saldo_bruto: int, tolerance: int) -> int:
     return saldo_bruto + tolerance
 
 
+def _tem_folga_compensatoria(funcionario_id: int, data) -> bool:
+    """True se há folga compensatória vigente (não estornada) no dia.
+
+    Uma folga compensatória troca um dia de jornada por saldo do banco de
+    horas. O saldo sai pelo `TimeBankDeduction`; o dia, portanto, não pode
+    também cobrar a jornada como falta — senão a mesma folga é paga duas vezes.
+    """
+    from sqlalchemy.orm import aliased
+
+    from app.models.ponto import DeductionType, TimeBankDeduction
+
+    estorno = aliased(TimeBankDeduction)
+    ja_estornada = (
+        db.session.query(estorno.id)
+        .filter(estorno.estorno_de_id == TimeBankDeduction.id)
+        .exists()
+    )
+    return (
+        db.session.query(TimeBankDeduction.id)
+        .filter(
+            TimeBankDeduction.funcionario_id == funcionario_id,
+            TimeBankDeduction.data_registro == data,
+            TimeBankDeduction.deduction_type == DeductionType.folga,
+            TimeBankDeduction.estorno_de_id.is_(None),
+            ~ja_estornada,
+        )
+        .first()
+    ) is not None
+
+
 def _get_expected_minutes(funcionario, date_val=None) -> int:
     """
     Retorna os minutos esperados para a data, respeitando D7 (escala override) e D18 (feriado → 0).
@@ -74,6 +104,8 @@ def _get_expected_minutes(funcionario, date_val=None) -> int:
              mesmo efeito de FOLGA no banco de horas: sem expectativa, sem
              débito. A diferença fica só na trilha de auditoria/justificativa).
            - NORMAL → usa jornada_semanal abaixo (labels são informativos).
+        2b. Folga compensatória vigente no dia → 0. O dia foi trocado por saldo
+            do banco; cobrar a jornada também debitaria a mesma folga duas vezes.
         3. jornada_semanal[dia_semana], quando o dia existe no dicionário:
            - "ativo": false → 0 (dia não é de trabalho; batidas viram extra).
            - "ativo": true  → os minutos configurados para o dia.
@@ -102,6 +134,10 @@ def _get_expected_minutes(funcionario, date_val=None) -> int:
         data=date_val,
     ).first()
     if entrada_escala is not None and entrada_escala.tipo in ("FOLGA", "FALTA_JUSTIFICADA"):
+        return 0
+
+    # Prioridade 2b: folga compensatória lançada no banco de horas
+    if _tem_folga_compensatoria(funcionario.id, date_val):
         return 0
     # Se NORMAL na escala, continua para jornada abaixo (escala confirma trabalho, jornada diz quanto)
 
@@ -894,11 +930,23 @@ class PontoService(BaseService):
             - `observacao` é obrigatória. É a única explicação que o colaborador
               recebe para a queda no saldo dele.
 
+        Regras de folga compensatória (`deduction_type="folga"`):
+            - `data_registro` é o dia da folga. O dia deixa de cobrar jornada
+              (`_get_expected_minutes` passa a devolver 0) e é reprocessado na
+              mesma transação — sem isso a folga era cobrada duas vezes: uma
+              pelo lançamento e outra pelo dia sem batida, que contava como falta.
+            - `minutos` é **ignorado**: abate-se a jornada prevista do dia. Um
+              dia de folga custa um dia de trabalho; a tolerância de 10 min é
+              para atraso e não se aplica a um dia inteiro.
+            - O dia precisa ter jornada prevista e não pode já ter outra folga.
+            - A trava de saldo considera o dia já neutralizado: o débito que o
+              dia sem batida carregava volta antes de a folga ser cobrada.
+
         Args:
             funcionario_id: PK do colaborador que terá o saldo abatido.
             deduction_type: Valor de `DeductionType` — "folga" ou "pagamento".
-            minutos: Minutos a abater. Deve ser positivo e caber no saldo atual.
-            data_registro: Data de referência do lançamento (`date`).
+            minutos: Minutos a abater em pagamento. Ignorado em folga.
+            data_registro: Data de referência; em folga, o dia da folga.
             observacao: Texto exibido ao colaborador. Obrigatório em pagamento.
             ator_id: Quem está lançando — gravado na linha e na auditoria.
             pagamento_valor: Valor em R$. Obrigatório em pagamento.
@@ -917,9 +965,6 @@ class PontoService(BaseService):
         from app.models.ponto import TimeBankDeduction, DeductionType
         from app.services.banco_horas_service import BancoDeHorasService
 
-        if minutos <= 0:
-            raise ValueError("Minutos de abatimento devem ser maiores que zero.")
-
         funcionario = db.session.get(Funcionario, funcionario_id)
         if not funcionario:
             raise ValueError("Funcionário não encontrado.")
@@ -932,6 +977,24 @@ class PontoService(BaseService):
                 f"Tipo de abatimento inválido: {deduction_type!r}. "
                 f"Tipos aceitos: {validos}."
             ) from None
+
+        eh_folga = ded_type == DeductionType.folga
+        if eh_folga:
+            if data_registro is None:
+                raise ValueError("Informe o dia da folga compensatória.")
+            if _tem_folga_compensatoria(funcionario_id, data_registro):
+                raise ValueError(
+                    f"Já existe folga compensatória lançada em "
+                    f"{data_registro.strftime('%d/%m/%Y')}."
+                )
+            minutos = _get_expected_minutes(funcionario, data_registro)
+            if minutos <= 0:
+                raise ValueError(
+                    f"{data_registro.strftime('%d/%m/%Y')} não tem jornada prevista "
+                    "(folga de escala, feriado ou dia inativo) — não há o que compensar."
+                )
+        elif minutos <= 0:
+            raise ValueError("Minutos de abatimento devem ser maiores que zero.")
 
         observacao = (observacao or "").strip()
         valor_decimal = None
@@ -964,10 +1027,39 @@ class PontoService(BaseService):
         # pagar 40h a quem tem 2h — e, sendo dinheiro, o erro sai antes de
         # alguém perceber.
         saldo_atual = int(funcionario.banco_horas_acumulado or 0)
-        if minutos > saldo_atual:
+        saldo_disponivel = saldo_atual
+        saldo_dia_anterior = None
+        if eh_folga:
+            # O dia sem batida já está debitado no saldo como falta. Com a folga
+            # ele passa a valer só o que foi efetivamente trabalhado (esperado 0),
+            # então esse débito volta antes de a folga ser cobrada. Comparar com
+            # o saldo cru recusaria justamente a folga de quem mais precisa dela.
+            from app.models.ponto import TimeDay, TimeEntry
+
+            dia = (
+                db.session.query(TimeDay)
+                .filter_by(funcionario_id=funcionario_id, shift_date=data_registro)
+                .first()
+            )
+            saldo_dia_anterior = int(dia.saldo_final_minutos) if dia else 0
+            batidas = [
+                {"time": e.punch_time}
+                for e in db.session.query(TimeEntry)
+                .filter_by(funcionario_id=funcionario_id, shift_date=data_registro)
+                .order_by(TimeEntry.punch_time)
+                .all()
+            ]
+            saldo_dia_novo = PontoService.calculate_daily_balance(
+                batidas,
+                expected_minutes=0,
+                tolerance=dia.tolerance_snapshot if dia else 10,
+            )["saldo_calculado_minutos"]
+            saldo_disponivel = saldo_atual - saldo_dia_anterior + saldo_dia_novo
+
+        if minutos > saldo_disponivel:
             raise ValueError(
                 "Saldo insuficiente no banco de horas: o colaborador tem "
-                f"{BancoDeHorasService.formatar_minutos(saldo_atual)} disponíveis "
+                f"{BancoDeHorasService.formatar_minutos(saldo_disponivel)} disponíveis "
                 f"e o lançamento pede {BancoDeHorasService.formatar_minutos(minutos)}."
             )
 
@@ -986,6 +1078,12 @@ class PontoService(BaseService):
         db.session.add(deduction)
         db.session.flush()
 
+        if eh_folga:
+            # Antes da auditoria, que faz commit sozinha: `processar_dia` já vê a
+            # folga (flush acima), zera a expectativa do dia, ajusta o saldo pelo
+            # delta e grava tudo junto. Se falhar, nada fica pela metade.
+            PontoService.processar_dia(funcionario_id, data_registro)
+
         AuditService.log_create(
             "ponto_abatimento",
             entity_id=deduction.id,
@@ -998,6 +1096,7 @@ class PontoService(BaseService):
                 "observacao": observacao or None,
                 "criado_por_id": ator_id,
                 "saldo_anterior": saldo_atual,
+                "saldo_dia_anterior": saldo_dia_anterior,
                 "saldo_novo": funcionario.banco_horas_acumulado,
             },
             actor_id=ator_id,
@@ -1039,7 +1138,7 @@ class PontoService(BaseService):
                 próprio um estorno, ou motivo vazio.
         """
         from app.models.funcionario import Funcionario
-        from app.models.ponto import TimeBankDeduction
+        from app.models.ponto import DeductionType, TimeBankDeduction
 
         motivo = (motivo or "").strip()
         if not motivo:
@@ -1088,6 +1187,11 @@ class PontoService(BaseService):
         db.session.add(estorno)
         db.session.flush()
 
+        if original.deduction_type == DeductionType.folga:
+            # Folga desfeita → o dia volta a esperar jornada. Sem reprocessar,
+            # o saldo devolvido ficaria somado a um dia ainda zerado.
+            PontoService.processar_dia(original.funcionario_id, original.data_registro)
+
         AuditService.log_create(
             "ponto_abatimento_estorno",
             entity_id=estorno.id,
@@ -1110,6 +1214,45 @@ class PontoService(BaseService):
 
         db.session.commit()
         return estorno
+
+    @staticmethod
+    def folgas_compensatorias_no_periodo(funcionario_id: int, inicio, fim) -> dict:
+        """Folgas compensatórias vigentes (não estornadas) de um colaborador.
+
+        Versão em lote de `_tem_folga_compensatoria`, para quem monta uma
+        folha inteira de uma vez.
+
+        Args:
+            funcionario_id: PK do colaborador.
+            inicio: Data inicial inclusiva.
+            fim: Data final **exclusiva**.
+
+        Returns:
+            `{data: minutos_abatidos}` — um dia tem no máximo uma folga vigente.
+        """
+        from sqlalchemy.orm import aliased
+
+        from app.models.ponto import DeductionType, TimeBankDeduction
+
+        estorno = aliased(TimeBankDeduction)
+        ja_estornada = (
+            db.session.query(estorno.id)
+            .filter(estorno.estorno_de_id == TimeBankDeduction.id)
+            .exists()
+        )
+        linhas = (
+            db.session.query(TimeBankDeduction.data_registro, TimeBankDeduction.minutos_abatidos)
+            .filter(
+                TimeBankDeduction.funcionario_id == funcionario_id,
+                TimeBankDeduction.data_registro >= inicio,
+                TimeBankDeduction.data_registro < fim,
+                TimeBankDeduction.deduction_type == DeductionType.folga,
+                TimeBankDeduction.estorno_de_id.is_(None),
+                ~ja_estornada,
+            )
+            .all()
+        )
+        return {data: int(minutos) for data, minutos in linhas}
 
     @staticmethod
     def listar_abatimentos(
