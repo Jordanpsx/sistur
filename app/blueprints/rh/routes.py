@@ -1067,8 +1067,10 @@ def folha_ponto_deducao(funcionario_id: int):
 
     Form fields:
         deduction_type (str): "folga" ou "pagamento" (valores de DeductionType).
-        minutos (int): Quantidade de minutos a abater.
-        data_registro (str): Data de referência do lançamento (YYYY-MM-DD).
+        minutos (int): Minutos a abater em pagamento. Ignorado em folga — o
+            servidor abate a jornada prevista do dia.
+        data_registro (str): Data de referência (YYYY-MM-DD); em folga, o dia
+            da folga, que deixa de contar como falta.
         observacao (str): Texto exibido ao colaborador. Obrigatório em pagamento.
         pagamento_valor (str): Valor em R$. Obrigatório em pagamento; aceita
             vírgula como separador decimal.
@@ -1091,7 +1093,7 @@ def folha_ponto_deducao(funcionario_id: int):
 
         data_registro = datetime.strptime(data_str, "%Y-%m-%d").date() if data_str else date.today()
 
-        PontoService.registrar_abatimento_horas(
+        lancamento = PontoService.registrar_abatimento_horas(
             funcionario_id=funcionario_id,
             deduction_type=deduction_type,
             minutos=minutos,
@@ -1100,7 +1102,15 @@ def folha_ponto_deducao(funcionario_id: int):
             ator_id=ator_id,
             pagamento_valor=valor_str or None,
         )
-        flash("Lançamento registrado com sucesso.", "sucesso")
+        if lancamento.deduction_type.value == "folga":
+            m = lancamento.minutos_abatidos
+            flash(
+                f"Folga compensatória de {data_registro.strftime('%d/%m/%Y')} lançada: "
+                f"{m // 60}h{m % 60:02d} abatidas do banco. O dia não conta mais como falta.",
+                "sucesso",
+            )
+        else:
+            flash("Lançamento registrado com sucesso.", "sucesso")
     except (ValueError, KeyError) as exc:
         flash(str(exc), "erro")
 

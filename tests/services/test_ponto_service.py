@@ -454,14 +454,16 @@ class TestRecalcularBancoGlobal:
             PontoService.registrar_batida(f.id, data_16.replace(hour=8), ator_id=f.id)
             PontoService.registrar_batida(f.id, data_16.replace(hour=17), ator_id=f.id)
             
-            # Adiciona abatimento de 30min
+            # Adiciona abatimento de 30min. Pagamento, não folga: folga abate a
+            # jornada inteira do dia e neutraliza o dia, o que mudaria a soma.
             PontoService.registrar_abatimento_horas(
                 funcionario_id=f.id,
-                deduction_type="folga",
+                deduction_type="pagamento",
                 minutos=30,
                 data_registro=data_str.date(),
                 observacao="Desconto teste",
-                ator_id=f.id
+                ator_id=f.id,
+                pagamento_valor="10.00",
             )
             
             # Total esperado: 60 + 60 - 30 = 90
@@ -498,12 +500,17 @@ class TestRegistrarAbatimentoHoras:
             assert f.banco_horas_acumulado == 60
 
     def test_minutos_negativos_levanta_value_error(self, app, db):
+        """Em pagamento os minutos são informados — e precisam ser positivos.
+
+        (Em folga eles são ignorados: abate-se a jornada prevista do dia.)
+        """
         with app.app_context():
             f = _criar_funcionario(db)
             with pytest.raises(ValueError, match="maiores que zero"):
                 PontoService.registrar_abatimento_horas(
                     funcionario_id=f.id,
-                    deduction_type="folga",
+                    deduction_type="pagamento",
+                    pagamento_valor="10.00",
                     minutos=-10,
                     data_registro=datetime.now().date(),
                     observacao="Invalido",
@@ -677,11 +684,12 @@ class TestRegistrarAbatimentoHoras:
             db.session.commit()
             deduction = PontoService.registrar_abatimento_horas(
                 funcionario_id=f.id,
-                deduction_type="folga",
+                deduction_type="pagamento",
                 minutos=60,
                 data_registro=datetime(2026, 3, 10).date(),
-                observacao="Folga compensatória",
+                observacao="Pagamento parcial",
                 ator_id=f.id,
+                pagamento_valor="25.00",
             )
             log = (
                 db.session.query(AuditLog)
@@ -691,6 +699,204 @@ class TestRegistrarAbatimentoHoras:
             assert log.new_state["minutos"] == 60
             assert log.new_state["saldo_anterior"] == 120
             assert log.new_state["saldo_novo"] == 60
+
+
+class TestFolgaCompensatoria:
+    """Folga compensatória troca um dia de jornada por saldo — e só uma vez.
+
+    Regressão do caso relatado em staging: a folga de 16/09 foi lançada, mas o
+    dia sem batida continuou contando como falta (−5h50). O saldo pagava a
+    mesma folga duas vezes: −350 pelo dia e −350 pelo lançamento.
+
+    Cenário: jornada padrão de 480 min (fallback do cadastro). Dois dias de
+    crédito de +300 cada (13h trabalhadas) e um terceiro dia sem batida, que
+    sozinho vale −470 (−480 + 10 de tolerância).
+    """
+
+    _CREDITO_1 = datetime(2026, 1, 12, tzinfo=timezone.utc)
+    _CREDITO_2 = datetime(2026, 1, 13, tzinfo=timezone.utc)
+    _DIA_FOLGA = datetime(2026, 1, 14).date()
+
+    def _cenario(self, db):
+        f = _criar_funcionario(db)  # minutos_esperados_dia=480
+        for d in (self._CREDITO_1, self._CREDITO_2):
+            PontoService.registrar_batida(f.id, d.replace(hour=9), ator_id=f.id)
+            PontoService.registrar_batida(f.id, d.replace(hour=22), ator_id=f.id)
+        PontoService.processar_dia(f.id, self._DIA_FOLGA)
+        db.session.refresh(f)
+        return f
+
+    @staticmethod
+    def _dia(db, f, data):
+        from app.models.ponto import TimeDay
+        return db.session.query(TimeDay).filter_by(funcionario_id=f.id, shift_date=data).one()
+
+    def test_cenario_de_partida(self, app, db):
+        """Confere a premissa: dia sem batida debita, saldo já carrega o débito."""
+        with app.app_context():
+            f = self._cenario(db)
+            assert self._dia(db, f, self._DIA_FOLGA).saldo_final_minutos == -470
+            assert f.banco_horas_acumulado == 300 + 300 - 470
+
+    def test_folga_neutraliza_o_dia_e_cobra_uma_vez(self, app, db):
+        with app.app_context():
+            f = self._cenario(db)
+
+            PontoService.registrar_abatimento_horas(
+                funcionario_id=f.id,
+                deduction_type="folga",
+                minutos=0,
+                data_registro=self._DIA_FOLGA,
+                observacao="Folga compensatória",
+                ator_id=f.id,
+            )
+
+            dia = self._dia(db, f, self._DIA_FOLGA)
+            assert dia.expected_minutes_snapshot == 0
+            assert dia.saldo_final_minutos == 0
+
+            db.session.refresh(f)
+            # 600 de crédito − 480 da jornada trocada; o −470 do dia sumiu
+            assert f.banco_horas_acumulado == 120
+            # E a verdade recalculada do zero concorda com o cache
+            assert PontoService.recalcular_banco_global(f.id, ator_id=f.id) == 120
+
+    def test_abate_jornada_prevista_e_ignora_minutos_digitados(self, app, db):
+        """Digitar 470 (o desvio com tolerância) não pode virar o valor da folga."""
+        with app.app_context():
+            f = self._cenario(db)
+            ded = PontoService.registrar_abatimento_horas(
+                funcionario_id=f.id,
+                deduction_type="folga",
+                minutos=470,
+                data_registro=self._DIA_FOLGA,
+                observacao="",
+                ator_id=f.id,
+            )
+            assert ded.minutos_abatidos == 480
+
+    def test_trava_de_saldo_considera_o_dia_neutralizado(self, app, db):
+        """Saldo cru 130 < 480, mas o −470 do dia volta: 600 disponíveis → aceita.
+
+        Comparar com o saldo cru recusaria exatamente a folga que o
+        colaborador tem crédito para tirar.
+        """
+        with app.app_context():
+            f = self._cenario(db)
+            assert f.banco_horas_acumulado == 130
+            PontoService.registrar_abatimento_horas(
+                funcionario_id=f.id,
+                deduction_type="folga",
+                minutos=0,
+                data_registro=self._DIA_FOLGA,
+                observacao="",
+                ator_id=f.id,
+            )
+
+    def test_saldo_realmente_insuficiente_recusa_sem_mexer_no_dia(self, app, db):
+        with app.app_context():
+            f = _criar_funcionario(db)
+            PontoService.processar_dia(f.id, self._DIA_FOLGA)  # só o débito, sem crédito
+            with pytest.raises(ValueError, match="Saldo insuficiente"):
+                PontoService.registrar_abatimento_horas(
+                    funcionario_id=f.id,
+                    deduction_type="folga",
+                    minutos=0,
+                    data_registro=self._DIA_FOLGA,
+                    observacao="",
+                    ator_id=f.id,
+                )
+            assert self._dia(db, f, self._DIA_FOLGA).saldo_final_minutos == -470
+
+    def test_dia_sem_jornada_prevista_recusa(self, app, db):
+        """Folga de escala já zera o dia — não há jornada para trocar por saldo."""
+        from app.models.escala import EscalaEntrada
+
+        with app.app_context():
+            f = self._cenario(db)
+            db.session.add(EscalaEntrada(funcionario_id=f.id, data=self._DIA_FOLGA, tipo="FOLGA"))
+            db.session.commit()
+            with pytest.raises(ValueError, match="não tem jornada prevista"):
+                PontoService.registrar_abatimento_horas(
+                    funcionario_id=f.id,
+                    deduction_type="folga",
+                    minutos=0,
+                    data_registro=self._DIA_FOLGA,
+                    observacao="",
+                    ator_id=f.id,
+                )
+
+    def test_folga_duplicada_recusa(self, app, db):
+        with app.app_context():
+            f = self._cenario(db)
+            kwargs = dict(
+                funcionario_id=f.id, deduction_type="folga", minutos=0,
+                data_registro=self._DIA_FOLGA, observacao="", ator_id=f.id,
+            )
+            PontoService.registrar_abatimento_horas(**kwargs)
+            with pytest.raises(ValueError, match="Já existe folga"):
+                PontoService.registrar_abatimento_horas(**kwargs)
+
+    def test_estorno_devolve_a_jornada_ao_dia(self, app, db):
+        """Desfeita a folga, o dia volta a ser falta e o saldo volta ao ponto de partida."""
+        with app.app_context():
+            f = self._cenario(db)
+            saldo_inicial = f.banco_horas_acumulado
+
+            ded = PontoService.registrar_abatimento_horas(
+                funcionario_id=f.id, deduction_type="folga", minutos=0,
+                data_registro=self._DIA_FOLGA, observacao="", ator_id=f.id,
+            )
+            PontoService.estornar_abatimento(ded.id, motivo="Lançada por engano", ator_id=f.id)
+
+            dia = self._dia(db, f, self._DIA_FOLGA)
+            assert dia.expected_minutes_snapshot == 480
+            assert dia.saldo_final_minutos == -470
+
+            db.session.refresh(f)
+            assert f.banco_horas_acumulado == saldo_inicial
+            assert PontoService.recalcular_banco_global(f.id, ator_id=f.id) == saldo_inicial
+
+    def test_folga_estornada_pode_ser_lancada_de_novo(self, app, db):
+        with app.app_context():
+            f = self._cenario(db)
+            kwargs = dict(
+                funcionario_id=f.id, deduction_type="folga", minutos=0,
+                data_registro=self._DIA_FOLGA, observacao="", ator_id=f.id,
+            )
+            ded = PontoService.registrar_abatimento_horas(**kwargs)
+            PontoService.estornar_abatimento(ded.id, motivo="Data errada", ator_id=f.id)
+            PontoService.registrar_abatimento_horas(**kwargs)
+            assert self._dia(db, f, self._DIA_FOLGA).saldo_final_minutos == 0
+
+    def test_folga_em_dia_futuro_sem_registro_de_ponto(self, app, db):
+        """Folga agendada com antecedência: o dia nasce zerado."""
+        with app.app_context():
+            f = _criar_funcionario(db)
+            f.banco_horas_acumulado = 600
+            db.session.commit()
+            futuro = datetime(2026, 12, 21).date()
+
+            PontoService.registrar_abatimento_horas(
+                funcionario_id=f.id, deduction_type="folga", minutos=0,
+                data_registro=futuro, observacao="", ator_id=f.id,
+            )
+            assert self._dia(db, f, futuro).saldo_final_minutos == 0
+            db.session.refresh(f)
+            assert f.banco_horas_acumulado == 120
+
+    def test_batida_posterior_no_dia_de_folga_vira_credito(self, app, db):
+        """Veio trabalhar mesmo com folga: as horas contam inteiras, sem falta."""
+        with app.app_context():
+            f = self._cenario(db)
+            PontoService.registrar_abatimento_horas(
+                funcionario_id=f.id, deduction_type="folga", minutos=0,
+                data_registro=self._DIA_FOLGA, observacao="", ator_id=f.id,
+            )
+            dia_utc = datetime(2026, 1, 14, tzinfo=timezone.utc)
+            PontoService.registrar_batida(f.id, dia_utc.replace(hour=12), ator_id=f.id)
+            PontoService.registrar_batida(f.id, dia_utc.replace(hour=14), ator_id=f.id)
+            assert self._dia(db, f, self._DIA_FOLGA).saldo_final_minutos == 120
 
 
 class TestEstornarAbatimento:
@@ -1177,6 +1383,47 @@ class TestGetExpectedMinutesD7:
             )
             assert calc["minutos_trabalhados"] == 120
             assert calc["saldo_calculado_minutos"] == 120
+
+    def test_folga_compensatoria_retorna_zero(self, app, db):
+        """Folga compensatória vigente zera a expectativa; estornada, volta."""
+        from unittest.mock import patch
+        from app.models.ponto import DeductionType, TimeBankDeduction
+        from app.services.ponto_service import _get_expected_minutes
+
+        with app.app_context():
+            f = _criar_funcionario(db)
+            original = TimeBankDeduction(
+                funcionario_id=f.id, deduction_type=DeductionType.folga,
+                minutos_abatidos=480, data_registro=_DATA_QUINTA,
+            )
+            db.session.add(original)
+            db.session.commit()
+            with patch("app.services.calendar_service.CalendarService.eh_feriado", return_value=False):
+                assert _get_expected_minutes(f, _DATA_QUINTA) == 0
+
+                db.session.add(TimeBankDeduction(
+                    funcionario_id=f.id, deduction_type=DeductionType.folga,
+                    minutos_abatidos=-480, data_registro=_DATA_QUINTA,
+                    estorno_de_id=original.id,
+                ))
+                db.session.commit()
+                assert _get_expected_minutes(f, _DATA_QUINTA) == 480
+
+    def test_pagamento_nao_zera_o_dia(self, app, db):
+        """Só folga troca o dia por saldo; pagamento em dinheiro não mexe na jornada."""
+        from unittest.mock import patch
+        from app.models.ponto import DeductionType, TimeBankDeduction
+        from app.services.ponto_service import _get_expected_minutes
+
+        with app.app_context():
+            f = _criar_funcionario(db)
+            db.session.add(TimeBankDeduction(
+                funcionario_id=f.id, deduction_type=DeductionType.pagamento,
+                minutos_abatidos=480, data_registro=_DATA_QUINTA,
+            ))
+            db.session.commit()
+            with patch("app.services.calendar_service.CalendarService.eh_feriado", return_value=False):
+                assert _get_expected_minutes(f, _DATA_QUINTA) == 480
 
     def test_escala_folga_retorna_zero(self, app, db):
         """EscalaEntrada FOLGA para a data → expected=0, independente da jornada."""

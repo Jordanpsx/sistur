@@ -441,8 +441,14 @@ class AvisoService(BaseService):
                 if time_day and time_day.auto_debit_aplicado:
                     continue
 
-                # ── Aplicar débito provisório ─────────────────────────────
+                # 6. O dia espera jornada? Folga de escala, falta justificada e
+                # folga compensatória zeram a expectativa — sem isso o colaborador
+                # e os supervisores recebiam "Atraso detectado" num dia de folga.
                 expected = _get_expected_minutes(func, today)
+                if expected <= 0:
+                    continue
+
+                # ── Aplicar débito provisório ─────────────────────────────
                 old_saldo = time_day.saldo_final_minutos if time_day else 0
 
                 if not time_day:

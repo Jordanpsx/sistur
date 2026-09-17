@@ -123,6 +123,47 @@ def test_saldo_insuficiente_nao_grava_nada(app, client, db):
         assert colaborador.banco_horas_acumulado == 120
 
 
+def test_folga_pelo_formulario_zera_o_dia_sem_informar_minutos(app, client, db):
+    """O caso relatado: folga lançada, dia sem batida deixa de contar como falta.
+
+    O modal esconde o campo de minutos na folga, então o POST chega sem ele.
+    """
+    from app.models.ponto import TimeDay
+    from app.services.ponto_service import PontoService
+
+    with app.app_context():
+        admin, colaborador = _criar_admin_e_funcionario(saldo_minutos=1000)
+        admin_id, colaborador_id = admin.id, colaborador.id
+        # Dia sem batida: debita a jornada inteira (480 − 10 de tolerância)
+        PontoService.processar_dia(colaborador_id, date(2026, 9, 16))
+        assert _db.session.get(Funcionario, colaborador_id).banco_horas_acumulado == 530
+
+    _login(client, admin_id)
+    resp = client.post(
+        f"/rh/folha-ponto/{colaborador_id}/deducao",
+        data={
+            "deduction_type": "folga",
+            "minutos": "",
+            "data_registro": "2026-09-16",
+            "observacao": "Folga compensatória",
+            "mes": "9",
+            "ano": "2026",
+        },
+        follow_redirects=False,
+    )
+    assert resp.status_code == 302
+
+    with app.app_context():
+        dia = _db.session.query(TimeDay).filter_by(
+            funcionario_id=colaborador_id, shift_date=date(2026, 9, 16)
+        ).one()
+        assert dia.saldo_final_minutos == 0
+        linha = _db.session.query(TimeBankDeduction).one()
+        assert linha.minutos_abatidos == 480
+        # 1000 de crédito − 480 da folga, e nada mais
+        assert _db.session.get(Funcionario, colaborador_id).banco_horas_acumulado == 520
+
+
 # ---------------------------------------------------------------------------
 # Renderização — o lançamento precisa aparecer para quem lançou e para quem recebeu
 # ---------------------------------------------------------------------------

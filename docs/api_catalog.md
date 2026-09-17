@@ -1135,8 +1135,12 @@ Abate saldo do banco de horas — folga compensatória ou pagamento em dinheiro.
 > escala/ausência — lançá-las aqui debitaria crédito do colaborador.
 
 **Regras (`deduction_type=pagamento`):** `pagamento_valor` e `observacao` são
-obrigatórios. `pagamento_valor` aceita vírgula decimal.
-**Regra geral:** `minutos` não pode exceder o saldo atual do colaborador.
+obrigatórios. `pagamento_valor` aceita vírgula decimal. `minutos` não pode exceder
+o saldo atual do colaborador.
+**Regras (`deduction_type=folga`):** `data_registro` é o dia da folga, que deixa de
+cobrar jornada e é reprocessado na hora. `minutos` é **ignorado** — abate-se a
+jornada prevista do dia. Recusado se o dia não tem jornada prevista ou já tem folga.
+A trava de saldo considera o dia já neutralizado. O estorno devolve a jornada ao dia.
 **Visibilidade:** `observacao` é exibida ao colaborador no extrato do portal.
 **Response:** Redirect com flash
 **Delegates to:** `PontoService.registrar_abatimento_horas`

@@ -637,6 +637,12 @@
             margin-bottom: 14px;
         }
         .modal-hint__saldo { color: var(--slate-800); font-family: var(--font-mono); }
+        .form-dica {
+            font-size: 12px;
+            line-height: 1.45;
+            color: var(--slate-500);
+            margin-top: 6px;
+        }
         .form-aviso {
             display: flex;
             align-items: flex-start;
@@ -1189,14 +1195,18 @@
                     <input class="form-input" type="text" inputmode="decimal" id="pagamento_valor"
                         name="pagamento_valor" placeholder="Ex: 500,00" />
                 </div>
-                <div class="form-group">
+                <div class="form-group" id="grupo-minutos">
                     <label class="form-label" for="minutos_ded">Minutos a abater</label>
                     <input class="form-input" type="number" id="minutos_ded" name="minutos" min="1" max="43200"
                         placeholder="Ex: 480 (= 8h)" required />
                 </div>
                 <div class="form-group">
-                    <label class="form-label" for="data_registro">Data de referência</label>
+                    <label class="form-label" for="data_registro" id="label-data-registro">Data de referência</label>
                     <input class="form-input" type="date" id="data_registro" name="data_registro" required />
+                    <p class="form-dica" id="dica-folga" style="display:none;">
+                        Será abatida a jornada prevista para este dia, e ele deixa de contar como falta.
+                        Não é preciso informar minutos.
+                    </p>
                 </div>
                 <div class="form-group">
                     <label class="form-label" for="observacao">
@@ -1280,6 +1290,18 @@
             var obs = document.getElementById('observacao');
             obs.required = ehPagamento;
             document.getElementById('observacao-obrig').style.display = ehPagamento ? '' : 'none';
+
+            // Folga: o servidor abate a jornada prevista do dia escolhido, então o
+            // campo de minutos some — digitar um valor à mão era o que levava a
+            // lançar 5h50 (o desvio com tolerância) em vez da jornada de 6h.
+            var ehFolga = (tipo === 'folga');
+            var inputMin = document.getElementById('minutos_ded');
+            document.getElementById('grupo-minutos').style.display = ehFolga ? 'none' : '';
+            inputMin.required = !ehFolga;
+            if (ehFolga) { inputMin.value = ''; }
+            document.getElementById('dica-folga').style.display = ehFolga ? '' : 'none';
+            document.getElementById('label-data-registro').textContent =
+                ehFolga ? 'Dia da folga' : 'Data de referência';
         }
 
         function abrirEstorno(deducaoId, resumoHoras) {
