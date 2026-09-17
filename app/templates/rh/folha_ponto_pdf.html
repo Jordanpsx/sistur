@@ -153,6 +153,16 @@
             color: #94a3b8;
         }
 
+        /* Dia trocado por folga compensatória. O PDF é impresso e assinado:
+           o rótulo precisa caber na célula sem depender de cor. */
+        .td-folga {
+            font-family: Helvetica, Arial, sans-serif;
+            font-size: 6.5pt;
+            font-weight: bold;
+            color: #4338ca;
+            white-space: nowrap;
+        }
+
         /* ── Totais ── */
         table.ponto tfoot td {
             background: #eef2ff;
@@ -308,7 +318,7 @@
             {% set m_w = linha.minutos_trabalhados % 60 %}
             {% set h_e = linha.expected_minutes_snapshot // 60 %}
             {% set m_e = linha.expected_minutes_snapshot % 60 %}
-            {% set dev = linha.saldo_calculado_minutos %}
+            {% set dev = linha.desvio_minutos %}
             {% set h_d = (dev | abs) // 60 %}
             {% set m_d = (dev | abs) % 60 %}
             <tr class="{{ 'td-rev' if linha.needs_review else '' }}">
@@ -320,7 +330,10 @@
                 <td class="td-mono">{{ (linha.lunch_end.punch_time|to_brasilia_time)[:5] if linha.lunch_end else '—' }}</td>
                 <td class="td-mono">{{ (linha.clock_out.punch_time|to_brasilia_time)[:5] if linha.clock_out else '—' }}</td>
                 <td class="td-mono">{{ "%dh%02d" | format(h_w, m_w) }}</td>
-                <td class="td-mono">{{ "%dh%02d" | format(h_e, m_e) }}</td>
+                <td class="td-mono">
+                    {% if linha.folga_compensatoria %}<span class="td-folga">Folga compensatória</span>
+                    {% else %}{{ "%dh%02d" | format(h_e, m_e) }}{% endif %}
+                </td>
                 <td class="td-mono {{ 'sal-pos' if dev > 0 else ('sal-neg' if dev < 0 else 'sal-zero') }}">
                     {% if dev >= 0 %}+{% else %}–{% endif %}{{ "%dh%02d" | format(h_d, m_d) }}
                 </td>

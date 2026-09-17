@@ -1216,6 +1216,45 @@ class PontoService(BaseService):
         return estorno
 
     @staticmethod
+    def folgas_compensatorias_no_periodo(funcionario_id: int, inicio, fim) -> dict:
+        """Folgas compensatórias vigentes (não estornadas) de um colaborador.
+
+        Versão em lote de `_tem_folga_compensatoria`, para quem monta uma
+        folha inteira de uma vez.
+
+        Args:
+            funcionario_id: PK do colaborador.
+            inicio: Data inicial inclusiva.
+            fim: Data final **exclusiva**.
+
+        Returns:
+            `{data: minutos_abatidos}` — um dia tem no máximo uma folga vigente.
+        """
+        from sqlalchemy.orm import aliased
+
+        from app.models.ponto import DeductionType, TimeBankDeduction
+
+        estorno = aliased(TimeBankDeduction)
+        ja_estornada = (
+            db.session.query(estorno.id)
+            .filter(estorno.estorno_de_id == TimeBankDeduction.id)
+            .exists()
+        )
+        linhas = (
+            db.session.query(TimeBankDeduction.data_registro, TimeBankDeduction.minutos_abatidos)
+            .filter(
+                TimeBankDeduction.funcionario_id == funcionario_id,
+                TimeBankDeduction.data_registro >= inicio,
+                TimeBankDeduction.data_registro < fim,
+                TimeBankDeduction.deduction_type == DeductionType.folga,
+                TimeBankDeduction.estorno_de_id.is_(None),
+                ~ja_estornada,
+            )
+            .all()
+        )
+        return {data: int(minutos) for data, minutos in linhas}
+
+    @staticmethod
     def listar_abatimentos(
         funcionario_id: int,
         inicio=None,
