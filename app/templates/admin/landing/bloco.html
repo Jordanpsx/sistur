@@ -139,6 +139,16 @@
                           </option>
                         {% endfor %}
                       </select>
+                    {% elif col.widget == 'icone' %}
+                      <select class="ds-select" name="{{ L.campo }}__{{ idx }}__{{ col.nome }}"
+                              {{ 'disabled' if not pode_editar }}>
+                        <option value="" {{ 'selected' if not item.get(col.nome) }}>Sem ícone</option>
+                        {% for valor, rotulo in icones %}
+                          <option value="{{ valor }}" {{ 'selected' if item.get(col.nome) == valor }}>
+                            {{ rotulo }}
+                          </option>
+                        {% endfor %}
+                      </select>
                     {% elif col.widget == 'area' %}
                       <textarea class="ds-textarea" rows="2"
                                 name="{{ L.campo }}__{{ idx }}__{{ col.nome }}"
@@ -184,6 +194,13 @@
                 {% elif col.widget == 'dia' %}
                   <select class="ds-select" data-prop="{{ col.nome }}">
                     {% for valor, rotulo in faixas_dia %}
+                      <option value="{{ valor }}">{{ rotulo }}</option>
+                    {% endfor %}
+                  </select>
+                {% elif col.widget == 'icone' %}
+                  <select class="ds-select" data-prop="{{ col.nome }}">
+                    <option value="">Sem ícone</option>
+                    {% for valor, rotulo in icones %}
                       <option value="{{ valor }}">{{ rotulo }}</option>
                     {% endfor %}
                   </select>

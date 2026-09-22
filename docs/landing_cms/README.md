@@ -142,7 +142,14 @@ Published slugs — drives `generateStaticParams` and the sitemap.
 `LandingPageService.BLOCK_SCHEMAS` (Python) must equal the Zod union in `pages.ts` and the
 `switch` in `components/blocks/index.tsx`. Three files, one contract.
 
-Current types: `hero`, `feature_grid`, `gallery`, `rich_text`, `cta_banner`, `faq`.
+Current types: `hero`, `feature_grid`, `gallery`, `rich_text`, `cta_banner`, `faq`,
+`experience_selector`, `price_table`, `location_reviews`.
+
+`location_reviews` takes only `title` and `subtitle`. Address and coordinates are fixed in
+the Next.js code (shared with the JSON-LD), and the Google rating, review count and
+review excerpts are fetched from the Google Places API at render time. When
+`GOOGLE_PLACES_API_KEY` is not set on the Next.js side, the block still renders the
+location half and a plain link to the Google reviews, with no number.
 
 Adding a block means changing all three **plus** the test that guards them:
 

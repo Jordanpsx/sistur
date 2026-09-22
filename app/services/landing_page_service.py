@@ -54,6 +54,17 @@ class BlockValidationError(ValueError):
     """Conteúdo JSONB rejeitado. A mensagem aponta o caminho exato do erro."""
 
 
+# Ícones lineares que o site sabe desenhar. É contrato, como os tipos de bloco:
+# a mesma lista existe no Next (`src/components/ui/icone.tsx`). Nome e não
+# emoji porque o emoji fica colorido, muda de desenho a cada sistema e não
+# segue a cor da página — e era digitado dentro do título, misturado ao texto.
+ICONES_VALIDOS: tuple[str, ...] = (
+    "agua", "gastronomia", "camping", "wifi", "trilha", "sol",
+    "som", "silencio", "pet", "vidro", "calendario", "horario",
+    "familia", "seguranca", "info",
+)
+
+
 class LandingPageService(BaseService):
     """Regras de negócio do Landing CMS."""
 
@@ -76,6 +87,7 @@ class LandingPageService(BaseService):
                 "req": {"title": str},
                 "opt": {"description": str, "icon": str, "image": str},
                 "url": ["image"],
+                "enum": {"icon": ICONES_VALIDOS},
                 "max": 12,
             },
         },
@@ -99,7 +111,8 @@ class LandingPageService(BaseService):
             "items": {
                 "field": "items",
                 "req": {"question": str, "answer": str},
-                "opt": {},
+                "opt": {"icon": str},
+                "enum": {"icon": ICONES_VALIDOS},
                 "max": 30,
             },
         },
@@ -110,6 +123,15 @@ class LandingPageService(BaseService):
         # criar uma categoria nova exigiria editar conteúdo, e que desativar uma
         # deixaria um botão apontando para uma rota morta.
         "experience_selector": {
+            "req": {},
+            "opt": {"title": str, "subtitle": str},
+        },
+        # Localização e avaliações — endereço, mapa e rota ao lado da nota do
+        # Google. Só o título é conteúdo: endereço e coordenada são fatos fixos
+        # do código (os mesmos do JSON-LD), e nota, contagem e trechos vêm do
+        # Google em tempo de render. Uma nota digitada aqui envelheceria e o
+        # site passaria a anunciar uma avaliação que não é mais a real.
+        "location_reviews": {
             "req": {},
             "opt": {"title": str, "subtitle": str},
         },

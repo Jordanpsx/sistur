@@ -52,6 +52,7 @@ from flask import (
 
 from app.core.landing_catalog import (
     FAIXAS_DIA,
+    ICONES,
     ajuda_bloco,
     label_bloco,
     label_prop,
@@ -320,6 +321,7 @@ def bloco(page_id: int, indice: int):
         campos=_campos_do_bloco(tipo),
         valores=atual.get("props") or {},
         faixas_dia=FAIXAS_DIA,
+        icones=ICONES,
         itens_catalogo=_itens_do_catalogo(),
         pode_editar=has_permission(_ator().id, "landing", "edit"),
     )

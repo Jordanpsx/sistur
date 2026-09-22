@@ -53,6 +53,14 @@ BLOCOS: dict[str, dict[str, str]] = {
             "cadastram aqui."
         ),
     },
+    "location_reviews": {
+        "label": "Localização e avaliações",
+        "ajuda": (
+            "Endereço, mapa e botões de rota, com a nota e as avaliações do "
+            "Google ao lado. Nada disso é digitado aqui: o endereço é fixo do "
+            "site e as avaliações vêm do Google na hora de exibir."
+        ),
+    },
     "price_table": {
         "label": "Tabela de valores",
         "ajuda": (
@@ -94,6 +102,7 @@ PROPS: dict[str, str] = {
 #   numero   — <input type=number>
 #   item     — <select> de itens do catálogo de Reservas
 #   dia      — <select> das faixas semana/fds/feriado
+#   icone    — <select> dos ícones lineares que o site desenha
 WIDGETS: dict[str, str] = {
     "description": "area",
     "answer": "area",
@@ -105,6 +114,7 @@ WIDGETS: dict[str, str] = {
     "resource_id": "numero",
     "slug": "item",
     "dia": "dia",
+    "icon": "icone",
 }
 
 # Texto de ajuda por prop, onde a escolha não é óbvia.
@@ -115,7 +125,27 @@ AJUDA_PROP: dict[str, str] = {
     "dia": "Qual tarifa mostrar: dia de semana, fim de semana ou data especial.",
     "prefixo": 'Texto antes do valor, por exemplo "a partir de".',
     "paragraphs": "Um parágrafo por linha.",
+    "icon": "Desenho de traço fino, na cor do site. Deixe em branco para não usar ícone.",
 }
+
+# Rótulo de cada ícone no <select>. As chaves são as de ICONES_VALIDOS.
+ICONES: list[tuple[str, str]] = [
+    ("agua", "Água / piscina"),
+    ("gastronomia", "Restaurante / comida"),
+    ("camping", "Barraca / camping"),
+    ("wifi", "Wi-Fi"),
+    ("trilha", "Natureza / trilha"),
+    ("sol", "Sol / dia"),
+    ("som", "Som / música"),
+    ("silencio", "Silêncio / noite"),
+    ("pet", "Animais de estimação"),
+    ("vidro", "Vidro / copo"),
+    ("calendario", "Dias / funcionamento"),
+    ("horario", "Horário"),
+    ("familia", "Família / crianças"),
+    ("seguranca", "Segurança"),
+    ("info", "Informação geral"),
+]
 
 FAIXAS_DIA: list[tuple[str, str]] = [
     ("semana", "Dia de semana"),

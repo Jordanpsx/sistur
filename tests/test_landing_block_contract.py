@@ -28,12 +28,13 @@ from pathlib import Path
 
 import pytest
 
-from app.services.landing_page_service import LandingPageService
+from app.services.landing_page_service import BlockValidationError, LandingPageService
 
 _WEB_ROOT = Path(__file__).resolve().parents[2] / "sistur-web"
 _REGISTRY = _WEB_ROOT / "src" / "components" / "blocks" / "index.tsx"
 _SCHEMA_TS = _WEB_ROOT / "src" / "lib" / "sistur" / "pages.ts"
 _TAGS_TS = _WEB_ROOT / "src" / "lib" / "sistur" / "tags.ts"
+_ICONES_TSX = _WEB_ROOT / "src" / "components" / "ui" / "icone.tsx"
 _SQL = Path(__file__).resolve().parents[1] / "docs" / "landing_cms" / "schema.sql"
 
 _pular = pytest.mark.skipif(
@@ -158,3 +159,48 @@ def test_conteudo_valido_passa():
         }
     )
     assert [b["type"] for b in limpo["blocks"]] == ["hero", "faq"]
+
+
+@_pular
+def test_next_desenha_exatamente_os_icones_aceitos():
+    """Ícone aceito pelo editor e não desenhado pelo site some da página em silêncio."""
+    from app.services.landing_page_service import ICONES_VALIDOS
+
+    fonte = _ICONES_TSX.read_text(encoding="utf-8")
+    bloco = fonte.split("const DESENHOS", 1)[1].split("};", 1)[0]
+    chaves = set(re.findall(r"^\s+([a-z]+):", bloco, re.M))
+    assert chaves == set(ICONES_VALIDOS), (
+        f"só no Next: {sorted(chaves - set(ICONES_VALIDOS))}; "
+        f"só no Python: {sorted(set(ICONES_VALIDOS) - chaves)}"
+    )
+
+
+def test_editor_rotula_exatamente_os_icones_aceitos():
+    from app.core.landing_catalog import ICONES
+    from app.services.landing_page_service import ICONES_VALIDOS
+
+    assert [k for k, _ in ICONES] == list(ICONES_VALIDOS)
+
+
+def test_icone_desconhecido_e_rejeitado():
+    with pytest.raises(BlockValidationError, match="icon"):
+        LandingPageService.validar_conteudo(
+            {"blocks": [{"type": "faq", "props": {"items": [
+                {"question": "Pets", "answer": "Pequeno porte.", "icon": "🐶"},
+            ]}}]}
+        )
+
+
+def test_icone_valido_e_aceito_em_regras_e_cartoes():
+    limpo = LandingPageService.validar_conteudo(
+        {"blocks": [
+            {"type": "faq", "props": {"items": [
+                {"question": "Pets", "answer": "Pequeno porte.", "icon": "pet"},
+            ]}},
+            {"type": "feature_grid", "props": {"items": [
+                {"title": "Gastronomia", "icon": "gastronomia"},
+            ]}},
+        ]}
+    )
+    assert limpo["blocks"][0]["props"]["items"][0]["icon"] == "pet"
+    assert limpo["blocks"][1]["props"]["items"][0]["icon"] == "gastronomia"
