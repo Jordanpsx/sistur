@@ -52,8 +52,10 @@ class IntegrationLog(db.Model):
     # Payload bruto do objeto de erro retornado pelo MP ou servidor
     raw_payload = db.Column(db.JSON, nullable=True)
 
-    # Contexto da requisição HTTP
-    ip_address = db.Column(db.String(45), nullable=True)
+    # Contexto da requisição HTTP. Sem IP de propósito: quem chama é sempre um
+    # servidor (WordPress, site, Mercado Pago), então o IP gravado era o do
+    # servidor e não servia para nada; e guardar o IP do visitante acabaria com
+    # a visita anônima ao site.
     user_agent = db.Column(db.String(255), nullable=True)
 
     created_at = db.Column(

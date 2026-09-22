@@ -592,12 +592,6 @@
             color: var(--c-border);
         }
 
-        .td-ip {
-            font-family: 'DM Mono', monospace;
-            font-size: 0.72rem;
-            color: var(--c-text-muted);
-        }
-
         /* ─── Source badges ──────────────────────────────────────────────────── */
         .badge-source {
             display: inline-block;
@@ -1073,7 +1067,6 @@
                                 <th>Código / Status MP</th>
                                 <th>Mensagem</th>
                                 <th>Reserva</th>
-                                <th>IP</th>
                                 <th></th>
                             </tr>
                         </thead>
@@ -1128,9 +1121,6 @@
                                     <span class="td-null">—</span>
                                     {% endif %}
                                 </td>
-
-                                <!-- IP -->
-                                <td class="td-ip">{{ log.ip_address or '—' }}</td>
 
                                 <!-- Payload -->
                                 <td>

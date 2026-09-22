@@ -21,7 +21,6 @@ _VALID_SOURCES = FONTES_VALIDAS
 _MAX_MESSAGE_LEN = 2000
 _MAX_CODE_LEN = 100
 _MAX_UA_LEN = 255
-_MAX_IP_LEN = 45
 _MAX_NAME_LEN = 255
 
 
@@ -108,7 +107,6 @@ def log_payment_error():
         customer_name=customer_name,
         raw_payload=raw_payload,
         status_detail=mp_status_detail,
-        ip_address=_get_client_ip(),
         user_agent=(request.headers.get("User-Agent", "")[:_MAX_UA_LEN] or None),
     )
 
@@ -121,15 +119,3 @@ def log_payment_error():
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
-
-def _get_client_ip() -> str | None:
-    """Extrai o IP real do cliente considerando proxies reversos (Nginx/Cloudflare).
-
-    Returns:
-        String com o IP ou None se não disponível.
-    """
-    forwarded = request.headers.get("X-Forwarded-For", "")
-    if forwarded:
-        return forwarded.split(",")[0].strip()[:_MAX_IP_LEN]
-    addr = request.remote_addr or ""
-    return addr[:_MAX_IP_LEN] or None

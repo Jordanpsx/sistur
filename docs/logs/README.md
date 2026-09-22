@@ -38,7 +38,6 @@ CREATE TABLE sistur_integration_logs (
     error_code    VARCHAR(100)  NULL,
     error_message TEXT          NULL,
     raw_payload   JSON          NULL,          -- objeto bruto do erro (apenas dict)
-    ip_address    VARCHAR(45)   NULL,          -- IPv4 ou IPv6 (X-Forwarded-For preferido)
     user_agent    VARCHAR(255)  NULL,
     created_at    DATETIME      NOT NULL,
     INDEX ix_sistur_integration_logs_reserva_id (reserva_id),
@@ -139,7 +138,8 @@ Interface administrativa para visualizar os logs de integração por período.
   - Dias com erros registrados exibem um **ponto vermelho** na célula.
   - **Seleção de intervalo:** primeiro clique define a data de início, segundo clique define a data de fim. O período fica destacado. Clique em "Aplicar" submete o formulário.
   - O calendário carrega **todos** os dias com erros sem limite de histórico (`dias_com_erros_map: {ISO-date: count}`).
-- **Área principal:** Tabela paginada dos logs no período selecionado com colunas: Hora, Fonte (badge), Código, Mensagem (truncada), Reserva ID, IP.
+- **Área principal:** Tabela paginada dos logs no período selecionado com colunas: Hora, Fonte (badge), Código, Mensagem (truncada), Reserva ID.
+- **Sem IP, de propósito:** quem envia os erros é sempre um servidor (WordPress, site, Mercado Pago), então o IP gravado era o do servidor e não servia para diagnóstico. Guardar o IP do visitante, por outro lado, acabaria com a visita anônima ao site. A coluna foi removida.
 - **Modal de detalhe:** Botão "Ver" abre modal com `error_message` completo + `raw_payload` formatado como JSON + `user_agent`.
 - **Filtro de fonte:** Dropdown preserva o período selecionado via campos hidden `data` e `data_fim`.
 

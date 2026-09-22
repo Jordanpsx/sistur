@@ -299,16 +299,12 @@ def _log_ingest_erro(
     """
     from app.services.integration_log_service import IntegrationLogService
 
-    forwarded = request.headers.get("X-Forwarded-For", "")
-    ip = forwarded.split(",")[0].strip() if forwarded else request.remote_addr
-
     IntegrationLogService.registrar(
         error_source="SISTUR_SYNC",
         error_code=error_code,
         error_message=error_message,
         customer_name=customer_name,
         raw_payload=raw_payload,
-        ip_address=ip,
         user_agent=request.headers.get("User-Agent"),
     )
 

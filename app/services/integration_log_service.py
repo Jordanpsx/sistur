@@ -25,7 +25,6 @@ _MAX_CODE_LEN = 100
 _MAX_NAME_LEN = 255
 _MAX_DETAIL_LEN = 100
 _MAX_UA_LEN = 255
-_MAX_IP_LEN = 45
 
 
 class IntegrationLogService:
@@ -40,7 +39,6 @@ class IntegrationLogService:
         customer_name: str | None = None,
         raw_payload: dict | None = None,
         status_detail: str | None = None,
-        ip_address: str | None = None,
         user_agent: str | None = None,
     ) -> int | None:
         """Grava um IntegrationLog, truncando campos e classificando o erro.
@@ -55,7 +53,6 @@ class IntegrationLogService:
             customer_name: Nome do cliente, para diagnóstico sem JOIN.
             raw_payload: Dados brutos para diagnóstico. Ignorado se não for dict.
             status_detail: status_detail do Mercado Pago (cc_rejected_*).
-            ip_address: IP de origem da requisição, quando disponível.
             user_agent: User-Agent de origem, quando disponível.
 
         Returns:
@@ -91,7 +88,6 @@ class IntegrationLogService:
                 error_category=IntegrationLog.classify(source, code),
                 mp_status_detail=(str(status_detail)[:_MAX_DETAIL_LEN] if status_detail else None),
                 raw_payload=raw_payload if isinstance(raw_payload, dict) else None,
-                ip_address=(str(ip_address)[:_MAX_IP_LEN] if ip_address else None),
                 user_agent=(str(user_agent)[:_MAX_UA_LEN] if user_agent else None),
             )
             db.session.add(log)

@@ -74,19 +74,8 @@ def _registrar_log_erro(
         customer_name=customer_name,
         raw_payload=raw_payload,
         status_detail=status_detail,
-        ip_address=_client_ip(),
     )
 
-
-def _client_ip() -> str | None:
-    """Extrai o IP de origem considerando proxies reversos, sem propagar erros."""
-    try:
-        forwarded = request.headers.get("X-Forwarded-For", "")
-        if forwarded:
-            return forwarded.split(",")[0].strip()[:45]
-        return (request.remote_addr or "")[:45] or None
-    except Exception:
-        return None
 
 
 @bp.route("/process", methods=["POST"])
