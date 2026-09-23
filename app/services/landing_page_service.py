@@ -116,6 +116,20 @@ class LandingPageService(BaseService):
                 "max": 30,
             },
         },
+        # Perguntas frequentes — pergunta e resposta em sanfona, no fim da
+        # página. Separado do "faq", que hoje desenha o painel de regras e
+        # avisos: são duas leituras diferentes (uma se abre, a outra se varre
+        # de relance) e a mesma lista não serve às duas.
+        "perguntas_frequentes": {
+            "req": {"items": list},
+            "opt": {"title": str, "subtitle": str},
+            "items": {
+                "field": "items",
+                "req": {"question": str, "answer": str},
+                "opt": {},
+                "max": 20,
+            },
+        },
         # Seletor de experiência — a ponte entre a landing page e o funil.
         #
         # NÃO declara quais experiências existem: elas vêm do catálogo do Sistur,

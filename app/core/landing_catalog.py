@@ -42,8 +42,19 @@ BLOCOS: dict[str, dict[str, str]] = {
         "ajuda": "Faixa colorida com um botão. Boa para fechar a página.",
     },
     "faq": {
+        "label": "Regras e avisos",
+        "ajuda": (
+            "Painel de regras curtas, cada uma com um ícone — é o 'Para o seu "
+            "bem-estar' da home. Para dúvidas que se abrem e fecham, use "
+            "'Perguntas frequentes'."
+        ),
+    },
+    "perguntas_frequentes": {
         "label": "Perguntas frequentes",
-        "ajuda": "Lista de pergunta e resposta.",
+        "ajuda": (
+            "Lista de dúvidas em sanfona: a resposta aparece ao clicar na "
+            "pergunta. Boa para o fim da página."
+        ),
     },
     "experience_selector": {
         "label": "Seletor de experiência",

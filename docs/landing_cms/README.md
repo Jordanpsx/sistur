@@ -143,7 +143,12 @@ Published slugs — drives `generateStaticParams` and the sitemap.
 `switch` in `components/blocks/index.tsx`. Three files, one contract.
 
 Current types: `hero`, `feature_grid`, `gallery`, `rich_text`, `cta_banner`, `faq`,
-`experience_selector`, `price_table`, `location_reviews`.
+`perguntas_frequentes`, `experience_selector`, `price_table`, `location_reviews`.
+
+`faq` and `perguntas_frequentes` both hold question/answer pairs but read differently:
+`faq` renders the flat "house rules" panel (one line icon per rule, all visible at a
+glance), while `perguntas_frequentes` renders an accordion where each answer opens on
+click, plus FAQPage JSON-LD built from the same published text.
 
 `location_reviews` takes only `title` and `subtitle`. Address and coordinates are fixed in
 the Next.js code (shared with the JSON-LD), and the Google rating, review count and
