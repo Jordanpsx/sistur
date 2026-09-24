@@ -103,6 +103,7 @@ PROPS: dict[str, str] = {
     "dia": "Faixa de dia",
     "prefixo": "Prefixo",
     "nota": "Observação",
+    "aviso": "Aviso de funcionamento",
 }
 
 # Controle a usar quando o tipo Python sozinho não basta.
@@ -136,6 +137,7 @@ AJUDA_PROP: dict[str, str] = {
     "dia": "Qual tarifa mostrar: dia de semana, fim de semana ou data especial.",
     "prefixo": 'Texto antes do valor, por exemplo "a partir de".',
     "paragraphs": "Um parágrafo por linha.",
+    "aviso": "Uma linha curta abaixo do botão, como 'Fechado às quartas-feiras'.",
     "icon": "Desenho de traço fino, na cor do site. Deixe em branco para não usar ícone.",
 }
 

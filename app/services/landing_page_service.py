@@ -76,7 +76,13 @@ class LandingPageService(BaseService):
     BLOCK_SCHEMAS: dict[str, dict[str, Any]] = {
         "hero": {
             "req": {"title": str},
-            "opt": {"subtitle": str, "image": str, "cta_label": str, "cta_href": str},
+            # "aviso": uma linha operacional abaixo do botão ("Fechado às
+            # quartas-feiras"). É o que evita alguém dirigir 65 km até um portão
+            # fechado, e horário muda sem deploy — por isso é conteúdo.
+            "opt": {
+                "subtitle": str, "image": str, "cta_label": str, "cta_href": str,
+                "aviso": str,
+            },
             "url": ["image", "cta_href"],
         },
         "feature_grid": {

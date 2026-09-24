@@ -150,6 +150,9 @@ Current types: `hero`, `feature_grid`, `gallery`, `rich_text`, `cta_banner`, `fa
 glance), while `perguntas_frequentes` renders an accordion where each answer opens on
 click, plus FAQPage JSON-LD built from the same published text.
 
+`hero` accepts an optional `aviso`: one short operational line under the button ("Fechado às
+quartas-feiras"). Opening days change without a deploy, so they live in content.
+
 `location_reviews` takes only `title` and `subtitle`. Address and coordinates are fixed in
 the Next.js code (shared with the JSON-LD), and the Google rating, review count and
 review excerpts are fetched from the Google Places API at render time. When
