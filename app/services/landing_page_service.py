@@ -97,9 +97,13 @@ class LandingPageService(BaseService):
                 "max": 12,
             },
         },
+        # Galeria — as fotos vêm da biblioteca de mídia pela etiqueta, não são
+        # listadas aqui. Subir ou apagar uma foto com a etiqueta muda a galeria
+        # sem editar a página. (Antes pedia um resource_id do Reservas que o
+        # site nunca chegou a desenhar; nenhuma página o usava.)
         "gallery": {
-            "req": {"resource_id": int},
-            "opt": {"title": str},
+            "req": {"tag": str},
+            "opt": {"title": str, "subtitle": str},
         },
         "rich_text": {
             "req": {"paragraphs": list},

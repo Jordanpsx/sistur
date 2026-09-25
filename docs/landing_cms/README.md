@@ -153,6 +153,10 @@ click, plus FAQPage JSON-LD built from the same published text.
 `hero` accepts an optional `aviso`: one short operational line under the button ("Fechado às
 quartas-feiras"). Opening days change without a deploy, so they live in content.
 
+`gallery` takes a media-library `tag` (plus optional `title`/`subtitle`) and shows every
+image carrying that tag, newest first. It replaced an unimplemented `resource_id` prop that
+no page used.
+
 `location_reviews` takes only `title` and `subtitle`. Address and coordinates are fixed in
 the Next.js code (shared with the JSON-LD), and the Google rating, review count and
 review excerpts are fetched from the Google Places API at render time. When

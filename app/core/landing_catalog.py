@@ -31,7 +31,11 @@ BLOCOS: dict[str, dict[str, str]] = {
     },
     "gallery": {
         "label": "Galeria de fotos",
-        "ajuda": "Fotos vindas de um recurso do Sistur.",
+        "ajuda": (
+            "Mostra as fotos da biblioteca de mídia que têm a etiqueta informada, "
+            "da mais nova para a mais antiga. Para mudar a galeria, suba ou apague "
+            "fotos com essa etiqueta — não é preciso editar a página."
+        ),
     },
     "rich_text": {
         "label": "Texto corrido",
@@ -97,7 +101,7 @@ PROPS: dict[str, str] = {
     "rows": "Linhas",
     "question": "Pergunta",
     "answer": "Resposta",
-    "resource_id": "Recurso de fotos",
+    "tag": "Etiqueta da biblioteca de mídia",
     "slug": "Item do Reservas",
     "label": "Rótulo exibido",
     "dia": "Faixa de dia",
@@ -123,7 +127,6 @@ WIDGETS: dict[str, str] = {
     "paragraphs": "linhas",
     "image": "url",
     "cta_href": "url",
-    "resource_id": "numero",
     "slug": "item",
     "dia": "dia",
     "icon": "icone",
@@ -138,6 +141,7 @@ AJUDA_PROP: dict[str, str] = {
     "prefixo": 'Texto antes do valor, por exemplo "a partir de".',
     "paragraphs": "Um parágrafo por linha.",
     "aviso": "Uma linha curta abaixo do botão, como 'Fechado às quartas-feiras'.",
+    "tag": "A mesma etiqueta usada ao subir as fotos, por exemplo 'galeria-home'.",
     "icon": "Desenho de traço fino, na cor do site. Deixe em branco para não usar ícone.",
 }
 
