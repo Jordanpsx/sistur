@@ -68,12 +68,25 @@ BLOCOS: dict[str, dict[str, str]] = {
             "cadastram aqui."
         ),
     },
-    "location_reviews": {
-        "label": "Localização e avaliações",
+    "google_reviews": {
+        "label": "Avaliações do Google",
         "ajuda": (
-            "Endereço, mapa e botões de rota, com a nota e as avaliações do "
-            "Google ao lado. Nada disso é digitado aqui: o endereço é fixo do "
-            "site e as avaliações vêm do Google na hora de exibir."
+            "Nota, total e trechos de avaliações de 4 e 5 estrelas, lidos do "
+            "Google na hora de exibir. Aqui só se escolhe o título."
+        ),
+    },
+    "plan_visit": {
+        "label": "Planeje sua visita",
+        "ajuda": (
+            "Mapa, endereço e botões de rota (fixos do site) ao lado das regras "
+            "da casa, que você cadastra aqui com um ícone cada."
+        ),
+    },
+    "attractions": {
+        "label": "O que você encontra aqui",
+        "ajuda": (
+            "Cartões com foto ou ícone e um selo curto com a condição de cada "
+            "item — por exemplo 'Incluso no ingresso' ou 'Pago à parte'."
         ),
     },
     "price_table": {
@@ -108,6 +121,8 @@ PROPS: dict[str, str] = {
     "prefixo": "Prefixo",
     "nota": "Observação",
     "aviso": "Aviso de funcionamento",
+    "selo": "Selo",
+    "rules_title": "Título das regras",
 }
 
 # Controle a usar quando o tipo Python sozinho não basta.
@@ -140,6 +155,8 @@ AJUDA_PROP: dict[str, str] = {
     "dia": "Qual tarifa mostrar: dia de semana, fim de semana ou data especial.",
     "prefixo": 'Texto antes do valor, por exemplo "a partir de".',
     "paragraphs": "Um parágrafo por linha.",
+    "selo": "Condição curta, como 'Incluso no ingresso' ou 'Pago à parte · só aos domingos'.",
+    "rules_title": "Aparece acima das regras, por exemplo 'Para o seu bem-estar'.",
     "aviso": "Uma linha curta abaixo do botão, como 'Fechado às quartas-feiras'.",
     "tag": "A mesma etiqueta usada ao subir as fotos, por exemplo 'galeria-home'.",
     "icon": "Desenho de traço fino, na cor do site. Deixe em branco para não usar ícone.",

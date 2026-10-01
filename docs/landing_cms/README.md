@@ -143,7 +143,8 @@ Published slugs — drives `generateStaticParams` and the sitemap.
 `switch` in `components/blocks/index.tsx`. Three files, one contract.
 
 Current types: `hero`, `feature_grid`, `gallery`, `rich_text`, `cta_banner`, `faq`,
-`perguntas_frequentes`, `experience_selector`, `price_table`, `location_reviews`.
+`perguntas_frequentes`, `experience_selector`, `price_table`, `google_reviews`, `plan_visit`,
+`attractions`.
 
 `faq` and `perguntas_frequentes` both hold question/answer pairs but read differently:
 `faq` renders the flat "house rules" panel (one line icon per rule, all visible at a
@@ -157,11 +158,16 @@ quartas-feiras"). Opening days change without a deploy, so they live in content.
 image carrying that tag, newest first. It replaced an unimplemented `resource_id` prop that
 no page used.
 
-`location_reviews` takes only `title` and `subtitle`. Address and coordinates are fixed in
-the Next.js code (shared with the JSON-LD), and the Google rating, review count and
-review excerpts are fetched from the Google Places API at render time. When
-`GOOGLE_PLACES_API_KEY` is not set on the Next.js side, the block still renders the
-location half and a plain link to the Google reviews, with no number.
+`google_reviews` takes only `title`/`subtitle`; the Google rating, count and 4–5-star
+excerpts are fetched from the Google Places API at render time. Without
+`GOOGLE_PLACES_API_KEY` it renders a plain link to the Google reviews, with no number.
+
+`plan_visit` renders the map, address and route buttons (fixed in the Next.js code, shared
+with the JSON-LD) next to the house rules, which are content (`items`, with icons).
+
+`attractions` are cards with an optional photo or icon and a short `selo` stating each
+item's condition ("Incluso no ingresso", "Pago à parte"). It is its own type so that the
+photo `feature_grid` used by /fotos keeps its layout.
 
 Adding a block means changing all three **plus** the test that guards them:
 

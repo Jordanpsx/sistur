@@ -150,14 +150,44 @@ class LandingPageService(BaseService):
             "req": {},
             "opt": {"title": str, "subtitle": str},
         },
-        # Localização e avaliações — endereço, mapa e rota ao lado da nota do
-        # Google. Só o título é conteúdo: endereço e coordenada são fatos fixos
-        # do código (os mesmos do JSON-LD), e nota, contagem e trechos vêm do
-        # Google em tempo de render. Uma nota digitada aqui envelheceria e o
-        # site passaria a anunciar uma avaliação que não é mais a real.
-        "location_reviews": {
+        # Avaliações do Google — só o título é conteúdo. Nota, total e trechos
+        # vêm do Google em tempo de render; uma nota digitada aqui envelheceria
+        # e o site anunciaria uma avaliação que não é mais a real.
+        "google_reviews": {
             "req": {},
             "opt": {"title": str, "subtitle": str},
+        },
+        # Planeje sua visita — mapa, endereço e rotas (fatos fixos do código, os
+        # mesmos do JSON-LD) ao lado das regras da casa, que são conteúdo.
+        # Separado das avaliações: onde fica e o que se pode levar são dúvidas
+        # de quem já decidiu ir; prova social é para quem ainda está decidindo.
+        "plan_visit": {
+            "req": {"items": list},
+            "opt": {"title": str, "subtitle": str, "rules_title": str},
+            "items": {
+                "field": "items",
+                "req": {"question": str, "answer": str},
+                "opt": {"icon": str},
+                "enum": {"icon": ICONES_VALIDOS},
+                "max": 12,
+            },
+        },
+        # O que você encontra aqui — cartões com foto (ou ícone) e um selo curto
+        # que diz a condição de cada coisa: "Incluso no ingresso", "Pago à parte
+        # · só aos domingos", "Outra atração". Tipo próprio, e não o
+        # feature_grid, porque o feature_grid com fotos já desenha a galeria da
+        # página /fotos e não deve mudar por causa da home.
+        "attractions": {
+            "req": {"items": list},
+            "opt": {"title": str, "subtitle": str},
+            "items": {
+                "field": "items",
+                "req": {"title": str},
+                "opt": {"description": str, "image": str, "icon": str, "selo": str},
+                "url": ["image"],
+                "enum": {"icon": ICONES_VALIDOS},
+                "max": 12,
+            },
         },
         # Tabela de preços — NUNCA guarda valor. Guarda apenas a referência ao
         # item (internal_slug) e qual faixa de dia exibir; o número vem do
