@@ -39,7 +39,7 @@ Todas as rotas exigem o header `X-Bot-Api-Key` com o valor configurado na variá
 ambiente `BOT_API_KEY` da VPS. Não há cookies nem JWT.
 
 ```
-X-Bot-Api-Key: 2330700357dd8c4f3ae66be9e523ab19d3f14e017a092f49bf2074463214614f
+X-Bot-Api-Key: <BOT_API_KEY>
 ```
 
 **Respostas de erro de autenticação:**
